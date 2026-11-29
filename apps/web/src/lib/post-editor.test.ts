@@ -179,6 +179,16 @@ describe("editBlock", () => {
     expect(editBlock({ status: "draft" }, admin)).toBeNull();
   });
 
+  it("a post in review is read-only for Marketing until the admin answers it (Step 5), and open for an admin", () => {
+    const inReview = { status: "draft", approvalStatus: "pending" };
+    expect(editBlock(inReview, marketing)).toBe("This post is in review. It is read-only until the admin approves it or sends it back.");
+    expect(editBlock(inReview, admin)).toBeNull();
+  });
+
+  it("a draft the admin sent back is editable again by Marketing", () => {
+    expect(editBlock({ status: "draft", approvalStatus: "rejected" }, marketing)).toBeNull();
+  });
+
   it("an approved (scheduled) post is locked for Marketing, open for an admin", () => {
     expect(editBlock({ status: "pending" }, marketing)).toBe("Approved posts are locked. Ask an admin to change them.");
     expect(editBlock({ status: "pending" }, admin)).toBeNull();
@@ -259,6 +269,14 @@ describe("the design request on the page", () => {
     expect(submitBlock({ approvalStatus: "pending", contentChanged: false, request: null })).toBe("This post is in review.");
     expect(submitBlock({ approvalStatus: "rejected", contentChanged: false, request: null })).toContain("Sent back for changes");
     expect(submitBlock({ approvalStatus: "rejected", contentChanged: true, request: null })).toBeNull();
+  });
+
+  it("after a revision, a Canvas post may be sent again: its correction lives in the design, not the fields", () => {
+    // Editing the caption is not how a Canvas post is corrected, so a field change must never be the price of resending.
+    expect(submitBlock({ approvalStatus: "rejected", contentChanged: false, hasCanvas: true, request: null })).toBeNull();
+    expect(submitBlock({ approvalStatus: "rejected", contentChanged: false, hasCanvas: false, request: null })).toContain("Sent back for changes");
+    // In review is still in review, whatever the post carries.
+    expect(submitBlock({ approvalStatus: "pending", contentChanged: false, hasCanvas: true, request: null })).toBe("This post is in review.");
   });
 });
 

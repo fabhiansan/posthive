@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { ExternalLinkIcon, PaletteIcon } from "lucide-react";
 import { Spinner } from "@/components/Spinner";
 import { useToast } from "@/components/Toast";
@@ -13,10 +14,11 @@ type Props = {
   /** The Canvas design this post already opened from this template, if any. */
   canvasInstanceId: string | null;
   canvasTemplateId: string | null;
-  /** The post the Studio saves back to. Null only before Add mode has made its draft (ensurePost then returns it). */
-  postId: string | null;
-  /** The post's id, creating the draft first in Add mode: Studio opens a design that belongs to a post that exists. */
-  ensurePost: () => Promise<string>;
+  /**
+   * Saves the form and returns the post's id, creating the draft in Add mode. It runs BEFORE the Studio opens, so every
+   * field is on the server when the person comes back; nothing is carried over in memory.
+   */
+  save: () => Promise<string>;
   /** Saves the design on the post. Never an edit of the content: it does not send the post back out of review. */
   onOpened: (ids: { canvasInstanceId: string; canvasTemplateId: string }, postId: string) => Promise<void>;
   /** Told while the design is being made and saved on the post, so the page does not save the same post at the same time. */
@@ -25,11 +27,12 @@ type Props = {
 };
 
 /**
- * "Open Studio Editor": opens the template in Canvas in a NEW tab, so what is typed here is not lost. The design is saved
- * on the post: pressing it again opens the same design, not another one. A template that has no Canvas design but a Figma
- * link opens that link; one with neither says so.
+ * "Open Studio Editor": saves the draft, then opens the template in Canvas in this tab. The design is saved on the post:
+ * pressing it again opens the same design, not another one. A template that has no Canvas design but a Figma link opens
+ * that link; one with neither says so.
  */
-export function StudioButton({ template, canvasInstanceId, canvasTemplateId, postId, ensurePost, onOpened, onBusy, disabled }: Props) {
+export function StudioButton({ template, canvasInstanceId, canvasTemplateId, save, onOpened, onBusy, disabled }: Props) {
+  const router = useRouter();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   // The design the post kept: used only when it was made from THIS template (a category change never reopens another's)
@@ -61,40 +64,37 @@ export function StudioButton({ template, canvasInstanceId, canvasTemplateId, pos
     return <p className="type-body-r-xs text-muted">This template has no design file yet. The design team adds one in Templates.</p>;
   }
 
-  if (alive) {
-    return (
-      <Button asChild>
-        <a href={`/canvas/${alive}${postId ? `?post=${encodeURIComponent(postId)}` : ""}`} target="_blank" rel="noopener noreferrer">
-          <PaletteIcon />
-          Open Studio Editor
-        </a>
-      </Button>
-    );
-  }
-
-  async function start() {
-    // Opened now, before anything is awaited: a browser lets a click open a tab, and blocks one opened after a wait
-    const tab = window.open("", "_blank");
+  async function run(work: () => Promise<string>) {
     setBusy(true);
     onBusy?.(true);
     try {
-      const jobId = await ensurePost();
-      const { instance } = await createInstance(template.id);
-      await onOpened({ canvasInstanceId: instance.id, canvasTemplateId: template.id }, jobId);
-      if (tab) tab.location.href = `${window.location.origin}/canvas/${instance.id}?post=${encodeURIComponent(jobId)}`;
-      else toast.success("Your design is ready. Press Open Studio Editor.");
+      router.push(await work());
     } catch (e) {
-      tab?.close();
-      toast.error(e instanceof Error && e.message ? e.message : "The design could not be created. Try again.");
+      toast.error(e instanceof Error && e.message ? e.message : "The design could not be opened. Try again.");
     } finally {
       setBusy(false);
       onBusy?.(false);
     }
   }
 
+  // The design the post kept: saved first, so anything typed on this page survives the move to the Studio.
+  const reopen = () =>
+    run(async () => {
+      const jobId = await save();
+      return `/canvas/${alive}?post=${encodeURIComponent(jobId)}`;
+    });
+
+  const start = () =>
+    run(async () => {
+      const jobId = await save();
+      const { instance } = await createInstance(template.id);
+      await onOpened({ canvasInstanceId: instance.id, canvasTemplateId: template.id }, jobId);
+      return `/canvas/${instance.id}?post=${encodeURIComponent(jobId)}`;
+    });
+
   return (
-    <Button disabled={disabled || busy || alive === undefined} aria-busy={busy} onClick={() => void start()}>
-      {busy ? <Spinner size="sm" label="Creating" /> : <PaletteIcon />}
+    <Button disabled={disabled || busy || alive === undefined} aria-busy={busy} onClick={() => void (alive ? reopen() : start())}>
+      {busy ? <Spinner size="sm" label="Opening" /> : <PaletteIcon />}
       Open Studio Editor
     </Button>
   );

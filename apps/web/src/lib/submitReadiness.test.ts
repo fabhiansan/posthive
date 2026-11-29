@@ -73,6 +73,12 @@ describe("missingForReview", () => {
     expect(missingForReview(withContent({ mediaUrls: [], youtubeVideoUrl: "https://youtu.be/x" }))).toEqual([]);
   });
 
+  it("a Studio design counts as the post's media: the submission renders it", () => {
+    expect(missingForReview(withContent({ mediaUrls: [], canvasInstanceId: "ckinst" }))).toEqual([]);
+    // an empty id is still nothing
+    expect(missingForReview(withContent({ mediaUrls: [], canvasInstanceId: "  " }))).toEqual(["media"]);
+  });
+
   it("lists every missing field, in form order", () => {
     expect(missingForReview({ scheduledFor: null, content: "{}", targetPlatforms: [] }))
       .toEqual(["title", "date", "caption", "category", "format", "accounts", "media"]);

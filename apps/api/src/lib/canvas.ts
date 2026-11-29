@@ -161,6 +161,89 @@ export type CanvasDocumentJson = z.infer<typeof canvasDocument>;
 /** What a new design starts as. Same as the editor's createDocument() (canvas.test.ts checks). */
 export const BLANK_DOCUMENT: CanvasDocumentJson = { schemaVersion: 1, width: 1080, height: 1080, background: { color: "#FFFFFF" }, nodes: [] };
 
+// ── Carousel deck (Path A, designer authored) ───────────────────────────────
+// A Carousel design is N independent documents, each with its own nodes and geometry. The slide ids are stored next to
+// the documents so that reordering does not change a slide's identity; the number a person sees is always its position.
+// v1 (one document) is read as a one-slide design, and a legacy carousel repeats that document N times on read.
+
+export const MIN_SLIDES = 2;
+export const MAX_SLIDES = 20;
+
+export interface CanvasDeckJson {
+  schemaVersion: 2;
+  format: "carousel";
+  slides: CanvasDocumentJson[];
+  slideIds: string[];
+}
+
+export const canvasDeck = z
+  .object({
+    schemaVersion: z.literal(2),
+    format: z.literal("carousel"),
+    slides: z.array(canvasDocument).min(MIN_SLIDES).max(MAX_SLIDES),
+    slideIds: z.array(identifier).min(MIN_SLIDES).max(MAX_SLIDES),
+  })
+  .strict()
+  .superRefine((deck, ctx) => {
+    if (deck.slideIds.length !== deck.slides.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["slideIds"], message: "A deck needs one id per slide." });
+    if (new Set(deck.slideIds).size !== deck.slideIds.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["slideIds"], message: "Slide ids must be unique." });
+    const first = deck.slides[0];
+    if (first) {
+      deck.slides.forEach((doc, i) => {
+        if (doc.width !== first.width || doc.height !== first.height) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["slides", i], message: "Every slide must have the same size." });
+      });
+    }
+  });
+
+/** A single design (v1) or a carousel deck (v2), on the wire and in the database. */
+export const canvasArt = z.union([canvasDocument, canvasDeck]);
+export type CanvasArtJson = z.infer<typeof canvasArt>;
+
+export const isCanvasDeck = (raw: unknown): raw is CanvasDeckJson => canvasDeck.safeParse(raw).success;
+
+/** Deterministic ids for the slides of a legacy carousel: the same stored document always reads as the same deck. */
+export const legacySlideIds = (count: number): string[] => Array.from({ length: count }, (_, i) => `legacy-slide-${i + 1}`);
+
+/**
+ * A stored design as a deck. v2 is returned as it is; a v1 document becomes `count` copies of itself (a legacy carousel),
+ * or one slide. Null when the stored value is neither. Nothing is written here: the caller decides whether to keep v1.
+ */
+export function readCanvasDeck(raw: unknown, count = 1): CanvasDeckJson | null {
+  const deck = canvasDeck.safeParse(raw);
+  if (deck.success) return deck.data;
+  const single = canvasDocument.safeParse(raw);
+  if (!single.success) return null;
+  const n = Math.min(MAX_SLIDES, Math.max(1, Math.trunc(count) || 1));
+  return { schemaVersion: 2, format: "carousel", slides: Array.from({ length: n }, () => single.data), slideIds: n === 1 ? ["slide-1"] : legacySlideIds(n) };
+}
+
+/** Every image an authored design draws, once: a v1 document or a deck. */
+export function canvasAssetIds(raw: CanvasArtJson): string[] {
+  if (raw.schemaVersion === 1) return documentAssetIds(raw);
+  return [...new Set(raw.slides.flatMap((doc) => documentAssetIds(doc)))];
+}
+
+/** One manifest per slide, in the same order as the deck. */
+export interface DeckManifest {
+  schemaVersion: 2;
+  slideIds: string[];
+  slides: FieldManifest[];
+  /** One thumbnail per slide, in order, written when the revision is published. Older revisions have none. */
+  previews?: string[];
+}
+
+/** The manifests of a whole deck, plus every editable layer hidden anywhere in it, named with its slide. */
+export function buildDeckManifest(deck: CanvasDeckJson): { manifest: DeckManifest; hidden: HiddenEditable[] } {
+  const slides: FieldManifest[] = [];
+  const hidden: HiddenEditable[] = [];
+  deck.slides.forEach((doc, i) => {
+    const built = buildManifest(doc);
+    slides.push(built.manifest);
+    hidden.push(...built.hidden.map((h) => ({ ...h, name: `Slide ${i + 1}: ${h.name}` })));
+  });
+  return { manifest: { schemaVersion: 2, slideIds: deck.slideIds, slides }, hidden };
+}
+
 // ── Field manifest (phase 4) ────────────────────────────────────────────────
 
 export interface ManifestField {
@@ -172,6 +255,8 @@ export interface ManifestField {
 export interface FieldManifest {
   schemaVersion: 1;
   fields: ManifestField[];
+  /** The published thumbnail of this slide (one for a single image). Older revisions have none. */
+  previews?: string[];
 }
 
 /** An editable layer that is not shown. `group` names the hidden group that hides it (null: the layer itself is hidden). */
@@ -283,11 +368,110 @@ const sameEntry = (a: OverrideEntry, b: OverrideEntry): boolean => a.nodeId === 
 /** Two normalized sets are the same: the same entries in the same (manifest) order. */
 export const sameOverrides = (a: readonly OverrideEntry[], b: readonly OverrideEntry[]): boolean => a.length === b.length && a.every((x, i) => sameEntry(x, b[i]));
 
+// ── Instance deck (Path A carousel) ─────────────────────────────────────────
+// A Carousel instance is N independent slides, each a CLONE of the pinned revision with its own changes. The revision
+// stays one document and one manifest; the deck lives only in the instance's JSON. v1 (one slide) is read as v2.
+
+/** One slide's changes. The slide index is the array position, which is what keeps cloned node ids apart. */
+export type SlideOverrides = OverrideEntry[];
+
+export interface InstanceOverrides {
+  schemaVersion: 2;
+  format: "single" | "carousel";
+  slides: number;
+  fields: SlideOverrides[];
+  /** The cloned base each slide starts from. Parallel to `fields`; absent on v1/older decks (base by index). */
+  baseSlideIds?: string[];
+  /** One stable identity per slide, parallel to `fields`. Independent of `baseSlideIds`: two slides may clone the same base. */
+  slideIds?: string[];
+}
+
+export const EMPTY_INSTANCE_OVERRIDES: InstanceOverrides = { schemaVersion: 2, format: "single", slides: 1, fields: [[]] };
+
+/** A fresh deck: one empty change list per slide. A single image is one slide. */
+export function instanceOverrides(format: "single" | "carousel", slides: number, baseSlideIds?: string[]): InstanceOverrides {
+  const n = format === "single" ? 1 : Math.min(MAX_SLIDES, Math.max(2, Math.trunc(slides) || 2));
+  return {
+    schemaVersion: 2,
+    format,
+    slides: n,
+    fields: Array.from({ length: n }, () => []),
+    ...(baseSlideIds?.length === n ? { baseSlideIds } : {}),
+    slideIds: Array.from({ length: n }, (_, i) => `slide-${i + 1}`),
+  };
+}
+
+/** Stable per-slide ids for a deck stored before `slideIds` existed. Unique even when two slides clone the same base. */
+export function deriveSlideIds(overrides: InstanceOverrides, deckSlideIds?: readonly string[]): string[] {
+  const bases = overrides.baseSlideIds ?? deckSlideIds?.slice(0, overrides.slides) ?? [];
+  const used = new Set<string>();
+  return Array.from({ length: overrides.slides }, (_, i) => {
+    const root = bases[i] && LIMITS.id.test(bases[i]) ? bases[i].slice(0, 50) : `slide-${i + 1}`;
+    let id = root;
+    let n = 2;
+    while (used.has(id)) id = `${root}-${n++}`.slice(0, 64);
+    used.add(id);
+    return id;
+  });
+}
+
+const instanceOverridesSchema = z
+  .object({
+    schemaVersion: z.literal(2),
+    format: z.enum(["single", "carousel"]),
+    slides: z.number().int().min(1).max(MAX_SLIDES),
+    fields: z.array(overrideList).max(MAX_SLIDES),
+    baseSlideIds: z.array(identifier).min(1).max(MAX_SLIDES).optional(),
+    slideIds: z.array(identifier).min(1).max(MAX_SLIDES).optional(),
+  })
+  .strict()
+  .superRefine((o, ctx) => {
+    if (o.fields.length !== o.slides) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["fields"], message: "A slide deck needs one change list per slide." });
+    if (o.baseSlideIds && o.baseSlideIds.length !== o.slides) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["baseSlideIds"], message: "A slide deck needs one base per slide." });
+    if (o.slideIds && o.slideIds.length !== o.slides) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["slideIds"], message: "A slide deck needs one id per slide." });
+    if (o.slideIds && new Set(o.slideIds).size !== o.slideIds.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["slideIds"], message: "Each slide needs its own id." });
+    if (o.format === "single" && o.slides !== 1) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["slides"], message: "A single image has one slide." });
+    if (o.format === "carousel" && (o.slides < 2 || o.slides > MAX_SLIDES)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["slides"], message: `A carousel has 2 to ${MAX_SLIDES} slides.` });
+  });
+
+/** The stored deck, or null when it is not valid. A v1 row is read as a one-slide deck (the next save writes v2). */
+export function readInstanceOverrides(raw: unknown): InstanceOverrides | null {
+  const v2 = instanceOverridesSchema.safeParse(raw);
+  if (v2.success) return v2.data;
+  const v1 = z.object({ schemaVersion: z.literal(1), fields: overrideList }).strict().safeParse(raw);
+  return v1.success ? { schemaVersion: 2, format: "single", slides: 1, fields: [v1.data.fields] } : null;
+}
+
+/** The two decks hold the same slides with the same changes, from the same bases, in the same order. */
+export function sameInstanceOverrides(a: InstanceOverrides, b: InstanceOverrides): boolean {
+  const sameBases = a.baseSlideIds === undefined ? b.baseSlideIds === undefined : b.baseSlideIds !== undefined && a.baseSlideIds.length === b.baseSlideIds.length && a.baseSlideIds.every((id, i) => id === b.baseSlideIds![i]);
+  const sameIds = a.slideIds === undefined ? b.slideIds === undefined : b.slideIds !== undefined && a.slideIds.length === b.slideIds.length && a.slideIds.every((id, i) => id === b.slideIds![i]);
+  return a.format === b.format && a.slides === b.slides && sameBases && sameIds && a.fields.length === b.fields.length && a.fields.every((f, i) => sameOverrides(f, b.fields[i]));
+}
+
+/** The stored spelling: the complete deck (v2). The route casts it to Prisma's JSON input. */
+export const overridesJson = (o: InstanceOverrides): InstanceOverrides => o;
+
 // What a revision must hold for an override to be checked against it. A revision that does not match is corrupt (it was
 // valid when published, and is immutable), so the write is refused: it fails closed instead of guessing.
+const previewUrls = z.array(z.string().max(2048)).max(MAX_SLIDES).optional();
+
 export const manifestSchema = z
-  .object({ schemaVersion: z.literal(1), fields: z.array(z.object({ nodeId: identifier, kind: z.enum(["text", "image"]) }).strict()).max(LIMITS.nodes) })
+  .object({ schemaVersion: z.literal(1), fields: z.array(z.object({ nodeId: identifier, kind: z.enum(["text", "image"]) }).strict()).max(LIMITS.nodes), previews: previewUrls })
   .strict();
+
+/** The stored manifest of a carousel revision: one v1 manifest per slide, in the deck's order. */
+export const deckManifestSchema = z
+  .object({
+    schemaVersion: z.literal(2),
+    slideIds: z.array(identifier).min(MIN_SLIDES).max(MAX_SLIDES),
+    slides: z.array(manifestSchema).min(MIN_SLIDES).max(MAX_SLIDES),
+    previews: previewUrls,
+  })
+  .strict()
+  .superRefine((m, ctx) => {
+    if (m.slideIds.length !== m.slides.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["slideIds"], message: "A deck manifest needs one manifest per slide." });
+  });
 
 /** A pinned revision whose stored manifest or document is not what publishing wrote. */
 export class RevisionUnreadable extends Error {}
@@ -308,7 +492,7 @@ function indexDocument(document: unknown): Map<string, BaseNode> {
   return out;
 }
 
-export type OverrideFailure = { code: "DUPLICATE_NODE" | "UNKNOWN_NODE" | "LOCKED_NODE" | "TEXT_TOO_LONG"; error: string };
+export type OverrideFailure = { code: "DUPLICATE_NODE" | "UNKNOWN_NODE" | "LOCKED_NODE" | "TEXT_TOO_LONG" | "INVALID_BASE"; error: string };
 
 /**
  * Checks a complete override set against one pinned revision's STORED manifest and document, and returns what to store:
@@ -351,6 +535,52 @@ export function validateOverrides(
   if (total > LIMITS.totalText) return { ok: false, code: "TEXT_TOO_LONG", error: `A design can hold up to ${LIMITS.totalText} characters of text in all.` };
 
   return { ok: true, fields: kept.map((k) => k.entry) };
+}
+
+/**
+ * The same check for a deck: every slide is checked against the SAME pinned revision and manifest (each slide is a clone),
+ * and the slide index is the key that keeps cloned node ids apart. The text budget is per slide.
+ */
+export function validateInstanceOverrides(
+  revision: { document: unknown; manifest: unknown },
+  overrides: InstanceOverrides,
+): { ok: true; overrides: InstanceOverrides } | ({ ok: false; slide: number } & OverrideFailure) {
+  const fields: SlideOverrides[] = [];
+  for (let i = 0; i < overrides.slides; i++) {
+    const checked = validateOverrides(revision, overrides.fields[i] ?? []);
+    if (!checked.ok) return { ...checked, slide: i + 1, error: `slide ${i + 1}: ${checked.error}` };
+    fields.push(checked.fields);
+  }
+  return { ok: true, overrides: { ...overrides, fields } };
+}
+
+/**
+ * A Marketing carousel's slides, each checked against the cloned slide named by `baseSlideIds` (not against one shared
+ * document). The manifest is the one frozen with the same revision, so a cloned slide and its layers cannot drift apart.
+ */
+export function validateInstanceDeck(
+  deck: CanvasDeckJson,
+  deckManifest: unknown,
+  overrides: InstanceOverrides,
+): { ok: true; overrides: InstanceOverrides } | ({ ok: false; slide: number } & OverrideFailure) {
+  const manifest = deckManifestSchema.safeParse(deckManifest);
+  if (!manifest.success) throw new RevisionUnreadable("The revision's manifest is not valid.");
+  if (manifest.data.slides.length !== deck.slides.length || manifest.data.slideIds.some((id, i) => id !== deck.slideIds[i])) {
+    throw new RevisionUnreadable("The revision's deck and its manifest do not line up.");
+  }
+  const baseSlideIds = overrides.baseSlideIds ?? deck.slideIds.slice(0, overrides.slides);
+  if (baseSlideIds.length !== overrides.slides) {
+    return { ok: false, slide: 1, code: "INVALID_BASE", error: "A slide deck needs one base slide per slide." };
+  }
+  const fields: SlideOverrides[] = [];
+  for (let i = 0; i < overrides.slides; i++) {
+    const baseAt = deck.slideIds.indexOf(baseSlideIds[i]);
+    if (baseAt < 0) return { ok: false, slide: i + 1, code: "INVALID_BASE", error: `slide ${i + 1}: its base slide is not in the published design.` };
+    const checked = validateOverrides({ document: deck.slides[baseAt], manifest: manifest.data.slides[baseAt] }, overrides.fields[i] ?? []);
+    if (!checked.ok) return { ...checked, slide: i + 1, error: `slide ${i + 1}: ${checked.error}` };
+    fields.push(checked.fields);
+  }
+  return { ok: true, overrides: { ...overrides, baseSlideIds, fields } };
 }
 
 // ── Pagination of "my designs" ──────────────────────────────────────────────
@@ -421,9 +651,9 @@ export const designName = z
 /** POST /canvas/designs. No name = "Untitled design". */
 export const createBody = z.object({ name: designName.optional() }).strict();
 
-/** PUT /canvas/designs/:id. No name = keep the stored one. */
+/** PUT /canvas/designs/:id. No name = keep the stored one. A carousel saves the whole deck; a single image a v1 document. */
 export const saveBody = z
-  .object({ version: z.number().int().min(1).max(2_000_000_000), document: canvasDocument, name: designName.optional() })
+  .object({ version: z.number().int().min(1).max(2_000_000_000), document: canvasArt, name: designName.optional() })
   .strict();
 
 /**
@@ -432,7 +662,7 @@ export const saveBody = z
  * document, manifest, revision or kind. (After designName, which it uses.)
  */
 export const saveInstanceBody = z
-  .object({ version: z.number().int().min(1).max(2_000_000_000), overrides: overrideList, name: designName.optional() })
+  .object({ version: z.number().int().min(1).max(2_000_000_000), overrides: z.union([overrideList, instanceOverridesSchema]), name: designName.optional() })
   .strict();
 
 /** The first thing wrong with a body, as a short message (at most 200 characters) and the field it is about. Nothing of the client's data is echoed except the name of an unknown key. */

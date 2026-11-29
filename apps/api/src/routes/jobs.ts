@@ -16,14 +16,15 @@ import { adapters } from "../adapters/index.js";
 import { attachUploads, lockUploads, MediaUnavailable, mediaProblem, releaseMedia, withUploads } from "../lib/mediaDelete.js";
 import { contentMediaUrls, mediaUrlList, toStoredUrl } from "../lib/mediaUrl.js";
 import { bucketJobCounts, jobFilterWhere } from "../lib/jobFilters.js";
-import { CANVAS_KEYS, canEditJob, sameContent, shouldResetReview } from "../lib/jobEditRules.js";
+import { APPROVED, CANVAS_KEYS, IN_REVIEW, canEditJob, sameContent, shouldResetReview } from "../lib/jobEditRules.js";
 import { promoteRefusal } from "../lib/promoteGate.js";
 import { missingForReview, type MissingField } from "../lib/submitReadiness.js";
 import { firstSubmission, nextSubmission } from "../lib/submitStamp.js";
 import { CATEGORIES, PILLARS, pillarFor, type Category, type Pillar } from "../lib/contentTypes.js";
 import { safeLink } from "../lib/contentList.js";
 import { IN_DESIGN, NOT_IN_DESIGN, designRequestSelect, toDesignRequestView } from "../lib/designRequest.js";
-import { LIMITS } from "../lib/canvas.js";
+import { LIMITS, readInstanceOverrides } from "../lib/canvas.js";
+import { ARTIFACT_PLATFORMS, artifactBytesProblem, artifactProblem, artifactUrls, submitBodySchema } from "../lib/contentSubmission.js";
 import { isRefusal } from "../lib/canvasHttp.js";
 import { resolveDesigns } from "../lib/canvasDesigns.js";
 import { canvasDesignMetadataProblem, designImageProblems, designsOfContent, isCanvasDesignUploadPath } from "../lib/designImage.js";
@@ -54,6 +55,14 @@ const TARGET_SELECT = {
   account: { select: { platform: true, displayName: true, avatarUrl: true } },
 };
 
+// What a submitted snapshot shows (Step 5). The admin reviews these, not the live content, which may have moved on.
+const SUBMISSION_SELECT = {
+  id: true, number: true, status: true, note: true,
+  content: true, commentText: true, targets: true,
+  canvasInstanceId: true, instanceVersion: true, artifacts: true, mediaUrls: true,
+  submittedByUserId: true, submittedAt: true, reviewedByUserId: true, reviewedAt: true,
+} as const;
+
 const perAccountOverrideSchema = z.object({
   text: z.string().optional(),
   commentText: z.string().optional(),
@@ -78,6 +87,16 @@ function readinessInput(job: ReadinessJob) {
     content: job.content,
     targetPlatforms: job.targets.map((t) => t.account?.platform).filter((p): p is string => !!p),
   };
+}
+
+/** The post's content JSON as an object; empty when it is missing or broken. */
+function contentFields(content: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(content) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 function contentType(pillar: Pillar | null | undefined, category: Category | null | undefined): ContentType | { error: string } {
@@ -402,6 +421,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
         reviewedBy: { select: { name: true } },
         repeatInterval: true, repeatEndsAt: true, repeatParentId: true,
         targets: { select: TARGET_SELECT },
+        submissions: { orderBy: { number: "desc" }, select: SUBMISSION_SELECT },
       },
     });
 
@@ -438,7 +458,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const role = await getWorkspaceRole(userId, workspaceId);
     const job = await prisma.postJob.findFirst({
       where: { id, workspaceId },
-      include: { targets: { select: TARGET_SELECT }, designRequest: { select: designRequestSelect(workspaceId) } },
+      include: { targets: { select: TARGET_SELECT }, designRequest: { select: designRequestSelect(workspaceId) }, submissions: { orderBy: { number: "desc" }, select: SUBMISSION_SELECT } },
     });
     if (!job) return reply.status(404).send({ error: "Job not found" });
     if (!isDraftVisibleTo(role, userId, job)) return reply.status(404).send({ error: "Job not found" });
@@ -587,6 +607,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       ...(body.data.youtubeVideoUrl ? [body.data.youtubeVideoUrl] : []),
     ];
     const external = body.data.youtubeVideoUrl ? [body.data.youtubeVideoUrl] : [];
+    const contentWrite = updateData.content !== undefined;
     let updated;
     try {
       updated = await withUploads(
@@ -600,7 +621,24 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
             if (canvasUrls.some((url) => !rows.has(url))) throw new MediaUnavailable();
           }
         },
-        (db) => db.postJob.update({ where: { id }, data: updateData }),
+        async (db) => {
+          if (contentWrite) {
+            // The Studio writes content.canvasExport from its own tab. Take the same per-post lock it takes, then merge the
+            // changed keys into the content as it is NOW: a save that read the content before the Studio's write can never
+            // drop the attachment. Uploads are locked first (in prepare), so the order is uploads → post on both writers.
+            if (!process.env.DATABASE_URL?.startsWith("file:")) {
+              await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${id}))`;
+            }
+            const fresh = await db.postJob.findFirst({ where: { id, workspaceId }, select: { content: true } });
+            const base = fresh ? (JSON.parse(fresh.content) as Record<string, unknown>) : {};
+            const merged: Record<string, unknown> = { ...base, ...changes, ...(type ?? {}) };
+            if (Array.isArray(merged.canvasDesigns) && merged.canvasDesigns.length === 0) delete merged.canvasDesigns;
+            updateData.content = JSON.stringify(merged);
+          }
+          return db.postJob.update({ where: { id }, data: updateData });
+        },
+        prisma,
+        contentWrite,
       );
     } catch (err) {
       const problem = mediaProblem(err);
@@ -687,18 +725,29 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     if (blocked) return reply.status(402).send(blocked);
 
     const scheduledFor = new Date(body.data.scheduledFor);
-    const updated = await prisma.postJob.update({
-      where: { id },
-      data: {
-        status: "pending",
-        scheduledFor,
-        reviewNote: null,
-        ...(job.approvalStatus === "pending"
-          ? { approvalStatus: "approved", reviewedByUserId: userId, reviewedAt: new Date() }
-          : {}),
-      },
-      include: { targets: { select: TARGET_SELECT } },
-    });
+    const now = new Date();
+    const updated = await prisma.$transaction(async (tx) => {
+      const updated = await tx.postJob.update({
+        where: { id },
+        data: {
+          status: "pending",
+          scheduledFor,
+          reviewNote: null,
+          ...(job.approvalStatus === "pending"
+            ? { approvalStatus: "approved", reviewedByUserId: userId, reviewedAt: now }
+            : {}),
+        },
+        include: { targets: { select: TARGET_SELECT } },
+      });
+      // The snapshot the admin approved is the one that carries the decision; the media it shows stays as it was sent.
+      if (job.approvalStatus === "pending") {
+        await tx.contentSubmission.updateMany({
+          where: { postJobId: id, status: "pending" },
+          data: { status: "approved", reviewedByUserId: userId, reviewedAt: now },
+        });
+      }
+      return updated;
+    }, { timeout: 30_000 });
 
     await schedulePostJob(id, scheduledFor);
     // approving a post that was in review answers the person who sent it
@@ -725,38 +774,48 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       return reply.status(409).send({ error: "Only posts awaiting review can be rejected" });
     }
 
-    const updated = await prisma.postJob.update({
-      where: { id },
-      data: {
-        approvalStatus: "rejected",
-        reviewNote: body.data.note,
-        reviewedByUserId: userId,
-        reviewedAt: new Date(),
-      },
-      include: { targets: { select: TARGET_SELECT } },
-    });
+    const updated = await prisma.$transaction(async (tx) => {
+      const updated = await tx.postJob.update({
+        where: { id },
+        data: {
+          approvalStatus: "rejected",
+          reviewNote: body.data.note,
+          reviewedByUserId: userId,
+          reviewedAt: new Date(),
+        },
+        include: { targets: { select: TARGET_SELECT } },
+      });
+      // Only the snapshot that was waiting is answered. An older one keeps the note it was sent back with.
+      await tx.contentSubmission.updateMany({
+        where: { postJobId: id, status: "pending" },
+        data: { status: "changes_requested", note: body.data.note, reviewedByUserId: userId, reviewedAt: new Date() },
+      });
+      return updated;
+    }, { timeout: 30_000 });
     await notify([{ workspaceId, userId: job.submittedById ?? job.userId, kind: "post_sent_back", postJobId: id, actorId: userId }]);
     return reply.send(updated);
   });
 
-  // Submit a draft for design approval (approval-enabled workspaces only).
+  // Submit a draft for design approval (approval-enabled workspaces only). A post with a Canvas design sends the final
+  // platform files drawn by the Studio (Step 5); the snapshot is stored before the lock, so the content never becomes
+  // read-only without the media the admin is asked to review.
   app.post("/jobs/:id/submit", { preHandler: [withAuth] }, async (req, reply) => {
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
     const { id } = req.params as { id: string };
+    const body = submitBodySchema.safeParse(req.body ?? {});
+    if (!body.success) return reply.status(400).send({ error: "The submission's files could not be read.", code: "ARTIFACTS_INVALID" });
 
     const ws = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { approvalRequired: true } });
     if (!ws?.approvalRequired) return reply.status(400).send({ error: "Approval is not enabled for this workspace" });
 
     const job = await prisma.postJob.findFirst({
       where: { id, workspaceId },
-      select: { status: true, approvalStatus: true, scheduledFor: true, content: true, designRequest: { select: { status: true } }, targets: { select: { account: { select: { platform: true } } } } },
+      select: { status: true, approvalStatus: true, scheduledFor: true, content: true, commentText: true, designRequest: { select: { status: true } }, targets: { select: { accountId: true, account: { select: { platform: true, displayName: true } } } } },
     });
     if (!job) return reply.status(404).send({ error: "Job not found" });
     if (job.status !== "draft") return reply.status(409).send({ error: "Only drafts can be submitted for review" });
     if (job.approvalStatus === "pending") return reply.status(409).send({ error: "Already awaiting review" });
-    // Sent back by the reviewer: the same content is not sent again. An edit that changes it clears the rejection (PATCH).
-    if (job.approvalStatus === "rejected") return reply.status(409).send({ error: "Sent back for changes. Change the post before sending it again.", code: "NEEDS_CHANGES" });
     const role = await getWorkspaceRole(userId, workspaceId);
     // Submitting is a content-editor action (designer reviews, never submits)
     // Any draft of the workspace: a plan is imported by one person and kept by the team
@@ -770,17 +829,95 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const designBlocked = incompatible(job.content, readinessInput(job).targetPlatforms);
     if (designBlocked) return reply.status(designBlocked.status).send(designBlocked.body);
 
-    try {
-      const updated = await prisma.postJob.update({
-        where: { id, workspaceId, status: "draft", OR: SUBMITTABLE, ...NOT_IN_DESIGN },
-        data: { approvalStatus: "pending", reviewNote: null, reviewedByUserId: null, reviewedAt: null, ...nextSubmission(userId) },
-        include: { targets: { select: TARGET_SELECT } },
+    const stored = contentFields(job.content);
+    const platforms = new Set(job.targets.flatMap((t) => (t.account ? [t.account.platform] : [])));
+    // A post that opened a template in the Studio sends what the Studio drew, from the version it drew them at.
+    const instanceId = typeof stored.canvasInstanceId === "string" ? stored.canvasInstanceId : null;
+    let deck: { format: "single" | "carousel"; slides: number; version: number } | null = null;
+    if (instanceId) {
+      const instance = await prisma.design.findFirst({ where: { id: instanceId, workspaceId, kind: "instance" }, select: { version: true, overrides: true } });
+      const overrides = instance ? readInstanceOverrides(instance.overrides) : null;
+      if (!instance || !overrides) return reply.status(409).send({ error: "The design this post uses is gone. Open the Studio again.", code: "STALE_INSTANCE" });
+      if (body.data.instanceVersion === undefined) {
+        return reply.status(422).send({ error: "Open the Studio and send the design's final files with the post.", code: "ARTIFACTS_REQUIRED" });
+      }
+      if (body.data.instanceVersion !== instance.version) {
+        return reply.status(409).send({ error: "The design changed. Open the Studio and send it again.", code: "STALE_DESIGN" });
+      }
+      deck = { format: overrides.format, slides: overrides.slides, version: instance.version };
+    }
+
+    // Sent back by the reviewer: the same content is not sent again. A Canvas correction is saved to the design, not to
+    // the post's fields, so a newer instance version than the last submission proves it — no caption edit needed.
+    if (job.approvalStatus === "rejected") {
+      const latest = await prisma.contentSubmission.findFirst({
+        where: { postJobId: id },
+        orderBy: { number: "desc" },
+        select: { instanceVersion: true },
       });
+      const corrected = deck !== null && (typeof latest?.instanceVersion !== "number" || latest.instanceVersion < deck.version);
+      if (!corrected) {
+        return reply.status(409).send({ error: "Sent back for changes. Change the post before sending it again.", code: "NEEDS_CHANGES" });
+      }
+    }
+
+    const artifacts = body.data.artifacts ?? [];
+    if (deck) {
+      const covered = new Set(artifacts.map((a) => a.platform));
+      const uncovered = ARTIFACT_PLATFORMS.filter((p) => platforms.has(p) && !covered.has(p));
+      if (uncovered.length > 0 || artifacts.length === 0) {
+        return reply.status(422).send({ error: "Open the Studio and send the design's final files with the post.", code: "ARTIFACTS_REQUIRED" });
+      }
+      for (const artifact of artifacts) {
+        const problem = artifactProblem(artifact, { platforms, format: deck.format, slides: deck.slides });
+        if (problem) return reply.status(422).send({ error: problem, code: "ARTIFACTS_INVALID" });
+      }
+      const bytes = await artifactBytesProblem(storage, artifacts);
+      if (bytes) return reply.status(bytes.status).send(bytes.body);
+    }
+
+    // A rejected post only reaches this write once a correction was proven above, so its guard widens for it alone.
+    const submittableStatuses = job.approvalStatus === "rejected" ? [...SUBMITTABLE, { approvalStatus: "rejected" }] : SUBMITTABLE;
+
+    try {
+      const { updated, submission } = await prisma.$transaction(async (tx) => {
+        // The files were uploaded moments ago and belong to nobody yet; claiming them here means a refused send leaves
+        // nothing behind (the claim rolls back with the transaction).
+        await attachUploads(tx, artifactUrls(artifacts), { userId: userId });
+        const updated = await tx.postJob.update({
+          // The WHERE is the concurrency guard: a second send (or the reviewer) makes this match no row.
+          where: { id, workspaceId, status: "draft", OR: submittableStatuses, ...NOT_IN_DESIGN },
+          data: { approvalStatus: "pending", reviewNote: null, reviewedByUserId: null, reviewedAt: null, ...nextSubmission(userId) },
+          include: { targets: { select: TARGET_SELECT } },
+        });
+        // Only a snapshot still waiting is replaced. One sent back keeps its "changes_requested" and its note.
+        await tx.contentSubmission.updateMany({ where: { postJobId: id, status: "pending" }, data: { status: "superseded" } });
+        const last = await tx.contentSubmission.findFirst({ where: { postJobId: id }, orderBy: { number: "desc" }, select: { number: true } });
+        const submission = await tx.contentSubmission.create({
+          data: {
+            workspaceId,
+            postJobId: id,
+            number: (last?.number ?? 0) + 1,
+            content: stored as Prisma.InputJsonValue,
+            commentText: job.commentText,
+            targets: job.targets.map((t) => ({ accountId: t.accountId, platform: t.account?.platform ?? "unknown", displayName: t.account?.displayName ?? "" })) as Prisma.InputJsonValue,
+            canvasInstanceId: instanceId,
+            instanceVersion: deck?.version ?? null,
+            artifacts: artifacts as unknown as Prisma.InputJsonValue,
+            // Painting a preview over one of these files must not let the detach or the cleanup delete it.
+            mediaUrls: [...new Set([...artifactUrls(artifacts), ...contentMediaUrls(job.content)])],
+            submittedByUserId: userId,
+          },
+        });
+        return { updated, submission };
+      }, { timeout: 30_000 });
       await notifyAdmins(workspaceId, "review_submitted", [id], userId);
-      return reply.send(updated);
+      return reply.send({ ...updated, submission });
     } catch (err) {
       // P2025: no row matches any more: another send (or the reviewer) got there between the check above and this write
       if ((err as { code?: string }).code === "P2025") return reply.status(409).send({ error: "Already awaiting review" });
+      const media = mediaProblem(err);
+      if (media) return reply.status(media.status).send(media.body);
       throw err;
     }
   });
@@ -817,6 +954,9 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
         skipped.push({ id, title, reason: "Sent back for changes: change it first" });
       } else if (job.designRequest?.status === "sent") {
         skipped.push({ id, title, reason: "Design requested: waiting for the designer" });
+      } else if (typeof contentFields(job.content).canvasInstanceId === "string") {
+        // Its final files are drawn in the Studio, which a bulk send cannot do.
+        skipped.push({ id, title, reason: "Open the post: its design is sent from the Studio" });
       } else {
         const missing = missingForReview(readinessInput(job));
         const designProblems = designImageProblems(job.content, readinessInput(job).targetPlatforms);
@@ -889,7 +1029,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const workspaceId = getWorkspaceId(req);
     const { id } = req.params as { id: string };
 
-    const job = await prisma.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, content: true, userId: true } });
+    const job = await prisma.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true, content: true, userId: true } });
     if (!job) return reply.status(404).send({ error: "Job not found" });
     if (job.status === "running") return reply.status(409).send({ error: "Cannot delete a job that is currently running" });
     const role = await getWorkspaceRole(userId, workspaceId);
@@ -897,6 +1037,10 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     if (!isContentEditorRole(role)) {
       return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
     }
+    // In review: the snapshot the admin is looking at must not vanish under them (admins and the owner still can)
+    if (role === "member" && job.approvalStatus === "pending") return reply.status(IN_REVIEW.status).send(IN_REVIEW.body);
+    // Approved: the post is queued as the admin approved it, so Marketing cannot remove it (Step 5).
+    if (role === "member" && job.approvalStatus === "approved") return reply.status(APPROVED.status).send(APPROVED.body);
     if ((role !== "owner" && role !== "admin") && job.userId !== userId) {
       return reply.status(403).send({ error: "You can only delete your own posts.", code: "FORBIDDEN" });
     }
@@ -932,7 +1076,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     // Fetch all jobs — verify ownership + skip running
     const jobs = await prisma.postJob.findMany({
       where: { id: { in: ids }, workspaceId },
-      select: { id: true, status: true, content: true, userId: true },
+      select: { id: true, status: true, content: true, userId: true, approvalStatus: true },
     });
 
     const role = await getWorkspaceRole(userId, workspaceId);
@@ -949,6 +1093,9 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     for (const job of jobs) {
       if (job.status === "running") continue;
       if (!isAdmin && job.userId !== userId) continue;
+      // In review or approved: the admin is looking at these, or has already decided (Step 5 locks a member out of the
+      // whole post, not just its fields).
+      if (!isAdmin && (job.approvalStatus === "pending" || job.approvalStatus === "approved")) continue;
       deletableIds.push(job.id);
       owners.add(job.userId);
       mediaUrlsToDelete.push(...contentMediaUrls(job.content));

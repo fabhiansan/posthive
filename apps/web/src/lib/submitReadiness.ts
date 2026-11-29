@@ -14,6 +14,7 @@ interface Content {
   youtubeVideoUrl?: unknown;
   category?: unknown;
   format?: unknown;
+  canvasInstanceId?: unknown;
 }
 
 const filled = (v: unknown): boolean => typeof v === "string" && v.trim().length > 0;
@@ -43,7 +44,12 @@ export function missingForReview(input: {
   if (content.format !== "single" && content.format !== "carousel") missing.push("format");
   if (platforms.length === 0) missing.push("accounts");
 
-  const hasMedia = (Array.isArray(content.mediaUrls) && content.mediaUrls.length > 0) || filled(content.youtubeVideoUrl);
+  // A Studio design is the post's media: the submission renders it into the platform packages, so no manual
+  // upload (or video URL) is needed. The submit route still requires those artifacts.
+  const hasMedia =
+    (Array.isArray(content.mediaUrls) && content.mediaUrls.length > 0) ||
+    filled(content.youtubeVideoUrl) ||
+    filled(content.canvasInstanceId);
   if (!hasMedia) missing.push("media");
   return missing;
 }

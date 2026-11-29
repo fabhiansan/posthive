@@ -11,13 +11,13 @@ import type { PostEditor } from "./usePostEditor";
 export function ActionBar({ editor }: { editor: PostEditor }) {
   const router = useRouter();
   const [discarding, setDiscarding] = useState(false);
-  const { actions, busy, dirty, uploading, opening, primaryBlock, saveBlocked, readOnlyReason } = editor;
-  const working = busy !== null || uploading || opening;
+  const { actions, busy, dirty, uploading, opening, primaryBlock, saveBlocked, readOnlyReason, lockedActionLabel, canvasSend } = editor;
+  const working = busy !== null || uploading || opening || canvasSend !== null;
   const primary = actions.primary;
 
   // one line on the left: the reason a button is off (it is text, not a tooltip: a disabled button takes no focus and a tooltip
   // does not show on touch), else whether there is something unsaved
-  const note = readOnlyReason ?? (primary && primaryBlock) ?? (uploading ? "Uploading…" : opening ? "Opening the Studio…" : dirty ? "Unsaved changes" : "All changes saved");
+  const note = readOnlyReason ?? (primary && primaryBlock) ?? (canvasSend ? "Sending the design for review…" : uploading ? "Uploading…" : opening ? "Opening the Studio…" : dirty ? "Unsaved changes" : "All changes saved");
   const reason = Boolean(readOnlyReason || (primary && primaryBlock));
 
   const leave = () => (dirty ? setDiscarding(true) : router.push("/jobs"));
@@ -28,6 +28,10 @@ export function ActionBar({ editor }: { editor: PostEditor }) {
       <p id="action-reason" role="status" className={reason ? "min-w-0 flex-1 basis-60 type-body-r-xs text-brand-800" : "min-w-0 flex-1 basis-60 type-body-r-xs text-muted"}>{note}</p>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="ghost" onClick={leave}>Cancel</Button>
+        {readOnlyReason && (
+          // Locked: one disabled button that names the state, so a person sees WHY there is nothing to press (Step 5).
+          <Button disabled aria-describedby="action-reason">{lockedActionLabel}</Button>
+        )}
         {!readOnlyReason && (
           <>
             {actions.secondary && (
@@ -41,7 +45,7 @@ export function ActionBar({ editor }: { editor: PostEditor }) {
                 aria-describedby={primaryBlock ? "action-reason" : undefined}
                 onClick={() => void (primary.kind === "submit" ? editor.submit() : primary.kind === "schedule" ? editor.schedule() : editor.savePrimary())}
               >
-                {busy === "primary" ? "Working…" : primary.label}
+                {busy === "primary" || canvasSend ? "Working…" : primary.label}
               </Button>
             )}
           </>

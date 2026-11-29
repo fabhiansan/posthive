@@ -69,3 +69,11 @@ docs/quick-tunnel-demo.md
 
 # Design mockups (reference PNGs, kept local)
 /docs/design/
+
+# Local agent guide for the review/submission work (the team doc is docs/api/)
+/docs/local/step-5-review-agent.local.md
+
+# Posthive Canvas roadmap (local-only planning document, never committed)
+/docs/canvas/ROADMAP.md
+/docs/compose/
+/docs/compose/references

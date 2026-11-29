@@ -16,6 +16,21 @@ describe("TemplateCover", () => {
     expect(container.querySelector("img")!.getAttribute("src")).toContain("/uploads/s1.png");
   });
 
+  it("shows the caller's newer picture (the draft's saved Studio design) over the template's own", () => {
+    const { container } = render(<TemplateCover template={{ category: "Case Study", previewUrl: "/uploads/p.png", slideImages: [] }} previewImage="/uploads/saved.jpg" />);
+    expect(container.querySelector("img")!.getAttribute("src")).toContain("/uploads/saved.jpg");
+  });
+
+  it("shows the published revision's first slide over an older manual preview", () => {
+    const { container } = render(<TemplateCover template={{ category: "Case Study", previewUrl: "/uploads/p.png", slideImages: [{ url: "/uploads/s1.png", label: null }], canvasPreviewUrls: ["/uploads/r1.png", "/uploads/r2.png"] }} />);
+    expect(container.querySelector("img")!.getAttribute("src")).toContain("/uploads/r1.png");
+  });
+
+  it("the caller's newer picture still wins over the published revision", () => {
+    const { container } = render(<TemplateCover template={{ category: "Case Study", previewUrl: null, slideImages: [], canvasPreviewUrls: ["/uploads/r1.png"] }} previewImage="/uploads/saved.jpg" />);
+    expect(container.querySelector("img")!.getAttribute("src")).toContain("/uploads/saved.jpg");
+  });
+
   it("with neither it is a plain tile with the category, and says there is no preview", () => {
     const { container } = render(<TemplateCover template={{ category: "Case Study", previewUrl: null, slideImages: [] }} />);
     expect(container.querySelector("img")).toBeNull();

@@ -209,17 +209,84 @@ export interface DesignSummary {
   version: number;
   updatedAt: string;
   /** The template this design is made for (null: not attached to one). */
-  template: { id: string; category: string; published: boolean } | null;
+  template: { id: string; category: string; published: boolean; format: string | null; slides: number | null } | null;
   /** Its latest published revision (null: none yet). */
   latestRevision: RevisionInfo | null;
 }
 
 export interface Design extends DesignSummary {
-  document: CanvasDocument;
+  /** A single image (v1) or a carousel deck (v2). */
+  document: CanvasDocument | CanvasDeck;
+}
+
+/** A carousel design: independent documents plus stable slide ids (display numbers come from the order). */
+export interface CanvasDeck {
+  schemaVersion: 2;
+  format: "carousel";
+  slides: CanvasDocument[];
+  slideIds: string[];
+}
+
+export const isCanvasDeck = (raw: unknown): raw is CanvasDeck => {
+  const d = raw as Partial<CanvasDeck> | null;
+  return typeof d === "object" && d !== null && d.schemaVersion === 2 && d.format === "carousel" && Array.isArray(d.slides) && Array.isArray(d.slideIds) && d.slides.length === d.slideIds.length;
+};
+
+/** Deterministic ids for a legacy carousel's repeated documents. */
+export const legacySlideIds = (count: number): string[] => Array.from({ length: count }, (_, i) => `legacy-slide-${i + 1}`);
+
+/**
+ * A stored design as a deck. v2 is used as it is; a v1 document becomes the template's slide count (a legacy carousel) or
+ * one slide. Nothing is written here: the editor only writes a deck for a carousel template.
+ */
+export function designDeck(raw: CanvasDocument | CanvasDeck, slides = 1): CanvasDeck {
+  if (isCanvasDeck(raw)) return raw;
+  const n = Math.min(MAX_SLIDES, Math.max(1, Math.trunc(slides) || 1));
+  return { schemaVersion: 2, format: "carousel", slides: Array.from({ length: n }, () => raw), slideIds: n === 1 ? ["slide-1"] : legacySlideIds(n) };
+}
+
+/** What is stored: a carousel keeps the whole deck; a single image stays one v1 document. */
+export const storedArt = (deck: CanvasDeck, carousel: boolean): CanvasDocument | CanvasDeck => (carousel ? deck : deck.slides[0]);
+
+// ── Deck edits (pure, so the rules are testable apart from the editor) ──────
+// A slide's id is fixed when it is made and travels with its document; the number is only its place in the array.
+
+/** Appends a copy of the active slide's CURRENT state at the end, under a new id (no change at the maximum). */
+export function addSlideCopy(deck: CanvasDeck, at: number, id: string): CanvasDeck {
+  if (deck.slides.length >= MAX_SLIDES) return deck;
+  const index = Math.min(at, deck.slides.length - 1);
+  return { ...deck, slides: [...deck.slides, deck.slides[index]], slideIds: [...deck.slideIds, id] };
+}
+
+/** Removes one slide, keeping every other document and id in order (no change at the two-slide minimum). */
+export function deleteSlideAt(deck: CanvasDeck, at: number): CanvasDeck {
+  if (deck.slides.length <= 2) return deck;
+  return { ...deck, slides: deck.slides.filter((_, i) => i !== at), slideIds: deck.slideIds.filter((_, i) => i !== at) };
+}
+
+/** Swaps the slide at `at` with its neighbour (no change past either end). Its id and content move together. */
+export function moveSlideBy(deck: CanvasDeck, at: number, by: -1 | 1): CanvasDeck {
+  const to = at + by;
+  if (to < 0 || to >= deck.slides.length) return deck;
+  const slides = deck.slides.slice();
+  const slideIds = deck.slideIds.slice();
+  [slides[at], slides[to]] = [slides[to], slides[at]];
+  [slideIds[at], slideIds[to]] = [slideIds[to], slideIds[at]];
+  return { ...deck, slides, slideIds };
 }
 
 /** The list shows at most this many designs (the API's cap). */
 export const DESIGN_LIST_MAX = 200;
+
+/**
+ * A back target read from a query string: only our own pages, never a protocol or a path that can leave the app.
+ * `/canvas`, a Template Detail, or an Edit Content draft; anything else is the safe fallback.
+ */
+export function canvasReturnPath(value: string | null | undefined, fallback: string): string {
+  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || value.includes("\\") || /[?#]/.test(value)) return fallback;
+  const path = value.replace(/\/+$/, "");
+  return /^\/(canvas|templates\/[A-Za-z0-9_-]+|jobs\/[A-Za-z0-9_-]+\/edit)$/.test(path) ? path : fallback;
+}
 
 const designPath = (id: string) => `/canvas/designs/${encodeURIComponent(id)}`;
 
@@ -227,7 +294,7 @@ export const listDesigns = () => apiFetch<{ designs: DesignSummary[] }>("/canvas
 export const createDesign = (name?: string) => apiFetch<{ design: DesignSummary }>("/canvas/designs", { method: "POST", body: JSON.stringify(name === undefined ? {} : { name }) });
 export const getDesign = (id: string) => apiFetch<{ design: Design }>(designPath(id));
 /** Saves the document (and the name, when it changed) on top of `version`. Answers with the new version, or 409 when `version` is no longer the stored one. */
-export const saveDesign = (id: string, body: { version: number; document: CanvasDocument; name?: string }) =>
+export const saveDesign = (id: string, body: { version: number; document: CanvasDocument | CanvasDeck; name?: string }) =>
   apiFetch<{ version: number }>(designPath(id), { method: "PUT", body: JSON.stringify(body) });
 export const deleteDesign = (id: string) => apiFetch<{ ok: true }>(designPath(id), { method: "DELETE" });
 
@@ -256,6 +323,24 @@ export const detachDesign = (templateId: string) => apiFetch<{ ok: true }>(templ
 /** One changed field: new text for a text layer, or the asset that replaces an image layer's image. The engine's own type (types only, like CanvasDocument), so the two can never drift. */
 export type OverrideEntry = EngineOverrideEntry;
 
+/** One slide's changes. The slide index is the array position. */
+export type SlideOverrides = readonly OverrideEntry[];
+
+/** The most slides one carousel may have (mirrors the API and the template editor). */
+export const MAX_SLIDES = 20;
+
+/** The instance deck (Path A): N slides cloned from one published revision, each with its own changes. v1 (one slide) is upgraded on the next save. */
+export interface InstanceOverrides {
+  schemaVersion: 2;
+  format: "single" | "carousel";
+  slides: number;
+  fields: SlideOverrides[];
+  /** The cloned base each slide starts from, parallel to `fields` (absent on v1/older decks: base by index). */
+  baseSlideIds?: string[];
+  /** One stable identity per slide, parallel to `fields`; independent of `baseSlideIds`, which may repeat. */
+  slideIds?: string[];
+}
+
 /** The two independent facts about a design's review (phase 6): the answer to the latest submission, and whether there is more work since. */
 export type ReviewStatus = "pending" | "approved" | "changes_requested" | "superseded";
 
@@ -278,7 +363,7 @@ export const canSubmitReview = (r: Pick<ReviewSummary, "latestReviewStatus" | "h
 /** What was last submitted, as the editor needs it to compare with what is on screen. */
 export interface SubmittedState {
   name: string;
-  overrides: readonly EngineOverrideEntry[];
+  overrides: InstanceOverrides;
 }
 
 /**
@@ -291,10 +376,35 @@ export function liveReview(
   base: ReviewSummary,
   submitted: SubmittedState | null,
   now: SubmittedState,
-  same: (a: readonly EngineOverrideEntry[], b: readonly EngineOverrideEntry[]) => boolean,
+  same: (a: InstanceOverrides, b: InstanceOverrides) => boolean,
 ): ReviewSummary {
   if (!submitted) return base;
   return { ...base, hasChangesSinceSubmitted: submitted.name !== now.name || !same(submitted.overrides, now.overrides) };
+}
+
+/** Two decks hold the same slides with the same changes, from the same bases, in the same order. */
+export function sameInstanceOverrides(a: InstanceOverrides, b: InstanceOverrides, sameSlide: (a: readonly EngineOverrideEntry[], b: readonly EngineOverrideEntry[]) => boolean): boolean {
+  const sameBases = a.baseSlideIds === undefined ? b.baseSlideIds === undefined : b.baseSlideIds !== undefined && a.baseSlideIds.length === b.baseSlideIds.length && a.baseSlideIds.every((id, i) => id === b.baseSlideIds![i]);
+  const sameIds = a.slideIds === undefined ? b.slideIds === undefined : b.slideIds !== undefined && a.slideIds.length === b.slideIds.length && a.slideIds.every((id, i) => id === b.slideIds![i]);
+  return a.format === b.format && a.slides === b.slides && sameBases && sameIds && a.fields.length === b.fields.length && a.fields.every((f, i) => sameSlide(f, b.fields[i]));
+}
+
+/**
+ * One unique id per slide, in order. The server sends them with every deck; this derives the same shape for a legacy
+ * deck or a single image (always `slide-1`). It never uses `baseSlideIds`: two slides may clone the same base.
+ */
+export function slideIdsOf(deck: InstanceOverrides, baseIds?: readonly string[]): string[] {
+  if (deck.slideIds?.length === deck.slides) return deck.slideIds;
+  const bases = deck.baseSlideIds ?? baseIds ?? [];
+  const used = new Set<string>();
+  return Array.from({ length: deck.slides }, (_, i) => {
+    const root = bases[i] && /^[A-Za-z0-9_-]{1,50}$/.test(bases[i]) ? bases[i] : `slide-${i + 1}`;
+    let id = root;
+    let n = 2;
+    while (used.has(id)) id = `${root}-${n++}`.slice(0, 64);
+    used.add(id);
+    return id;
+  });
 }
 
 export interface InstanceSummary {
@@ -323,13 +433,15 @@ export interface InstanceDetail {
   version: number;
   createdAt: string;
   updatedAt: string;
-  overrides: OverrideEntry[];
+  overrides: InstanceOverrides;
   review: ReviewSummary;
   /** The name and changes of the newest submission (null: nothing submitted). */
-  submitted: { name: string; overrides: OverrideEntry[] } | null;
+  submitted: { name: string; overrides: InstanceOverrides } | null;
   baseRevision: { number: number; createdAt: string };
   document: CanvasDocument;
   manifest: { schemaVersion: 1; fields: Array<{ nodeId: string; kind: "text" | "image" }> };
+  /** A cloned carousel's base slides, in order; each has the manifest frozen with the same revision. */
+  slides?: Array<{ id: string; document: CanvasDocument; manifest: { schemaVersion: 1; fields: Array<{ nodeId: string; kind: "text" | "image" }> } }>;
 }
 
 const instancePath = (id: string) => `/canvas/instances/${encodeURIComponent(id)}`;
@@ -349,12 +461,28 @@ export const listInstances = (cursor?: string | null, limit?: number, archived?:
   const qs = query.toString();
   return apiFetch<InstancePage>(`/canvas/instances${qs ? `?${qs}` : ""}`);
 };
-export const getInstance = (id: string) => apiFetch<{ instance: InstanceDetail }>(instancePath(id));
+/** The server may send a one-slide deck in the old flat shape; the editor always reads the v2 deck. */
+type WireInstance = Omit<InstanceDetail, "overrides" | "submitted"> & {
+  overrides: InstanceOverrides | OverrideEntry[];
+  submitted: { name: string; overrides: InstanceOverrides | OverrideEntry[] } | null;
+};
+const asDeck = (overrides: InstanceOverrides | OverrideEntry[]): InstanceOverrides =>
+  Array.isArray(overrides) ? { schemaVersion: 2, format: "single", slides: 1, fields: [overrides] } : overrides;
+export async function getInstance(id: string): Promise<{ instance: InstanceDetail }> {
+  const { instance } = await apiFetch<{ instance: WireInstance }>(instancePath(id));
+  return {
+    instance: {
+      ...instance,
+      overrides: asDeck(instance.overrides),
+      submitted: instance.submitted ? { ...instance.submitted, overrides: asDeck(instance.submitted.overrides) } : null,
+    },
+  };
+}
 /**
  * Saves the COMPLETE set of changes (not a patch): a field left out goes back to the revision's value, and [] resets
  * everything. Answers with the new version, or 409 when `version` is no longer the stored one.
  */
-export const saveInstance = (id: string, body: { version: number; overrides: OverrideEntry[]; name?: string }) =>
+export const saveInstance = (id: string, body: { version: number; overrides: InstanceOverrides; name?: string }) =>
   apiFetch<{ version: number }>(instancePath(id), { method: "PUT", body: JSON.stringify(body) });
 /**
  * Removes one of my designs. One that was never submitted is deleted for good; one that has been submitted is ARCHIVED

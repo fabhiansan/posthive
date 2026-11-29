@@ -28,6 +28,8 @@ export interface DesignTemplate {
   platforms: TemplatePlatform[];
   /** One image per slide of a carousel, in order, each with an optional short name ("Cover"). Empty for every other format. */
   slideImages: SlideImage[];
+  /** Thumbnails rendered from the latest published revision, one per slide in order. */
+  canvasPreviewUrls?: string[];
   /** What a caption for this kind of post should do, written by the design team. A guide for Marketing: never copied into a post. */
   captionGuideline: string | null;
   /** The Canvas design this template is made in, and the number of its latest published revision (null: none yet). */

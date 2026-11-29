@@ -189,10 +189,12 @@ export function editorMissing(stored: StoredContent, form: PostForm, accounts: r
 }
 
 /** Why a person cannot edit this post at all (null: they can). The same rule as the server's canEditJob. */
-export function editBlock(post: { status: string }, who: { canEditContent: boolean; canReview: boolean }): string | null {
+export function editBlock(post: { status: string; approvalStatus?: string | null }, who: { canEditContent: boolean; canReview: boolean }): string | null {
   if (!who.canEditContent) return "Your role can't edit content.";
   if (post.status !== "draft" && post.status !== "pending") return "This post has gone out or is going out, so it can't be edited any more.";
   if (post.status === "pending" && !who.canReview) return "Approved posts are locked. Ask an admin to change them.";
+  // In review (Step 5): the admin decides on the snapshot that was sent, so Marketing cannot change it, design included.
+  if (post.approvalStatus === "pending" && !who.canReview) return "This post is in review. It is read-only until the admin approves it or sends it back.";
   return null;
 }
 
@@ -256,12 +258,15 @@ const waiting = (r: DesignRequestView) => `Waiting for the design from ${r.assig
 export function submitBlock(args: {
   approvalStatus: string | null | undefined;
   contentChanged: boolean;
+  /** A post with a Canvas design: the correction can live in the design, so no field of this form has to change. */
+  hasCanvas?: boolean;
   request: DesignRequestView | null | undefined;
 }): string | null {
   const { approvalStatus, request } = args;
   if (request?.status === "sent") return waiting(request);
   if (approvalStatus === "pending") return "This post is in review.";
-  if (approvalStatus === "rejected" && !args.contentChanged) return "Sent back for changes. Edit the post to send it again.";
+  // A Canvas edit is saved to the design, not to these fields, so waiting for a field change would block the resubmission.
+  if (approvalStatus === "rejected" && !args.contentChanged && !args.hasCanvas) return "Sent back for changes. Edit the post to send it again.";
   return null;
 }
 

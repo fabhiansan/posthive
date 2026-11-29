@@ -35,6 +35,8 @@ vi.mock("../lib/prisma.js", () => {
         create: record("create", (args) => ({ id: "new", ...(args as { data: object }).data })),
       },
       workspace: { findUnique: record("workspace.findUnique", () => ({ approvalRequired: true, plan: "pro" })) },
+      // The rejected branch reads the newest submission's instanceVersion (a Canvas correction can prove itself).
+      contentSubmission: { findFirst: record("contentSubmission.findFirst", () => null) },
       postJobTarget: { findMany: record("target.findMany", () => []), deleteMany: record("target.deleteMany", () => ({})), createMany: record("target.createMany", () => ({})) },
       account: { findMany: record("account.findMany", (args) => ((args as { where: { id: { in: string[] } } }).where.id.in.map((id) => ({ id })))) },
       $transaction: async (fn: (tx: unknown) => unknown) => fn(tx()),
@@ -48,8 +50,21 @@ vi.mock("../lib/prisma.js", () => {
   /** the client a transaction body sees: the same fake, so every call is recorded in order */
   function tx() {
     return {
-      postJob: { create: record("create", (args) => ({ id: "new", ...(args as { data: object }).data })), update: record("update", (args) => ({ id: "p1", ...(args as { data: object }).data })) },
+      postJob: {
+        create: record("create", (args) => ({ id: "new", ...(args as { data: object }).data })),
+        update: record("update", (args) => {
+          if (h.updateError) throw h.updateError;
+          return { id: "p1", ...(args as { data: object }).data };
+        }),
+        findFirst: async () => (h.job ? { content: h.job.content } : null),
+      },
+      contentSubmission: {
+        updateMany: record("contentSubmission.updateMany", () => ({ count: 0 })),
+        findFirst: record("contentSubmission.findFirst", () => null),
+        create: record("contentSubmission.create", (args) => ({ id: "sub-1", ...(args as { data: object }).data })),
+      },
       $queryRaw: (...a: [TemplateStringsArray, ...unknown[]]) => h.uploads!.$queryRaw(...a),
+      $executeRaw: async () => 0,
       upload: {
         updateMany: record("upload.updateMany", (args) => h.uploads!.upload.updateMany(args as never)),
         deleteMany: record("upload.deleteMany", (args) => h.uploads!.upload.deleteMany(args as never)),
@@ -131,9 +146,11 @@ describe("PATCH /jobs/:id: a colleague edits a draft the head of marketing uploa
     expect(JSON.parse((call("update")[0].args as { data: { content: string } }).data.content).title).toBe("A better title");
   });
 
-  it("a draft in review and a draft sent back: allowed", async () => {
+  it("a draft in review is read-only for Marketing; a draft sent back is editable again", async () => {
     h.job = draft({ approvalStatus: "pending" });
-    expect((await patch({ text: "Edited" })).statusCode).toBe(200);
+    const inReview = await patch({ text: "Edited" });
+    expect(inReview.statusCode).toBe(403);
+    expect(inReview.json()).toMatchObject({ code: "IN_REVIEW" });
     h.job = draft({ approvalStatus: "rejected" });
     expect((await patch({ text: "Edited again" })).statusCode).toBe(200);
   });
@@ -144,13 +161,14 @@ describe("PATCH /jobs/:id: a colleague edits a draft the head of marketing uploa
     expect((await patch({ title: "Mine" })).statusCode).toBe(200);
   });
 
-  it("an edit to a colleague's draft in review pulls it back to a draft, so it is sent again: the reviewer never approves what changed behind their back", async () => {
+  it("an edit to a colleague's draft in review is refused before anything is written", async () => {
     h.job = draft({ approvalStatus: "pending" });
-    await patch({ text: "Changed caption" });
-    expect(call("update")[0].args).toMatchObject({ data: { approvalStatus: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null } });
+    expect((await patch({ text: "Changed caption" })).statusCode).toBe(403);
+    expect(call("update")).toHaveLength(0);
   });
 
-  it("a date-only change does not pull it back", async () => {
+  it("a date-only change by a manager does not pull it back out of review", async () => {
+    h.role = "admin";
     h.job = draft({ approvalStatus: "pending" });
     await patch({ scheduledFor: "2026-03-09T01:00:00.000Z" });
     expect((call("update")[0].args as { data: Record<string, unknown> }).data).not.toHaveProperty("approvalStatus");

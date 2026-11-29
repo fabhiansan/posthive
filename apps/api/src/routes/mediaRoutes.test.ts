@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 const h = vi.hoisted(() => ({
   uploads: null as null | ReturnType<typeof import("../lib/fakeUploads.js").fakeUploads>,
-  posts: new Map<string, { id: string; content: string; userId: string; status: string; workspaceId: string }>(),
+  posts: new Map<string, { id: string; content: string; userId: string; status: string; approvalStatus: string | null; workspaceId: string }>(),
   items: [] as string[], // urls held by Library items / templates (anything that is not a post)
   role: "member",
   viewer: "u-author",
@@ -15,9 +15,21 @@ const h = vi.hoisted(() => ({
 vi.mock("../lib/prisma.js", () => {
   const tx = () => ({
     $queryRaw: (...a: [TemplateStringsArray, ...unknown[]]) => h.uploads!.$queryRaw(...a),
+    $executeRaw: async () => 0,
     upload: { updateMany: (a: never) => h.uploads!.upload.updateMany(a), deleteMany: (a: never) => h.uploads!.upload.deleteMany(a) },
     template: { findMany: async () => [] },
     legacyTemplateMedia: { findMany: async () => [] },
+    postJob: {
+      findFirst: async ({ where }: { where: { id: string } }) => {
+        const p = h.posts.get(where.id);
+        return p ? { content: p.content } : null;
+      },
+      update: async ({ where, data }: { where: { id: string }; data: Partial<{ content: string }> }) => {
+        const p = h.posts.get(where.id);
+        if (p) Object.assign(p, data);
+        return p;
+      },
+    },
   });
   return {
     prisma: {
@@ -61,8 +73,8 @@ beforeAll(async () => {
 });
 afterAll(async () => void (await app.close()));
 
-const post = (n: number, urls: string[], userId = "u-author", status = "draft") =>
-  void h.posts.set(ID(n), { id: ID(n), content: JSON.stringify({ text: "x", mediaUrls: urls }), userId, status, workspaceId: "ws-1" });
+const post = (n: number, urls: string[], userId = "u-author", status = "draft", approvalStatus: string | null = null) =>
+  void h.posts.set(ID(n), { id: ID(n), content: JSON.stringify({ text: "x", mediaUrls: urls }), userId, status, approvalStatus, workspaceId: "ws-1" });
 
 beforeEach(() => {
   h.posts.clear();
@@ -141,6 +153,20 @@ describe("DELETE /jobs/:id", () => {
     expect(h.posts.has(ID(1))).toBe(true);
   });
 
+  it("a member cannot delete their own APPROVED post, while an admin still can (Step 5)", async () => {
+    post(1, ["/uploads/a.png"], "u-author", "pending", "approved");
+    const res = await del(1);
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual({ error: "Approved posts are locked. Ask an admin to change them.", code: "FORBIDDEN" });
+    expect(h.posts.has(ID(1))).toBe(true);
+    expect(storage.delete).not.toHaveBeenCalled();
+
+    h.role = "admin";
+    h.viewer = "u-admin";
+    expect((await del(1)).statusCode).toBe(204);
+    expect(removed()).toEqual(["/uploads/a.png"]);
+  });
+
   it("another workspace's post is a 404 and nothing is touched", async () => {
     h.posts.set(ID(9), { id: ID(9), content: JSON.stringify({ mediaUrls: ["/uploads/a.png"] }), userId: "u-author", status: "draft", workspaceId: "ws-2" });
     expect((await del(9)).statusCode).toBe(404);
@@ -174,6 +200,19 @@ describe("DELETE /jobs/bulk", () => {
     await bulk([1, 2]);
     expect(removed()).toEqual(["/uploads/a.png"]);
     expect(h.posts.has(ID(2))).toBe(true);
+  });
+
+  it("bulk delete skips a member's approved post and deletes it for an admin (Step 5)", async () => {
+    post(1, ["/uploads/a.png"], "u-author", "pending", "approved");
+    post(2, ["/uploads/b.png"]);
+    expect(((await bulk([1, 2])).json() as { deleted: number }).deleted).toBe(1);
+    expect(h.posts.has(ID(1))).toBe(true);
+    expect(removed()).toEqual(["/uploads/b.png"]);
+
+    h.role = "admin";
+    h.viewer = "u-admin";
+    expect(((await bulk([1])).json() as { deleted: number }).deleted).toBe(1);
+    expect(removed()).toEqual(["/uploads/a.png", "/uploads/b.png"]);
   });
 });
 

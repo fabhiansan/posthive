@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CanvasDocument } from "posthive-canvas";
-import { AssetLoadError, canvasProblem, getDesign, getInstance, loadAsset, loadEditorFonts, type Design, type InstanceDetail } from "@/lib/canvas";
+import { AssetLoadError, canvasProblem, getDesign, getInstance, loadAsset, loadEditorFonts, isCanvasDeck, type CanvasDeck, type Design, type InstanceDetail } from "@/lib/canvas";
 import { useBootReport } from "./CanvasBoot";
 
 export type CanvasEngine = typeof import("posthive-canvas");
@@ -34,7 +34,7 @@ export interface LoadedDesign extends LoadedImages {
   id: string;
   version: number;
   name: string;
-  document: CanvasDocument;
+  document: CanvasDocument | CanvasDeck;
   /** The template this design is made for, and its latest published revision (null: not attached, or none yet). */
   template: Design["template"];
   latestRevision: Design["latestRevision"];
@@ -57,7 +57,7 @@ export interface Openable {
   id: string;
   version: number;
   name: string;
-  document: CanvasDocument;
+  document: CanvasDocument | CanvasDeck;
 }
 
 /** How to open one kind of design: how to fetch it, and which images it draws (loaded before the editor opens). */
@@ -75,9 +75,13 @@ interface Images {
   failed: boolean;
 }
 
-const isDocument = (d: unknown): d is CanvasDocument => typeof d === "object" && d !== null && (d as CanvasDocument).schemaVersion === 1 && Array.isArray((d as CanvasDocument).nodes);
+const isDocument = (d: unknown): d is CanvasDocument | CanvasDeck =>
+  typeof d === "object" && d !== null && (isCanvasDeck(d) || ((d as CanvasDocument).schemaVersion === 1 && Array.isArray((d as CanvasDocument).nodes)));
 
-export const assetIdsOf = (doc: CanvasDocument): string[] => [...new Set(doc.nodes.flatMap((n) => (n.type === "image" ? [n.assetId] : [])))];
+export const assetIdsOf = (art: CanvasDocument | CanvasDeck): string[] => {
+  const docs = isCanvasDeck(art) ? art.slides : [art];
+  return [...new Set(docs.flatMap((doc) => doc.nodes.flatMap((n) => (n.type === "image" ? [n.assetId] : []))))];
+};
 
 /** Never rejects: each image ends as loaded, missing (it will not come back) or failed (it may, on a retry). */
 export async function loadImages(ids: string[]): Promise<Images> {
@@ -106,7 +110,7 @@ const designerSource: DesignSource<Design> = { load: async (id) => (await getDes
 /** A Marketing design: its revision's document, and the images that revision draws plus the ones Marketing replaced them with. */
 export const instanceSource: DesignSource<InstanceDetail> = {
   load: async (id) => (await getInstance(id)).instance,
-  imageIds: (i) => [...new Set([...assetIdsOf(i.document), ...i.overrides.flatMap((o) => ("assetId" in o ? [o.assetId] : []))])],
+  imageIds: (i) => [...new Set([...assetIdsOf(i.document), ...i.overrides.fields.flat().flatMap((o) => ("assetId" in o ? [o.assetId] : []))])],
 };
 
 /**

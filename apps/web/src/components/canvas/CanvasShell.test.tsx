@@ -73,3 +73,15 @@ describe("actions give way to their icon below sm, with the words kept for scree
     expect(words.className).toContain("max-sm:sr-only");
   });
 });
+
+describe("the back link", () => {
+  it("returns to the page that opened the editor", () => {
+    shell({ backHref: "/templates/t1", backLabel: "Back to template" });
+    expect(screen.getByRole("link", { name: "Back to template" }).getAttribute("href")).toBe("/templates/t1");
+  });
+
+  it("defaults to the Canvas list for a direct visit", () => {
+    shell({});
+    expect(screen.getByRole("link", { name: "Back to canvas" }).getAttribute("href")).toBe("/canvas");
+  });
+});

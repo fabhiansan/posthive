@@ -11,9 +11,11 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { apiFetch } from "@/lib/api";
+import { designExportImages } from "@/lib/designExport";
 import { crumbLabel, pathOf, scheduledOf } from "@/lib/post-editor";
 import { ActionBar } from "./ActionBar";
 import { BasicInfoCard } from "./BasicInfoCard";
+import { CanvasSubmitter } from "@/components/canvas/CanvasSubmitter";
 import { DesignPathCard } from "./DesignPathCard";
 import { DesignRequestForm } from "./DesignRequestForm";
 import { PreviewCard } from "./PreviewCard";
@@ -36,6 +38,7 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
   const post = job ? { status: job.status, approvalStatus: job.approvalStatus ?? null, commentText: job.commentText, updatedAt: job.updatedAt } : null;
   const locked = readOnlyReason !== null;
   const canConnect = activeWorkspace?.role === "owner" || activeWorkspace?.role === "admin";
+  const savedDesign = designExportImages(editor.designExport);
 
   const crumbs = [{ label: "Content List", href: "/jobs" }, { label: editor.isNew ? "New content" : `Edit content · ${crumbLabel(stored)}` }];
   const title = editor.isNew ? "Add Content" : "Edit Content";
@@ -44,7 +47,7 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
   // What the design request may do right now: only a plain draft can have one, and a post in review has nothing left to design
   const inReview = editor.approvalStatus === "pending";
   const notDraft = editor.status !== "draft";
-  const disabledB = notDraft ? "Only a draft can be sent to a designer." : inReview ? "This post is in review. Send it back first to ask for a design." : null;
+  const disabledB = notDraft ? "Only a draft can be sent to a designer." : inReview ? "This post is in review. It can be designed again if the admin sends it back." : null;
   const disabledA = request?.status === "sent" ? "The design is with the designer. Cancel the request to use a template." : null;
 
   return (
@@ -75,11 +78,6 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
                 {readOnlyReason}
               </InlineAlert>
             )}
-            {!readOnlyReason && inReview && !perms.canReview && (
-              <InlineAlert tone="info" role="status" className="border-0">
-                This post is in review. A change to its content brings it back to Draft, and you send it again.
-              </InlineAlert>
-            )}
 
             <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_26rem]">
               <div className="flex min-w-0 flex-col gap-4">
@@ -98,8 +96,8 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
                       onPick={(t) => set({ pillar: t.pillar, category: t.category })}
                       canvasInstanceId={stored.canvasInstanceId ?? null}
                       canvasTemplateId={stored.canvasTemplateId ?? null}
-                      postId={editor.postId}
-                      ensurePost={editor.ensurePost}
+                      designPreview={savedDesign[0] ?? null}
+                      save={editor.persist}
                       onBusy={editor.setOpening}
                       onOpened={async (ids, id) => {
                         // saved at once, apart from the form: the design belongs to the post, and it is not an edit of its content
@@ -130,19 +128,23 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
                   designExport={editor.designExport}
                   onMedia={(change) => set(change)}
                   onFigma={(designFigmaUrl) => set({ designFigmaUrl })}
-                  onRemoveExport={editor.removeDesignExport}
+                  onDetachExport={editor.detachDesignExport}
                   onBusy={editor.setUploading}
                   disabled={locked}
                 />
               </div>
 
               <div className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-6">
-                <PreviewCard form={form} accounts={accounts} workspaceName={activeWorkspace?.name ?? "Your workspace"} templateName={editor.template?.category ?? null} request={request} />
+                <PreviewCard form={form} accounts={accounts} workspaceName={activeWorkspace?.name ?? "Your workspace"} templateName={editor.template?.category ?? null} request={request} designExport={editor.designExport} />
                 <WorkflowCard post={post} approvalFlow={editor.approvalFlow} />
               </div>
             </div>
 
             <ActionBar editor={editor} />
+            {/* The submission is drawn here, in the background: the person stays on this page (no Studio route). */}
+            {editor.canvasSend && (
+              <CanvasSubmitter instanceId={editor.canvasSend.instanceId} postId={editor.canvasSend.postId} onDone={editor.finishCanvasSend} />
+            )}
           </>
         )}
       </div>

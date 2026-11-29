@@ -275,6 +275,7 @@ model PostJob {
   targets       PostJobTarget[]
   designRequest DesignRequest?
   notifications Notification[]
+  submissions   ContentSubmission[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -318,7 +319,37 @@ model PostJobTarget {
   @@index([platformPostId])
 }
 
-// Cached engagement stats per PostJobTarget — synced every 6h by statsCron.
+// One immutable snapshot per "Submit for Review" (Step 5). The Studio's preview lives in content.canvasExport and is
+// disposable; these rows are what the admin reviews and what a later Canvas save can never change. "content" and
+// "targets" are copies taken at submit time, "artifacts" is the rendered platform packages (a LinkedIn carousel PDF, an
+// Instagram slide set), and "mediaUrls" is the flat list lib/mediaDelete.ts ref-counts so a preview detach cannot delete
+// a file a submission still shows. User ids carry no FK: an immutable row must not change when an account is deleted.
+model ContentSubmission {
+  id                String   @id @default(cuid())
+  workspaceId       String
+  postJobId         String
+  postJob           PostJob  @relation(fields: [postJobId], references: [id], onDelete: Cascade)
+  number            Int // 1, 2, 3 ... per post
+  content           Json // the post's content JSON as it was submitted
+  commentText       String?
+  targets           Json // [{ accountId, platform, displayName }]
+  canvasInstanceId  String?
+  instanceVersion   Int?
+  artifacts         Json // SubmissionArtifact[]: platform, format, slides/pages, size, files in order
+  mediaUrls         String[] @default([])
+  status            String   @default("pending") // pending | approved | changes_requested | superseded
+  note              String?
+  submittedByUserId String
+  submittedAt       DateTime @default(now())
+  reviewedByUserId  String?
+  reviewedAt        DateTime?
+
+  @@unique([postJobId, number])
+  @@index([workspaceId, status])
+  @@index([postJobId])
+}
+
+// Cached engagement stats per PostJobTarget - synced every 6h by statsCron.
 model PostStats {
   id       String @id @default(cuid())
   targetId String @unique
@@ -474,10 +505,11 @@ model DesignAsset {
 // A Canvas design, of one of two kinds (the CHECK constraint Design_shape_check, in the migration, pins each shape):
 //  - "template": the designer's working copy. `document` is a CanvasDocument (apps/api/src/lib/canvas.ts validates it on
 //    every save) and is never null; baseRevisionId and overrides are null.
-//  - "instance" (phase 5): what one Marketing person made from a published template. It has NO document of its own: it
-//    pins one exact, immutable DesignRevision (`baseRevisionId`, never changed: a trigger refuses it) and stores only
-//    `overrides`, the text and images that revision's manifest lets Marketing change. The effective document is the
-//    revision's document plus the overrides, composed in memory when it is drawn; it is never stored.
+//  - "instance" (phase 5): what one Marketing person made from a published template. It pins one exact, immutable
+//    DesignRevision (`baseRevisionId`, never changed: a trigger refuses it) and stores `overrides`, the text and images
+//    that revision's manifest lets Marketing change. A carousel instance also carries `document`, a frozen clone of the
+//    published deck, so each slide starts from its own authored document; a single-image instance keeps it null. The
+//    effective document of a slide is its cloned base plus that slide's overrides, composed in memory when it is drawn.
 // `version` is the optimistic lock: a save names the version it was based on and only succeeds while that is still the
 // stored one.
 model Design {
@@ -486,8 +518,8 @@ model Design {
   workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   kind            String // template | instance
   name            String
-  document        Json? // null for kind = "instance"
-  overrides       Json? // instances only: { schemaVersion: 1, fields: [{ nodeId, text } | { nodeId, assetId }] }
+  document        Json? // template document, or a carousel instance's frozen cloned deck; null for a single-image instance
+  overrides       Json? // instances only: a v2 deck with optional baseSlideIds, or the older v1 flat list
   baseRevisionId  String? // instances only: the revision this one was made from. NO ACTION: a design with instances cannot be deleted
   baseRevision    DesignRevision? @relation("InstanceBase", fields: [baseRevisionId], references: [id], onDelete: NoAction)
   version         Int       @default(1)

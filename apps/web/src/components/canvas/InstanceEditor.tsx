@@ -3,86 +3,130 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { CanvasDocument, CanvasStageHandle, ExportOptions, History, OverrideEntry } from "posthive-canvas";
-import { SaveIcon } from "lucide-react";
+import { DownloadIcon, SaveIcon } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/Toast";
 import type { Saved } from "@/lib/autosave";
-import { STORAGE_UNSUPPORTED_MESSAGE, canvasProblem, editorFonts, getInstance, liveReview, loadAsset, saveInstance, uploadCanvasAsset, type InstanceDetail } from "@/lib/canvas";
-import { attachDesignExport, exportFormatsFor, formatFromMime, notifyDesignExportSaved, uploadDesignFile } from "@/lib/designExport";
+import {
+  MAX_SLIDES,
+  STORAGE_UNSUPPORTED_MESSAGE,
+  canvasProblem,
+  editorFonts,
+  getInstance,
+  liveReview,
+  loadAsset,
+  sameInstanceOverrides,
+  saveInstance,
+  slideIdsOf,
+  uploadCanvasAsset,
+  type InstanceDetail,
+  type InstanceOverrides,
+} from "@/lib/canvas";
+import { attachDesignExport, designExportOf, discardDesignFile, formatFromMime, notifyDesignExportSaved, previewPlan, slideHash, uploadDesignFile, type DesignExportFile } from "@/lib/designExport";
 import { fetchJob } from "@/lib/jobActions";
-import { jpegToPdf } from "@/lib/pdf";
+import { packExport, type ExportChoice } from "@/lib/exportFiles";
 import type { CanvasEngine, LoadedImages } from "./useCanvasBootstrap";
 import { download, isTyping, slugOf } from "./CanvasEditor";
+import { packSubmission, reviewPlatforms, submissionRender, submitContent, type SubmissionArtifact } from "@/lib/submissions";
 import { CanvasShell } from "./CanvasShell";
+import { ExportDialog } from "./ExportDialog";
 import { ExportMenu } from "./ExportMenu";
 import { FieldInspector, type FieldView } from "./FieldInspector";
 import { FieldsPanel, type FieldRow } from "./FieldsPanel";
 import { ReviewAction } from "./ReviewAction";
 import { SaveDraftAction } from "./SaveDraftAction";
 import { needsBanner, SaveBanner, SaveStatus } from "./SaveStatus";
+import { SlideNavigator } from "./SlideNavigator";
+import { SlideRasterizer, type RasterHandle } from "./SlideRasterizer";
+import { slideBases } from "./composeSlides";
 import { Toolbar } from "./Toolbar";
 import { useAutosave } from "./useAutosave";
 
 const ZOOM_STEP = 1.25;
 
-/** What the person has changed, as the list the server stores. Read only: every edit makes a new list (or returns this one). */
-type Overrides = readonly OverrideEntry[];
+/** What the person has changed, as the stored deck. Read only: every edit makes a new deck (or returns this one). */
+type Deck = InstanceOverrides;
 
 /**
- * The editor for a Marketing design: a published revision plus a list of changes. The person can change the text and
- * replace the images the design team opened up (the revision's manifest) and nothing else: no layer can be added, moved,
- * resized, restyled or deleted, and the server refuses the same things. What is on the stage is the revision's document
- * with the changes applied in memory (applyOverrides); only the list of changes is ever saved. Mount it once per design
- * (key it by id). The Konva engine comes in as a prop because it loads in the browser only.
+ * The editor for a Marketing design: a published revision plus a deck of changes. A Single Image has one slide; a
+ * Carousel has N (cloned from the revision, each with its own changes). The person can change the text and replace
+ * the images the design team opened up (the revision's manifest) and nothing else: no layer can be added, moved,
+ * resized, restyled or deleted, and the server refuses the same things. The stage shows the active slide; the bottom
+ * navigator switches it. Mount it once per design (key it by id).
  */
-export function InstanceEditor({ engine, instance }: { engine: CanvasEngine; instance: InstanceDetail & LoadedImages }) {
-  const { CanvasStage, applyOverrides, setOverride, clearOverride, sameOverrides, nodeById, textRoom, cleanName, createHistory, commit, seal, undo, redo, canUndo, canRedo, ExportError, LIMITS } = engine;
+export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasEngine; instance: InstanceDetail & LoadedImages; backHref?: string }) {
+  const { CanvasStage, applyOverrides, setOverride, clearOverride, sameOverrides, nodeById, textRoom, cleanName, createHistory, commit, seal, undo, redo, canUndo, canRedo, ExportError, LIMITS, newNodeId } = engine;
   const toast = useToast();
   const router = useRouter();
   // The compose draft that opened this design (Path A): Save exports and attaches there. Opened from /canvas, there is none.
   const postId = useSearchParams().get("post");
-  const [savingExport, setSavingExport] = useState(false);
 
-  const base: CanvasDocument = instance.document;
-  const manifest = instance.manifest;
-
-  const [history, setHistory] = useState<History<Overrides>>(() => createHistory<Overrides>(instance.overrides));
+  const [history, setHistory] = useState<History<Deck>>(() => createHistory<Deck>(instance.overrides));
+  const [active, setActive] = useState(0);
   const [name, setName] = useState(instance.name);
   const [selection, setSelection] = useState<string | null>(null);
   const [images, setImages] = useState<ReadonlyMap<string, HTMLImageElement>>(() => instance.images);
   const [zoom, setZoom] = useState(1);
   const [uploading, setUploading] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [savingExport, setSavingExport] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [saveDone, setSaveDone] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [platforms, setPlatforms] = useState<string[]>([]);
   const [textSignal, setTextSignal] = useState(0);
   const [leaving, setLeaving] = useState<((leave: boolean) => void) | null>(null);
   const stage = useRef<CanvasStageHandle>(null);
+  const rasterizer = useRef<RasterHandle>(null);
   const fonts = useMemo(() => editorFonts(), []);
 
-  const overrides = history.present;
-  // The design as it looks with the changes: composed here, in memory, each time. Never saved, never sent anywhere.
-  const effective = useMemo(() => applyOverrides(base, manifest, overrides), [applyOverrides, base, manifest, overrides]);
+  const deck = history.present;
+  // Undo can remove the slide that was added; the active index is clamped to the deck that is stored.
+  const at = Math.min(active, Math.max(0, deck.slides - 1));
+  // A cloned carousel has one base per published slide; a single image or an older instance has one shared base.
+  const slideBasesOf = useMemo(() => slideBases(instance, deck), [instance, deck]);
+  const base: CanvasDocument = (slideBasesOf[at] ?? slideBasesOf[0])?.document ?? instance.document;
+  const manifest = (slideBasesOf[at] ?? slideBasesOf[0])?.manifest ?? instance.manifest;
+  const overrides = deck.fields[at] ?? [];
+  // The composed document of every slide: the stage, the thumbnails and the export all read these.
+  const slideDocs = useMemo(() => slideBasesOf.map((b, i) => applyOverrides(b.document, b.manifest, deck.fields[i] ?? [])), [applyOverrides, slideBasesOf, deck]);
+  const effective = slideDocs[at] ?? base;
   const selectable = useMemo(() => new Set(manifest.fields.map((f) => f.nodeId)), [manifest]);
   const selectedId = selection !== null && selectable.has(selection) ? selection : null;
 
+  // The post's channels, for the Export dialog and the Save defaults.
+  useEffect(() => {
+    if (!postId) return;
+    let live = true;
+    fetchJob(postId).then(
+      (job) => live && setPlatforms(job.targets.map((t) => t.account?.platform).filter((p): p is string => Boolean(p))),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [postId]);
+
   // ── Saving ────────────────────────────────────────────────────────────────
-  /** Reload latest after a conflict: the server's list replaces everything here, history included. */
+  /** Reload latest after a conflict: the server's deck replaces everything here, history included. */
   const onReload = useCallback(
-    (next: Saved<Overrides>) => {
-      setHistory(createHistory<Overrides>(next.doc));
+    (next: Saved<Deck>) => {
+      setHistory(createHistory<Deck>(next.doc));
       setName(next.name);
       setSelection(null);
+      setActive(0);
     },
     [createHistory],
   );
   // Stable: the autosave makes its controller when this changes, so it is memoized on the loaded design (never rebuilt per render).
   const savedItem = useMemo(() => ({ id: instance.id, version: instance.version, name: instance.name, value: instance.overrides }), [instance]);
-  const autosave = useAutosave<Overrides>({
+  const autosave = useAutosave<Deck>({
     item: savedItem,
-    value: overrides,
+    value: deck,
     name,
-    // The WHOLE list, every time (not a patch): what the server stores is exactly this, and a field left out is back to the revision's value.
-    save: (id, version, snapshot) => saveInstance(id, { version, overrides: [...snapshot.doc], name: snapshot.name }),
+    // The WHOLE deck, every time (not a patch): what the server stores is exactly this, and a field left out is back to the revision's value.
+    save: (id, version, snapshot) => saveInstance(id, { version, overrides: snapshot.doc, name: snapshot.name }),
     fetchLatest: async (id) => {
       const { instance: latest } = await getInstance(id);
       return { version: latest.version, doc: latest.overrides, name: latest.name };
@@ -90,11 +134,12 @@ export function InstanceEditor({ engine, instance }: { engine: CanvasEngine; ins
     onReload,
   });
 
+  const sameDeck = useCallback((a: InstanceOverrides, b: InstanceOverrides) => sameInstanceOverrides(a, b, sameOverrides), [sameOverrides]);
+  // Save is only for a design the autosave can currently persist: while it is busy, failed, rejected or in conflict, the
+  // design is not ready, and the button says so instead of firing a save that would only toast an error.
+  const saveBlocked = ["saving", "retrying", "failed", "rejected", "conflict", "deleted", "archived", "forbidden", "session"].includes(autosave.info.state);
   // The review facts as they are now: the newest answer is the server's, and "unsubmitted changes" follows what is on screen.
-  const review = useMemo(
-    () => liveReview(instance.review, instance.submitted, { name, overrides }, sameOverrides),
-    [instance.review, instance.submitted, name, overrides, sameOverrides],
-  );
+  const review = useMemo(() => liveReview(instance.review, instance.submitted, { name, overrides: deck }, sameDeck), [instance.review, instance.submitted, name, deck, sameDeck]);
 
   /** "Back to the dashboard": save first; if that cannot be done, ask before throwing the changes away. */
   const beforeLeave = async () => {
@@ -130,18 +175,27 @@ export function InstanceEditor({ engine, instance }: { engine: CanvasEngine; ins
     }
   }, [effective, images, toast]);
 
-  // ── Editing: the only two things a person can do ──────────────────────────
+  // ── Editing: the only two things a person can do, on the active slide ─────
   /** Types into a text field. Typing in one field is one undo step (merged by its key). */
-  const onText = (nodeId: string, text: string) => setHistory((h) => commit(h, setOverride(base, manifest, h.present, { nodeId, text }), `text:${nodeId}`));
+  const onText = (nodeId: string, text: string) =>
+    setHistory((h) => {
+      const current = h.present;
+      const next = setOverride(base, manifest, current.fields[at] ?? [], { nodeId, text });
+      return commit(h, { ...current, fields: current.fields.map((f, i) => (i === at ? next : f)) }, `text:${at}:${nodeId}`);
+    });
 
-  /** Replaces an image: the file is uploaded and decoded first, so the stage never shows a grey box for it. */
+  /** Replaces an image on the active slide: the file is uploaded and decoded first, so the stage never shows a grey box for it. */
   const onImage = async (nodeId: string, file: File) => {
     setUploading(true);
     try {
       const asset = await uploadCanvasAsset(file);
       const image = await loadAsset(asset.id); // by id: an override names its image by id alone
       setImages((m) => new Map(m).set(asset.id, image));
-      setHistory((h) => commit(h, setOverride(base, manifest, h.present, { nodeId, assetId: asset.id })));
+      setHistory((h) => {
+        const current = h.present;
+        const next = setOverride(base, manifest, current.fields[at] ?? [], { nodeId, assetId: asset.id });
+        return commit(h, { ...current, fields: current.fields.map((f, i) => (i === at ? next : f)) });
+      });
     } catch (err) {
       toast.error(canvasProblem(err, "The image could not be replaced."));
     } finally {
@@ -149,9 +203,216 @@ export function InstanceEditor({ engine, instance }: { engine: CanvasEngine; ins
     }
   };
 
-  const onReset = (nodeId: string) => setHistory((h) => commit(h, clearOverride(h.present, nodeId)));
+  const onReset = (nodeId: string) =>
+    setHistory((h) => {
+      const current = h.present;
+      const next = clearOverride(current.fields[at] ?? [], nodeId);
+      return commit(h, { ...current, fields: current.fields.map((f, i) => (i === at ? next : f)) });
+    });
 
-  const onExport = async (options: ExportOptions) => {
+  /** Appends a slide that starts from the active slide's effective changes. Stops at MAX_SLIDES. */
+  const addSlide = () => {
+    if (deck.format !== "carousel" || deck.slides >= MAX_SLIDES) return;
+    const added = deck.slides;
+    setHistory((h) => {
+      const current = h.present;
+      if (current.slides >= MAX_SLIDES) return h;
+      const currentBaseIds = slideBases(instance, current).map((b) => b.id);
+      const currentSlideIds = current.slideIds ?? slideIdsOf(current, currentBaseIds);
+      const baseSlideId = currentBaseIds[at] ?? currentBaseIds[0];
+      let newSlideId = `slide-${newNodeId().slice(0, 50)}`;
+      while (currentSlideIds.includes(newSlideId)) newSlideId = `slide-${newNodeId().slice(0, 50)}`;
+      return commit(
+        h,
+        {
+          ...current,
+          slides: current.slides + 1,
+          fields: [...current.fields, [...(current.fields[at] ?? [])]],
+          baseSlideIds: [...currentBaseIds, baseSlideId],
+          slideIds: [...currentSlideIds, newSlideId],
+        },
+        `add-slide:${added}`,
+      );
+    });
+    setActive(added);
+    setSelection(null);
+  };
+
+  const selectSlide = (index: number) => {
+    setActive(index);
+    setSelection(null);
+  };
+
+  // ── Drawing the slides for Save and Export ────────────────────────────────
+  /** Draws only the slides at `indices`, keyed by their deck position, through the renderer both Save and Export use. */
+  const exportSome = (indices: readonly number[], format: "png" | "jpeg"): Promise<Map<number, Blob>> => {
+    const raster = rasterizer.current;
+    if (!raster) return Promise.reject(new Error("The design could not be drawn."));
+    return raster.draw(indices, format);
+  };
+
+  /** Draws every slide to a blob at its own size, in deck order (Export downloads what this returns). */
+  const exportSlides = async (format: "png" | "jpeg"): Promise<Blob[]> => {
+    const all = slideDocs.map((_, i) => i);
+    const blobs = await exportSome(all, format);
+    return all.map((i) => blobs.get(i)!);
+  };
+
+  /** Stores one blob through the upload route and returns the format the SERVER kept (the extension/MIME are checked there). */
+  const store = async (blob: Blob, fileName: string) => {
+    const { url, mimeType } = await uploadDesignFile(blob, fileName);
+    const format = formatFromMime(mimeType);
+    if (!format) throw new Error("The design was stored in a format this draft cannot use.");
+    return { format, mediaUrl: url };
+  };
+
+  /**
+   * Save (Path A): the design is already autosaved; this draws and attaches the draft's preview. Only a slide whose
+   * content hash changed, or whose preview is not attached, is drawn and uploaded again; every other file is reused.
+   * It never downloads, exports for publication, or submits the post. The success dialog chooses Stay/Back.
+   */
+  const saveToDraft = async () => {
+    if (!postId || savingExport || exporting || saveBlocked) return;
+    setSavingExport(true);
+    const created: string[] = [];
+    try {
+      if (!(await autosave.flush())) {
+        toast.error("Your latest changes could not be saved yet. Try again.");
+        return;
+      }
+      // The version the preview is drawn from. If an edit autosaves while the PNGs are being made, the attach
+      // refuses with VERSION_CONFLICT instead of storing a preview that claims to be newer than it is.
+      const version = autosave.currentVersion() ?? instance.version;
+      const job = await fetchJob(postId);
+      if (job.status !== "draft" || job.approvalStatus === "pending") {
+        toast.error("This post is not a plain draft any more. Open it and send it back to Draft first.");
+        return;
+      }
+      const stored = (() => {
+        try {
+          return JSON.parse(job.content) as Record<string, unknown>;
+        } catch {
+          return {} as Record<string, unknown>;
+        }
+      })();
+      const previous = designExportOf(stored.canvasExport);
+      const expectedExportVersion = previous?.exportVersion ?? 0;
+      // Preview identity is the Marketing slide's own id: a duplicated base is two different slides.
+      const ids = slideIdsOf(deck, slideBasesOf.map((b) => b.id));
+      const hashes = slideDocs.map(slideHash);
+      const { reusable, render: missing } = previewPlan(previous, ids.map((slideId, i) => ({ slideId, hash: hashes[i] })));
+
+      const drawn = missing.length > 0 ? await exportSome(missing, "png") : new Map<number, Blob>();
+      const uploaded = new Map<number, DesignExportFile>();
+      for (const i of missing) {
+        const blob = drawn.get(i)!;
+        const file = await store(blob, `preview-${i + 1}.png`);
+        created.push(file.mediaUrl);
+        uploaded.set(i, { format: "png", mediaUrl: file.mediaUrl, slide: i + 1, slideId: ids[i], hash: hashes[i] });
+      }
+      // One entry per current slide, in the Canvas's order. A reorder reuses every file and only renumbers its `slide`.
+      const files: DesignExportFile[] = ids.map((id, i) => uploaded.get(i) ?? { ...reusable.get(id)!, slide: i + 1 });
+
+      await attachDesignExport(postId, { instanceId: instance.id, version, format: deck.format, slides: deck.slides, files, expectedExportVersion });
+      notifyDesignExportSaved(postId);
+      toast.success("Design saved to your draft.");
+      setSaveDone(true);
+    } catch (err) {
+      // The server rolled back, so nothing references these bytes: do not leave them behind.
+      void Promise.all(created.map(discardDesignFile));
+      toast.error(err instanceof ExportError ? err.message : canvasProblem(err, "The design could not be saved to the draft."));
+    } finally {
+      setSavingExport(false);
+    }
+  };
+
+  /**
+   * Submit for Review (Step 5): draws each platform's package from the latest saved deck, uploads it, and sends the post
+   * with the snapshot. These files belong to the submission, so a later preview detach or redraw cannot touch them.
+   * Only reachable through the post's page, which hands over with `?submit=1`: Content Detail is the one place a
+   * person sends a post, so the Studio never shows a second button for it.
+   */
+  const submitToReview = async () => {
+    if (!postId || submitting || savingExport || exporting || saveBlocked) return;
+    setSubmitting(true);
+    const created: string[] = [];
+    try {
+      if (!(await autosave.flush())) {
+        toast.error("Your latest changes could not be saved yet. Try again.");
+        return;
+      }
+      const version = autosave.currentVersion() ?? instance.version;
+      const job = await fetchJob(postId);
+      if (job.status !== "draft" || job.approvalStatus === "pending" || job.approvalStatus === "approved") {
+        toast.error("This post is not a plain draft any more. Open it to see where it is.");
+        return;
+      }
+      const channels = reviewPlatforms(job.targets.map((t) => t.account?.platform).filter((p): p is string => Boolean(p)));
+      if (!channels.length) {
+        toast.error("This draft has no LinkedIn or Instagram account, so there is no design to send.");
+        return;
+      }
+      const baseName = slugOf(name);
+      const artifacts: SubmissionArtifact[] = [];
+      for (const platform of channels) {
+        const blobs = await exportSlides(submissionRender(platform, deck.format));
+        const images = blobs.map((blob, i) => ({ blob, width: slideDocs[i].width, height: slideDocs[i].height }));
+        const pack = await packSubmission(platform, deck.format, images, baseName);
+        const urls: string[] = [];
+        for (const file of pack.files) {
+          const saved = await uploadDesignFile(file.blob, file.name);
+          created.push(saved.url);
+          urls.push(saved.url);
+        }
+        artifacts.push({ ...pack.artifact, files: urls });
+      }
+      await submitContent(postId, { instanceVersion: version, artifacts });
+      toast.success("Sent for review.");
+      router.push("/jobs");
+    } catch (err) {
+      // Nothing points at these bytes: the server rolled the whole submission back, so they must not be left behind.
+      void Promise.all(created.map(discardDesignFile));
+      toast.error(err instanceof ExportError ? err.message : canvasProblem(err, "The design could not be sent for review."));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // The post's page hands over here with ?submit=1: this IS the Submit for Review, so it runs once on arrival.
+  const submitRef = useRef(submitToReview);
+  submitRef.current = submitToReview;
+  const autoSubmitted = useRef(false);
+  const wantsSubmit = useSearchParams().get("submit") === "1";
+  useEffect(() => {
+    if (!wantsSubmit || !postId || autoSubmitted.current) return;
+    autoSubmitted.current = true;
+    void submitRef.current();
+  }, [wantsSubmit, postId]);
+
+  /** Export: downloads the selected outputs for every target card. Never attaches or changes the draft. */
+  const runExport = async (choices: ExportChoice[]) => {
+    if (exporting || savingExport) return;
+    setExporting(true);
+    try {
+      const baseName = slugOf(name);
+      for (const choice of choices) {
+        // A PDF page wraps a JPEG, so that choice draws JPEGs whatever the dialog says.
+        const blobs = await exportSlides(choice.format === "pdf" ? "jpeg" : choice.format);
+        const images = blobs.map((blob, i) => ({ blob, width: slideDocs[i].width, height: slideDocs[i].height }));
+        const file = await packExport(choice, images, baseName);
+        download(file.blob, file.name);
+      }
+      toast.success("Design exported.");
+    } catch (err) {
+      toast.error(err instanceof ExportError ? err.message : canvasProblem(err, "The design could not be exported."));
+      throw err;
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  /** The simple single-file menu, for a design opened from /canvas (no compose draft to target). */
+  const onExportMenu = async (options: ExportOptions) => {
     if (!stage.current) return;
     setExporting(true);
     try {
@@ -161,53 +422,6 @@ export function InstanceEditor({ engine, instance }: { engine: CanvasEngine; ins
       toast.error(err instanceof ExportError ? err.message : "The image could not be exported.");
     } finally {
       setExporting(false);
-    }
-  };
-
-  /**
-   * Save (Path A): the design is already autosaved; this draws the file(s) the draft's channels need, stores them and
-   * attaches them to the draft, then returns to it. It never submits the post and never touches the compose form: the
-   * attach endpoint writes only content.canvasExport, so unsaved fields in the other tab stay.
-   */
-  const saveToDraft = async () => {
-    const handle = stage.current;
-    if (!postId || !handle || savingExport) return;
-    setSavingExport(true);
-    try {
-      if (!(await autosave.flush())) {
-        toast.error("Your latest changes could not be saved yet. Try again.");
-        return;
-      }
-      const job = await fetchJob(postId);
-      if (job.status !== "draft" || job.approvalStatus === "pending") {
-        toast.error("This post is not a plain draft any more. Open it and send it back to Draft first.");
-        return;
-      }
-      const platforms = job.targets.map((t) => t.account?.platform).filter((p): p is string => Boolean(p));
-      const formats = exportFormatsFor(platforms);
-      // One JPEG serves both the PDF page and Instagram; the engine draws it once.
-      const jpeg = formats.some((f) => f === "jpeg" || f === "pdf") ? await handle.exportImage({ format: "jpeg", multiplier: 1 }) : null;
-      // The format is the one the SERVER stored (the upload route reports it), never the one we asked it to export:
-      // the two can only agree, but claiming the stored one is what keeps the attach's extension check exact.
-      const stored = async (blob: Blob, name: string) => {
-        const { url, mimeType } = await uploadDesignFile(blob, name);
-        const format = formatFromMime(mimeType);
-        if (!format) throw new Error("The design was stored in a format this draft cannot use.");
-        return { format, mediaUrl: url };
-      };
-      const files: Array<{ format: "png" | "jpeg" | "pdf"; mediaUrl: string }> = [];
-      if (formats.includes("pdf") && jpeg) files.push(await stored(await jpegToPdf(jpeg, effective.width, effective.height), "design.pdf"));
-      if (formats.includes("jpeg") && jpeg) files.push(await stored(jpeg, "design.jpg"));
-      if (formats.includes("png")) files.push(await stored(await handle.exportImage({ format: "png", multiplier: 1 }), "design.png"));
-      const version = autosave.currentVersion() ?? instance.version;
-      await attachDesignExport(postId, { instanceId: instance.id, version, files });
-      notifyDesignExportSaved(postId);
-      toast.success("Design saved to your draft.");
-      router.push(`/jobs/${encodeURIComponent(postId)}/edit`);
-    } catch (err) {
-      toast.error(err instanceof ExportError ? err.message : canvasProblem(err, "The design could not be saved to the draft."));
-    } finally {
-      setSavingExport(false);
     }
   };
 
@@ -260,6 +474,7 @@ export function InstanceEditor({ engine, instance }: { engine: CanvasEngine; ins
     <>
       <CanvasShell
         title={name}
+        backHref={backHref}
         onRename={rename}
         nameMaxLength={LIMITS.designName.max}
         status={<SaveStatus info={autosave.info} onRetry={autosave.retry} />}
@@ -285,40 +500,73 @@ export function InstanceEditor({ engine, instance }: { engine: CanvasEngine; ins
               <Button
                 size="sm"
                 onClick={() => void saveToDraft()}
-                disabled={savingExport || autosave.info.state === "archived" || autosave.info.state === "deleted"}
+                disabled={savingExport || submitting || exporting || saveBlocked}
                 aria-busy={savingExport}
                 title="Save the design and attach it to the post"
               >
                 <SaveIcon /> <span className="max-sm:sr-only">{savingExport ? "Saving…" : "Save"}</span>
               </Button>
             ) : (
-              <SaveDraftAction flush={autosave.flush} disabled={autosave.info.state === "archived" || autosave.info.state === "deleted"} />
+              <SaveDraftAction flush={autosave.flush} disabled={saveBlocked} />
             )}
-            <ReviewAction designId={instance.id} review={review} flush={autosave.flush} />
-            <ExportMenu width={effective.width} height={effective.height} busy={exporting} onExport={onExport} />
+            {!postId && <ReviewAction designId={instance.id} review={review} flush={autosave.flush} />}
+            {postId ? (
+              <Button variant="secondary" size="sm" onClick={() => setExportOpen(true)} disabled={exporting || savingExport} aria-busy={exporting}>
+                <DownloadIcon /> <span className="max-sm:sr-only">Export</span>
+              </Button>
+            ) : (
+              <ExportMenu width={effective.width} height={effective.height} busy={exporting} onExport={onExportMenu} />
+            )}
           </>
         }
         layers={<FieldsPanel fields={rows} lockedCount={Math.max(0, base.nodes.length - manifest.fields.length)} selectedId={selectedId} onSelect={setSelection} />}
         properties={<FieldInspector field={field} onText={onText} onImage={(id, file) => void onImage(id, file)} onReset={onReset} onSeal={() => setHistory(seal)} uploading={uploading} focusSignal={textSignal} />}
       >
-        <CanvasStage
-          ref={stage}
-          mode="marketing"
-          selectable={selectable}
-          doc={effective}
-          selectedId={selectedId}
-          images={images}
-          fonts={fonts}
-          onSelect={(id) => setSelection(id !== null && selectable.has(id) ? id : null)}
-          onChange={() => {}} // nothing can be dragged or resized in this mode
-          onEditText={(id) => {
-            setSelection(id);
-            setTextSignal((n) => n + 1);
-          }}
-          onZoomChange={setZoom}
-          className="absolute inset-0 touch-none overflow-hidden outline-none data-[panning]:cursor-grab"
-        />
+        <div className="flex h-full min-h-0 flex-col">
+          <div className="relative min-h-0 flex-1">
+            <CanvasStage
+              ref={stage}
+              mode="marketing"
+              selectable={selectable}
+              doc={effective}
+              selectedId={selectedId}
+              images={images}
+              fonts={fonts}
+              onSelect={(id) => setSelection(id !== null && selectable.has(id) ? id : null)}
+              onChange={() => {}} // nothing can be dragged or resized in this mode
+              onEditText={(id) => {
+                setSelection(id);
+                setTextSignal((n) => n + 1);
+              }}
+              onZoomChange={setZoom}
+              className="absolute inset-0 touch-none overflow-hidden outline-none data-[panning]:cursor-grab"
+            />
+          </div>
+          {deck.format === "carousel" && (
+            <SlideNavigator engine={engine} slides={slideDocs} active={at} images={images} max={MAX_SLIDES} onSelect={selectSlide} onAdd={addSlide} />
+          )}
+        </div>
       </CanvasShell>
+
+      {/* The stages that draw the slides for Save and Export; both use the same renderer as the visible stage. */}
+      <SlideRasterizer ref={rasterizer} engine={engine} docs={slideDocs} images={images} fonts={fonts} />
+
+      <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} platforms={platforms} slides={deck.slides} width={effective.width} height={effective.height} onExport={runExport} />
+
+      <ConfirmDialog
+        open={saveDone}
+        onOpenChange={setSaveDone}
+        tone="default"
+        title="Design saved"
+        description="The draft now shows this design as its preview."
+        confirmLabel="Back to Content"
+        cancelLabel="Stay in Studio"
+        onConfirm={() => {
+          setSaveDone(false);
+          if (backHref) router.push(backHref);
+          else if (postId) router.push(`/jobs/${encodeURIComponent(postId)}/edit`);
+        }}
+      />
 
       <ConfirmDialog
         open={leaving !== null}

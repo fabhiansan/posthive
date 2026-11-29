@@ -1,6 +1,8 @@
 // The post as the API's /jobs routes send it (the whole row, content JSON included). The dialogs for editing and
 // reviewing a post take this shape; the Content List itself reads the lighter shapes of lib/content-list.ts.
 
+import type { ContentSubmissionView } from "./submissions";
+
 export interface JobTarget {
   id: string;
   accountId: string;
@@ -45,5 +47,7 @@ export interface Job {
   reviewNote?: string | null;
   reviewedBy?: { name: string } | null;
   reviewedAt?: string | null;
+  /** Every Submit for Review, newest first: an immutable record of what the admin decided on (Step 5). */
+  submissions?: ContentSubmissionView[];
   targets: JobTarget[];
 }

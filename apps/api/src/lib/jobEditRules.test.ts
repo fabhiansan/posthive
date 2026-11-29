@@ -29,10 +29,18 @@ const job = (patch: Partial<{ status: string; approvalStatus: string | null }> =
 describe("canEditJob: Marketing (member) changing the post date or content", () => {
   it.each([
     ["plain draft", job()],
-    ["draft in review", job({ approvalStatus: "pending" })],
-    ["rejected draft", job({ approvalStatus: "rejected" })],
+    ["draft sent back for changes", job({ approvalStatus: "rejected" })],
   ])("is allowed on a %s, whoever made it: a plan is imported by one person and kept by the team", (_name, j) => {
     expect(canEditJob("member", j)).toEqual({ ok: true });
+  });
+
+  it("is locked while it is in review: the admin decides on what was sent", () => {
+    expect(canEditJob("member", job({ approvalStatus: "pending" }))).toEqual({
+      ok: false,
+      status: 403,
+      error: "This post is in review. It is read-only until the admin approves it or sends it back.",
+      code: "IN_REVIEW",
+    });
   });
 
   it("is locked once approved (Scheduled)", () => {
@@ -48,7 +56,7 @@ describe("canEditJob: Marketing (member) changing the post date or content", () 
   it("is not about who made the draft: the same answer for the uploader and for a colleague", () => {
     // the rule takes no user at all, so a draft cannot be one person's and closed to the others
     expect(canEditJob.length).toBe(2);
-    for (const j of [job(), job({ approvalStatus: "pending" }), job({ approvalStatus: "rejected" })]) {
+    for (const j of [job(), job({ approvalStatus: "rejected" })]) {
       expect(canEditJob("member", j)).toEqual({ ok: true });
     }
   });
@@ -64,6 +72,10 @@ describe("canEditJob: other roles", () => {
     const approved = job({ status: "pending", approvalStatus: "approved" });
     expect(canEditJob("admin", approved)).toEqual({ ok: true });
     expect(canEditJob("owner", approved)).toEqual({ ok: true });
+  });
+
+  it("lets an admin edit a draft that is in review (only the snapshot the admin sees is locked to Marketing)", () => {
+    expect(canEditJob("admin", job({ approvalStatus: "pending" }))).toEqual({ ok: true });
   });
 
   it("denies the design team and unknown roles", () => {

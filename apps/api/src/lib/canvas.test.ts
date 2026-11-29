@@ -10,11 +10,15 @@ import {
   LIMITS,
   RevisionUnreadable,
   attachBody,
+  buildDeckManifest,
   buildManifest,
+  canvasAssetIds,
+  canvasDeck,
   canvasDocument,
   createBody,
   createInstanceBody,
   decodeCursor,
+  deckManifestSchema,
   designName,
   documentAssetIds,
   encodeCursor,
@@ -22,6 +26,7 @@ import {
   hiddenMessage,
   parseLimit,
   publishBody,
+  readCanvasDeck,
   readOverrides,
   sameOverrides,
   saveBody,
@@ -479,7 +484,7 @@ describe("design names", () => {
     const badName = saveBody.safeParse({ version: 1, document: BLANK_DOCUMENT, name: "" });
     expect(!badName.success && firstIssue(badName.error)).toMatchObject({ field: "name", message: expect.stringContaining("name") });
     const badDoc = saveBody.safeParse({ version: 1, document: { ...BLANK_DOCUMENT, schemaVersion: 2 } });
-    expect(!badDoc.success && firstIssue(badDoc.error)).toMatchObject({ field: "document", path: "document.schemaVersion" });
+    expect(!badDoc.success && firstIssue(badDoc.error)).toMatchObject({ field: "document", path: "document" });
   });
 });
 
@@ -665,26 +670,27 @@ describe("the engine and the server derive the same manifest (parity)", () => {
 // ── Instance overrides (phase 5) ────────────────────────────────────────────
 
 describe("the instance request bodies", () => {
+  const deck = (fields: unknown[] = []) => ({ schemaVersion: 2, format: "single", slides: 1, fields: [fields] });
   it("a customize request names a template and nothing else: no revision, kind, workspace or author comes from the client", () => {
     expect(createInstanceBody.safeParse({ templateId: "tpl_1" }).success).toBe(true);
     for (const bad of [{}, { templateId: "" }, { templateId: "a/b" }, { templateId: "a\u0000b" }, { templateId: 5 }, { templateId: "x".repeat(65) }, undefined, null, []]) expect(createInstanceBody.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     for (const extra of ["baseRevisionId", "revisionId", "kind", "workspaceId", "createdByUserId", "document", "overrides"]) expect(createInstanceBody.safeParse({ templateId: "t", [extra]: "x" }).success, extra).toBe(false);
   });
 
-  it("a save is a whole version, the COMPLETE override list (required, possibly empty) and an optional name, and nothing else", () => {
-    expect(saveInstanceBody.safeParse({ version: 1, overrides: [] }).success).toBe(true);
-    expect(saveInstanceBody.safeParse({ version: 2, overrides: [{ nodeId: "a", text: "x" }, { nodeId: "b", assetId: "asset-1" }], name: " Spring post " }).success).toBe(true);
-    expect(saveInstanceBody.parse({ version: 1, overrides: [], name: "  Trim me " }).name).toBe("Trim me");
-    for (const version of [0, -1, 1.5, "1", null, undefined]) expect(saveInstanceBody.safeParse({ version, overrides: [] }).success, String(version)).toBe(false);
-    expect(saveInstanceBody.safeParse({ version: 1 }).success, "overrides is required: a missing list is never 'no change'").toBe(false);
+  it("a save is a whole version, the COMPLETE deck (required, possibly empty) and an optional name, and nothing else", () => {
+    expect(saveInstanceBody.safeParse({ version: 1, overrides: deck() }).success).toBe(true);
+    expect(saveInstanceBody.safeParse({ version: 2, overrides: deck([{ nodeId: "a", text: "x" }, { nodeId: "b", assetId: "asset-1" }]), name: " Spring post " }).success).toBe(true);
+    expect(saveInstanceBody.parse({ version: 1, overrides: deck(), name: "  Trim me " }).name).toBe("Trim me");
+    for (const version of [0, -1, 1.5, "1", null, undefined]) expect(saveInstanceBody.safeParse({ version, overrides: deck() }).success, String(version)).toBe(false);
+    expect(saveInstanceBody.safeParse({ version: 1 }).success, "overrides is required: a missing deck is never 'no change'").toBe(false);
     expect(saveInstanceBody.safeParse({ version: 1, overrides: null }).success).toBe(false);
     expect(saveInstanceBody.safeParse({ version: 1, overrides: {} }).success).toBe(false);
-    expect(saveInstanceBody.safeParse({ version: 1, overrides: [], name: "" }).success).toBe(false);
-    for (const extra of ["document", "manifest", "baseRevisionId", "kind", "workspaceId", "createdByUserId", "createdAt"]) expect(saveInstanceBody.safeParse({ version: 1, overrides: [], [extra]: "x" }).success, extra).toBe(false);
+    expect(saveInstanceBody.safeParse({ version: 1, overrides: deck(), name: "" }).success).toBe(false);
+    for (const extra of ["document", "manifest", "baseRevisionId", "kind", "workspaceId", "createdByUserId", "createdAt"]) expect(saveInstanceBody.safeParse({ version: 1, overrides: deck(), [extra]: "x" }).success, extra).toBe(false);
   });
 
   it("an entry carries a node id and EXACTLY one of text or assetId, and nothing else", () => {
-    const entry = (e: unknown) => saveInstanceBody.safeParse({ version: 1, overrides: [e] }).success;
+    const entry = (e: unknown) => saveInstanceBody.safeParse({ version: 1, overrides: deck([e]) }).success;
     expect(entry({ nodeId: "a", text: "x" })).toBe(true);
     expect(entry({ nodeId: "a", text: "" })).toBe(true); // empty text is text
     expect(entry({ nodeId: "a", assetId: "asset-1" })).toBe(true);
@@ -701,24 +707,24 @@ describe("the instance request bodies", () => {
   });
 
   it("text is held to the same limits as a designer's: 5,000 characters, nothing PostgreSQL cannot store, and it is never trimmed", () => {
-    const text = (t: string) => saveInstanceBody.safeParse({ version: 1, overrides: [{ nodeId: "a", text: t }] });
+    const text = (t: string) => saveInstanceBody.safeParse({ version: 1, overrides: deck([{ nodeId: "a", text: t }]) });
     expect(text("x".repeat(LIMITS.text.length)).success).toBe(true);
     expect(text("x".repeat(LIMITS.text.length + 1)).success).toBe(false);
     expect(text("a\u0000b").success).toBe(false);
     expect(text("\uD800").success).toBe(false);
     const kept = text("  two\n\nlines  ");
-    expect(kept.success && (kept.data.overrides[0] as { text: string }).text).toBe("  two\n\nlines  ");
+    expect(kept.success && (kept.data.overrides.fields[0][0] as { text: string }).text).toBe("  two\n\nlines  ");
   });
 
   it("at most as many entries as a design has layers", () => {
     const many = (n: number) => Array.from({ length: n }, (_, i) => ({ nodeId: `n${i}`, text: "x" }));
-    expect(saveInstanceBody.safeParse({ version: 1, overrides: many(LIMITS.nodes) }).success).toBe(true);
-    expect(saveInstanceBody.safeParse({ version: 1, overrides: many(LIMITS.nodes + 1) }).success).toBe(false);
+    expect(saveInstanceBody.safeParse({ version: 1, overrides: deck(many(LIMITS.nodes)) }).success).toBe(true);
+    expect(saveInstanceBody.safeParse({ version: 1, overrides: deck(many(LIMITS.nodes + 1)) }).success).toBe(false);
   });
 
   it("an override error is worded for the overrides field, so the route answers INVALID_OVERRIDES", () => {
-    const bad = saveInstanceBody.safeParse({ version: 1, overrides: [{ nodeId: "a" }] });
-    expect(!bad.success && firstIssue(bad.error)).toMatchObject({ field: "overrides", path: "overrides.0" });
+    const bad = saveInstanceBody.safeParse({ version: 1, overrides: deck([{ nodeId: "a" }]) });
+    expect(!bad.success && firstIssue(bad.error)).toMatchObject({ field: "overrides", path: "overrides" });
   });
 });
 
@@ -1002,5 +1008,75 @@ describe("the page cursor: a value from the last row, in exactly one spelling", 
     expect(decodeCursor(spaced)).toBeNull();
     const swapped = Buffer.from('{"i":"a","t":1}', "utf8").toString("base64url");
     expect(decodeCursor(swapped)).toBeNull();
+  });
+});
+
+describe("the carousel deck (v2) and the v1 reader", () => {
+  const slide = (id: string, text = "Slide") => ({ ...blank, nodes: [{ ...createText(blank), id, permission: "text" as const, text }] }) as CanvasDocument;
+  const imageSlide = (assetId: string) => ({ ...blank, nodes: [{ ...createImage(blank, { id: assetId, width: 10, height: 10 }), id: "img", assetId }] }) as CanvasDocument;
+  const deck = (n: number) => ({
+    schemaVersion: 2 as const,
+    format: "carousel" as const,
+    slides: Array.from({ length: n }, (_, i) => slide(`t${i}`, `Slide ${i + 1}`)),
+    slideIds: Array.from({ length: n }, (_, i) => `slide-${i + 1}`),
+  });
+
+  it("accepts 2 to 20 independent slides and keeps their stored order", () => {
+    for (const n of [2, 5, 20]) {
+      const parsed = canvasDeck.safeParse(deck(n));
+      expect(parsed.success, String(n)).toBe(true);
+      if (parsed.success) expect(parsed.data.slides.map((s) => s.nodes[0].id)).toEqual(Array.from({ length: n }, (_, i) => `t${i}`));
+    }
+    for (const n of [0, 1, 21]) expect(canvasDeck.safeParse(deck(n)).success, String(n)).toBe(false);
+  });
+
+  it("refuses a missing, repeated or duplicated slide id, and slides of different sizes", () => {
+    const base = deck(2);
+    expect(canvasDeck.safeParse({ ...base, slideIds: ["one"] }).success).toBe(false);
+    expect(canvasDeck.safeParse({ ...base, slideIds: ["same", "same"] }).success).toBe(false);
+    expect(canvasDeck.safeParse({ ...base, slides: [base.slides[0], { ...base.slides[1], width: 720 }] }).success).toBe(false);
+  });
+
+  it("allows the same node ids on different slides: they are different documents", () => {
+    const same = slide("title", "One");
+    const other = slide("title", "Two");
+    const parsed = canvasDeck.safeParse({ ...deck(2), slides: [same, other] });
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    const built = buildDeckManifest(parsed.data);
+    expect(built.manifest.slides).toEqual([
+      { schemaVersion: 1, fields: [{ nodeId: "title", kind: "text" }] },
+      { schemaVersion: 1, fields: [{ nodeId: "title", kind: "text" }] },
+    ]);
+    expect(built.manifest.slideIds).toEqual(["slide-1", "slide-2"]);
+    expect(built.hidden).toEqual([]);
+  });
+
+  it("reads a v1 document as a one-slide deck, or repeats it for a legacy carousel's count", () => {
+    const one = slide("t");
+    const single = readCanvasDeck(one, 1)!;
+    expect(single.slides).toEqual([one]);
+    expect(single.slideIds).toEqual(["slide-1"]);
+    const legacy = readCanvasDeck(one, 4)!;
+    expect(legacy.slides).toEqual([one, one, one, one]);
+    expect(legacy.slideIds).toEqual(["legacy-slide-1", "legacy-slide-2", "legacy-slide-3", "legacy-slide-4"]);
+    const v2 = deck(3);
+    expect(readCanvasDeck(v2, 9)).toEqual(v2);
+    expect(readCanvasDeck({ schemaVersion: 9 }, 2)).toBeNull();
+  });
+
+  it("counts every image of every slide once, and validates one manifest per slide", () => {
+    const a = imageSlide("asset-1");
+    const b = imageSlide("asset-2");
+    const d = { ...deck(2), slides: [a, b] };
+    expect(canvasAssetIds(d).sort()).toEqual(["asset-1", "asset-2"]);
+    const built = buildDeckManifest(d);
+    expect(deckManifestSchema.safeParse(built.manifest).success).toBe(true);
+    expect(deckManifestSchema.safeParse({ ...built.manifest, slideIds: ["slide-1"] }).success).toBe(false);
+  });
+
+  it("still accepts every v1 document exactly as before: no schemaVersion 2 key leaks into it", () => {
+    expect(canvasDocument.safeParse(deck(2)).success).toBe(false);
+    expect(canvasDocument.safeParse(slide("t")).success).toBe(true);
   });
 });

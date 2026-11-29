@@ -507,7 +507,7 @@ describe("the library: a draft stays hidden, and a Canvas design shows only what
   it("asks for the latest revision with a take of 1 (one indexed read), and puts the design in the library select only", async () => {
     await app.inject({ method: "GET", url: "/templates" });
     const { select } = call("findMany")[0].args;
-    expect(select.design).toEqual({ select: { revisions: { orderBy: { number: "desc" }, take: 1, select: { number: true } } } });
+    expect(select.design).toEqual({ select: { revisions: { orderBy: { number: "desc" }, take: 1, select: { number: true, manifest: true } } } });
     expect(select.designId).toBe(true);
   });
 
@@ -694,6 +694,16 @@ describe("a carousel's slide images: PATCH", () => {
       await old({ format: "single" });
       expect(call("update")[0].args.data).toMatchObject({ slideUrls: [], slideLabels: [], slides: null });
       expect(h.storage.delete.mock.calls.map(([u]) => u).sort()).toEqual(["/uploads/a.png", "/uploads/b.png", "/uploads/c.png"]);
+    });
+  });
+
+  it("a Canvas-backed template keeps its deck's slide count even when static slide images are sent", async () => {
+    h.rows = [stored({ designId: "d1", slides: 5 })];
+    await edit(slides("/uploads/a.png", "/uploads/b.png", "/uploads/c.png"), { slides: 9 });
+    expect(call("update")[0].args.data).toMatchObject({
+      slideUrls: ["/uploads/a.png", "/uploads/b.png", "/uploads/c.png"],
+      slideLabels: ["Cover", "", ""],
+      slides: 5,
     });
   });
 

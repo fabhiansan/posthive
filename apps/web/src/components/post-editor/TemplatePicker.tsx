@@ -24,9 +24,10 @@ type Props = {
   picked: DesignTemplate | null;
   canvasInstanceId: string | null;
   canvasTemplateId: string | null;
-  /** The post the Studio saves its export back to. */
-  postId: string | null;
-  ensurePost: () => Promise<string>;
+  /** The preview of the draft's latest saved Studio design: the picked card shows it instead of "No preview". */
+  designPreview: string | null;
+  /** Saves the form, creating the draft in Add mode, before the Studio opens. */
+  save: () => Promise<string>;
   onOpened: (ids: { canvasInstanceId: string; canvasTemplateId: string }, postId: string) => Promise<void>;
   /** The Studio is being opened (true) or is open (false). */
   onBusy: (busy: boolean) => void;
@@ -36,7 +37,7 @@ type Props = {
 const ALL = "all";
 
 /** Path A: pick one of the published templates, then open it in the Studio. Picking only fills the pillar and the category. */
-export function TemplatePicker({ templates, loading, category, onPick, picked, canvasInstanceId, canvasTemplateId, postId, ensurePost, onOpened, onBusy, disabled }: Props) {
+export function TemplatePicker({ templates, loading, category, onPick, picked, canvasInstanceId, canvasTemplateId, designPreview, save, onOpened, onBusy, disabled }: Props) {
   const [filters, setFilters] = useState<LibraryFilters>(NO_FILTERS);
   const [chip, setChip] = useState(ALL);
 
@@ -107,7 +108,7 @@ export function TemplatePicker({ templates, loading, category, onPick, picked, c
                   onClick={() => onPick(t)}
                   className={cn("relative flex h-full w-full cursor-pointer flex-col gap-2 rounded-xl border bg-surface p-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60", on ? "border-brand-500 ring-1 ring-brand-500" : "border-border hover:bg-neutral-50")}
                 >
-                  <TemplateCover template={t} className="aspect-4/5" />
+                  <TemplateCover template={t} previewImage={on && canvasTemplateId === t.id ? (designPreview ?? undefined) : undefined} className="aspect-4/5" />
                   {on && (
                     <span className="absolute top-3 right-3 flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground" aria-hidden="true">
                       <CheckIcon className="size-3.5" />
@@ -127,10 +128,10 @@ export function TemplatePicker({ templates, loading, category, onPick, picked, c
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="flex min-w-0 flex-1 basis-60 items-start gap-2 type-body-r-xs text-muted">
           <CircleHelpIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-          The selected template opens in the design Studio, where you can customize its text and images. Export it, then upload the result below.
+          The selected template opens in the design Studio, where you can customize its text and images. Saving there returns the finished design to this draft.
         </p>
         {picked ? (
-          <StudioButton template={picked} canvasInstanceId={canvasInstanceId} canvasTemplateId={canvasTemplateId} postId={postId} ensurePost={ensurePost} onOpened={onOpened} onBusy={onBusy} disabled={disabled} />
+          <StudioButton template={picked} canvasInstanceId={canvasInstanceId} canvasTemplateId={canvasTemplateId} save={save} onOpened={onOpened} onBusy={onBusy} disabled={disabled} />
         ) : (
           <p className="type-body-r-xs text-muted">Pick a template to open it in the Studio.</p>
         )}

@@ -68,6 +68,7 @@ vi.mock("../lib/prisma.js", () => {
       if (a[0].join("?").includes("FOR UPDATE")) h.beforeLock?.();
       return h.uploads!.$queryRaw(...a);
     },
+    $executeRaw: async () => 0,
     upload: { updateMany: (a: never) => h.uploads!.upload.updateMany(a), deleteMany: (a: never) => h.uploads!.upload.deleteMany(a) },
     template: { findMany: async () => [] },
     legacyTemplateMedia: { findMany: async () => [] },
@@ -77,6 +78,10 @@ vi.mock("../lib/prisma.js", () => {
         const p = { id, workspaceId: data.workspaceId, userId: data.userId, status: data.status, approvalStatus: null, scheduledFor: null, content: data.content, commentText: null, targets: [] } as Post;
         h.posts.set(id, p);
         return { ...p };
+      },
+      findFirst: async ({ where }: { where: { id: string } }) => {
+        const p = h.posts.get(where.id);
+        return p ? { content: p.content } : null;
       },
       update: async ({ where, data }: { where: { id: string }; data: Partial<Post> }) => {
         const p = h.posts.get(where.id)!;

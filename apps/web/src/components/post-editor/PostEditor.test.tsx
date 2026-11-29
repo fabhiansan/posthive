@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { DesignRequestView } from "@/lib/jobTypes";
+import { permissionsFor } from "@/lib/permissions";
 import type { DesignTemplate } from "@/lib/templates";
 
 const h = vi.hoisted(() => ({
@@ -28,6 +29,14 @@ vi.mock("@/components/TrialUrgentBanner", () => ({ TrialUrgentBanner: () => null
 vi.mock("@/components/templates/TemplatesHeader", () => ({ TemplatesHeader: ({ title }: { title: string }) => <h1>{title}</h1> }));
 vi.mock("@/lib/canvas", () => ({ createInstance: h.createInstance, getInstance: h.getInstance }));
 vi.mock("@/lib/track", () => ({ trackEvent: vi.fn() }));
+// The real submitter draws in a canvas; the page's job is only to mount it, stay put and react to its outcome.
+vi.mock("@/components/canvas/CanvasSubmitter", () => ({
+  CanvasSubmitter: ({ instanceId, postId, onDone }: { instanceId: string; postId: string; onDone: (o: { ok: true } | { ok: false; message: string }) => void }) => (
+    <div data-testid="canvas-submitter" data-instance={instanceId} data-post={postId}>
+      <button type="button" onClick={() => onDone({ ok: false, message: "The design could not be drawn." })}>fail the send</button>
+    </div>
+  ),
+}));
 // The picker is no longer offered in Compose (Path A attaches the Studio export); only its disclosure text is still read.
 vi.mock("./ApprovedDesignPicker", () => ({
   DESIGN_DISCLOSURE: "DISCLOSURE: the picture itself cannot be checked.",
@@ -157,6 +166,83 @@ describe("Edit Content: Submit for Review", () => {
     expect(calls("/jobs/p1/submit")).toHaveLength(1);
   });
 
+  it("sent back for changes: Submit for Review again, and it submits rather than schedules", async () => {
+    current = job({ approvalStatus: "rejected" });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.type(screen.getByLabelText(/Content description/), "!");
+    await waitFor(() => expect(button("Submit for Review").disabled).toBe(false));
+    await userEvent.click(button("Submit for Review"));
+    await waitFor(() => expect(calls("/jobs/p1/submit")).toHaveLength(1));
+    expect(calls("/jobs/p1/schedule")).toHaveLength(0);
+  });
+
+  it("offers Submit for Review after a send-back even when this tab never loaded the workspace's approval flag", async () => {
+    h.perms = { ...h.perms, canSubmitOwn: false };
+    current = job({ approvalStatus: "rejected" });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.type(screen.getByLabelText(/Content description/), "!");
+    expect(screen.queryByRole("button", { name: "Schedule Post" })).toBeNull();
+    await waitFor(() => expect(button("Submit for Review").disabled).toBe(false));
+  });
+
+  it("a Studio post with no manual media is sent from this page: the design is drawn in the background", async () => {
+    // The real derivation, not a hand-set boolean: a member in an approval-required workspace may submit.
+    h.perms = { ...permissionsFor("member", { approvalRequired: true }), loading: false };
+    current = job({
+      content: JSON.stringify({
+        ...STORED, category: "Case Study", format: "carousel", mediaUrls: [],
+        canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: TEMPLATE.id,
+      }),
+      targets: [{ id: "t1", accountId: "acc-li" }],
+    });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await waitFor(() => expect(button("Submit for Review").disabled).toBe(false));
+    expect(screen.queryByText(/Add media/)).toBeNull();
+    await userEvent.click(button("Submit for Review"));
+    // Content Detail draws and sends; the Studio route is never opened for it (it stays the editor).
+    const submitter = await screen.findByTestId("canvas-submitter");
+    expect(submitter.getAttribute("data-instance")).toBe("ckcccccccccccccccccccccc");
+    expect(submitter.getAttribute("data-post")).toBe("p1");
+    expect(h.push).not.toHaveBeenCalledWith(expect.stringContaining("/canvas/"));
+    expect(calls("/jobs/p1/submit")).toHaveLength(0);
+  });
+
+  it("says Working… while the design is being drawn, so a second click cannot send again", async () => {
+    h.perms = { ...permissionsFor("member", { approvalRequired: true }), loading: false };
+    current = job({
+      content: JSON.stringify({ ...STORED, category: "Case Study", format: "carousel", mediaUrls: [], canvasInstanceId: "ckcccccccccccccccccccccc" }),
+      targets: [{ id: "t1", accountId: "acc-li" }],
+    });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await waitFor(() => expect(button("Submit for Review").disabled).toBe(false));
+    await userEvent.click(button("Submit for Review"));
+    const working = await screen.findByRole("button", { name: "Working…" });
+    expect((working as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Submit for Review" })).toBeNull();
+    expect(screen.getAllByTestId("canvas-submitter")).toHaveLength(1);
+  });
+
+  it("a failed send says why, keeps the content editable and offers Submit for Review again", async () => {
+    h.perms = { ...permissionsFor("member", { approvalRequired: true }), loading: false };
+    current = job({
+      content: JSON.stringify({ ...STORED, category: "Case Study", format: "carousel", mediaUrls: [], canvasInstanceId: "ckcccccccccccccccccccccc" }),
+      targets: [{ id: "t1", accountId: "acc-li" }],
+    });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await waitFor(() => expect(button("Submit for Review").disabled).toBe(false));
+    await userEvent.click(button("Submit for Review"));
+    await userEvent.click(await screen.findByRole("button", { name: "fail the send" }));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("The design could not be drawn."));
+    await waitFor(() => expect(button("Submit for Review")).toBeTruthy());
+    expect(screen.queryByTestId("canvas-submitter")).toBeNull();
+    expect((button("Submit for Review") as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("is off while the design is with the designer, naming them, and the Path A cards are off too", async () => {
     current = job({ designRequest: request() });
     render(<PostEditor jobId="p1" />);
@@ -191,10 +277,21 @@ describe("Edit Content: who sees which buttons", () => {
     render(<PostEditor jobId="p1" />);
     await ready();
     expect((await screen.findAllByText(/Approved posts are locked/)).length).toBeGreaterThan(0);
+    expect(button("Approved").disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "Submit for Review" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Schedule Post" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Save as Draft" })).toBeNull();
     // a disabled fieldset disables what is in it (jsdom answers through :disabled, not the property)
     expect(screen.getByLabelText(/Content title/).matches(":disabled")).toBe(true);
+  });
+
+  it("Marketing while the post is in review gets one disabled In Review, and no way to submit or schedule", async () => {
+    current = job({ approvalStatus: "pending" });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(button("In Review").disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Submit for Review" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Schedule Post" })).toBeNull();
   });
 
   it("a post that is not there says so and offers the list", async () => {
@@ -457,30 +554,48 @@ describe("Edit Content: Path A, the template and the Studio", () => {
     expect(screen.getByRole("button", { name: "Open Studio Editor" })).toBeTruthy();
   });
 
-  it("Open Studio Editor opens a new tab at once, makes the design, saves it on the post and points the tab at it", async () => {
-    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional" }) });
+  it("in Add mode the Studio first creates the draft with everything typed, so returning from it loses nothing", async () => {
     h.createInstance.mockResolvedValue({ instance: { id: "ckcccccccccccccccccccccc" } });
-    const tab = { location: { href: "" }, close: vi.fn() };
-    const open = vi.spyOn(window, "open").mockReturnValue(tab as never);
-    render(<PostEditor jobId="p1" />);
-    await ready();
+    render(<PostEditor />);
+    await screen.findByRole("heading", { name: "Add Content" });
+    await userEvent.type(screen.getByLabelText(/Content title/), "New idea");
+    await userEvent.type(screen.getByLabelText(/Content description/), "A caption for the deck.");
+    await userEvent.click(screen.getByRole("radio", { name: /Path A/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /Case Study/ }));
     await userEvent.click(await screen.findByRole("button", { name: "Open Studio Editor" }));
-    await waitFor(() => expect(tab.location.href).toContain("/canvas/ckcccccccccccccccccccccc?post=p1"));
-    expect(open).toHaveBeenCalledWith("", "_blank");
-    expect(h.createInstance).toHaveBeenCalledWith(TEMPLATE.id);
-    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: TEMPLATE.id });
-    open.mockRestore();
+    await waitFor(() => expect(calls("/jobs", "POST")).toHaveLength(1));
+    expect(bodyOf("/jobs", "POST")).toMatchObject({
+      draft: true,
+      content: { title: "New idea", text: "A caption for the deck.", pillar: "Promotional", category: "Case Study" },
+    });
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas/ckcccccccccccccccccccccc?post=p1"));
   });
 
-  it("the second time it is a link to the same design, and nothing is created", async () => {
+  it("saves what was typed first, makes the design, saves it on the post and opens the Studio in this tab", async () => {
+    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional" }) });
+    h.createInstance.mockResolvedValue({ instance: { id: "ckcccccccccccccccccccccc" } });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.type(screen.getByLabelText(/Content title/), "!");
+    await userEvent.click(await screen.findByRole("button", { name: "Open Studio Editor" }));
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas/ckcccccccccccccccccccccc?post=p1"));
+    const patch = calls("/jobs/p1", "PATCH");
+    expect(patch.map((c) => JSON.parse(c[1].body))).toEqual([{ title: "When Data Leads!" }, { canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: TEMPLATE.id }]);
+    expect(h.createInstance).toHaveBeenCalledWith(TEMPLATE.id);
+    const patchAt = h.apiFetch.mock.calls.findIndex((c) => c[0] === "/jobs/p1" && c[1]?.method === "PATCH");
+    expect(h.apiFetch.mock.invocationCallOrder[patchAt]).toBeLessThan(h.createInstance.mock.invocationCallOrder[0]);
+  });
+
+  it("the second time it saves and opens the same design, in this tab, and nothing is created", async () => {
     current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: TEMPLATE.id }) });
     h.getInstance.mockResolvedValue({ instance: {} });
     render(<PostEditor jobId="p1" />);
     await ready();
-    const link = await screen.findByRole("link", { name: "Open Studio Editor" });
-    expect(link.getAttribute("href")).toBe("/canvas/ckcccccccccccccccccccccc?post=p1");
-    expect(link.getAttribute("target")).toBe("_blank");
+    await waitFor(() => expect(button("Open Studio Editor").disabled).toBe(false));
+    await userEvent.click(button("Open Studio Editor"));
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas/ckcccccccccccccccccccccc?post=p1"));
     expect(h.createInstance).not.toHaveBeenCalled();
+    expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
   });
 
   it("a design made from another template is not reopened for this one", async () => {
@@ -572,7 +687,6 @@ describe("Edit Content: what the review found", () => {
     current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional" }) });
     let release!: () => void;
     h.createInstance.mockReturnValue(new Promise((resolve) => (release = () => resolve({ instance: { id: "ckcccccccccccccccccccccc" } }))));
-    const open = vi.spyOn(window, "open").mockReturnValue({ location: { href: "" }, close: vi.fn() } as never);
     render(<PostEditor jobId="p1" />);
     await ready();
     await userEvent.type(screen.getByLabelText(/Content title/), "!");
@@ -581,7 +695,7 @@ describe("Edit Content: what the review found", () => {
     expect(screen.getByRole("status", { name: "" }).textContent).toContain("Opening the Studio…");
     release();
     await waitFor(() => expect(button("Save as Draft").disabled).toBe(false));
-    open.mockRestore();
+    expect(h.push).toHaveBeenCalledWith("/canvas/ckcccccccccccccccccccccc?post=p1");
   });
 
   it("a post takes ten files at most: the rest are refused with the number, and nothing more is uploaded", async () => {
@@ -678,35 +792,92 @@ describe("an approved Canvas design on the post", () => {
 });
 
 describe("the Studio's generated export on the draft", () => {
-  const EXPORT = { instanceId: "i1", version: 3, files: [{ format: "pdf", mediaUrl: "/uploads/d.pdf" }, { format: "jpeg", mediaUrl: "/uploads/d.jpg" }] };
+  const EXPORT = {
+    instanceId: "i1",
+    version: 3,
+    format: "carousel",
+    slides: 2,
+    files: [{ format: "pdf", mediaUrl: "/uploads/d.pdf" }, { format: "jpeg", mediaUrl: "/uploads/d1.jpg", slide: 1 }, { format: "jpeg", mediaUrl: "/uploads/d2.jpg", slide: 2 }],
+  };
   const withExport = () => job({ content: JSON.stringify({ ...STORED, canvasExport: EXPORT }) });
 
-  it("shows the files apart from the manual uploads, with a Studio badge and an open link for the PDF", async () => {
+  it("shows the saved preview read-only, apart from the manual uploads", async () => {
     current = withExport();
     render(<PostEditor jobId="p1" />);
     await ready();
-    expect(await screen.findByText("From the Studio")).toBeTruthy();
-    expect(screen.getAllByText("Studio")).toHaveLength(2);
+    expect(await screen.findByText("Latest saved design")).toBeTruthy();
+    expect(screen.getByText(/saved from the Studio, read-only/)).toBeTruthy();
     expect(screen.getByRole("link", { name: /PDF/ }).getAttribute("href")).toBe("/uploads/d.pdf");
-    expect(screen.getByAltText("Generated JPEG")).toBeTruthy();
+    expect(screen.getByAltText("Saved slide 1")).toBeTruthy();
+    expect(screen.getByAltText("Saved slide 2")).toBeTruthy();
+    expect(screen.getByText("Slide 1")).toBeTruthy();
+    expect(screen.getByText("Slide 2")).toBeTruthy();
+    // one action for the whole saved design: no slide carries its own removal control
+    expect(screen.getByRole("button", { name: "Detach Preview" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Remove saved slide/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove the saved PDF" })).toBeNull();
   });
 
-  it("removing it calls the server and takes it out of the card", async () => {
-    h.apiFetch.mockImplementation(async (path: string, init?: { method?: string }) => {
+  it("keeps each template's own preview when another template is selected", async () => {
+    const second: DesignTemplate = { ...TEMPLATE, id: "ckdddddddddddddddddddddd", category: "Blog Post", pillar: "Educational", previewUrl: "/uploads/b.png" };
+    templates = [TEMPLATE, second];
+    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasTemplateId: TEMPLATE.id, canvasExport: EXPORT }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+
+    const first = await screen.findByRole("button", { name: /Case Study/ });
+    expect(first.querySelector("img")?.getAttribute("src")).toContain("d1.jpg");
+
+    await userEvent.click(screen.getByRole("button", { name: /Blog Post/ }));
+    const next = await screen.findByRole("button", { name: /Blog Post/, pressed: true });
+    expect(next.querySelector("img")?.getAttribute("src")).toContain("b.png");
+    expect(next.querySelector("img")?.getAttribute("src")).not.toContain("d1.jpg");
+  });
+
+  it("Detach Preview removes every saved slide in one call; manual uploads and the Canvas design stay", async () => {
+    h.apiFetch.mockImplementation(async (path: string, init?: { method?: string; body?: string }) => {
       const method = init?.method ?? "GET";
       if (path === "/accounts") return ACCOUNTS;
       if (path === "/templates") return { templates };
       if (path === "/jobs/p1" && method === "GET") return current;
-      if (path === "/jobs/p1/design-export" && method === "DELETE") return { ok: true };
+      if (path.startsWith("/jobs/p1/design-export?") && method === "DELETE") return { ok: true };
       throw new Error(`unexpected ${method} ${path}`);
     });
-    current = withExport();
+    current = job({ content: JSON.stringify({ ...STORED, mediaUrls: ["/uploads/a.png", "/uploads/manual.pdf"], canvasExport: EXPORT }) });
     render(<PostEditor jobId="p1" />);
     await ready();
-    const removes = await screen.findAllByRole("button", { name: "Remove the generated design" });
-    await userEvent.click(removes[0]);
-    await waitFor(() => expect(calls("/jobs/p1/design-export", "DELETE")).toHaveLength(1));
-    await waitFor(() => expect(screen.queryByText("From the Studio")).toBeNull());
+
+    await userEvent.click(await screen.findByRole("button", { name: "Detach Preview" }));
+    await waitFor(() => expect(h.apiFetch.mock.calls.filter((c) => String(c[0]).startsWith("/jobs/p1/design-export?") && c[1]?.method === "DELETE")).toHaveLength(1));
+
+    // the whole preview goes in one request: no per-slide or per-file selector, only the version the page read
+    const call = h.apiFetch.mock.calls.find((c) => String(c[0]).startsWith("/jobs/p1/design-export?") && c[1]?.method === "DELETE")!;
+    expect(String(call[0])).toBe("/jobs/p1/design-export?expectedExportVersion=0");
+    // the page only delegates: it never rewrites the draft itself, so the Canvas instance and its deck are untouched
+    expect(h.apiFetch.mock.calls.some((c) => String(c[0]) === "/jobs/p1" && c[1]?.method === "PATCH")).toBe(false);
+
+    await waitFor(() => expect(screen.queryByText("Latest saved design")).toBeNull());
+    expect(screen.queryByAltText("Saved slide 1")).toBeNull();
+    expect(screen.queryByAltText("Saved slide 2")).toBeNull();
+    expect(screen.getByAltText("File 1")).toBeTruthy();
+    expect(screen.getByAltText("File 2")).toBeTruthy();
+  });
+
+  it("the picked template card previews the latest saved Studio design instead of saying there is none", async () => {
+    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasTemplateId: TEMPLATE.id, canvasExport: EXPORT }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    const card = await screen.findByRole("button", { name: /Case Study/, pressed: true });
+    expect(within(card).queryByText("No preview")).toBeNull();
+    expect(card.querySelector("img")!.getAttribute("src")).toContain("/uploads/d1.jpg");
+  });
+
+  it("the content preview uses the saved slides when nothing was uploaded by hand", async () => {
+    current = job({ content: JSON.stringify({ ...STORED, mediaUrls: [], canvasExport: EXPORT }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(await screen.findByText("2 slides · Studio")).toBeTruthy();
+    expect(screen.queryByText(/Design preview\. Choose a template/)).toBeNull();
   });
 });
 
@@ -721,7 +892,9 @@ describe("Add Content", () => {
   });
 
   it("a scheduled post needs a date, a channel and a caption: the button says which is missing", async () => {
+    // No approval in this workspace: a new post is scheduled, not submitted (the flag and the permission agree).
     h.perms = { canEditContent: true, canReview: false, canManageTemplates: false, canSubmitOwn: false, loading: false };
+    h.workspace = { ...h.workspace, approvalRequired: false };
     render(<PostEditor />);
     await screen.findByRole("heading", { name: "Add Content" });
     expect(button("Schedule Post").disabled).toBe(true);

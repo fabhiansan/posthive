@@ -31,7 +31,22 @@ vi.mock("../lib/prisma.js", () => {
       workspace: { findUnique: record("workspace.findUnique", () => ({ approvalRequired: true, plan: "pro" })) },
       postJobTarget: { findMany: record("target.findMany", () => []), deleteMany: record("target.deleteMany", () => ({})), createMany: record("target.createMany", () => ({})) },
       account: { findMany: record("account.findMany", () => []) },
-      $transaction: async (fn: (tx: unknown) => unknown) => fn({ postJob: { create: record("create", (args) => ({ id: "new", ...(args as { data: object }).data })) } }),
+      $transaction: async (fn: (tx: unknown) => unknown) =>
+        fn({
+          postJob: {
+            create: record("create", (args) => ({ id: "new", ...(args as { data: object }).data })),
+            update: record("update", (args) => ({ id: "p1", ...(args as { data: object }).data })),
+            findFirst: async () => (h.job ? { content: h.job.content } : null),
+          },
+          $queryRaw: async () => [],
+          $executeRaw: async () => 0,
+          upload: { updateMany: async () => ({ count: 0 }), deleteMany: async () => ({ count: 0 }) },
+          contentSubmission: {
+            updateMany: record("contentSubmission.updateMany", () => ({ count: 0 })),
+            findFirst: record("contentSubmission.findFirst", () => null),
+            create: record("contentSubmission.create", (args) => ({ id: "sub-1", ...(args as { data: object }).data })),
+          },
+        }),
       upload: { deleteMany: record("upload.deleteMany", () => ({ count: 1 })), updateMany: record("upload.updateMany", () => ({ count: 1 })) },
     },
   };
@@ -240,6 +255,7 @@ describe("PATCH /jobs/:id: the new content keys, and every key that is not sent 
   });
 
   it("the canvas keys are saved, and they do not take a post out of review (opening the Studio is not an edit)", async () => {
+    h.role = "admin"; // Marketing cannot edit an in-review post at all (Step 5); the keys rule is about what a manager's edit means
     h.job = draft({ approvalStatus: "pending" });
     await patchJob({ canvasInstanceId: "ckaaaaaaaaaaaaaaaaaaaaaaa", canvasTemplateId: "ckbbbbbbbbbbbbbbbbbbbbbbb" });
     const data = (call("update")[0].args as { data: Record<string, unknown> }).data;
@@ -247,10 +263,12 @@ describe("PATCH /jobs/:id: the new content keys, and every key that is not sent 
     expect(data).not.toHaveProperty("approvalStatus");
   });
 
-  it("a real content change in the same request still takes it out of review", async () => {
+  it("a member cannot edit a post in review at all, so nothing changes behind the reviewer", async () => {
     h.job = draft({ approvalStatus: "pending" });
-    await patchJob({ canvasInstanceId: "ckaaaaaaaaaaaaaaaaaaaaaaa", text: "A new caption" });
-    expect(call("update")[0].args).toMatchObject({ data: { approvalStatus: null } });
+    const res = await patchJob({ canvasInstanceId: "ckaaaaaaaaaaaaaaaaaaaaaaa", text: "A new caption" });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toMatchObject({ code: "IN_REVIEW" });
+    expect(call("update")).toHaveLength(0);
   });
 });
 
@@ -274,7 +292,8 @@ describe("a draft may have no account yet", () => {
 
   it("PATCH: a post in review, or a scheduled one, cannot", async () => {
     h.job = draft({ approvalStatus: "pending" });
-    expect((await patchJob({ accountIds: [] })).statusCode).toBe(400);
+    // In review it is read-only for Marketing (Step 5): refused before the accounts are looked at
+    expect((await patchJob({ accountIds: [] })).statusCode).toBe(403);
     h.role = "admin";
     h.job = draft({ status: "pending" });
     expect((await patchJob({ accountIds: [] })).statusCode).toBe(400);

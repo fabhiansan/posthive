@@ -10,6 +10,14 @@ export type EditCheck = { ok: true } | { ok: false; status: 403 | 409; error: st
 
 const MANAGE = new Set(["owner", "admin", "designer"]);
 
+/** What every write path answers when Marketing tries to change a post that is waiting for the admin (Step 5). */
+export const IN_REVIEW_MESSAGE = "This post is in review. It is read-only until the admin approves it or sends it back.";
+export const IN_REVIEW = { status: 403, body: { error: IN_REVIEW_MESSAGE, code: "IN_REVIEW" } };
+
+/** And once the admin approved it: the post is queued, so Marketing cannot change it any more. */
+const APPROVED_MESSAGE = "Approved posts are locked. Ask an admin to change them.";
+export const APPROVED = { status: 403, body: { error: APPROVED_MESSAGE, code: "FORBIDDEN" } };
+
 /**
  * Admin/owner: any draft or scheduled post.
  * Marketing (member): any draft, whoever made it, and only before approval — draft, in review or rejected. A quarter
@@ -24,7 +32,12 @@ export function canEditJob(role: string | null | undefined, job: EditableJobStat
     return { ok: false, status: 403, error: "Your role cannot edit content.", code: "FORBIDDEN" };
   }
   if (role === "member" && job.status === "pending") {
-    return { ok: false, status: 403, error: "Approved posts are locked. Ask an admin to change them.", code: "FORBIDDEN" };
+    return { ok: false, status: 403, error: APPROVED_MESSAGE, code: "FORBIDDEN" };
+  }
+  // In review: read-only for Marketing until the admin decides. The page hides the form too, but the rule lives here so a
+  // stale tab, a Studio autosave or a hand-made request cannot slip through (Step 5).
+  if (role === "member" && job.approvalStatus === "pending") {
+    return { ok: false, status: 403, error: IN_REVIEW_MESSAGE, code: "IN_REVIEW" };
   }
   return { ok: true };
 }

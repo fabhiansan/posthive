@@ -3,7 +3,7 @@
 // refused before anything is sent. Node environment, a stubbed fetch, no DOM.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIMITS } from "../../../canvas/src/limits";
-import { ASSET_ID, AssetLoadError, STORAGE_UNSUPPORTED_MESSAGE, assetContentUrl, canvasProblem, createDesign, deleteDesign, getDesign, listDesigns, loadAsset, saveDesign } from "./canvas";
+import { ASSET_ID, AssetLoadError, STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, assetContentUrl, canvasProblem, canvasReturnPath, createDesign, deleteDesign, deleteSlideAt, designDeck, getDesign, isCanvasDeck, listDesigns, loadAsset, moveSlideBy, saveDesign, slideIdsOf, storedArt, type InstanceOverrides } from "./canvas";
 
 const png = () => new Response(new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" }), { status: 200 });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -375,7 +375,7 @@ describe("Marketing's designs: instances (phase 5)", () => {
   });
 
   it("get and delete address the design by an encoded id", async () => {
-    fetchMock.mockImplementation(async () => json({ ok: true }));
+    fetchMock.mockImplementation(async () => json({ instance: { overrides: [], submitted: null }, ok: true }));
     const { getInstance, deleteInstance } = await import("./canvas");
     await getInstance("a/b?c");
     expect(last()[0]).toBe("http://localhost:3001/canvas/instances/a%2Fb%3Fc");
@@ -385,16 +385,18 @@ describe("Marketing's designs: instances (phase 5)", () => {
     expect(last()[1].method).toBe("DELETE");
   });
 
-  it("save sends the whole set of changes, the version, and a name only when one is given", async () => {
+  it("save sends the whole deck of changes, the version, and a name only when one is given", async () => {
     fetchMock.mockImplementation(async () => json({ version: 2 }));
     const { saveInstance } = await import("./canvas");
-    await saveInstance("i1", { version: 1, overrides: [{ nodeId: "head", text: "Hello" }, { nodeId: "photo", assetId: "asset-2" }] });
+    const one: import("./canvas").InstanceOverrides = { schemaVersion: 2, format: "single", slides: 1, fields: [[{ nodeId: "head", text: "Hello" }, { nodeId: "photo", assetId: "asset-2" }]] };
+    await saveInstance("i1", { version: 1, overrides: one });
     expect(last()[0]).toBe("http://localhost:3001/canvas/instances/i1");
     expect(last()[1]).toMatchObject({ method: "PUT", credentials: "include" });
     expect(last()[1].headers).toMatchObject({ "Content-Type": "application/json" });
-    expect(body()).toEqual({ version: 1, overrides: [{ nodeId: "head", text: "Hello" }, { nodeId: "photo", assetId: "asset-2" }] });
-    await saveInstance("i1", { version: 2, overrides: [], name: "Spring launch" });
-    expect(body()).toEqual({ version: 2, overrides: [], name: "Spring launch" }); // [] is sent, not left out: a missing list is never "no change"
+    expect(body()).toEqual({ version: 1, overrides: one });
+    const empty: import("./canvas").InstanceOverrides = { schemaVersion: 2, format: "single", slides: 1, fields: [[]] };
+    await saveInstance("i1", { version: 2, overrides: empty, name: "Spring launch" });
+    expect(body()).toEqual({ version: 2, overrides: empty, name: "Spring launch" }); // an empty deck is sent, not left out: a missing list is never "no change"
   });
 
   it("the first page asks for no cursor and no limit; the next pages carry the cursor the server gave", async () => {
@@ -425,7 +427,7 @@ describe("Marketing's designs: instances (phase 5)", () => {
     async (code) => {
       fetchMock.mockImplementation(async () => json({ error: `refused: ${code}`, code }, code === "VERSION_CONFLICT" || code === "NO_CANVAS_REVISION" ? 409 : 400));
       const { createInstance, saveInstance, listInstances } = await import("./canvas");
-      for (const call of [() => createInstance("t"), () => saveInstance("i", { version: 1, overrides: [] }), () => listInstances()]) {
+      for (const call of [() => createInstance("t"), () => saveInstance("i", { version: 1, overrides: { schemaVersion: 2, format: "single", slides: 1, fields: [[]] } }), () => listInstances()]) {
         const err = await call().catch((e: unknown) => e);
         expect(err).toMatchObject({ message: `refused: ${code}`, data: { code } });
       }
@@ -522,35 +524,36 @@ describe("liveReview and canSubmitReview", () => {
     latestReviewStatus: "approved", hasChangesSinceSubmitted: false, submissionNumber: 1, submittedVersion: 2, workingVersion: 2, submittedAt: "x", latestReviewId: "r1", comment: null, decidedAt: "y", ...over,
   });
   const head = (text: string) => ({ nodeId: "head", text });
+  const deck = (fields: Array<Array<{ nodeId: string; text: string }>>) => ({ schemaVersion: 2 as const, format: "single" as const, slides: 1, fields });
   // the engine's own comparison, as the editor passes it
-  const same = (a: readonly { nodeId: string }[], b: readonly { nodeId: string }[]) => JSON.stringify(a) === JSON.stringify(b);
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
   it("nothing submitted: the server's facts, untouched (no changes to report)", async () => {
     const { liveReview } = await import("./canvas");
     const r = base({ latestReviewStatus: null, submissionNumber: null });
-    expect(liveReview(r, null, { name: "N", overrides: [head("x")] }, same)).toBe(r);
+    expect(liveReview(r, null, { name: "N", overrides: deck([[head("x")]]) }, same)).toBe(r);
   });
 
   it("an edit sets the changes flag and NEVER touches the answer; reverting clears the flag; a rename counts", async () => {
     const { liveReview } = await import("./canvas");
-    const submitted = { name: "N", overrides: [head("A")] };
+    const submitted = { name: "N", overrides: deck([[head("A")]]) };
     for (const status of ["pending", "approved", "changes_requested"] as const) {
       const r = base({ latestReviewStatus: status });
-      expect(liveReview(r, submitted, { name: "N", overrides: [head("A")] }, same)).toMatchObject({ latestReviewStatus: status, hasChangesSinceSubmitted: false });
-      expect(liveReview(r, submitted, { name: "N", overrides: [head("B")] }, same)).toMatchObject({ latestReviewStatus: status, hasChangesSinceSubmitted: true });
-      expect(liveReview(r, submitted, { name: "Renamed", overrides: [head("A")] }, same)).toMatchObject({ latestReviewStatus: status, hasChangesSinceSubmitted: true });
+      expect(liveReview(r, submitted, { name: "N", overrides: deck([[head("A")]]) }, same)).toMatchObject({ latestReviewStatus: status, hasChangesSinceSubmitted: false });
+      expect(liveReview(r, submitted, { name: "N", overrides: deck([[head("B")]]) }, same)).toMatchObject({ latestReviewStatus: status, hasChangesSinceSubmitted: true });
+      expect(liveReview(r, submitted, { name: "Renamed", overrides: deck([[head("A")]]) }, same)).toMatchObject({ latestReviewStatus: status, hasChangesSinceSubmitted: true });
     }
     // A, then B, then A again (typed locally, before any save): back to no changes
     const r = base();
-    expect(liveReview(r, submitted, { name: "N", overrides: [head("B")] }, same).hasChangesSinceSubmitted).toBe(true);
-    expect(liveReview(r, submitted, { name: "N", overrides: [head("A")] }, same).hasChangesSinceSubmitted).toBe(false);
+    expect(liveReview(r, submitted, { name: "N", overrides: deck([[head("B")]]) }, same).hasChangesSinceSubmitted).toBe(true);
+    expect(liveReview(r, submitted, { name: "N", overrides: deck([[head("A")]]) }, same).hasChangesSinceSubmitted).toBe(false);
   });
 
   it("does not change what it was given", async () => {
     const { liveReview } = await import("./canvas");
     const r = base();
     const before = JSON.stringify(r);
-    liveReview(r, { name: "N", overrides: [] }, { name: "X", overrides: [head("A")] }, same);
+    liveReview(r, { name: "N", overrides: deck([[]]) }, { name: "X", overrides: deck([[head("A")]]) }, same);
     expect(JSON.stringify(r)).toBe(before);
   });
 
@@ -566,7 +569,7 @@ describe("liveReview and canSubmitReview", () => {
 
 describe("which images a Marketing design draws (instanceSource.imageIds)", () => {
   const image = (id: string, assetId: string) => ({ id, type: "image", assetId });
-  const record = (nodes: unknown[], overrides: unknown[]) => ({ document: { nodes }, overrides }) as never;
+  const record = (nodes: unknown[], overrides: unknown[]) => ({ document: { nodes }, overrides: { schemaVersion: 2, format: "single", slides: 1, fields: [overrides] } }) as never;
 
   // The first import of the hook file loads React and the UI kit; on a cold start that can pass vitest's 5 s default.
   it("is the images its revision draws plus the ones Marketing replaced them with, each once", { timeout: 30_000 }, async () => {
@@ -580,5 +583,110 @@ describe("which images a Marketing design draws (instanceSource.imageIds)", () =
   it("a design with no image asks for none", async () => {
     const { instanceSource } = await import("../components/canvas/useCanvasBootstrap");
     expect(instanceSource.imageIds(record([{ id: "head", type: "text" }], [{ nodeId: "head", text: "x" }]))).toEqual([]);
+  });
+});
+
+describe("a stashed design as a deck (designDeck) and what is saved back (storedArt)", () => {
+  const doc = (id: string) => ({ schemaVersion: 1, width: 1080, height: 1080, background: { color: "#FFFFFF" }, nodes: [{ id, type: "text", text: id }] }) as never;
+
+  it("reads a v1 single image as one slide", () => {
+    const deck = designDeck(doc("a"), 1);
+    expect(deck.slides).toHaveLength(1);
+    expect(deck.slideIds).toEqual(["slide-1"]);
+    expect(storedArt(deck, false)).toEqual(doc("a"));
+  });
+
+  it("materializes a legacy carousel by repeating its one document, with deterministic ids", () => {
+    const deck = designDeck(doc("a"), 4);
+    expect(deck.slides.map((s) => s.nodes[0].id)).toEqual(["a", "a", "a", "a"]);
+    expect(deck.slideIds).toEqual(["legacy-slide-1", "legacy-slide-2", "legacy-slide-3", "legacy-slide-4"]);
+    expect(storedArt(deck, true)).toBe(deck);
+  });
+
+  it("uses an existing v2 deck as it is, keeping each slide's own content and order", () => {
+    const deck = { schemaVersion: 2 as const, format: "carousel" as const, slides: [doc("a"), doc("b")], slideIds: ["s2", "s1"] };
+    expect(isCanvasDeck(deck)).toBe(true);
+    const read = designDeck(deck, 9);
+    expect(read.slides.map((s) => s.nodes[0].id)).toEqual(["a", "b"]);
+    expect(read.slideIds).toEqual(["s2", "s1"]);
+    expect(isCanvasDeck({ schemaVersion: 2, format: "carousel", slides: [doc("a")], slideIds: [] })).toBe(false);
+  });
+
+  it("clamps a legacy slide count to the editor's 20, and never below one", () => {
+    expect(designDeck(doc("a"), 99).slides).toHaveLength(20);
+    expect(designDeck(doc("a"), 0).slides).toHaveLength(1);
+  });
+});
+
+describe("slideIdsOf: one preview identity per Marketing slide", () => {
+  const deck = (patch: Partial<InstanceOverrides> = {}): InstanceOverrides => ({ schemaVersion: 2, format: "carousel", slides: 2, fields: [[], []], ...patch });
+
+  it("keeps stored ids", () => {
+    expect(slideIdsOf(deck({ slideIds: ["a", "b"] }))).toEqual(["a", "b"]);
+  });
+
+  it("derives unique ids from repeated bases, never reusing one", () => {
+    expect(slideIdsOf(deck({ baseSlideIds: ["s1", "s1"] }))).toEqual(["s1", "s1-2"]);
+  });
+
+  it("falls back to positions when there is no base", () => {
+    expect(slideIdsOf(deck({}))).toEqual(["slide-1", "slide-2"]);
+  });
+
+  it("gives a single image its one id", () => {
+    expect(slideIdsOf({ schemaVersion: 2, format: "single", slides: 1, fields: [[]] })).toEqual(["slide-1"]);
+  });
+});
+
+describe("editing a deck: add, delete and move keep each slide's own content and id", () => {
+  const deck = () => ({
+    schemaVersion: 2 as const,
+    format: "carousel" as const,
+    slides: [{ id: "a" }, { id: "b" }, { id: "c" }] as never[],
+    slideIds: ["s-a", "s-b", "s-c"],
+  });
+
+  it("appends a copy of the ACTIVE slide at the end under a new id, leaving the others untouched", () => {
+    const before = deck();
+    const after = addSlideCopy(before, 1, "s-new");
+    expect(after.slides.map((s) => (s as unknown as { id: string }).id)).toEqual(["a", "b", "c", "b"]);
+    expect(after.slideIds).toEqual(["s-a", "s-b", "s-c", "s-new"]);
+    expect(before.slides).toHaveLength(3); // pure
+  });
+
+  it("deletes only the chosen slide, in order, and refuses below two", () => {
+    const after = deleteSlideAt(deck(), 1);
+    expect(after.slides.map((s) => (s as unknown as { id: string }).id)).toEqual(["a", "c"]);
+    expect(after.slideIds).toEqual(["s-a", "s-c"]);
+    expect(deleteSlideAt({ ...deck(), slides: deck().slides.slice(0, 2), slideIds: ["s-a", "s-b"] }, 0).slides).toHaveLength(2);
+  });
+
+  it("moves a slide with its id and content, and stops at either end", () => {
+    const right = moveSlideBy(deck(), 0, 1);
+    expect(right.slides.map((s) => (s as unknown as { id: string }).id)).toEqual(["b", "a", "c"]);
+    expect(right.slideIds).toEqual(["s-b", "s-a", "s-c"]);
+    const left = moveSlideBy(deck(), 2, -1);
+    expect(left.slides.map((s) => (s as unknown as { id: string }).id)).toEqual(["a", "c", "b"]);
+    expect(moveSlideBy(deck(), 0, -1).slideIds).toEqual(["s-a", "s-b", "s-c"]);
+    expect(moveSlideBy(deck(), 2, 1).slideIds).toEqual(["s-a", "s-b", "s-c"]);
+  });
+
+  it("adds nothing at 20 slides", () => {
+    const full = { ...deck(), slides: Array.from({ length: 20 }, (_, i) => ({ id: String(i) })) as never[], slideIds: Array.from({ length: 20 }, (_, i) => `s${i}`) };
+    expect(addSlideCopy(full, 0, "s-new")).toBe(full);
+  });
+});
+
+describe("canvasReturnPath", () => {
+  it("keeps the three known internal destinations and drops a trailing slash", () => {
+    expect(canvasReturnPath("/canvas", "/fallback")).toBe("/canvas");
+    expect(canvasReturnPath("/templates/t1/", "/fallback")).toBe("/templates/t1");
+    expect(canvasReturnPath("/jobs/p1/edit", "/fallback")).toBe("/jobs/p1/edit");
+  });
+
+  it("falls back for anything that is not one of them", () => {
+    for (const bad of ["https://evil", "//evil", "\\evil", "/dashboard", "/templates/../x", "/jobs/p1/edit?x=1", "#", "", null, 42]) {
+      expect(canvasReturnPath(bad as never, "/canvas")).toBe("/canvas");
+    }
   });
 });

@@ -129,9 +129,12 @@ export async function lockForCopy(tx: Tx, urls: Iterable<string>, stillThere: (t
   if (!(await stillThere(tx))) throw new MediaUnavailable();
 }
 
-/** Runs `write` in a transaction that first takes the locks `prepare` asks for. With no files there is nothing to lock: it runs as it is. */
-export async function withUploads<T>(urls: Iterable<string>, prepare: (tx: Tx) => Promise<void>, write: (db: Tx) => Promise<T>, db: Db = prisma): Promise<T> {
-  if (![...urls].length) return write(db);
+/**
+ * Runs `write` in a transaction that first takes the locks `prepare` asks for. With no files there is nothing to lock:
+ * it runs as it is, unless `force` asks for a transaction anyway (a content write that must take the post lock).
+ */
+export async function withUploads<T>(urls: Iterable<string>, prepare: (tx: Tx) => Promise<void>, write: (db: Tx) => Promise<T>, db: Db = prisma, force = false): Promise<T> {
+  if (![...urls].length && !force) return write(db);
   return db.$transaction(
     async (tx) => {
       await prepare(tx);
@@ -142,7 +145,8 @@ export async function withUploads<T>(urls: Iterable<string>, prepare: (tx: Tx) =
 }
 
 /**
- * The urls (of those asked about) that something still points to: a post, a Library item, a template, or a legacy template kit.
+ * The urls (of those asked about) that something still points to: a post, a Library item, a template, a legacy template kit,
+ * or an immutable review submission (which must keep its own media even after the draft's preview is detached).
  * `ignoreJobs`: posts that do not count (the failed posts whose files the cleanup is removing: the post row stays, its files go).
  */
 export async function referencedUrls(tx: Tx, urls: string[], ignoreJobs: string[] = []): Promise<Set<string>> {
@@ -152,7 +156,8 @@ export async function referencedUrls(tx: Tx, urls: string[], ignoreJobs: string[
   const inText = await tx.$queryRaw<{ url: string }[]>`
     SELECT u AS url FROM unnest(${urls}::text[]) AS u
     WHERE EXISTS (SELECT 1 FROM "PostJob" p WHERE p."id" <> ALL(${ignoreJobs}::text[]) AND strpos(p."content", u) > 0)
-       OR EXISTS (SELECT 1 FROM "LibraryItem" l WHERE strpos(l."mediaUrls"::text, u) > 0)`;
+       OR EXISTS (SELECT 1 FROM "LibraryItem" l WHERE strpos(l."mediaUrls"::text, u) > 0)
+       OR EXISTS (SELECT 1 FROM "ContentSubmission" s WHERE u = ANY(s."mediaUrls"))`;
   for (const r of inText) found.add(r.url);
   const [templates, legacy] = await Promise.all([
     tx.template.findMany({ where: { OR: [{ previewUrl: { in: urls } }, { slideUrls: { hasSome: urls } }] }, select: { previewUrl: true, slideUrls: true } }),

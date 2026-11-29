@@ -49,7 +49,7 @@ export function CanvasDesignBlock({ template, onChanged }: { template: DesignTem
     try {
       // One request: the server creates the design and links it in a single transaction, so a refusal leaves no design behind.
       const { design } = await createDesignForTemplate(template.id);
-      router.push(`/canvas/${design.id}`);
+      router.push(`/canvas/${design.id}?returnTo=${encodeURIComponent(`/templates/${template.id}`)}`);
     } catch (err) {
       fail(err, "The Canvas design could not be created. Nothing was changed.");
       onChanged(); // another tab may have linked a design first: the page shows what the server has now
@@ -114,7 +114,7 @@ export function CanvasDesignBlock({ template, onChanged }: { template: DesignTem
           <p className="type-body-r-xs text-muted">Unpublishing stops new Marketing designs from this template. Designs Marketing already made from it keep working.</p>
           <div className="flex flex-wrap gap-2">
             <Button asChild variant="secondary" size="sm">
-              <Link href={`/canvas/${template.designId}`}>
+              <Link href={`/canvas/${template.designId}?returnTo=${encodeURIComponent(`/templates/${template.id}`)}`}>
                 <ExternalLinkIcon /> Open in Canvas
               </Link>
             </Button>

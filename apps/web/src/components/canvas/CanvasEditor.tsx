@@ -5,7 +5,7 @@ import type { CanvasDocument, CanvasNode, CanvasStageHandle, ExportOptions, Hist
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useToast } from "@/components/Toast";
 import type { Saved } from "@/lib/autosave";
-import { STORAGE_UNSUPPORTED_MESSAGE, canvasProblem, editorFonts, getDesign, loadAsset, saveDesign, uploadCanvasAsset } from "@/lib/canvas";
+import { STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, canvasProblem, deleteSlideAt, designDeck, editorFonts, getDesign, loadAsset, moveSlideBy, saveDesign, storedArt, uploadCanvasAsset, type CanvasDeck } from "@/lib/canvas";
 import type { CanvasEngine, LoadedDesign } from "./useCanvasBootstrap";
 import { CanvasShell } from "./CanvasShell";
 import { ExportMenu } from "./ExportMenu";
@@ -14,6 +14,7 @@ import { LayersPanel } from "./LayersPanel";
 import { PublishAction } from "./PublishAction";
 import { ReviewIndicator } from "./ReviewIndicator";
 import { needsBanner, SaveBanner, SaveStatus } from "./SaveStatus";
+import { SlideNavigator } from "./SlideNavigator";
 import { Toolbar } from "./Toolbar";
 import { useAutosave } from "./useAutosave";
 
@@ -44,12 +45,16 @@ export const slugOf = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}
  * the selection, the decoded images, and the keyboard. The Konva engine comes in as a prop because it loads in the
  * browser only; everything runtime is taken from it, never imported. Mount it once per design (key it by id).
  */
-export function CanvasEditor({ engine, design }: { engine: CanvasEngine; design?: LoadedDesign }) {
+export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngine; design?: LoadedDesign; backHref?: string }) {
   const { CanvasStage, createDocument, createShape, createText, createImage, addNode, updateNode, removeNode, moveNode, nodeById, canAdd, cleanName, textRoom, editableLayers, LIMITS } = engine;
   const { createHistory, commit, seal, undo, redo, canUndo, canRedo, ExportError } = engine;
   const toast = useToast();
 
-  const [history, setHistory] = useState<History<CanvasDocument>>(() => createHistory(design?.document ?? createDocument()));
+  const carousel = design?.template?.format === "carousel";
+  // A v1 design is one slide; a legacy carousel repeats that document for its template's slide count until it is edited.
+  const [history, setHistory] = useState<History<CanvasDeck>>(() => createHistory(designDeck(design?.document ?? createDocument(), carousel ? (design?.template?.slides ?? 2) : 1)));
+  const initialDeck = useRef(history.present).current;
+  const [at, setAt] = useState(0);
   const [name, setName] = useState(design?.name ?? TITLE);
   const [selection, setSelection] = useState<string | null>(null);
   const [images, setImages] = useState<ReadonlyMap<string, HTMLImageElement>>(() => design?.images ?? new Map());
@@ -61,7 +66,9 @@ export function CanvasEditor({ engine, design }: { engine: CanvasEngine; design?
   const stage = useRef<CanvasStageHandle>(null);
   const fonts = useMemo(() => editorFonts(), []);
 
-  const doc = history.present;
+  const deck = history.present;
+  const active = Math.min(at, deck.slides.length - 1);
+  const doc = deck.slides[active];
   // Undo can remove the selected layer; then nothing is selected.
   const selected: CanvasNode | undefined = nodeById(doc, selection);
   const selectedId = selected?.id ?? null;
@@ -69,23 +76,27 @@ export function CanvasEditor({ engine, design }: { engine: CanvasEngine; design?
   // ── Saving (a saved design only) ──────────────────────────────────────────
   /** Reload latest after a conflict: the server's version replaces everything here, history included. */
   const onReload = useCallback(
-    (next: Saved<CanvasDocument>) => {
+    (next: Saved<CanvasDeck>) => {
       setHistory(createHistory(next.doc));
       setName(next.name);
       setSelection(null);
+      setAt(0);
     },
     [createHistory],
   );
   // Stable: the autosave makes its controller when this changes, so it is memoized on the loaded design (never rebuilt per render).
-  const savedItem = useMemo(() => (design ? { id: design.id, version: design.version, name: design.name, value: design.document } : undefined), [design]);
-  const autosave = useAutosave<CanvasDocument>({
+  const savedItem = useMemo(
+    () => (design ? { id: design.id, version: design.version, name: design.name, value: initialDeck } : undefined),
+    [design, initialDeck],
+  );
+  const autosave = useAutosave<CanvasDeck>({
     item: savedItem,
-    value: doc,
+    value: deck,
     name,
-    save: (id, version, snapshot) => saveDesign(id, { version, document: snapshot.doc, name: snapshot.name }),
+    save: (id, version, snapshot) => saveDesign(id, { version, document: storedArt(snapshot.doc, carousel), name: snapshot.name }),
     fetchLatest: async (id) => {
       const { design: latest } = await getDesign(id);
-      return { version: latest.version, doc: latest.document, name: latest.name };
+      return { version: latest.version, doc: designDeck(latest.document, carousel ? (latest.template?.slides ?? 2) : 1), name: latest.name };
     },
     onReload,
   });
@@ -127,11 +138,64 @@ export function CanvasEditor({ engine, design }: { engine: CanvasEngine; design?
   }, [doc, images, toast]);
 
   // ── Editing ───────────────────────────────────────────────────────────────
-  /** Applies a change to the document as one undo step (or merges into the last one when `key` repeats). */
+  /** Applies a change to the ACTIVE slide as one undo step (or merges into the last one when `key` repeats). */
   const edit = useCallback(
-    (change: (d: CanvasDocument) => CanvasDocument, key: string | null = null) => setHistory((h) => commit(h, change(h.present), key)),
+    (change: (d: CanvasDocument) => CanvasDocument, key: string | null = null) =>
+      setHistory((h) => {
+        const i = Math.min(at, h.present.slides.length - 1);
+        const next = change(h.present.slides[i]);
+        if (next === h.present.slides[i]) return h;
+        const slides = h.present.slides.slice();
+        slides[i] = next;
+        return commit(h, { ...h.present, slides }, key);
+      }),
+    [at, commit],
+  );
+  const changeDeck = useCallback(
+    (change: (d: CanvasDeck) => CanvasDeck) =>
+      setHistory((h) => {
+        const next = change(h.present);
+        return next === h.present ? h : commit(h, next);
+      }),
     [commit],
   );
+
+  const selectSlide = (i: number) => {
+    setAt(i);
+    setSelection(null);
+  };
+
+  /** Appends a copy of the active slide's CURRENT state, at the end: its own id, so later edits and reordering stay apart. */
+  const addSlide = () => {
+    if (deck.slides.length >= 20) {
+      toast.warning("A carousel has at most 20 slides.");
+      return;
+    }
+    const id = engine.newNodeId();
+    changeDeck((d) => addSlideCopy(d, at, id));
+    setAt(deck.slides.length);
+    setSelection(null);
+  };
+
+  const deleteSlide = () => {
+    if (deck.slides.length <= 2) {
+      toast.warning("A carousel needs at least 2 slides.");
+      return;
+    }
+    changeDeck((d) => deleteSlideAt(d, at));
+    setAt(Math.max(0, Math.min(at, deck.slides.length - 2)));
+    setSelection(null);
+  };
+
+  /** Moves the active slide one place; its id (and its content) travels with it, so the number is only the new position. */
+  const moveSlide = (by: -1 | 1) => {
+    const to = at + by;
+    if (to < 0 || to >= deck.slides.length) return;
+    changeDeck((d) => moveSlideBy(d, at, by));
+    setAt(to);
+    setSelection(null);
+  };
+
   const patch = useCallback((id: string, p: NodePatch, key: string | null = null) => edit((d) => updateNode(d, id, p), key), [edit, updateNode]);
 
   const add = (node: CanvasNode) => {
@@ -222,6 +286,7 @@ export function CanvasEditor({ engine, design }: { engine: CanvasEngine; design?
     <>
       <CanvasShell
         title={name}
+        backHref={backHref}
         onRename={design ? rename : undefined}
         nameMaxLength={LIMITS.designName.max}
         status={design ? <SaveStatus info={autosave.info} onRetry={autosave.retry} /> : undefined}
@@ -254,7 +319,7 @@ export function CanvasEditor({ engine, design }: { engine: CanvasEngine; design?
                 revision={revision}
                 version={autosave.version}
                 dirty={autosave.info.dirty}
-                doc={doc}
+                deck={deck}
                 analyse={editableLayers}
                 flush={autosave.flush}
                 currentVersion={autosave.currentVersion}
@@ -290,21 +355,38 @@ export function CanvasEditor({ engine, design }: { engine: CanvasEngine; design?
           />
         }
       >
-        <CanvasStage
-          ref={stage}
-          doc={doc}
-          selectedId={selectedId}
-          images={images}
-          fonts={fonts}
-          onSelect={setSelection}
-          onChange={(id, p) => patch(id, p)}
-          onEditText={(id) => {
-            setSelection(id);
-            setTextSignal((n) => n + 1);
-          }}
-          onZoomChange={setZoom}
-          className="absolute inset-0 touch-none overflow-hidden outline-none data-[panning]:cursor-grab"
-        />
+        <div className="flex h-full min-h-0 flex-col">
+          <div className="relative min-h-0 flex-1">
+            <CanvasStage
+              ref={stage}
+              doc={doc}
+              selectedId={selectedId}
+              images={images}
+              fonts={fonts}
+              onSelect={setSelection}
+              onChange={(id, p) => patch(id, p)}
+              onEditText={(id) => {
+                setSelection(id);
+                setTextSignal((n) => n + 1);
+              }}
+              onZoomChange={setZoom}
+              className="absolute inset-0 touch-none overflow-hidden outline-none data-[panning]:cursor-grab"
+            />
+          </div>
+          {carousel && (
+            <SlideNavigator
+              engine={engine}
+              slides={deck.slides}
+              active={active}
+              images={images}
+              max={20}
+              onSelect={selectSlide}
+              onAdd={addSlide}
+              onDelete={deleteSlide}
+              onMove={moveSlide}
+            />
+          )}
+        </div>
       </CanvasShell>
 
       <ConfirmDialog

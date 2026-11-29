@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { RevisionUnreadable, manifestSchema, readOverrides, sameOverrides, storable, type OverrideEntry } from "./canvas.js";
+import { RevisionUnreadable, manifestSchema, readInstanceOverrides, sameInstanceOverrides, storable, type InstanceOverrides, type OverrideEntry } from "./canvas.js";
 
 /**
  * Design review (phase 6): what Marketing submits and what a designer answers. Pure functions and request bodies only; the
@@ -120,11 +120,11 @@ export interface LatestSubmission {
   overrides: unknown;
 }
 
-/** The instance as it is stored now. `overrides` is the normalized entry list (readOverrides). */
+/** The instance as it is stored now. `overrides` is the normalized deck (readInstanceOverrides). */
 export interface WorkingState {
   version: number;
   name: string;
-  overrides: readonly OverrideEntry[];
+  overrides: InstanceOverrides;
 }
 
 /**
@@ -139,9 +139,9 @@ export interface WorkingState {
 export function changedSince(latest: LatestSubmission | null, now: WorkingState): boolean {
   if (!latest) return true;
   if (latest.instanceVersion === now.version) return false;
-  const stored = readOverrides(latest.overrides);
+  const stored = readInstanceOverrides(latest.overrides);
   if (!stored) return true; // a snapshot that cannot be read proves nothing: let the person submit again
-  return latest.name !== now.name || !sameOverrides(stored, now.overrides);
+  return latest.name !== now.name || !sameInstanceOverrides(stored, now.overrides);
 }
 
 /** The latest submission and its review, with what the summary reports about them. */

@@ -60,6 +60,8 @@ interface TemplateRow {
   linkUrl: string | null;
   published: boolean;
   designId: string | null;
+  format?: string | null;
+  slides?: number | null;
 }
 interface RevisionRow {
   id: string;
@@ -89,6 +91,8 @@ const h = vi.hoisted(() => ({
   users: [] as Array<{ id: string; name: string }>,
   clock: 0,
   createFails: false,
+  // Step 5: what the post using the instance answers about its review state (null = no such post).
+  decidedPost: null as { approvalStatus: string | null } | null,
   // What ran, in order. "tx:" and "out:" say whether a read happened inside a $transaction; "lock:" is a FOR UPDATE.
   log: [] as string[],
   inTx: false,
@@ -154,7 +158,7 @@ const matches = (d: DesignRow, w: Cond): boolean => {
   );
 };
 // The database's own rules for a Design row (the migration's Design_shape_check): a template has its document and none of the
-// instance columns; an instance has no document and has both its base revision and its overrides.
+// instance columns; an instance has both its base revision and its overrides and may also carry a frozen clone of its deck.
 const shapeError = (d: DesignRow): string | null => {
   const hasDoc = d.document !== undefined && d.document !== null;
   const base = d.baseRevisionId ?? null;
@@ -162,7 +166,7 @@ const shapeError = (d: DesignRow): string | null => {
   // Design_archive_check: only an instance can be archived.
   if (d.archivedAt && d.kind !== "instance") return `new row for relation "Design" violates check constraint "Design_archive_check" (${d.kind})`;
   if (d.kind === "template" && hasDoc && base === null && ov === null) return null;
-  if (d.kind === "instance" && !hasDoc && base !== null && ov !== null) return null;
+  if (d.kind === "instance" && base !== null && ov !== null) return null;
   return `new row for relation "Design" violates check constraint "Design_shape_check" (${d.kind})`;
 };
 /** The database's foreign keys that point at a Design: a template, a pinning instance, or a submission. */
@@ -301,6 +305,8 @@ const reviewCheck = (r: ReviewRow): string | null => {
 // The store lives in `h` and the helpers above are only called when a query runs, never while this factory runs.
 vi.mock("../lib/prisma.js", () => {
   const client = {
+    // Step 5: a member's autosave is refused once a post using the design is in review or approved (none by default).
+    postJob: { findFirst: async () => h.decidedPost },
     designAsset: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
         if (h.createFails) throw new Error("db down");
@@ -317,6 +323,9 @@ vi.mock("../lib/prisma.js", () => {
         trace("designAsset.count");
         return h.rows.filter((r) => where.id.in.includes(r.id) && r.workspaceId === where.workspaceId).length;
       }),
+      findMany: vi.fn(async ({ where }: { where: { id: { in: string[] }; workspaceId: string } }) =>
+        h.rows.filter((r) => where.id.in.includes(r.id) && r.workspaceId === where.workspaceId),
+      ),
     },
     design: {
       findMany: vi.fn(async ({ where, take, select, orderBy }: { where: Where; take: number; select: Record<string, Spec>; orderBy?: Array<Record<string, "desc">> }) => {
@@ -606,6 +615,8 @@ vi.mock("../lib/auth/withAuth.js", () => ({
     if (!h.authed) return reply.status(401).send({ error: "Unauthorized" });
   },
   getUser: () => ({ id: h.userId }),
+  // Step 5: the instance autosave asks the role before refusing a member's save while the post is in review
+  getWorkspaceRole: async () => h.role,
   getWorkspaceId: () => {
     if (!h.workspace) throw new Error("no workspace");
     return h.workspace;
@@ -624,7 +635,7 @@ import { LocalDiskStorage } from "../lib/storage.js";
 type Fn = ReturnType<typeof vi.fn>;
 const db = prisma as unknown as {
   design: Record<"findMany" | "create" | "findFirst" | "updateMany" | "deleteMany" | "count", Fn>;
-  designAsset: { count: Fn; findFirst: Fn };
+  designAsset: { count: Fn; findFirst: Fn; findMany: Fn };
   template: Record<"findFirst" | "updateMany", Fn>;
   designRevision: Record<"findFirst" | "create", Fn>;
   designSubmission: Record<"create" | "findFirst" | "findMany" | "count" | "update" | "updateMany" | "delete" | "deleteMany", Fn>;
@@ -690,6 +701,7 @@ beforeEach(() => {
   h.onLock = null;
   h.clock = 0;
   h.createFails = false;
+  h.decidedPost = null;
   for (const fn of [...Object.values(db.design), ...Object.values(db.template), ...Object.values(db.designRevision), ...Object.values(db.designSubmission), ...Object.values(db.designReviewRequest), db.workspaceMember.count, db.user.findMany, db.$transaction, db.$queryRaw]) fn.mockClear();
   db.designAsset.count.mockClear();
   db.designAsset.findFirst.mockClear();
@@ -1616,13 +1628,13 @@ describe("POST /canvas/designs/:id/publish", () => {
   it("a hidden layer that is protected does not block a publish", async () => {
     seedDesign({ id: "d1", version: 1, document: docOf(textLayer("p", { visible: false }), textLayer("t", { permission: "text" })) });
     expect((await publish("d1", { version: 1 })).statusCode).toBe(201);
-    expect(h.revisions[0].manifest).toEqual({ schemaVersion: 1, fields: [{ nodeId: "t", kind: "text" }] });
+    expect(h.revisions[0].manifest).toMatchObject({ schemaVersion: 1, fields: [{ nodeId: "t", kind: "text" }], previews: [expect.stringContaining("canvas-previews/")] });
   });
 
   it("a design with nothing editable can still be published (the manifest is empty)", async () => {
     seedDesign({ id: "d1", version: 1 });
     expect((await publish("d1", { version: 1 })).statusCode).toBe(201);
-    expect(h.revisions[0].manifest).toEqual({ schemaVersion: 1, fields: [] });
+    expect(h.revisions[0].manifest).toMatchObject({ schemaVersion: 1, fields: [], previews: [expect.stringContaining("canvas-previews/")] });
   });
 
   it("checks the images again: an asset of another workspace or a made-up one is UNKNOWN_ASSET, nothing is written", async () => {
@@ -2249,6 +2261,95 @@ describe("POST /canvas/instances: customize a published template", () => {
     expect(res.body).not.toContain("manifest");
   });
 
+  it("clones every published slide of a carousel into the instance, with one independent base per slide", async () => {
+    seedCampaign({ revisions: 1 });
+    h.templates[0].format = "carousel";
+    h.templates[0].slides = 3;
+    const docs = ["One", "Two", "Three"].map((text) => docOf(textLayer("head", { permission: "text", text })));
+    const oneManifest = { schemaVersion: 1, fields: [{ nodeId: "head", kind: "text" }] };
+    const deck = { schemaVersion: 2, format: "carousel", slideIds: ["s1", "s2", "s3"], slides: docs };
+    h.revisions[0].document = deck;
+    h.revisions[0].manifest = { schemaVersion: 2, slideIds: ["s1", "s2", "s3"], slides: [oneManifest, oneManifest, oneManifest] };
+
+    const res = await customize("tpl");
+    expect(res.statusCode).toBe(201);
+    const instance = res.json().instance as { id: string; version: number };
+    const row = h.designs.find((d) => d.id === instance.id)!;
+    expect(row.document).toEqual(deck);
+    expect(row.overrides).toEqual({ schemaVersion: 2, format: "carousel", slides: 3, baseSlideIds: ["s1", "s2", "s3"], slideIds: ["slide-1", "slide-2", "slide-3"], fields: [[], [], []] });
+
+    const got = (await getInstance(instance.id)).json().instance;
+    expect(got.slides.map((s: { id: string }) => s.id)).toEqual(["s1", "s2", "s3"]);
+    expect(got.slides.map((s: { document: unknown }) => s.document)).toEqual(docs);
+    expect(got.document).toEqual(docs[0]);
+
+    const edited = await putInstance(instance.id, {
+      version: 1,
+      overrides: { schemaVersion: 2, format: "carousel", slides: 3, baseSlideIds: ["s1", "s2", "s3"], fields: [[], [{ nodeId: "head", text: "Two changed" }], []] },
+    });
+    expect(edited.statusCode).toBe(200);
+    const after = (await getInstance(instance.id)).json().instance;
+    expect(after.overrides.fields[1]).toEqual([{ nodeId: "head", text: "Two changed" }]);
+    expect(after.slides[0].document).toEqual(docs[0]);
+    expect(after.slides[2].document).toEqual(docs[2]);
+
+    // Add Slide reuses the active cloned base; duplicate base ids are allowed because the new slide starts as a copy.
+    const added = await putInstance(instance.id, {
+      version: 2,
+      overrides: {
+        schemaVersion: 2,
+        format: "carousel",
+        slides: 4,
+        baseSlideIds: ["s1", "s2", "s3", "s2"],
+        fields: [[], [{ nodeId: "head", text: "Two changed" }], [], [{ nodeId: "head", text: "Four changed" }]],
+      },
+    });
+    expect(added.statusCode).toBe(200);
+    const afterAdd = (await getInstance(instance.id)).json().instance;
+    expect(afterAdd.overrides.slides).toBe(4);
+    expect(afterAdd.overrides.baseSlideIds).toEqual(["s1", "s2", "s3", "s2"]);
+    expect(afterAdd.overrides.fields[1]).toEqual([{ nodeId: "head", text: "Two changed" }]);
+    expect(afterAdd.overrides.fields[3]).toEqual([{ nodeId: "head", text: "Four changed" }]);
+    expect(afterAdd.slides[1].document).toEqual(docs[1]);
+
+    await customize("tpl");
+    expect(h.designs.find((d) => d.id === instance.id)!.overrides).toEqual(row.overrides);
+  });
+
+  it("materialises a legacy one-document carousel into the same number of clones, without losing the document", async () => {
+    seedCampaign({ revisions: 1 });
+    h.templates[0].format = "carousel";
+    h.templates[0].slides = 3;
+    const original = h.revisions[0].document;
+
+    const res = await customize("tpl");
+    expect(res.statusCode).toBe(201);
+    const row = h.designs.find((d) => d.id === res.json().instance.id)!;
+    const cloned = row.document as { slides: unknown[]; slideIds: string[] };
+    expect(cloned.slides).toEqual([original, original, original]);
+    expect(cloned.slideIds).toEqual(["legacy-slide-1", "legacy-slide-2", "legacy-slide-3"]);
+    expect(row.overrides).toMatchObject({ format: "carousel", slides: 3, baseSlideIds: ["legacy-slide-1", "legacy-slide-2", "legacy-slide-3"] });
+  });
+
+  it("clones the immutable published revision, never the designer's later working draft", async () => {
+    seedCampaign({ revisions: 1 });
+    h.templates[0].format = "carousel";
+    h.templates[0].slides = 3;
+    const doc = (text: string) => docOf(textLayer("head", { permission: "text", text }));
+    const slideIds = ["s1", "s2", "s3"];
+    const oneManifest = { schemaVersion: 1, fields: [{ nodeId: "head", kind: "text" }] };
+    const publishedDeck = { schemaVersion: 2, format: "carousel", slideIds, slides: [doc("Published one"), doc("Published two"), doc("Published three")] };
+    h.revisions[0].document = publishedDeck;
+    h.revisions[0].manifest = { schemaVersion: 2, slideIds, slides: [oneManifest, oneManifest, oneManifest] };
+    // The designer keeps editing the working design after publishing: the instance must not see this.
+    h.designs.find((d) => d.id === "base")!.document = { schemaVersion: 2, format: "carousel", slideIds, slides: [doc("Draft one"), doc("Draft two"), doc("Draft three")] };
+
+    const res = await customize("tpl");
+    expect(res.statusCode).toBe(201);
+    const row = h.designs.find((d) => d.id === res.json().instance.id)!;
+    expect(row.document).toEqual(publishedDeck);
+  });
+
   it("works for a Canvas-only template and for one that has a Figma link as well", async () => {
     seedCampaign({ linkUrl: null });
     expect((await customize("tpl")).statusCode).toBe(201);
@@ -2544,6 +2645,28 @@ describe("PUT /canvas/instances/:id: the complete override set, checked against 
     expect(row().version).toBe(2);
     expect(row().overrides).toEqual({ schemaVersion: 1, fields: [{ nodeId: "head", text: "Mine" }] });
     expect(row().document ?? null).toBeNull();
+  });
+
+  it("refuses a member's save once the post it belongs to is decided, and never for an admin", async () => {
+    h.decidedPost = { approvalStatus: "approved" };
+    const locked = await putInstance(id, { version: 1, overrides: [{ nodeId: "head", text: "Late" }] });
+    expect(locked.statusCode).toBe(403);
+    expect(locked.json()).toEqual({ error: "Approved posts are locked. Ask an admin to change them.", code: "FORBIDDEN" });
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+    expect(row().version).toBe(1);
+
+    h.decidedPost = { approvalStatus: "pending" };
+    const inReview = await putInstance(id, { version: 1, overrides: [{ nodeId: "head", text: "Late" }] });
+    expect(inReview.statusCode).toBe(403);
+    expect(inReview.json()).toMatchObject({ code: "IN_REVIEW" });
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+
+    h.decidedPost = null; // the post is a plain draft again (sent back, or never sent)
+    expect((await putInstance(id, { version: 1, overrides: [{ nodeId: "head", text: "Late" }] })).statusCode).toBe(200);
+
+    h.role = "admin";
+    h.decidedPost = { approvalStatus: "approved" };
+    expect((await putInstance(id, { version: 2, overrides: [{ nodeId: "head", text: "Admin fix" }] })).statusCode).toBe(200);
   });
 
   it("REPLACES the whole set: what the body leaves out goes back to the revision's value", async () => {
@@ -3007,11 +3130,12 @@ describe("DELETE /canvas/designs/:id: a design Marketing made designs from canno
 });
 
 describe("the database's own rules, as the test double enforces them (so the routes are tested against them)", () => {
-  it("a template design can never be written without its document, nor an instance with one (Design_shape_check)", async () => {
+  it("a template design can never be written without its document, and an instance needs its revision and overrides (Design_shape_check)", async () => {
     h.role = "member";
     seedCampaign();
     await expect(db.design.create({ data: { workspaceId: "ws-1", kind: "template", name: "x", document: null }, select: { id: true } })).rejects.toMatchObject({ code: "P2004" });
-    await expect(db.design.create({ data: { workspaceId: "ws-1", kind: "instance", name: "x", document: BLANK_DOCUMENT, baseRevisionId: "r-base-1", overrides: { schemaVersion: 1, fields: [] } }, select: { id: true } })).rejects.toMatchObject({ code: "P2004" });
+    // An instance MAY carry the frozen clone of its published deck (Step 2), as long as its pin and overrides are there.
+    await expect(db.design.create({ data: { workspaceId: "ws-1", kind: "instance", name: "x", document: BLANK_DOCUMENT, baseRevisionId: "r-base-1", overrides: { schemaVersion: 1, fields: [] } }, select: { id: true } })).resolves.toMatchObject({ id: expect.any(String) });
     await expect(db.design.create({ data: { workspaceId: "ws-1", kind: "instance", name: "x", overrides: { schemaVersion: 1, fields: [] } }, select: { id: true } })).rejects.toMatchObject({ code: "P2004" });
   });
 
@@ -4120,5 +4244,99 @@ describe("a saved Canvas design draft: save, leave, resume, update, submit", () 
     expect(res.statusCode).toBe(409);
     expect((await getInstance(id)).json().instance.overrides).toEqual([{ nodeId: "head", text: "Saved" }]);
     expect(h.submissions).toHaveLength(0);
+  });
+});
+
+describe("publishing an authored carousel deck", () => {
+  const slide = (id: string, text: string) => ({ ...BLANK_DOCUMENT, nodes: [{ ...textLayer(id, { permission: "text", text }) }] });
+  const deck = (n: number) => ({
+    schemaVersion: 2,
+    format: "carousel",
+    slides: Array.from({ length: n }, (_, i) => slide(`t${i}`, `Slide ${i + 1}`)),
+    slideIds: Array.from({ length: n }, (_, i) => `slide-${i + 1}`),
+  });
+
+  it("freezes every slide and one manifest per slide, in the order authored", async () => {
+    seedTemplate({ id: "t1", designId: "d1", format: "carousel", slides: 2 });
+    seedDesign({ id: "d1", version: 1, document: deck(2) });
+    const res = await publish("d1", { version: 1 });
+    expect(res.statusCode).toBe(201);
+    expect(h.revisions[0].document).toEqual(deck(2));
+    expect(h.revisions[0].manifest).toMatchObject({
+      schemaVersion: 2,
+      slideIds: ["slide-1", "slide-2"],
+      slides: [
+        { schemaVersion: 1, fields: [{ nodeId: "t0", kind: "text" }] },
+        { schemaVersion: 1, fields: [{ nodeId: "t1", kind: "text" }] },
+      ],
+    });
+    const previews = (h.revisions[0].manifest as { previews: string[] }).previews;
+    expect(previews).toHaveLength(2);
+    expect(previews[0]).toContain("canvas-previews/");
+    expect(previews[0].endsWith("1.png")).toBe(true);
+    expect(previews[1].endsWith("2.png")).toBe(true);
+    // Immutability: publishing again at the same version writes nothing and leaves the first revision exactly as it was.
+    const first = structuredClone(h.revisions[0]);
+    expect((await publish("d1", { version: 1 })).json()).toMatchObject({ code: "NO_CHANGES" });
+    expect(h.revisions[0]).toEqual(first);
+  });
+
+  it("materializes a legacy one-document carousel to the template's slide count, with deterministic ids", async () => {
+    seedTemplate({ id: "t1", designId: "d1", format: "carousel", slides: 3 });
+    const one = slide("head", "Same");
+    seedDesign({ id: "d1", version: 1, document: one });
+    expect((await publish("d1", { version: 1 })).statusCode).toBe(201);
+    expect(h.revisions[0].document).toMatchObject({ schemaVersion: 2, format: "carousel", slides: [one, one, one], slideIds: ["legacy-slide-1", "legacy-slide-2", "legacy-slide-3"] });
+  });
+
+  it("refuses a deck whose slide count is not the template's, and a deck for a single-image template", async () => {
+    seedTemplate({ id: "t1", designId: "d1", format: "carousel", slides: 4 });
+    seedDesign({ id: "d1", version: 1, document: deck(2) });
+    const wrong = await publish("d1", { version: 1 });
+    expect(wrong.statusCode).toBe(409);
+    expect(wrong.json()).toMatchObject({ code: "SLIDE_COUNT" });
+    expect(h.revisions).toHaveLength(0);
+
+    h.templates = [];
+    seedTemplate({ id: "t1", designId: "d1", format: "single", slides: null });
+    const single = await publish("d1", { version: 1 });
+    expect(single.statusCode).toBe(400);
+    expect(single.json()).toMatchObject({ code: "INVALID_DOCUMENT" });
+  });
+
+  it("saves a deck (v2) and a single image (v1) through the same endpoint", async () => {
+    seedDesign({ id: "d1", version: 1 });
+    const saved = await put("d1", { version: 1, document: deck(2) });
+    expect(saved.statusCode).toBe(200);
+    expect(h.designs[0].document).toEqual(deck(2));
+    const single = slide("head", "One");
+    expect((await put("d1", { version: 2, document: single })).statusCode).toBe(200);
+    expect(h.designs[0].document).toEqual(single);
+  });
+
+  it("keeps an attached template's slide count in step with the saved deck, and leaves a single image alone", async () => {
+    seedDesign({ id: "d1", version: 1 });
+    seedTemplate({ id: "t1", designId: "d1", format: "carousel", slides: 2 });
+    expect((await put("d1", { version: 1, document: deck(3) })).statusCode).toBe(200);
+    expect(db.template.updateMany).toHaveBeenCalledWith({ where: { designId: "d1", workspaceId: "ws-1" }, data: { slides: 3 } });
+    expect((await put("d1", { version: 2, document: slide("head", "One") })).statusCode).toBe(200);
+    expect(db.template.updateMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reading a saved carousel deck", () => {
+  it("returns the whole deck from GET /canvas/designs/:id, and v1 documents unchanged", async () => {
+    const deck = {
+      schemaVersion: 2,
+      format: "carousel",
+      slides: [BLANK_DOCUMENT, BLANK_DOCUMENT],
+      slideIds: ["slide-1", "slide-2"],
+    };
+    seedDesign({ id: "d1", version: 1, document: deck });
+    const got = await app.inject({ method: "GET", url: "/canvas/designs/d1" });
+    expect(got.statusCode).toBe(200);
+    expect(got.json().design.document).toEqual(deck);
+    h.designs[0].document = BLANK_DOCUMENT;
+    expect((await app.inject({ method: "GET", url: "/canvas/designs/d1" })).json().design.document).toEqual(BLANK_DOCUMENT);
   });
 });

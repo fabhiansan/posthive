@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { getUser, getWorkspaceId } from "../lib/auth/withAuth.js";
 import { canvasWithAuth as withAuth } from "../lib/canvasAuthGate.js"; // the gated withAuth, see lib/canvasAuthGate.ts
 import { prisma } from "../lib/prisma.js";
-import { INSTANCE_PAGE, RevisionUnreadable, decodeCursor, encodeCursor, parseLimit, readOverrides, validateOverrides } from "../lib/canvas.js";
+import { INSTANCE_PAGE, RevisionUnreadable, decodeCursor, encodeCursor, isCanvasDeck, parseLimit, readInstanceOverrides, validateInstanceOverrides } from "../lib/canvas.js";
 import { ARCHIVED, YOURS, contentEditorOnly, designerOnly, errorCode, invalidBody, isRefusal, jsonOnly, lockInstance, notFound, refuse, wellFormedId } from "../lib/canvasHttp.js";
 import { changedFields, changedSince, composeDocument, decisionBody, submitBody } from "../lib/canvasReview.js";
 import { latestSubmission, namesOf } from "../lib/canvasReviewDb.js";
@@ -52,8 +52,10 @@ export async function canvasReviewRoutes(app: FastifyInstance): Promise<void> {
           select: { version: true, name: true, overrides: true, baseRevision: { select: { id: true, document: true, manifest: true } } },
         });
         if (!row) return refuse(404, "Design not found");
-        const stored = readOverrides(row.overrides);
+        const stored = readInstanceOverrides(row.overrides);
         if (!row.baseRevision || !stored) throw new Error(`Design ${id} is not a valid instance.`); // damaged, not missing: fails closed, nothing is written
+        // A deck revision's slides are not reviewable through the one-document snapshot yet (carousel T7 stays gated).
+        if (isCanvasDeck(row.baseRevision.document)) return refuse(409, "Carousel review is not available yet. Submit a single-image design for now.", "DECK_REVIEW_PENDING");
         if (row.version !== version) return refuse(409, "This design was changed somewhere else. Reload it and try again.", "VERSION_CONFLICT");
 
         // Review is the design team's: with nobody to answer, a submission would wait for ever.
@@ -66,13 +68,15 @@ export async function canvasReviewRoutes(app: FastifyInstance): Promise<void> {
 
         // The stored set is checked against the pinned revision again, like a save: a set that no longer validates, or a revision
         // that is not what publishing wrote, is damage and fails closed (a logged 500, nothing written).
-        const checked = validateOverrides(row.baseRevision, stored);
+        const checked = validateInstanceOverrides(row.baseRevision, stored);
         if (!checked.ok) throw new Error(`The overrides of design ${id} no longer validate: ${checked.code}`);
-        const assetIds = [...new Set(checked.fields.flatMap((f) => ("assetId" in f ? [f.assetId] : [])))];
+        const assetIds = [...new Set(checked.overrides.fields.flatMap((f) => f.flatMap((e) => ("assetId" in e ? [e.assetId] : []))))];
         if (assetIds.length > 0 && (await tx.designAsset.count({ where: { id: { in: assetIds }, workspaceId } })) !== assetIds.length) {
           return refuse(409, "An image in this design is no longer available in this workspace. Replace it and try again.", "UNKNOWN_ASSET");
         }
-        const document = composeDocument(row.baseRevision, checked.fields);
+        // The immutable review snapshot keeps the whole deck in `overrides`; its preview document is the first slide
+        // (the existing single-document review/T7 renderer stays unchanged). A later slice can render every slide.
+        const document = composeDocument(row.baseRevision, checked.overrides.fields[0] ?? []);
 
         // The previous pending review (if any) is replaced: both columns in one statement, because of the table's CHECK.
         await tx.designReviewRequest.updateMany({ where: { pendingInstanceId: id, status: "pending" }, data: { status: "superseded", pendingInstanceId: null } });
@@ -85,7 +89,10 @@ export async function canvasReviewRoutes(app: FastifyInstance): Promise<void> {
             name: row.name,
             note: note || null,
             baseRevisionId: row.baseRevision.id,
-            overrides: row.overrides as Prisma.InputJsonObject, // exactly what the instance held
+            // A single image keeps the old flat JSON; a carousel stores the whole deck.
+            overrides: (checked.overrides.format === "single" && checked.overrides.slides === 1
+              ? { schemaVersion: 1, fields: checked.overrides.fields[0] }
+              : checked.overrides) as unknown as Prisma.InputJsonObject,
             document: document as Prisma.InputJsonObject,
             submittedByUserId: userId,
           },

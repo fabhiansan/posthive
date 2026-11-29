@@ -136,12 +136,16 @@ export function ChecklistCard({ template: t }: { template: DesignTemplate }) {
 
 /** The slides of a carousel, one picture each with its name under it. Nothing is drawn for a template with none. */
 export function SlidesCard({ template: t }: { template: DesignTemplate }) {
-  if (t.slideImages.length === 0) return null;
-  const n = t.slideImages.length;
+  const generated = t.canvasPreviewUrls ?? [];
+  const slides = generated.length > 0
+    ? generated.map((url, i) => ({ url, label: t.slideImages[i]?.label ?? null }))
+    : t.slideImages;
+  if (slides.length === 0) return null;
+  const n = slides.length;
   return (
-    <DetailCard title="Slides in this template" headingId="slides-heading" hint={`${n} slides · editable text layers`}>
+    <DetailCard title="Slides in this template" headingId="slides-heading" hint={generated.length > 0 ? `${n} slides · preview of the published design` : `${n} slides · reference images`}>
       <ol className="flex gap-3 overflow-x-auto pb-1">
-        {t.slideImages.map((slide, i) => (
+        {slides.map((slide, i) => (
           // five across when they fit, as in the design; more than that scroll sideways (never narrower than 7rem)
           <li key={slide.url} className="min-w-28 shrink-0 basis-[calc((100%-3rem)/5)]">
             <div className="aspect-4/5 overflow-hidden rounded-lg bg-neutral-100">

@@ -9,6 +9,7 @@ import { formatDateTime } from "../lib/datetime";
 import { normalizeCategory } from "../lib/contentTypes";
 import { templatesByCategory, type DesignTemplate } from "../lib/templates";
 import { DesignReferenceCard } from "./DesignReferenceCard";
+import { reviewSubmission } from "@/lib/submissions";
 import { cn } from "../lib/cn";
 
 const NOTE_MAX = 2000; // matches the /jobs/:id/reject body schema
@@ -36,8 +37,14 @@ export function ReviewDialog({ job, templates, onClose, onApprove, onReject }: {
   onApprove: () => Promise<void>;
   onReject: (note: string) => Promise<void>;
 }) {
-  const content = (() => { try { return JSON.parse(job.content) as ReviewContent; } catch { return {} as ReviewContent; } })();
-  const media = toMediaItems(content.mediaUrls ?? []);
+  // The submission is what the admin is deciding on (Step 5): its snapshot, not a later canvas redraw.
+  const submission = reviewSubmission(job.submissions);
+  const content = (() => {
+    const source = submission ? (typeof submission.content === "string" ? submission.content : JSON.stringify(submission.content)) : job.content;
+    try { return JSON.parse(source) as ReviewContent; } catch { return {} as ReviewContent; }
+  })();
+  const sentImages = submission ? submission.artifacts.filter((a) => a.format !== "pdf").flatMap((a) => a.files) : [];
+  const media = toMediaItems(sentImages.length ? sentImages : (content.mediaUrls ?? []));
   const slides = content.slides ?? [];
   // Legacy template-kit posts: slide copy lines up with the designs
   const slidesMatchMedia = slides.length > 0 && slides.length === media.length;
@@ -58,7 +65,7 @@ export function ReviewDialog({ job, templates, onClose, onApprove, onReject }: {
 
   const previewAccount = accounts.find((a) => a.id === previewAccountId) ?? accounts[0];
   const previewText = (previewAccount && content.perAccount?.[previewAccount.id]?.text) || content.text || "";
-  const previewComment = (previewAccount && content.perAccount?.[previewAccount.id]?.commentText) || job.commentText || "";
+  const previewComment = (previewAccount && content.perAccount?.[previewAccount.id]?.commentText) || submission?.commentText || job.commentText || "";
   const limit = previewAccount ? PLATFORM_LIMIT[previewAccount.platform] : undefined;
   const previewLength = countGraphemes(previewText);
   const overrides = accounts.filter((a) => content.perAccount?.[a.id]?.text?.trim());
@@ -146,6 +153,38 @@ export function ReviewDialog({ job, templates, onClose, onApprove, onReject }: {
           <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
             {tab === "copy" ? (
               <div className="space-y-5 max-w-[68ch]">
+                {submission && (
+                  <section aria-label="Media sent for review">
+                    <h3 className="type-body-sb-xs mb-1.5 text-muted">
+                      Sent for review{submission.number > 1 ? ` · submission ${submission.number}` : ""}
+                    </h3>
+                    <ul className="space-y-2">
+                      {submission.artifacts.map((a) => (
+                        <li key={a.platform} className="rounded-xl border border-border bg-surface px-3 py-2">
+                          <p className="flex flex-wrap items-center gap-2 type-body-sb-xs text-fg">
+                            <PlatformIcon platform={a.platform} size={12} /> {a.platform}
+                            <span className="type-body-r-xxs text-muted">
+                              {a.format === "pdf" ? `${a.slides} ${a.slides === 1 ? "page" : "pages"}` : `${a.slides} ${a.slides === 1 ? "image" : "images"}`} · {a.width} × {a.height}
+                            </span>
+                          </p>
+                          {a.format === "pdf" ? (
+                            <a href={a.files[0]} target="_blank" rel="noreferrer" className="type-body-sb-xxs text-brand-800 underline">
+                              Open the PDF ({a.slides} {a.slides === 1 ? "page" : "pages"})
+                            </a>
+                          ) : (
+                            <div className="mt-1 flex flex-wrap gap-2">
+                              {a.files.map((url, i) => (
+                                <a key={url} href={url} target="_blank" rel="noreferrer" className="type-body-sb-xxs text-brand-800 underline">
+                                  Slide {i + 1}
+                                </a>
+                              ))}
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
                 {category && templates && <DesignReferenceCard template={reference} category={category} />}
                 {slides.length > 0 && (
                   <section>

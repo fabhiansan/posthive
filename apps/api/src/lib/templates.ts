@@ -18,7 +18,7 @@ export const TEMPLATE_SELECT = {
 } as const;
 
 /** The latest published Canvas revision of a template's design (none when it has no design or no revision yet). */
-const LATEST_REVISION = { select: { revisions: { orderBy: { number: "desc" }, take: 1, select: { number: true } } } } as const;
+const LATEST_REVISION = { select: { revisions: { orderBy: { number: "desc" }, take: 1, select: { number: true, manifest: true } } } } as const;
 
 /**
  * What the Template Library page gets: the select above, the status, the format, the slide images, the caption guideline,
@@ -47,9 +47,29 @@ export const slideImagesOf = (t: { slideUrls?: string[]; slideLabels?: string[] 
 /** One list of slides as the two columns it is stored in: the same length, "" for a slide with no name. */
 export const slideColumns = (images: SlideImage[]) => ({ slideUrls: images.map((s) => s.url), slideLabels: images.map((s) => s.label ?? "") });
 
+/** The previews frozen with a revision: one per slide, in order. Empty when the revision has none. */
+export function revisionPreviews(manifest: unknown): string[] {
+  if (typeof manifest !== "object" || manifest === null) return [];
+  const { previews, slides } = manifest as { previews?: unknown; slides?: unknown };
+  if (Array.isArray(previews)) return previews.filter((url): url is string => typeof url === "string" && url !== "");
+  if (Array.isArray(slides)) {
+    return slides.flatMap((slide) => {
+      const first = (slide as { previews?: unknown } | null)?.previews;
+      return Array.isArray(first) && typeof first[0] === "string" && first[0] !== "" ? [first[0]] : [];
+    });
+  }
+  return [];
+}
+
 /** A library row as the page reads it: the author's name, not the user record; the Canvas design as its id and latest revision number; the slides as one list. */
-export function toLibraryTemplate<T extends { user: { name: string | null } | null; design?: { revisions: { number: number }[] } | null; slideUrls?: string[]; slideLabels?: string[] }>({ user, design, slideUrls, slideLabels, ...rest }: T) {
-  return { ...rest, slideImages: slideImagesOf({ slideUrls, slideLabels }), canvasRevision: design?.revisions[0]?.number ?? null, createdBy: user?.name ?? null };
+export function toLibraryTemplate<T extends { user: { name: string | null } | null; design?: { revisions: { number: number; manifest?: unknown }[] } | null; slideUrls?: string[]; slideLabels?: string[] }>({ user, design, slideUrls, slideLabels, ...rest }: T) {
+  return {
+    ...rest,
+    slideImages: slideImagesOf({ slideUrls, slideLabels }),
+    canvasRevision: design?.revisions[0]?.number ?? null,
+    canvasPreviewUrls: revisionPreviews(design?.revisions[0]?.manifest),
+    createdBy: user?.name ?? null,
+  };
 }
 
 // ── What counts as a source ─────────────────────────────────────────────────

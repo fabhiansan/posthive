@@ -469,6 +469,15 @@ describe("Template page: slides, caption guideline and checklist", () => {
     expect(slides.getAllByRole("img").map((i) => i.getAttribute("src"))).toEqual(["http://localhost:3001/uploads/a.png", "http://localhost:3001/uploads/b.png", "http://localhost:3001/uploads/c.png"]);
   });
 
+  it("shows the published revision's previews in order, labelled by the static reference where it has names", async () => {
+    list = [{ ...CASE, ...WITH, canvasPreviewUrls: ["/uploads/r1.png", "/uploads/r2.png", "/uploads/r3.png"] }];
+    render(<TemplateDetailPage />);
+    const slides = within(await screen.findByRole("region", { name: "Slides in this template" }));
+    expect(slides.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["1 · Cover", "2 · Slide 2", "3 · Call to action"]);
+    expect(slides.getAllByRole("img").map((i) => i.getAttribute("src"))).toEqual(["http://localhost:3001/uploads/r1.png", "http://localhost:3001/uploads/r2.png", "http://localhost:3001/uploads/r3.png"]);
+    expect(slides.getByText(/preview of the published design/)).toBeTruthy();
+  });
+
   it("a template with no slides draws no Slides card, and no empty Caption card", async () => {
     render(<TemplateDetailPage />);
     await screen.findByRole("heading", { level: 1, name: "Case Study" });
@@ -620,7 +629,7 @@ describe("Template page: the Canvas design of a template (the design team)", () 
     expect(publishButton().disabled).toBe(false);
     expect(await screen.findByText(/Case design/)).toBeTruthy();
     expect(screen.getAllByText(/Revision 2/).length).toBeGreaterThan(0);
-    expect(screen.getByRole("link", { name: /Open in Canvas/ }).getAttribute("href")).toBe("/canvas/d1");
+    expect(screen.getByRole("link", { name: /Open in Canvas/ }).getAttribute("href")).toBe("/canvas/d1?returnTo=%2Ftemplates%2Fcase");
   });
 
   it("a linked design with no revision says so, and does not make the template publishable", async () => {
@@ -647,7 +656,7 @@ describe("Template page: the Canvas design of a template (the design team)", () 
     });
     render(<TemplateDetailPage />);
     await userEvent.click(await screen.findByRole("button", { name: /Create Canvas design/ }));
-    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas/new-design"));
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas/new-design?returnTo=%2Ftemplates%2Fcase"));
     const canvasCalls = h.apiFetch.mock.calls.filter(([p]) => String(p).startsWith("/canvas/"));
     expect(canvasCalls).toEqual([["/canvas/templates/case/design", { method: "POST", body: "{}" }]]); // no separate create, no separate attach
   });

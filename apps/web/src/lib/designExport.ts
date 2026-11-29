@@ -1,6 +1,6 @@
-// The Studio's saved export on a compose draft (content.canvasExport). One entry per post: a re-save replaces it, so
-// a draft never collects duplicates. The files are stored uploads; a PDF is kept here only (it is not a publishable
-// picture yet), while the image formats are also shown in the card's own generated section.
+// The Studio's saved preview on a compose draft (content.canvasExport). One entry per post: a re-save replaces it, so
+// a draft never collects duplicates. Save stores one PNG snapshot per slide; the Compose cards show them read-only.
+// Posts from before Step 3 may still carry a PDF/JPEG export here, and it is read the same way.
 
 import { apiFetch } from "./api";
 
@@ -10,28 +10,30 @@ export interface DesignExportFile {
   format: DesignExportFormat;
   /** A stored upload path, as POST /upload returned it. */
   mediaUrl: string;
+  /** 1-based slide number for a carousel image; absent for a single image and for a PDF (which holds every page). */
+  slide?: number;
+  /** The Marketing slide's stable id, so a preview can be reused or removed without looking at its position. */
+  slideId?: string;
+  /** A hash of the composed slide the preview was drawn from; a newer hash means it must be drawn again. */
+  hash?: string;
 }
 
 export interface DesignExport {
-  /** The Canvas instance the export came from. */
+  /** The Canvas instance the preview came from. */
   instanceId: string;
-  /** The instance version that was exported. */
+  /** The instance version the preview was drawn from. */
   version: number;
+  /** The instance's format and actual slide count. Older exports (before carousels) read as one single image. */
+  format: "single" | "carousel";
+  slides: number;
   files: DesignExportFile[];
+  /** A compare-and-swap counter for the attached preview set; absent on a legacy export (0). */
+  exportVersion?: number;
 }
 
 export const DESIGN_EXPORT_CHANNEL = "ph-design-export";
 
 const FORMATS: readonly DesignExportFormat[] = ["png", "jpeg", "pdf"];
-
-/** What a post's channels need: LinkedIn a PDF, Instagram a JPEG, anything else (or no channel yet) a PNG. */
-export function exportFormatsFor(platforms: readonly string[]): DesignExportFormat[] {
-  const channels = new Set(platforms);
-  const formats: DesignExportFormat[] = [];
-  if (channels.has("linkedin")) formats.push("pdf");
-  if (channels.has("instagram")) formats.push("jpeg");
-  return formats.length > 0 ? formats : ["png"];
-}
 
 /** The stored export, or null for anything that is not exactly the shape the server writes. */
 export function designExportOf(value: unknown): DesignExport | null {
@@ -46,9 +48,43 @@ export function designExportOf(value: unknown): DesignExport | null {
     const f = entry as Record<string, unknown>;
     if (typeof f.format !== "string" || !FORMATS.includes(f.format as DesignExportFormat)) return null;
     if (typeof f.mediaUrl !== "string" || !f.mediaUrl) return null;
-    files.push({ format: f.format as DesignExportFormat, mediaUrl: f.mediaUrl });
+    const slide = typeof f.slide === "number" && Number.isSafeInteger(f.slide) && f.slide >= 1 ? f.slide : undefined;
+    const slideId = typeof f.slideId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(f.slideId) ? f.slideId : undefined;
+    const hash = typeof f.hash === "string" && /^[0-9a-f]{1,64}$/.test(f.hash) ? f.hash : undefined;
+    files.push({
+      format: f.format as DesignExportFormat,
+      mediaUrl: f.mediaUrl,
+      ...(slide === undefined ? {} : { slide }),
+      ...(slideId === undefined ? {} : { slideId }),
+      ...(hash === undefined ? {} : { hash }),
+    });
   }
-  return { instanceId: v.instanceId, version: v.version, files };
+  // Older exports (before carousels) carry no format/slides: they were one single-image attachment.
+  const format = v.format === "carousel" ? "carousel" : "single";
+  const slides = typeof v.slides === "number" && Number.isSafeInteger(v.slides) && v.slides >= 1 ? v.slides : 1;
+  const exportVersion = typeof v.exportVersion === "number" && Number.isSafeInteger(v.exportVersion) && v.exportVersion >= 0 ? v.exportVersion : undefined;
+  return { instanceId: v.instanceId, version: v.version, format, slides, files, ...(exportVersion === undefined ? {} : { exportVersion }) };
+}
+
+/** The per-slide inputs that decide whether an attached preview is still valid. */
+export interface PreviewSlide {
+  slideId: string;
+  hash: string;
+}
+
+/**
+ * Which slides must be drawn again: the ones with no attached preview for that slide id, a different content hash, or a
+ * legacy/non-PNG file. A reorder changes only the positions, so nothing is drawn; the caller renumbers `slide`.
+ */
+export function previewPlan(previous: DesignExport | null, slides: readonly PreviewSlide[]) {
+  const reusable = new Map<string, DesignExportFile>();
+  for (const file of previous?.files ?? []) if (file.slideId && file.hash) reusable.set(file.slideId, file);
+  const render: number[] = [];
+  slides.forEach((slide, i) => {
+    const file = reusable.get(slide.slideId);
+    if (!file || file.hash !== slide.hash || file.format !== "png") render.push(i);
+  });
+  return { reusable, render };
 }
 
 /**
@@ -75,10 +111,10 @@ export async function uploadDesignFile(blob: Blob, name: string): Promise<{ url:
   return apiFetch<{ url: string; mimeType: string }>("/upload?keep=1", { method: "POST", body });
 }
 
-/** Attaches the export to the draft. The server checks the post, the instance and every file. */
+/** Attaches the saved preview to the draft. `expectedExportVersion` is the CAS: a stale tab is refused, never overwritten. */
 export function attachDesignExport(
   jobId: string,
-  body: { instanceId: string; version: number; files: Array<{ format: DesignExportFormat; mediaUrl: string }> },
+  body: { instanceId: string; version: number; format: "single" | "carousel"; slides: number; files: Array<{ format: DesignExportFormat; mediaUrl: string; slide?: number; slideId?: string; hash?: string }>; expectedExportVersion: number },
 ) {
   return apiFetch<{ canvasExport: DesignExport }>(`/jobs/${encodeURIComponent(jobId)}/design-export`, {
     method: "POST",
@@ -86,9 +122,55 @@ export function attachDesignExport(
   });
 }
 
-/** Removes the generated design from the draft (the files are released when nothing else uses them). */
-export function clearDesignExport(jobId: string) {
-  return apiFetch<{ ok: true }>(`/jobs/${encodeURIComponent(jobId)}/design-export`, { method: "DELETE" });
+/**
+ * Detaches every preview from the draft in one call (the server drops `content.canvasExport` and releases its files).
+ * The Canvas design and its slides are untouched. The expected version makes a Detach in another tab lose rather than
+ * release files it did not see.
+ */
+export function clearDesignExport(jobId: string, expectedExportVersion: number) {
+  const query = new URLSearchParams({ expectedExportVersion: String(expectedExportVersion) });
+  return apiFetch<{ ok: true }>(`/jobs/${encodeURIComponent(jobId)}/design-export?${query}`, { method: "DELETE" });
+}
+
+/** Deletes a preview file this Save just uploaded but could not attach. Best-effort: an orphan beats a broken save. */
+export function discardDesignFile(mediaUrl: string): Promise<unknown> {
+  return apiFetch("/upload", { method: "DELETE", body: JSON.stringify({ url: mediaUrl }) }).catch(() => undefined);
+}
+
+/**
+ * A deterministic, order-aware fingerprint of a composed slide. Any change to a node, its style, its position, its
+ * asset or the text changes it; re-serialising the same document does not. 64-bit FNV-1a over a stable JSON.
+ */
+export function slideHash(document: unknown): string {
+  const text = stableJson(document);
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x811c9dc5);
+  }
+  return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
+}
+
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record)
+    .filter((k) => record[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${stableJson(record[k])}`)
+    .join(",")}}`;
+}
+
+/** The preview's images in slide order: what the Compose cards show (a legacy PDF has none). */
+export function designExportImages(designExport: DesignExport | null): string[] {
+  if (!designExport) return [];
+  return [...designExport.files]
+    .filter((f) => f.format !== "pdf")
+    .sort((a, b) => (a.slide ?? 0) - (b.slide ?? 0))
+    .map((f) => f.mediaUrl);
 }
 
 /**

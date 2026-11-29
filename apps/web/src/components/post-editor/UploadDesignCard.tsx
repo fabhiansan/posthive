@@ -26,7 +26,8 @@ type Props = {
   designExport: DesignExport | null;
   onMedia: (change: { mediaUrls: string[]; canvasDesigns: PostDesign[] }) => void;
   onFigma: (url: string) => void;
-  onRemoveExport: () => Promise<void>;
+  /** Removes every attached preview from this draft; the Canvas design, its slides and the manual uploads stay. */
+  onDetachExport: () => Promise<void>;
   onBusy: (busy: boolean) => void;
   disabled?: boolean;
 };
@@ -36,13 +37,13 @@ type Props = {
  * optionally the Figma link to its source. Posts from before Path A may also carry approved Canvas designs among the pictures;
  * those are still marked and warned about, but the picker is no longer offered here.
  */
-export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, designFigmaUrl, designExport, onMedia, onFigma, onRemoveExport, onBusy, disabled }: Props) {
+export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, designFigmaUrl, designExport, onMedia, onFigma, onDetachExport, onBusy, disabled }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [working, setWorking] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const [touched, setTouched] = useState(false);
-  const [removing, setRemoving] = useState(false);
+  const [detaching, setDetaching] = useState(false);
   const designUrls = new Set(canvasDesigns.map((d) => d.mediaUrl));
   const designProblems = designImageProblems(canvasDesigns, platforms);
   const single = format === "single";
@@ -122,13 +123,30 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
 
       {designExport && designExport.files.length > 0 && (
         <div className="rounded-xl border border-border bg-surface p-3">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-            <p className="type-body-sb-xs text-fg">From the Studio</p>
-            <p className="type-body-r-xxs text-muted">Saved automatically from this draft&apos;s design</p>
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            <p className="type-body-sb-xs text-fg">Latest saved design</p>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={disabled || detaching}
+              onClick={async () => {
+                setDetaching(true);
+                try {
+                  await onDetachExport();
+                } finally {
+                  setDetaching(false);
+                }
+              }}
+            >
+              Detach Preview
+            </Button>
           </div>
-          <ol aria-label="Generated design files" className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-5">
-            {designExport.files.map((file) => (
-              <li key={file.mediaUrl} className="group relative aspect-square overflow-hidden rounded-xl bg-neutral-50">
+          <p className="mt-1 type-body-r-xxs text-muted">
+            {designExport.format === "carousel" ? `${designExport.slides} slides` : "Single image"} · saved from the Studio, read-only
+          </p>
+          <ol aria-label="Saved design preview" className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-5">
+            {[...designExport.files].sort((a, b) => (a.slide ?? 0) - (b.slide ?? 0)).map((file) => (
+              <li key={file.slideId ?? file.mediaUrl} className="relative aspect-square overflow-hidden rounded-xl bg-neutral-50">
                 {file.format === "pdf" ? (
                   <a href={assetUrl(file.mediaUrl)} target="_blank" rel="noopener noreferrer" className="flex size-full flex-col items-center justify-center gap-1 p-2 text-center text-muted hover:text-fg">
                     <FileTextIcon aria-hidden="true" className="size-6" />
@@ -137,27 +155,16 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
                   </a>
                 ) : (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={assetUrl(file.mediaUrl)} alt={`Generated ${file.format.toUpperCase()}`} loading="lazy" className="size-full object-cover" />
+                  <img
+                    src={assetUrl(file.mediaUrl)}
+                    alt={designExport.format === "carousel" ? `Saved slide ${file.slide ?? "?"}` : "Saved design"}
+                    loading="lazy"
+                    className="size-full object-cover"
+                  />
                 )}
-                <span className="absolute right-1 bottom-1 rounded-md bg-neutral-900/70 px-1.5 type-body-sb-xxs text-white">Studio</span>
-                <Button
-                  variant="secondary"
-                  size="icon-sm"
-                  aria-label="Remove the generated design"
-                  disabled={disabled || removing}
-                  onClick={async () => {
-                    if (removing) return;
-                    setRemoving(true);
-                    try {
-                      await onRemoveExport();
-                    } finally {
-                      setRemoving(false);
-                    }
-                  }}
-                  className="absolute top-1 right-1 size-6"
-                >
-                  <XIcon />
-                </Button>
+                <span className="absolute right-1 bottom-1 rounded-md bg-neutral-900/70 px-1.5 type-body-sb-xxs text-white">
+                  {designExport.format === "carousel" ? `Slide ${file.slide ?? "?"}` : "Design"}
+                </span>
               </li>
             ))}
           </ol>
@@ -222,7 +229,7 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="rounded-xl bg-red-50/60 px-4 py-3">
           <p className="type-body-sb-xs text-fg">Workflow 1 · Using a template</p>
-          <p className="type-body-r-xs text-muted">Choose template → Open in Studio → Customise → Upload here</p>
+          <p className="type-body-r-xs text-muted">Choose template → Customise in the Studio → Save to this draft</p>
         </div>
         <div className="rounded-xl bg-red-50/60 px-4 py-3">
           <p className="type-body-sb-xs text-fg">Workflow 2 · Using an existing design</p>

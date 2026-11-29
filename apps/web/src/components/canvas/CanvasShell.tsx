@@ -23,8 +23,12 @@ interface CanvasShellProps {
   status?: React.ReactNode;
   /** A notice under the top bar (a conflict, a deleted design). */
   banner?: React.ReactNode;
-  /** Asked before "back to the dashboard" leaves: resolve true to go, false to stay. */
+  /** Asked before the back link leaves: resolve true to go, false to stay. */
   onBeforeLeave?(): Promise<boolean>;
+  /** Where the header's back link goes: the page that opened the editor (an internal path). */
+  backHref?: string;
+  /** What the back link is called, for a screen reader. */
+  backLabel?: string;
   /** Tools, undo/redo and zoom: the centre of the top bar. */
   toolbar: React.ReactNode;
   /** Right end of the top bar (export). */
@@ -68,7 +72,7 @@ function NameField({ value, maxLength, onCommit, fill = false }: { value: string
  * The standalone Canvas layout: no dashboard sidebar. Layers and the right panel sit beside the
  * editor on large screens and open as sheets below that.
  */
-export function CanvasShell({ title, onRename, nameMaxLength, status, banner, onBeforeLeave, toolbar, actions, layers, properties, propertiesSignal = 0, children }: CanvasShellProps) {
+export function CanvasShell({ title, onRename, nameMaxLength, status, banner, onBeforeLeave, backHref = "/canvas", backLabel = "Back to canvas", toolbar, actions, layers, properties, propertiesSignal = 0, children }: CanvasShellProps) {
   const router = useRouter();
   const [tab, setTab] = useState("properties");
   useEffect(() => {
@@ -101,13 +105,13 @@ export function CanvasShell({ title, onRename, nameMaxLength, status, banner, on
     <div className="theme-dashboard flex h-dvh flex-col bg-background">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-surface px-3">
         <Link
-          href="/dashboard"
-          aria-label="Back to dashboard"
+          href={backHref}
+          aria-label={backLabel}
           onClick={async (e) => {
             // Leaving saves first. A click that opens a new tab or window is left alone.
             if (!onBeforeLeave || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
             e.preventDefault();
-            if (await onBeforeLeave()) router.push("/dashboard");
+            if (await onBeforeLeave()) router.push(backHref);
           }}
           className="flex shrink-0 items-center gap-2 rounded-lg p-1 text-fg outline-none hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-ring/40"
         >

@@ -6,7 +6,7 @@ import type { CanvasDocument, EditableField, HiddenEditable } from "posthive-can
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useToast } from "@/components/Toast";
 import { Button } from "@/components/ui/button";
-import { canvasProblem, publishDesign, type DesignSummary, type RevisionInfo } from "@/lib/canvas";
+import { canvasProblem, publishDesign, type CanvasDeck, type DesignSummary, type RevisionInfo } from "@/lib/canvas";
 
 interface PublishActionProps {
   designId: string;
@@ -17,7 +17,7 @@ interface PublishActionProps {
   /** The version the server last confirmed, and whether the editor holds changes it has not confirmed. */
   version: number;
   dirty: boolean;
-  doc: CanvasDocument;
+  deck: CanvasDeck;
   /** The engine's rule for what Marketing may change and what blocks a publish (editableLayers). */
   analyse(doc: CanvasDocument): { fields: EditableField[]; hidden: HiddenEditable[] };
   /** Saves now; true when everything is saved. */
@@ -35,10 +35,12 @@ const hiddenLine = (h: HiddenEditable) => (h.group === null ? `“${h.name}” i
  * The designer's Publish for a saved design: it freezes the saved design as a new revision, together with the layers
  * Marketing may change. It does not make anything visible to Marketing: that is the template's own Publish, on its page.
  */
-export function PublishAction({ designId, template, revision, version, dirty, doc, analyse, flush, currentVersion, onPublished }: PublishActionProps) {
+export function PublishAction({ designId, template, revision, version, dirty, deck, analyse, flush, currentVersion, onPublished }: PublishActionProps) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
-  const { fields, hidden } = analyse(doc);
+  const analysed = deck.slides.map((doc, i) => ({ ...analyse(doc), i }));
+  const fields = analysed.flatMap((a) => a.fields);
+  const hidden = analysed.flatMap((a) => a.hidden.map((h) => ({ ...h, name: `Slide ${a.i + 1}: ${h.name}` })));
   const texts = fields.filter((f) => f.kind === "text").length;
   const images = fields.length - texts;
   const unpublished = revision === null || revision.designVersion !== version || dirty;

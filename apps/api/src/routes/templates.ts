@@ -144,7 +144,7 @@ export async function templateRoutes(
 
     const current = await prisma.template.findFirst({
       where: { id, workspaceId },
-      select: { id: true, category: true, previewUrl: true, slideUrls: true, slideLabels: true },
+      select: { id: true, category: true, previewUrl: true, slideUrls: true, slideLabels: true, designId: true, slides: true },
     });
     if (!current) return reply.status(404).send({ error: "Not found" });
 
@@ -152,7 +152,10 @@ export async function templateRoutes(
     // the edit neither clears them nor deletes their files. A list that is sent, even an empty one, is the new list.
     // (The parser leaves the list undefined for a carousel only; every other format already has [].)
     const slideImages = parsed.data.slideImages ?? slideImagesOf(current);
-    const body = { ...parsed.data, slideImages, slides: slideImages.length > 0 ? slideImages.length : parsed.data.slides };
+    // A Canvas-backed template's count belongs to its authored deck (the design save keeps it in step); static slide images
+    // are only a legacy/fallback preview and must never change how many editable slides the deck has.
+    const slides = current.designId ? current.slides : slideImages.length > 0 ? slideImages.length : parsed.data.slides;
+    const body = { ...parsed.data, slideImages, slides };
 
     // Only a category change can create a duplicate (legacy duplicates are cleaned up separately)
     if (body.category !== current.category) {

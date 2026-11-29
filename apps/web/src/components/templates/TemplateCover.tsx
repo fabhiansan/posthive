@@ -2,11 +2,16 @@ import { LayoutTemplateIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { fileHref, type DesignTemplate } from "@/lib/templates";
 
-type Props = { template: Pick<DesignTemplate, "previewUrl" | "category"> & { slideImages?: DesignTemplate["slideImages"] }; className?: string };
+type Props = {
+  template: Pick<DesignTemplate, "previewUrl" | "category"> & { slideImages?: DesignTemplate["slideImages"]; canvasPreviewUrls?: string[] };
+  /** A newer picture to show instead of the template's own (the draft's latest saved Studio design). */
+  previewImage?: string;
+  className?: string;
+};
 
 /** The preview image of a template (else its first slide), whole and centred in its box; without either, the category on a plain tile. */
-export function TemplateCover({ template, className }: Props) {
-  const image = template.previewUrl ?? template.slideImages?.[0]?.url ?? null;
+export function TemplateCover({ template, previewImage, className }: Props) {
+  const image = previewImage ?? template.canvasPreviewUrls?.[0] ?? template.previewUrl ?? template.slideImages?.[0]?.url ?? null;
   if (image) {
     return (
       <div className={cn("flex items-center justify-center overflow-hidden rounded-xl bg-neutral-50", className)}>

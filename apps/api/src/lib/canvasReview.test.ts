@@ -4,7 +4,7 @@
 // designer reviews is exactly what Marketing's editor drew.
 import { describe, expect, it } from "vitest";
 import { applyOverrides, createDocument, createImage, createShape, createText, type CanvasDocument, type CanvasNode, type OverrideEntry as EngineEntry } from "../../../canvas/src/document";
-import { RevisionUnreadable, buildManifest, canvasDocument, validateOverrides, type OverrideEntry } from "./canvas.js";
+import { RevisionUnreadable, buildManifest, canvasDocument, validateOverrides, type InstanceOverrides, type OverrideEntry } from "./canvas.js";
 import { ComposeFailed, REVIEW_LIMITS, changedFields, changedSince, composeDocument, decisionBody, reviewSummary, submitBody, type SubmissionFacts } from "./canvasReview.js";
 
 // ── A real revision: the same fixture the override tests use (every layer made by the engine's own factories) ──
@@ -188,12 +188,13 @@ describe("the post-condition: it is a CHECK of the result, not a repeat of the c
 
 describe("what counts as a change (changedSince)", () => {
   const stored = (entries: OverrideEntry[]) => ({ schemaVersion: 1, fields: entries });
+  const deck = (entries: OverrideEntry[]): InstanceOverrides => ({ schemaVersion: 2, format: "single", slides: 1, fields: [entries] });
   const latest = (over: Partial<{ instanceVersion: number; name: string; overrides: unknown }> = {}) => ({ instanceVersion: 2, name: "Case Study", overrides: stored([txt("head", "A")]), ...over });
-  const now = (over: Partial<{ version: number; name: string; overrides: OverrideEntry[] }> = {}) => ({ version: 2, name: "Case Study", overrides: [txt("head", "A")] as readonly OverrideEntry[], ...over });
+  const now = (over: Partial<{ version: number; name: string; overrides: InstanceOverrides }> = {}) => ({ version: 2, name: "Case Study", overrides: deck([txt("head", "A")]), ...over });
 
   it("nothing submitted yet is always a change, even for empty overrides (the first submission is allowed)", () => {
-    expect(changedSince(null, now({ overrides: [] }))).toBe(true);
-    expect(changedSince(null, now({ version: 1, overrides: [] }))).toBe(true);
+    expect(changedSince(null, now({ overrides: deck([]) }))).toBe(true);
+    expect(changedSince(null, now({ version: 1, overrides: deck([]) }))).toBe(true);
   });
 
   it("the same version is no change, without looking at the content", () => {
@@ -202,9 +203,9 @@ describe("what counts as a change (changedSince)", () => {
   });
 
   it("a different version with different overrides is a change", () => {
-    expect(changedSince(latest(), now({ version: 3, overrides: [txt("head", "B")] }))).toBe(true);
-    expect(changedSince(latest(), now({ version: 3, overrides: [txt("head", "A"), txt("sub", "S")] }))).toBe(true);
-    expect(changedSince(latest(), now({ version: 3, overrides: [] }))).toBe(true);
+    expect(changedSince(latest(), now({ version: 3, overrides: deck([txt("head", "B")]) }))).toBe(true);
+    expect(changedSince(latest(), now({ version: 3, overrides: deck([txt("head", "A"), txt("sub", "S")]) }))).toBe(true);
+    expect(changedSince(latest(), now({ version: 3, overrides: deck([]) }))).toBe(true);
   });
 
   it("a different version with a different NAME is a change (the name is part of what a reviewer sees)", () => {
@@ -218,12 +219,12 @@ describe("what counts as a change (changedSince)", () => {
 
   it("A, B, A resubmission: after B was submitted (v3), going back to A (v4) IS a change from the latest submission", () => {
     const afterB = latest({ instanceVersion: 3, overrides: stored([txt("head", "B")]) });
-    expect(changedSince(afterB, now({ version: 4, overrides: [txt("head", "A")] }))).toBe(true);
+    expect(changedSince(afterB, now({ version: 4, overrides: deck([txt("head", "A")]) }))).toBe(true);
   });
 
   it("the key order of the stored set does not matter (it is normalized), and the instance's own order is the manifest's", () => {
     const two = [txt("head", "A"), txt("sub", "B")];
-    expect(changedSince(latest({ overrides: stored(two) }), now({ version: 9, overrides: two }))).toBe(false);
+    expect(changedSince(latest({ overrides: stored(two) }), now({ version: 9, overrides: deck(two) }))).toBe(false);
   });
 
   it("a stored snapshot that cannot be read proves nothing: it counts as a change, so the person can submit again", () => {
@@ -251,8 +252,9 @@ describe("reviewSummary: two independent facts", () => {
       ...rest,
     };
   };
-  const same = { version: 2, name: "Case Study", overrides: [txt("head", "A")] as OverrideEntry[] };
-  const edited = { version: 3, name: "Case Study", overrides: [txt("head", "B")] as OverrideEntry[] };
+  const deck = (entries: OverrideEntry[]): InstanceOverrides => ({ schemaVersion: 2, format: "single", slides: 1, fields: [entries] });
+  const same = { version: 2, name: "Case Study", overrides: deck([txt("head", "A")]) };
+  const edited = { version: 3, name: "Case Study", overrides: deck([txt("head", "B")]) };
 
   it("nothing submitted: null and false", () => {
     expect(reviewSummary(null, same)).toMatchObject({ latestReviewStatus: null, hasChangesSinceSubmitted: false, submissionNumber: null, submittedVersion: null, workingVersion: 2, latestReviewId: null });
@@ -271,7 +273,7 @@ describe("reviewSummary: two independent facts", () => {
   });
 
   it("edit then revert returns to no changes (by content, with a newer version)", () => {
-    const s = reviewSummary(facts({ status: "approved" }), { version: 4, name: "Case Study", overrides: [txt("head", "A")] });
+    const s = reviewSummary(facts({ status: "approved" }), { version: 4, name: "Case Study", overrides: deck([txt("head", "A")]) });
     expect(s).toMatchObject({ latestReviewStatus: "approved", hasChangesSinceSubmitted: false });
   });
 

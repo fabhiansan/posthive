@@ -5,6 +5,7 @@ import { FilterChips } from "@/components/FilterChips";
 import { PlatformPreview, type Account, type UploadedImage } from "@/components/PlatformPreview";
 import { Card } from "@/components/ui/card";
 import { assetUrl } from "@/lib/api";
+import { designExportImages, type DesignExport } from "@/lib/designExport";
 import { platformLabel } from "@/lib/platforms";
 import { EDITOR_PLATFORMS, formatLine, isVideoUrl, type PostForm } from "@/lib/post-editor";
 import type { DesignRequestView } from "@/lib/jobTypes";
@@ -17,21 +18,28 @@ type Props = {
   /** The category's template, for the summary. */
   templateName: string | null;
   request: DesignRequestView | null;
+  /** The draft's latest saved Studio design; its images are the preview when no picture was uploaded by hand. */
+  designExport: DesignExport | null;
 };
 
 const ROW = "grid grid-cols-[5.5rem_1fr] gap-3 py-1.5 type-body-r-xs";
 
 /** Card D: how the post will look on each channel, live, and a short summary of what it is made of. */
-export function PreviewCard({ form, accounts, workspaceName, templateName, request }: Props) {
+export function PreviewCard({ form, accounts, workspaceName, templateName, request, designExport }: Props) {
   const [platform, setPlatform] = useState<string>(EDITOR_PLATFORMS[0]);
   const tabs = EDITOR_PLATFORMS.filter((p) => accounts.some((a) => a.platform === p && form.accountIds.includes(a.id)));
   const active = tabs.includes(platform as never) ? platform : (tabs[0] ?? platform);
   // the ticked account of that platform, else a stand-in named after the workspace so the card still shows how it will look
   const account: Account = accounts.find((a) => a.platform === active && form.accountIds.includes(a.id)) ?? { id: "preview", platform: active, displayName: workspaceName };
   const images = form.mediaUrls.filter((u) => !isVideoUrl(u));
-  const media: UploadedImage[] = images.map((url, i) => ({ url, previewUrl: assetUrl(url), name: `File ${i + 1}` }));
+  const studio = designExportImages(designExport);
+  // the latest Studio save is what the person is working on: it wins over pictures uploaded by hand
+  const previews = studio.length > 0 ? studio : images;
+  const media: UploadedImage[] = previews.map((url, i) => ({ url, previewUrl: assetUrl(url), name: studio.length > 0 ? `Studio ${i + 1}` : `File ${i + 1}` }));
   const channels = tabs.map(platformLabel).join(" · ");
-  const design = images.length > 0 ? `${images.length} ${images.length === 1 ? "file" : "files"}` : request ? (request.status === "done" ? designLine(request) : `Requested · ${requestLine(request)}`) : "—";
+  const design = designExport
+    ? designExport.format === "carousel" ? `${designExport.slides} slides · Studio` : "Single image · Studio"
+    : images.length > 0 ? `${images.length} ${images.length === 1 ? "file" : "files"}` : request ? (request.status === "done" ? designLine(request) : `Requested · ${requestLine(request)}`) : "—";
 
   return (
     <Card className="gap-4 border-0 p-5" role="region" aria-labelledby="preview-heading">
@@ -50,7 +58,11 @@ export function PreviewCard({ form, accounts, workspaceName, templateName, reque
 
       <div className="min-w-0 overflow-hidden rounded-xl">
         <PlatformPreview account={account} text={form.text} commentText="" mediaItems={media} igMediaType="post" />
-        {media.length === 0 && <p className="mt-2 rounded-xl border border-dashed border-border px-4 py-6 text-center type-body-r-xs text-muted">Design preview. Choose a template or upload a design.</p>}
+        {media.length === 0 && (
+          <p className="mt-2 rounded-xl border border-dashed border-border px-4 py-6 text-center type-body-r-xs text-muted">
+            {designExport ? "This Studio design was saved as a PDF. Open it from Upload design." : "Design preview. Choose a template or upload a design."}
+          </p>
+        )}
       </div>
 
       <dl className="divide-y divide-border rounded-xl bg-red-50/40 px-4 py-2">

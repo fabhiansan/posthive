@@ -10,7 +10,7 @@ import { CanvasFailure, CanvasMessage, CanvasWaiting } from "@/components/canvas
 import { InstanceEditor } from "@/components/canvas/InstanceEditor";
 import { SubmissionHistory } from "@/components/canvas/SubmissionHistory";
 import { instanceSource, useCanvasBootstrap, useOpenedDesign } from "@/components/canvas/useCanvasBootstrap";
-import { listSubmissions, type InstanceDetail } from "@/lib/canvas";
+import { listSubmissions, canvasReturnPath, type InstanceDetail } from "@/lib/canvas";
 import { usePermissions } from "@/lib/usePermissions";
 
 // One saved design, opened for editing. The address is the design's id, and what it opens depends on who is asking: the design
@@ -19,12 +19,16 @@ import { usePermissions } from "@/lib/usePermissions";
 // this only chooses the screen. Keyed by the id, so moving from one design to another starts everything afresh.
 export default function CanvasDesignPage() {
   const { designId } = useParams<{ designId: string }>();
-  return <CanvasGate>{(isDesigner) => (isDesigner ? <DesignScreen key={designId} designId={designId} /> : <ForMarketing key={designId} designId={designId} />)}</CanvasGate>;
+  const query = useSearchParams();
+  const post = query.get("post");
+  const fallback = post && /^[A-Za-z0-9_-]+$/.test(post) ? `/jobs/${post}/edit` : "/canvas";
+  const backHref = canvasReturnPath(query.get("returnTo"), fallback);
+  return <CanvasGate>{(isDesigner) => (isDesigner ? <DesignScreen key={designId} designId={designId} backHref={backHref} /> : <ForMarketing key={designId} designId={designId} backHref={backHref} />)}</CanvasGate>;
 }
 
-function ForMarketing({ designId }: { designId: string }) {
+function ForMarketing({ designId, backHref }: { designId: string; backHref: string }) {
   const { canEditContent } = usePermissions();
-  return canEditContent ? <InstanceScreen designId={designId} /> : <DesignTeamOnly />;
+  return canEditContent ? <InstanceScreen designId={designId} backHref={backHref} /> : <DesignTeamOnly />;
 }
 
 function DesignTeamOnly() {
@@ -34,7 +38,7 @@ function DesignTeamOnly() {
 
 const gone = <CanvasMessage icon={<FileQuestionIcon />} title="This design doesn't exist" description="It may have been deleted, or the address is wrong." />;
 
-function DesignScreen({ designId }: { designId: string }) {
+function DesignScreen({ designId, backHref }: { designId: string; backHref: string }) {
   const { engine, design, problem, failure } = useCanvasBootstrap(designId);
   if (problem === "not-found") return gone;
   if (problem === "forbidden") {
@@ -45,13 +49,13 @@ function DesignScreen({ designId }: { designId: string }) {
   }
   if (failure) return <CanvasFailure message={failure.message} retry={failure.retry} />;
   if (!engine || !design) return <CanvasWaiting />;
-  return <CanvasEditor engine={engine} design={design} />;
+  return <CanvasEditor engine={engine} design={design} backHref={backHref} />;
 }
 
 // ?view=history opens what the person submitted for this design (it works for an archived design too); anything else opens the editor.
-function InstanceScreen({ designId }: { designId: string }) {
+function InstanceScreen({ designId, backHref }: { designId: string; backHref: string }) {
   const history = useSearchParams().get("view") === "history";
-  return history ? <SubmissionHistory designId={designId} /> : <InstanceEditorScreen designId={designId} />;
+  return history ? <SubmissionHistory designId={designId} /> : <InstanceEditorScreen designId={designId} backHref={backHref} />;
 }
 
 /**
@@ -86,7 +90,7 @@ function ArchivedOrGone({ designId }: { designId: string }) {
   return kind === "archived" ? <SubmissionHistory designId={designId} /> : gone;
 }
 
-function InstanceEditorScreen({ designId }: { designId: string }) {
+function InstanceEditorScreen({ designId, backHref }: { designId: string; backHref: string }) {
   const { engine, design, problem, failure } = useOpenedDesign<InstanceDetail>(designId, instanceSource);
   if (problem === "not-found") return <ArchivedOrGone designId={designId} />;
   if (problem === "forbidden") {
@@ -97,5 +101,5 @@ function InstanceEditorScreen({ designId }: { designId: string }) {
   }
   if (failure) return <CanvasFailure message={failure.message} retry={failure.retry} />;
   if (!engine || !design) return <CanvasWaiting />;
-  return <InstanceEditor engine={engine} instance={design} />;
+  return <InstanceEditor engine={engine} instance={design} backHref={backHref} />;
 }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { jpegToPdf } from "./pdf";
+import { jpegToPdf, jpegsToPdf } from "./pdf";
 
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
 
@@ -26,8 +26,22 @@ describe("jpegToPdf", () => {
     offsets.forEach((at, i) => expect(text.slice(at, at + `${i + 1} 0 obj`.length)).toBe(`${i + 1} 0 obj`));
   });
 
+  it("writes a multi-page PDF for a carousel: one page and one image per slide, in order", async () => {
+    const pdf = await jpegsToPdf([new Blob([JPEG]), new Blob([JPEG]), new Blob([JPEG])], 1080, 1350);
+    const text = new TextDecoder("latin1").decode(new Uint8Array(await pdf.arrayBuffer()));
+    expect(text).toContain("/Count 3");
+    expect(text).toContain("/Kids [3 0 R 6 0 R 9 0 R]");
+    expect([...text.matchAll(/\/Type \/Page /g)]).toHaveLength(3);
+    const startxref = Number(text.slice(text.lastIndexOf("startxref") + 9).trim().split("\n")[0]);
+    expect(text.slice(startxref, startxref + 4)).toBe("xref");
+    const offsets = [...text.matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => Number(m[1]));
+    expect(offsets).toHaveLength(11); // catalog + page tree + 3 × (page, image, content)
+    offsets.forEach((at, i) => expect(text.slice(at, at + `${i + 1} 0 obj`.length)).toBe(`${i + 1} 0 obj`));
+  });
+
   it("refuses a design with no size or an empty image instead of writing a broken page", async () => {
     await expect(jpegToPdf(new Blob([JPEG]), 0, 100)).rejects.toThrow("no size");
     await expect(jpegToPdf(new Blob([]), 100, 100)).rejects.toThrow("could not be drawn");
+    await expect(jpegsToPdf([], 100, 100)).rejects.toThrow("no slide");
   });
 });

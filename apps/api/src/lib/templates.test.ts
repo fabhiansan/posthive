@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 // A test is the one place the API may reach into apps/web (as the canvas tests reach into apps/canvas): the page's own copy of the helpers.
 import * as web from "../../../web/src/lib/templates";
-import { hasCanvasSource, hasFigmaSource, hasUsableSource, isExternallyVisible, isLibraryVisible, slideColumns, slideImagesOf, sourceOf, toLibraryTemplate, withoutTemplateMedia } from "./templates.js";
+import { hasCanvasSource, hasFigmaSource, hasUsableSource, isExternallyVisible, isLibraryVisible, revisionPreviews, slideColumns, slideImagesOf, sourceOf, toLibraryTemplate, withoutTemplateMedia } from "./templates.js";
 
 // A database that holds a few template rows and legacy files and APPLIES the where of withoutTemplateMedia (`in`, `hasSome`, OR),
 // so a test can tell a file that is protected from one that is not.
@@ -136,7 +136,7 @@ describe("isLibraryVisible (the internal Marketing library)", () => {
 describe("toLibraryTemplate", () => {
   it("replaces the nested design by its latest revision number and the user by a name", () => {
     const out = toLibraryTemplate({ id: "t1", designId: "d1", design: { revisions: [{ number: 3 }] }, user: { name: "Dewi" } });
-    expect(out).toEqual({ id: "t1", designId: "d1", slideImages: [], canvasRevision: 3, createdBy: "Dewi" });
+    expect(out).toEqual({ id: "t1", designId: "d1", slideImages: [], canvasRevision: 3, canvasPreviewUrls: [], createdBy: "Dewi" });
     expect(out).not.toHaveProperty("design");
     expect(out).not.toHaveProperty("user");
   });
@@ -194,5 +194,51 @@ describe("withoutTemplateMedia: a file a template still holds is never deleted",
 
   it("no urls, no query", async () => {
     expect(await withoutTemplateMedia([])).toEqual([]);
+  });
+});
+
+describe("a revision's previews", () => {
+  it("one picture for a single-image revision", () => {
+    expect(revisionPreviews({ schemaVersion: 1, fields: [], previews: ["/uploads/p.png"] })).toEqual(["/uploads/p.png"]);
+  });
+
+  it("one per slide, in slide order, for a carousel", () => {
+    const manifest = {
+      schemaVersion: 2,
+      slideIds: ["a", "b"],
+      slides: [
+        { schemaVersion: 1, fields: [], previews: ["/uploads/1.png"] },
+        { schemaVersion: 1, fields: [], previews: ["/uploads/2.png"] },
+      ],
+      previews: ["/uploads/1.png", "/uploads/2.png"],
+    };
+    expect(revisionPreviews(manifest)).toEqual(["/uploads/1.png", "/uploads/2.png"]);
+  });
+
+  it("none for a revision made before previews existed, or one that cannot be read", () => {
+    expect(revisionPreviews({ schemaVersion: 1, fields: [] })).toEqual([]);
+    expect(revisionPreviews(null)).toEqual([]);
+    expect(revisionPreviews({ previews: [42, null, ""] })).toEqual([]);
+  });
+
+  it("the library row carries the latest published revision's previews and number", () => {
+    const design = {
+      revisions: [
+        {
+          number: 4,
+          manifest: {
+            schemaVersion: 2,
+            slideIds: ["a", "b"],
+            slides: [
+              { schemaVersion: 1, fields: [], previews: ["/uploads/1.png"] },
+              { schemaVersion: 1, fields: [], previews: ["/uploads/2.png"] },
+            ],
+          },
+        },
+      ],
+    };
+    const out = toLibraryTemplate({ id: "t", user: null, design });
+    expect(out.canvasRevision).toBe(4);
+    expect(out.canvasPreviewUrls).toEqual(["/uploads/1.png", "/uploads/2.png"]);
   });
 });

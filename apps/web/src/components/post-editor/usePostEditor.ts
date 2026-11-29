@@ -64,7 +64,8 @@ export function usePostEditor(jobId: string | null) {
   const [opening, setOpening] = useState(false);
   /** Add mode: the draft that was created for Studio or a brief, before the page moves to its edit URL. */
   const [createdId, setCreatedId] = useState<string | null>(null);
-
+  /** A Canvas post whose media is being drawn in the background for submission: the page never leaves this route. */
+  const [canvasSend, setCanvasSend] = useState<{ instanceId: string; postId: string } | null>(null);
   const postId = jobId ?? createdId;
   const creating = useRef<Promise<string> | null>(null);
 
@@ -182,9 +183,21 @@ export function usePostEditor(jobId: string | null) {
   const status = job?.status ?? "draft";
   const approvalStatus = job?.approvalStatus ?? null;
   const readOnlyReason = job ? editBlock(job, perms) : perms.canEditContent ? null : "Your role can't edit content.";
-  const approvalFlow = Boolean(activeWorkspace?.approvalRequired);
+  /** What the main button says when the post is locked: the workflow state, not a reason to hide every control (Step 5). */
+  const lockedActionLabel = readOnlyReason
+    ? approvalStatus === "pending" ? "In Review" : approvalStatus === "approved" || status === "pending" ? "Approved" : "Read-only"
+    : null;
+  // A post that already went through review proves the workspace wants approval, even if this tab has not loaded the
+  // workspace flag yet. Scheduling must never stand where a submission is the truthful action.
+  const approvalFlow = Boolean(activeWorkspace?.approvalRequired) || approvalStatus !== null;
   const missing = useMemo(() => editorMissing(stored, form, accounts), [stored, form, accounts]);
-  const actions = actionsFor({ isNew, status, approvalStatus, canReview: perms.canReview, canSubmitOwn: perms.canSubmitOwn });
+  const actions = actionsFor({
+    isNew,
+    status,
+    approvalStatus,
+    canReview: perms.canReview,
+    canSubmitOwn: perms.canSubmitOwn || (approvalFlow && perms.canEditContent && !perms.canReview),
+  });
   const category = normalizeCategory(form.category);
   const template = category && templates ? templatesByCategory(templates).get(category) ?? null : null;
 
@@ -192,7 +205,7 @@ export function usePostEditor(jobId: string | null) {
   const primaryBlock =
     link ??
     (actions.primary?.kind === "submit"
-      ? submitBlock({ approvalStatus, contentChanged: contentChanged(initial, form), request }) ?? missingMessage(missing)
+      ? submitBlock({ approvalStatus, contentChanged: contentChanged(initial, form), hasCanvas: Boolean(stored.canvasInstanceId), request }) ?? missingMessage(missing)
       : actions.primary?.kind === "schedule"
         ? scheduleBlock(form, request)
         : null);
@@ -271,10 +284,27 @@ export function usePostEditor(jobId: string | null) {
   const submit = () =>
     run("primary", async () => {
       const id = await persist();
+      // A Canvas design is drawn and sent here, from this page, without opening the Studio. The Studio stays the editor.
+      if (stored.canvasInstanceId) {
+        setCanvasSend({ instanceId: stored.canvasInstanceId, postId: id });
+        return;
+      }
       await submitForReview(id);
       success("Sent for design review: waiting for approval.");
       router.push("/jobs");
     });
+
+  /** The background send finished: the page stays here, showing In Review, or says why it could not be sent. */
+  async function finishCanvasSend(outcome: { ok: true } | { ok: false; message: string }) {
+    const sending = canvasSend;
+    setCanvasSend(null);
+    if (!outcome.ok) {
+      toastError(outcome.message);
+      return;
+    }
+    success("Sent for design review: waiting for approval.");
+    if (sending) await reloadJob(sending.postId);
+  }
 
   const schedule = () =>
     run("primary", async () => {
@@ -303,18 +333,21 @@ export function usePostEditor(jobId: string | null) {
     setJob((j) => (j ? { ...j, content: JSON.stringify({ ...parseContent(j.content), ...ids }) } : j));
   }
 
-  /** Removes the Studio's generated export from the draft; the server releases its files. Its own busy state is in the card. */
-  const removeDesignExport = async () => {
+  /**
+   * Removes every attached Canvas preview from this draft in one call: the server deletes `content.canvasExport` and
+   * releases its files only. The Canvas design, its slides, the manual uploads and an approved design stay untouched.
+   */
+  const detachDesignExport = async () => {
     if (!postId) return;
     try {
-      await clearDesignExport(postId);
+      await clearDesignExport(postId, designExport?.exportVersion ?? 0);
       setJob((j) => {
         if (!j) return j;
         const content = parseContent(j.content);
         delete content.canvasExport;
         return { ...j, content: JSON.stringify(content) };
       });
-      success("Generated design removed.");
+      success("Preview detached.");
     } catch (e) {
       toastError(messageOf(e));
     }
@@ -326,9 +359,10 @@ export function usePostEditor(jobId: string | null) {
     briefDirty, setBriefDirty, busy, request, setRequest: (r: DesignRequestView | null) => setJob((j) => (j ? { ...j, designRequest: r } : j)),
     designExport,
     // what the page may do
-    isNew, postId, status, approvalStatus, readOnlyReason, approvalFlow, missing, actions, primaryBlock, template, perms,
+    isNew, postId, status, approvalStatus, readOnlyReason, lockedActionLabel, approvalFlow, missing, actions, primaryBlock, template, perms,
     // actions
-    ensurePost, ensureSaved, saveDraft, savePrimary, submit, schedule, noteCanvas, removeDesignExport,
+    ensurePost, ensureSaved, persist, saveDraft, savePrimary, submit, schedule, noteCanvas, detachDesignExport,
+    canvasSend, finishCanvasSend,
   };
 }
 

@@ -1,41 +1,56 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Prisma } from "@prisma/client";
-import { getUser, getWorkspaceId } from "../lib/auth/withAuth.js";
+import { getUser, getWorkspaceId, getWorkspaceRole } from "../lib/auth/withAuth.js";
 // `withAuth` here is the gated one: the same authentication, plus the Canvas auth gate's outcome recording (lib/canvasAuthGate.ts).
 import { canvasWithAuth as withAuth, registerCanvasAuthGate, type CanvasAuthGate } from "../lib/canvasAuthGate.js";
 import { prisma } from "../lib/prisma.js";
 import type { StorageAdapter } from "../lib/storage.js";
 import { AssetRejected, CANVAS_PRIVATE_DIR, MAX_ASSET_BYTES, isPrivateAssetStorage, processAsset } from "../lib/canvasAssets.js";
+import { renderCanvasPreviews } from "../lib/canvasPreview.js";
 import {
   BLANK_DOCUMENT,
   DEFAULT_DESIGN_NAME,
-  EMPTY_OVERRIDES,
+  EMPTY_INSTANCE_OVERRIDES,
   LIMITS,
+  MAX_SLIDES,
+  MIN_SLIDES,
   RevisionUnreadable,
   attachBody,
+  buildDeckManifest,
   buildManifest,
+  canvasAssetIds,
   canvasDocument,
   createBody,
   createForTemplateBody,
   createInstanceBody,
   decodeCursor,
+  deckManifestSchema,
   designName,
   documentAssetIds,
+  deriveSlideIds,
   encodeCursor,
   firstIssue,
   hiddenMessage,
+  instanceOverrides,
+  isCanvasDeck,
   parseLimit,
   publishBody,
-  readOverrides,
-  sameOverrides,
+  readCanvasDeck,
+  readInstanceOverrides,
+  sameInstanceOverrides,
   saveBody,
   saveInstanceBody,
-  validateOverrides,
+  validateInstanceDeck,
+  validateInstanceOverrides,
+  type CanvasArtJson,
+  type CanvasDeckJson,
   type CanvasDocumentJson,
-  type OverrideEntry,
+  type InstanceOverrides,
 } from "../lib/canvas.js";
 import { SOURCE_SELECT, hasFigmaSource, hasUsableSource, lockTemplate, sourceOf } from "../lib/templates.js";
 import { ARCHIVED, INSTANCE, KIND, YOURS, contentEditorOnly, designerOnly, errorCode, invalidBody, isRefusal, jsonOnly, lockInstance, notFound, refuse, wellFormedId } from "../lib/canvasHttp.js";
+import { APPROVED, IN_REVIEW } from "../lib/jobEditRules.js";
 import { reviewSummary } from "../lib/canvasReview.js";
 import { latestForInstances, latestSubmission } from "../lib/canvasReviewDb.js";
 import { userLimit } from "../lib/userRateLimit.js";
@@ -52,6 +67,11 @@ const STORAGE_UNSUPPORTED = {
 
 const DESIGN_LIST_MAX = 200;
 
+// Rolling out a new stored shape: readers in this build accept v1 and v2, so a v2 writer is safe once every instance runs
+// this build. Set CANVAS_DECK_WRITE=0 to keep carousel decks read-only while older instances are still being replaced.
+const DECK_WRITE = process.env.CANVAS_DECK_WRITE !== "0";
+const DECK_WRITE_OFF = refuse(409, "Carousel decks are read-only during this deployment. Try again once the rollout finishes.", "DECK_WRITE_DISABLED");
+
 // A design as the editor and the designer's list read it (never the document, except GET one): which template it is
 // attached to, and its latest published revision, so the page can say whether Marketing could use it.
 const SUMMARY = {
@@ -59,15 +79,15 @@ const SUMMARY = {
   name: true,
   version: true,
   updatedAt: true,
-  template: { select: { id: true, category: true, published: true } },
+  template: { select: { id: true, category: true, published: true, format: true, slides: true } },
   // shortcut: Prisma applies this nested take in memory, so it reads the number, version and date of every revision of the
   // listed designs (never their documents). Fine for a few revisions each; switch to a grouped query when designs have thousands.
   revisions: { orderBy: { number: "desc" }, take: 1, select: { number: true, designVersion: true, createdAt: true } },
 } as const;
 const withLatestRevision = <T extends { revisions: unknown[] }>({ revisions, ...design }: T) => ({ ...design, latestRevision: revisions[0] ?? null });
 
-const json = (doc: CanvasDocumentJson) => doc as unknown as Prisma.InputJsonObject;
-const overridesJson = (fields: OverrideEntry[]) => ({ ...EMPTY_OVERRIDES, fields }) as unknown as Prisma.InputJsonObject;
+const json = (doc: CanvasArtJson) => doc as unknown as Prisma.InputJsonObject;
+const overridesJson = (overrides: InstanceOverrides) => overrides as unknown as Prisma.InputJsonObject;
 
 // A design in "My designs": no document and no overrides, which are only read when one is opened.
 const INSTANCE_SUMMARY = { id: true, name: true, version: true, createdAt: true, updatedAt: true, archivedAt: true, overrides: true, baseRevision: { select: { number: true } } } as const;
@@ -259,17 +279,26 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     const parsed = saveBody.safeParse(req.body);
     if (!parsed.success) return reply.status(400).send(invalidBody(parsed.error));
     const { version, document, name } = parsed.data;
+    if (document.schemaVersion === 2 && !DECK_WRITE) return reply.status(DECK_WRITE_OFF.status).send(DECK_WRITE_OFF.body);
 
     // Every save, not only a publish: an image layer may only point at an asset of this workspace.
-    const assetIds = documentAssetIds(document);
+    const assetIds = canvasAssetIds(document);
     if (assetIds.length > 0) {
       const owned = await prisma.designAsset.count({ where: { id: { in: assetIds }, workspaceId } });
       if (owned !== assetIds.length) return reply.status(400).send({ error: "An image in this design is not available in this workspace.", code: "UNKNOWN_ASSET" });
     }
 
-    const { count } = await prisma.design.updateMany({
-      where: { id, workspaceId, kind: KIND, version },
-      data: { document: json(document), ...(name === undefined ? {} : { name }), version: { increment: 1 } },
+    const { count } = await prisma.$transaction(async (tx) => {
+      const updated = await tx.design.updateMany({
+        where: { id, workspaceId, kind: KIND, version },
+        data: { document: json(document), ...(name === undefined ? {} : { name }), version: { increment: 1 } },
+      });
+      // The attached template's count is metadata for the same deck Marketing opens. Keep it with the deck, in the same
+      // transaction, so Add/Delete cannot leave a published template claiming the wrong number of slides.
+      if (updated.count > 0 && document.schemaVersion === 2) {
+        await tx.template.updateMany({ where: { designId: id, workspaceId }, data: { slides: document.slides.length } });
+      }
+      return updated;
     });
     if (count === 0) {
       const exists = await prisma.design.findFirst({ where: { id, workspaceId, kind: KIND }, select: { id: true } });
@@ -329,6 +358,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       const parsed = publishBody.safeParse(req.body);
       if (!parsed.success) return reply.status(400).send(invalidBody(parsed.error));
 
+      const uploaded: string[] = [];
       let outcome;
       try {
         outcome = await prisma.$transaction(async (tx) => {
@@ -338,28 +368,67 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
           if (!design) return refuse(404, "Design not found");
           if (design.version !== parsed.data.version) return refuse(409, "This design changed since the editor last saved it. Wait for the save to finish and try again.", "VERSION_CONFLICT");
 
-          // The stored document is checked again, like on every save, because it is what gets frozen.
-          const stored = canvasDocument.safeParse(design.document);
-          if (!stored.success) return refuse(400, `The saved design is not valid: ${firstIssue(stored.error).message}`, "INVALID_DOCUMENT");
-          const assetIds = documentAssetIds(stored.data);
+          // The stored design is checked again, like on every save, because it is what gets frozen. A carousel template
+          // freezes the whole deck (a legacy one-slide carousel is materialized to its slide count first); a single-image
+          // template freezes one v1 document, exactly as before.
+          const template = await tx.template.findFirst({ where: { designId: id, workspaceId }, select: { format: true, slides: true } });
+          const carousel = template?.format === "carousel";
+          let storedDocument: CanvasArtJson;
+          let manifest: unknown;
+          let hidden: ReturnType<typeof buildManifest>["hidden"];
+          if (carousel) {
+            if (!DECK_WRITE) return DECK_WRITE_OFF;
+            const deck = readCanvasDeck(design.document, template.slides ?? MIN_SLIDES);
+            if (!deck) return refuse(400, "The saved design is not a valid carousel deck.", "INVALID_DOCUMENT");
+            const expected = Math.min(MAX_SLIDES, Math.max(MIN_SLIDES, template.slides ?? MIN_SLIDES));
+            if (deck.slides.length !== expected) {
+              return refuse(409, `This template has ${expected} slides, but the design has ${deck.slides.length}. Change the slide count in the design first.`, "SLIDE_COUNT");
+            }
+            storedDocument = deck;
+            ({ manifest, hidden } = buildDeckManifest(deck));
+          } else {
+            const stored = canvasDocument.safeParse(design.document);
+            if (!stored.success) return refuse(400, isCanvasDeck(design.document) ? "A carousel deck can only be published for a carousel template." : `The saved design is not valid: ${firstIssue(stored.error).message}`, "INVALID_DOCUMENT");
+            storedDocument = stored.data;
+            ({ manifest, hidden } = buildManifest(stored.data));
+          }
+          const assetIds = canvasAssetIds(storedDocument);
           if (assetIds.length > 0 && (await tx.designAsset.count({ where: { id: { in: assetIds }, workspaceId } })) !== assetIds.length) {
             return refuse(400, "An image in this design is not available in this workspace.", "UNKNOWN_ASSET");
           }
 
-          const { manifest, hidden } = buildManifest(stored.data);
           if (hidden.length > 0) return refuse(400, hiddenMessage(hidden), "INVALID_PUBLISH");
 
           if (await tx.designRevision.findFirst({ where: { designId: id, designVersion: design.version }, select: { id: true } })) {
             return refuse(409, "Nothing changed since the last revision. Change the design first.", "NO_CHANGES");
           }
           const latest = await tx.designRevision.findFirst({ where: { designId: id }, orderBy: { number: "desc" }, select: { number: true } });
+          // The previews belong to this revision: a new publish renders new files under a new id, so an old preview can never
+          // be shown for it. Rendering is best-effort for images (a missing one is left out); the text and shapes always draw.
+          const revisionId = randomUUID();
+          const docs = isCanvasDeck(storedDocument) ? storedDocument.slides : [storedDocument];
+          const rows = assetIds.length > 0 ? await tx.designAsset.findMany({ where: { id: { in: assetIds }, workspaceId }, select: { id: true, storageRef: true } }) : [];
+          const bytes = new Map<string, { data: Buffer }>();
+          await Promise.all(rows.map(async (row) => {
+            try {
+              bytes.set(row.id, { data: await storage.getBuffer(row.storageRef) });
+            } catch {
+              // A missing image is left out of the thumbnail; it must not stop the revision from being published.
+            }
+          }));
+          const previews = await renderCanvasPreviews(docs, bytes);
+          for (const [index, png] of previews.entries()) {
+            uploaded.push(await storage.upload(png, "image/png", `canvas-previews/${revisionId}`, `${index + 1}.png`));
+          }
+          const manifestWithPreviews = { ...(manifest as object), previews: uploaded };
           const revision = await tx.designRevision.create({
-            data: { designId: id, number: (latest?.number ?? 0) + 1, designVersion: design.version, document: design.document as Prisma.InputJsonValue, manifest: manifest as unknown as Prisma.InputJsonObject, createdByUserId: userId },
+            data: { id: revisionId, designId: id, number: (latest?.number ?? 0) + 1, designVersion: design.version, document: storedDocument as unknown as Prisma.InputJsonValue, manifest: manifestWithPreviews as Prisma.InputJsonObject, createdByUserId: userId },
             select: { number: true, designVersion: true, createdAt: true },
           });
           return { revision };
-        });
+        }, { timeout: 30_000 });
       } catch (err) {
+        await Promise.all(uploaded.map((url) => storage.delete(url).catch(() => {})));
         if (errorCode(err) === "P2002") return reply.status(409).send({ error: "Nothing changed since the last revision. Change the design first.", code: "NO_CHANGES" }); // the unique key is the backstop
         throw err;
       }
@@ -498,16 +567,35 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       outcome = await prisma.$transaction(async (tx) => {
         if (!(await lockTemplate(tx, templateId, workspaceId))) return refuse(404, "Template not found");
         // Read only now, under the lock: a Draft, and a template unpublished a moment ago, are the same 404.
-        const template = await tx.template.findFirst({ where: { id: templateId, workspaceId, published: true, category: { not: null } }, select: { designId: true, category: true } });
+        const template = await tx.template.findFirst({ where: { id: templateId, workspaceId, published: true, category: { not: null } }, select: { designId: true, category: true, format: true, slides: true } });
         if (!template) return refuse(404, "Template not found");
         if (!template.designId) return NO_REVISION; // a Figma-only or legacy template, or one whose design was just detached
         if (!(await lockDesign(tx, template.designId, workspaceId))) return NO_REVISION;
-        const revision = await tx.designRevision.findFirst({ where: { designId: template.designId }, orderBy: { number: "desc" }, select: { id: true, number: true, createdAt: true } });
+        const revision = await tx.designRevision.findFirst({ where: { designId: template.designId }, orderBy: { number: "desc" }, select: { id: true, number: true, createdAt: true, document: true, manifest: true } });
         if (!revision) return NO_REVISION;
-
+        const format = template.format === "carousel" ? "carousel" : "single";
         const name = designName.safeParse(template.category ?? "");
+        let document: Prisma.InputJsonValue | undefined;
+        let overrides: Prisma.InputJsonObject;
+        if (format === "carousel") {
+          // The published revision is the source: an authored deck is cloned exactly, while a legacy one-document
+          // carousel is materialised to the template's count as before. Either way the instance owns a frozen copy.
+          const deck = isCanvasDeck(revision.document) ? revision.document : readCanvasDeck(revision.document, template.slides ?? 2);
+          if (!deck) return refuse(409, "This carousel's published design cannot be read as a slide deck.", "INVALID_DECK");
+          if (isCanvasDeck(revision.document)) {
+            const publishedManifest = deckManifestSchema.safeParse(revision.manifest);
+            if (!publishedManifest.success || publishedManifest.data.slides.length !== deck.slides.length || publishedManifest.data.slideIds.some((id, i) => id !== deck.slideIds[i])) {
+              return refuse(409, "This carousel's published slides and manifest do not line up.", "INVALID_DECK");
+            }
+          }
+          document = json(deck);
+          overrides = overridesJson(instanceOverrides("carousel", deck.slides.length, deck.slideIds)) as unknown as Prisma.InputJsonObject;
+        } else {
+          // A single image keeps the old one-list JSON (a client from before carousels reads it).
+          overrides = { schemaVersion: 1, fields: [] } as unknown as Prisma.InputJsonObject;
+        }
         const instance = await tx.design.create({
-          data: { workspaceId, kind: INSTANCE, name: name.success ? name.data : DEFAULT_DESIGN_NAME, overrides: overridesJson([]), baseRevisionId: revision.id, createdByUserId: userId },
+          data: { workspaceId, kind: INSTANCE, name: name.success ? name.data : DEFAULT_DESIGN_NAME, overrides, ...(document === undefined ? {} : { document }), baseRevisionId: revision.id, createdByUserId: userId },
           select: { id: true, name: true, version: true, createdAt: true },
         });
         return { instance: { ...instance, baseRevision: { number: revision.number, createdAt: revision.createdAt } } };
@@ -547,7 +635,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     // them with it, and are not sent. shortcut: a page reads up to 100 override sets; the version check skips the comparison
     // for a design saved since nothing, and a damaged set reads as empty here (it fails closed where it is written).
     const latest = await latestForInstances(page.map((i) => i.id));
-    const instances = page.map(({ overrides, ...i }) => ({ ...i, review: reviewSummary(latest.get(i.id) ?? null, { version: i.version, name: i.name, overrides: readOverrides(overrides) ?? [] }) }));
+    const instances = page.map(({ overrides, ...i }) => ({ ...i, review: reviewSummary(latest.get(i.id) ?? null, { version: i.version, name: i.name, overrides: readInstanceOverrides(overrides) ?? EMPTY_INSTANCE_OVERRIDES }) }));
     return reply.header("Cache-Control", "no-store").send({ instances, nextCursor });
   });
 
@@ -556,22 +644,41 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     const { id } = req.params as { id: string };
     const row = await prisma.design.findFirst({
       where: YOURS(id, getWorkspaceId(req), getUser(req).id),
-      select: { id: true, name: true, version: true, createdAt: true, updatedAt: true, archivedAt: true, overrides: true, baseRevision: { select: { number: true, createdAt: true, document: true, manifest: true } } },
+      select: { id: true, name: true, version: true, createdAt: true, updatedAt: true, archivedAt: true, overrides: true, document: true, baseRevision: { select: { number: true, createdAt: true, document: true, manifest: true } } },
     });
     if (!row) return notFound(reply);
     // The editor never gets an archived design; its history is read through /canvas/instances/:id/submissions.
     if (row.archivedAt) return reply.status(ARCHIVED.status).send(ARCHIVED.body);
-    const overrides = readOverrides(row.overrides);
+    const overrides = readInstanceOverrides(row.overrides);
     // The check constraint and the foreign key make both of these impossible; a row that has them is damaged, not missing.
     if (!row.baseRevision || !overrides) throw new Error(`Design ${id} is not a valid instance.`);
-    const { baseRevision, archivedAt: _active, ...rest } = row;
+    const { baseRevision, archivedAt: _active, document: instanceDocument, ...rest } = row;
     const latest = await latestSubmission(prisma, id);
     const review = reviewSummary(latest, { version: row.version, name: row.name, overrides });
     // What was last submitted, so the editor can tell at once (as the person types, before anything is saved) whether there is
     // more to submit. It is the person's own design: nothing here is the reviewer's or anyone else's.
-    const submitted = latest ? { name: latest.name, overrides: readOverrides(latest.overrides) ?? [] } : null;
+    const submittedDeck = latest ? readInstanceOverrides(latest.overrides) ?? EMPTY_INSTANCE_OVERRIDES : null;
+    // A one-slide deck is sent in the v1 flat shape too, so a client from before carousels keeps reading it; the web
+    // normalizes both. A carousel is always the v2 deck.
+    const wire = <T extends InstanceOverrides>(o: T) => (o.format === "single" && o.slides === 1 ? o.fields[0] : o);
+    const submitted = latest && submittedDeck ? { name: latest.name, overrides: wire(submittedDeck) } : null;
+    // A cloned carousel returns every base slide, in order, beside the first slide's old fields for older clients. A legacy
+    // instance with no clone falls back to its pinned revision exactly as before.
+    const clone = isCanvasDeck(instanceDocument) ? instanceDocument : null;
+    // Legacy decks have no per-slide ids: derive them so the editor can identify a preview slide. A carousel keeps them
+    // with the deck from the next save on; a single image always has the one stable id `slide-1`.
+    const withSlideIds = <T extends InstanceOverrides>(o: T): T => (o.slideIds ? o : { ...o, slideIds: deriveSlideIds(o, clone?.slideIds) });
+    const publishedManifest = clone ? deckManifestSchema.safeParse(baseRevision.manifest) : null;
+    const cloneManifest = clone
+      ? publishedManifest?.success && publishedManifest.data.slides.length === clone.slides.length && publishedManifest.data.slideIds.every((slideId, i) => slideId === clone.slideIds[i])
+        ? publishedManifest.data
+        : buildDeckManifest(clone).manifest
+      : null;
+    const slides = clone && cloneManifest ? clone.slides.map((slide, i) => ({ id: clone.slideIds[i], document: slide, manifest: cloneManifest.slides[i] })) : undefined;
+    const document = clone && cloneManifest ? clone.slides[0] : baseRevision.document;
+    const manifest = cloneManifest ? cloneManifest.slides[0] : baseRevision.manifest;
     return reply.header("Cache-Control", "no-store").send({
-      instance: { ...rest, overrides, review, submitted, baseRevision: { number: baseRevision.number, createdAt: baseRevision.createdAt }, document: baseRevision.document, manifest: baseRevision.manifest },
+      instance: { ...rest, overrides: wire(withSlideIds(overrides)), review, submitted, baseRevision: { number: baseRevision.number, createdAt: baseRevision.createdAt }, document, manifest, ...(slides ? { slides } : {}) },
     });
   });
 
@@ -584,35 +691,65 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
 
     const parsed = saveInstanceBody.safeParse(req.body);
     if (!parsed.success) return reply.status(400).send(invalidBody(parsed.error));
-    const { version, overrides, name } = parsed.data;
+    const { version, name } = parsed.data;
+    // Older clients (and the single-image tests) send the flat v1 list; the route stores the v2 one-slide deck.
+    const overrides: InstanceOverrides = Array.isArray(parsed.data.overrides)
+      ? { schemaVersion: 2, format: "single", slides: 1, fields: [parsed.data.overrides] }
+      : parsed.data.overrides;
 
     // shortcut: each save reads the base revision's document (typically tens of KB, at most about 0.9 MB) by primary key.
     // Revisions are immutable, so a cache keyed by revision id would be exactly right if saves ever show up in profiling.
     const row = await prisma.design.findFirst({
       where: YOURS(id, workspaceId, userId),
-      select: { version: true, name: true, overrides: true, archivedAt: true, baseRevision: { select: { document: true, manifest: true } } },
+      select: { version: true, name: true, overrides: true, document: true, archivedAt: true, baseRevision: { select: { document: true, manifest: true } } },
     });
     if (!row) return notFound(reply);
     if (row.archivedAt) return reply.status(ARCHIVED.status).send(ARCHIVED.body); // frozen: the database refuses the update too (Design_archived_frozen)
-    const stored = readOverrides(row.overrides);
+    // A member cannot change a deck whose post is already decided: the review must see what was submitted, and an
+    // approved post must stay exactly what the admin approved (Step 5).
+    if ((await getWorkspaceRole(userId, workspaceId)) === "member") {
+      const decided = await prisma.postJob.findFirst({
+        where: { workspaceId, content: { contains: id }, OR: [{ approvalStatus: "pending" }, { status: { not: "draft" } }] },
+        select: { approvalStatus: true },
+      });
+      if (decided) {
+        const refusal = decided.approvalStatus === "pending" ? IN_REVIEW : APPROVED;
+        return reply.status(refusal.status).send(refusal.body);
+      }
+    }
+    const stored = readInstanceOverrides(row.overrides);
     if (!row.baseRevision || !stored) throw new Error(`Design ${id} is not a valid instance.`);
+    const clone = isCanvasDeck(row.document) ? row.document : null;
+    // The stored deck may predate slide ids; compare against what a read would return, so an unchanged save stays a no-op.
+    const storedDeck: InstanceOverrides = stored.slideIds ? stored : { ...stored, slideIds: deriveSlideIds(stored, clone?.slideIds) };
 
     let checked;
     try {
-      checked = validateOverrides(row.baseRevision, overrides);
+      if (clone) {
+        // Each slide is checked against the cloned slide its baseSlideIds names, never against one shared document.
+        const published = deckManifestSchema.safeParse(row.baseRevision.manifest);
+        const deckManifest = published.success && published.data.slides.length === clone.slides.length && published.data.slideIds.every((slideId, i) => slideId === clone.slideIds[i])
+          ? published.data
+          : buildDeckManifest(clone).manifest;
+        checked = validateInstanceDeck(clone, deckManifest, overrides);
+      } else {
+        checked = validateInstanceOverrides(row.baseRevision, overrides);
+      }
     } catch (err) {
       if (err instanceof RevisionUnreadable) throw new Error(`The revision behind design ${id} cannot be read: ${err.message}`); // fails closed: nothing is written
       throw err;
     }
-    if (!checked.ok) return reply.status(400).send({ error: checked.error, code: checked.code });
+    if (!checked.ok) return reply.status(400).send({ error: checked.error, code: checked.code, slide: checked.slide });
+    // A deck saved before slide ids existed gets them once, derived; the client's own ids are kept when it sent them.
+    const confirmed: InstanceOverrides = checked.overrides.slideIds ? checked.overrides : { ...checked.overrides, slideIds: deriveSlideIds(checked.overrides, clone?.slideIds) };
 
     if (row.version !== version) return reply.status(409).send({ error: "This design was changed somewhere else.", code: "VERSION_CONFLICT" });
-    // Nothing to write: the same set (already normalized and checked when it was stored) under the same name. R3: no version bump.
-    if (sameOverrides(checked.fields, stored) && (name === undefined || name === row.name)) return reply.send({ version });
+    // Nothing to write: the same deck (already normalized and checked when it was stored) under the same name. R3: no version bump.
+    if (sameInstanceOverrides(confirmed, storedDeck) && (name === undefined || name === row.name)) return reply.send({ version });
 
-    // Images: each one must be an asset of this workspace, like a designer's. Every image in the set is asked about, not only
+    // Images: each one must be an asset of this workspace, like a designer's. Every image in the deck is asked about, not only
     // the new ones: one query, and an image that was valid when it was stored is still valid.
-    const assetIds = [...new Set(checked.fields.flatMap((f) => ("assetId" in f ? [f.assetId] : [])))];
+    const assetIds = [...new Set(confirmed.fields.flatMap((f) => f.flatMap((e) => ("assetId" in e ? [e.assetId] : []))))];
     if (assetIds.length > 0 && (await prisma.designAsset.count({ where: { id: { in: assetIds }, workspaceId } })) !== assetIds.length) {
       return reply.status(400).send({ error: "An image in this design is not available in this workspace.", code: "UNKNOWN_ASSET" });
     }
@@ -620,7 +757,14 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     // Only overrides, the name and the version are ever written; the pinned revision, the kind, the owner and the dates never are.
     const { count } = await prisma.design.updateMany({
       where: { ...YOURS(id, workspaceId, userId), version, archivedAt: null }, // archived between the read and here: no row, not an edit
-      data: { overrides: overridesJson(checked.fields), ...(name === undefined ? {} : { name }), version: { increment: 1 } },
+      // A single image keeps the old flat JSON (the next carousel-only fields are in the v2 deck).
+      data: {
+        overrides: (confirmed.format === "single" && confirmed.slides === 1
+          ? { schemaVersion: 1, fields: confirmed.fields[0] }
+          : overridesJson(confirmed)) as unknown as Prisma.InputJsonObject,
+        ...(name === undefined ? {} : { name }),
+        version: { increment: 1 },
+      },
     });
     if (count === 0) {
       const exists = await prisma.design.findFirst({ where: YOURS(id, workspaceId, userId), select: { archivedAt: true } });
