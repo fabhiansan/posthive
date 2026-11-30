@@ -14,6 +14,7 @@ type Post = { id: string; workspaceId: string; userId: string; status: string; a
 const h = vi.hoisted(() => ({
   userId: "u-me",
   workspace: "ws-1",
+  approval: false, // the workspace needs approval: the approvers (owner/admin) then only review
   role: "member",
   insts: [] as Inst[],
   subs: [] as Sub[],
@@ -62,6 +63,8 @@ const matchReview = (r: Review, w: Record<string, unknown>): boolean => {
   return true;
 };
 
+// who may post to which account is tested in lib/accountAccess.test.ts; here nobody is limited to a group
+vi.mock("../lib/accountAccess.js", () => ({ accountsNotAllowed: async () => [], ACCOUNT_NOT_ALLOWED: { error: "not allowed", code: "ACCOUNT_NOT_ALLOWED" } }));
 vi.mock("../lib/prisma.js", () => {
   const tx = () => ({
     $queryRaw: async (...a: [TemplateStringsArray, ...unknown[]]) => {
@@ -164,6 +167,7 @@ vi.mock("../lib/auth/withAuth.js", async () => {
     getUser: () => ({ id: h.userId }),
     getWorkspaceId: () => h.workspace,
     getWorkspaceRole: async () => h.role,
+    getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: h.approval }),
     requireContentEditorRole: async () => (["owner", "admin", "member"].includes(h.role) ? null : { error: "Content is created and edited by Admin and Marketing only.", code: "FORBIDDEN" }),
   };
 });
@@ -249,6 +253,7 @@ beforeEach(() => {
   h.userId = "u-me";
   h.workspace = "ws-1";
   h.role = "member";
+  h.approval = false;
   h.insts = [];
   h.subs = [];
   h.reviews = [];

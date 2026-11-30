@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { withApiKey } from "../lib/auth/withApiKey.js";
-import { isManageRole, isContentEditorRole, isDraftVisibleTo, jobVisibilityWhere, CONTENT_EDITOR_FORBIDDEN } from "../lib/auth/withAuth.js";
+import { isManageRole, isContentEditorRole, isContentRole, isDraftVisibleTo, jobVisibilityWhere, CONTENT_EDITOR_FORBIDDEN, CONTENT_ROLE_FORBIDDEN } from "../lib/auth/withAuth.js";
 import { designReference, findExternalTemplate, listExternalTemplates } from "../lib/templates.js";
 import { firstSubmission } from "../lib/submitStamp.js";
 import { promoteRefusal } from "../lib/promoteGate.js";
@@ -13,7 +13,8 @@ import { ALLOWED_IMAGE_TYPES, type StorageAdapter } from "../lib/storage.js";
 import { attachUploads, lockForCopy, lockUploads, MediaUnavailable, mediaProblem, releaseMedia, withUploads } from "../lib/mediaDelete.js";
 import { contentMediaUrls, mediaUrlList } from "../lib/mediaUrl.js";
 import { canvasDesignMetadataProblem, designImageProblems, designsOfContent, isCanvasDesignUploadPath, pruneDesigns } from "../lib/designImage.js";
-import { notify } from "../lib/notifications.js";
+import { deletionRows, notify } from "../lib/notifications.js";
+import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
 
 const preHandler = [withApiKey];
 
@@ -59,8 +60,8 @@ export async function publicApiRoutes(
   // POST /api/v1/posts — schedule or draft a post
   app.post("/api/v1/posts", { preHandler }, async (req, reply) => {
     const { id: userId, workspaceId, role, approvalRequired } = req.apiKeyUser!;
-    // Content creation is Admin + Marketing (Tim Desain is read-only)
-    if (!isContentEditorRole(role)) {
+    // Content creation is Marketing's (Tim Desain is read-only; the approvers only review when approval is on)
+    if (!isContentEditorRole(role, approvalRequired)) {
       return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
     }
     const body = req.body as {
@@ -122,6 +123,7 @@ export async function publicApiRoutes(
     });
     if (accounts.length !== body.accountIds.length)
       return reply.status(400).send({ error: "One or more accountIds are invalid" });
+    if ((await accountsNotAllowed(userId, workspaceId, body.accountIds)).length > 0) return reply.status(403).send(ACCOUNT_NOT_ALLOWED);
 
     const contentPayload = JSON.stringify({
       text: body.content,
@@ -294,8 +296,8 @@ export async function publicApiRoutes(
     if (job.status !== "pending")
       return reply.status(409).send({ error: `Cannot update a post with status "${job.status}"` });
 
-    // Tim Desain (and unknown roles) cannot edit content
-    if (!isContentEditorRole(role)) {
+    // Tim Desain (and unknown roles) cannot edit content, nor the approvers when approval is on
+    if (!isContentEditorRole(role, approvalRequired)) {
       return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
     }
     if (role !== "owner" && role !== "admin" && job.userId !== userId) {
@@ -328,6 +330,7 @@ export async function publicApiRoutes(
       });
       if (valid.length !== body.accountIds.length)
         return reply.status(400).send({ error: "One or more accountIds are invalid" });
+      if ((await accountsNotAllowed(userId, workspaceId, body.accountIds)).length > 0) return reply.status(403).send(ACCOUNT_NOT_ALLOWED);
       nextAccountIds = body.accountIds;
       nextPlatforms = valid.map((a) => a.platform);
     }
@@ -453,21 +456,23 @@ export async function publicApiRoutes(
     const { workspaceId, id: userId, role } = req.apiKeyUser!;
     const { id } = req.params as { id: string };
 
-    const job = await prisma.postJob.findFirst({ where: { id, workspaceId } });
+    const job = await prisma.postJob.findFirst({ where: { id, workspaceId }, include: { designRequest: { select: { status: true, assigneeId: true } } } });
     if (!job) return reply.status(404).send({ error: "Post not found" });
     if (job.status !== "pending" && job.status !== "draft") {
       return reply.status(400).send({ error: `Cannot delete a post with status "${job.status}". Only pending or draft posts can be deleted.` });
     }
 
-    // Tim Desain is read-only on content (docs/role-access-matrix.md)
-    if (!isContentEditorRole(role)) {
-      return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
+    // Tim Desain is read-only on content (docs/role-access-matrix.md); the approvers keep delete
+    if (!isContentRole(role)) {
+      return reply.status(403).send(CONTENT_ROLE_FORBIDDEN);
     }
     if (role !== "owner" && role !== "admin" && job.userId !== userId) {
       return reply.status(403).send({ error: "You can only delete your own posts.", code: "FORBIDDEN" });
     }
 
     await prisma.postJob.delete({ where: { id } });
+    // An approver's key deletes Marketing's post: Marketing is told, as in the app
+    if (isManageRole(role)) await notify(deletionRows(workspaceId, userId, job, null));
     return reply.send({ ok: true });
   });
 
@@ -526,18 +531,20 @@ export async function publicApiRoutes(
   // POST /api/v1/posts/:id/duplicate — clone a post as a new draft
   // Content creation is Admin + Marketing (Tim Desain is read-only)
   app.post("/api/v1/posts/:id/duplicate", { preHandler }, async (req, reply) => {
-    const { id: userId, workspaceId, role } = req.apiKeyUser!;
-    if (!isContentEditorRole(role)) {
+    const { id: userId, workspaceId, role, approvalRequired } = req.apiKeyUser!;
+    if (!isContentEditorRole(role, approvalRequired)) {
       return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
     }
     const { id } = req.params as { id: string };
 
     const job = await prisma.postJob.findFirst({
       where: { id, workspaceId },
-      include: { targets: { select: { accountId: true } } },
+      include: { targets: { select: { accountId: true, mirrored: true } } },
     });
     if (!job) return reply.status(404).send({ error: "Post not found" });
     if (!isDraftVisibleTo(role, userId, job)) return reply.status(404).send({ error: "Post not found" });
+    // the copy goes to the same accounts: a person limited to some account groups cannot copy a post onto the others
+    if ((await accountsNotAllowed(userId, workspaceId, job.targets.filter((t) => !t.mirrored).map((t) => t.accountId))).length > 0) return reply.status(403).send(ACCOUNT_NOT_ALLOWED);
 
     // the copy shares the source's files: locked, and the source must still exist once they are (a delete of the source may have just run)
     let duplicate;
@@ -555,7 +562,7 @@ export async function publicApiRoutes(
               content: withoutCanvasKeys(job.content),
               commentText: job.commentText,
               dryRun: false,
-              targets: { create: job.targets.map((t) => ({ accountId: t.accountId })) },
+              targets: { create: job.targets.filter((t) => !t.mirrored).map((t) => ({ accountId: t.accountId })) },
             },
             include: { targets: { select: { id: true, accountId: true, status: true } } },
           }),
@@ -611,8 +618,8 @@ export async function publicApiRoutes(
   // and never attached to the post.
   app.post("/api/v1/templates/:id/use", { preHandler }, async (req, reply) => {
     const { id: userId, workspaceId, role, approvalRequired } = req.apiKeyUser!;
-    // Content creation is Admin + Marketing (Tim Desain is read-only)
-    if (!isContentEditorRole(role)) {
+    // Content creation is Marketing's (Tim Desain is read-only; the approvers only review when approval is on)
+    if (!isContentEditorRole(role, approvalRequired)) {
       return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
     }
     const { id } = req.params as { id: string };
@@ -648,6 +655,7 @@ export async function publicApiRoutes(
     const accounts = await prisma.account.findMany({ where: { id: { in: body.accountIds }, workspaceId }, select: { id: true } });
     if (accounts.length !== body.accountIds.length)
       return reply.status(400).send({ error: "One or more accountIds are invalid" });
+    if ((await accountsNotAllowed(userId, workspaceId, body.accountIds)).length > 0) return reply.status(403).send(ACCOUNT_NOT_ALLOWED);
 
     const commentText = body.firstCommentOverride ?? null;
 

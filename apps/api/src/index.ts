@@ -37,6 +37,7 @@ import { designRequestRoutes } from "./routes/designRequests.js";
 import { designTaskRoutes } from "./routes/designTasks.js";
 import { notificationRoutes } from "./routes/notifications.js";
 import { reviewTaskRoutes } from "./routes/reviewTasks.js";
+import { myTaskRoutes } from "./routes/myTasks.js";
 import { importRoutes } from "./routes/import.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { uploadRoutes } from "./routes/upload.js";
@@ -58,14 +59,11 @@ import { startTokenRefreshCron } from "./lib/tokenRefreshCron.js";
 import { startStatsCron, runStatsCronNow } from "./lib/statsCron.js";
 import { startCleanupCron, setCleanupStorage, runCleanupNow } from "./lib/cleanupCron.js";
 import { startOnboardingCron } from "./lib/onboardingCron.js";
-import { startDripCron, runDripNow } from "./lib/dripCron.js";
-import { startLibraryDigestCron } from "./lib/libraryDigestCron.js";
 import { startStuckJobCron } from "./lib/stuckJobCron.js";
 import { analyticsRoutes } from "./routes/analytics.js";
 import { trackRoutes } from "./routes/track.js";
 import { feedbackRoutes } from "./routes/feedback.js";
 import { aiRoutes } from "./routes/ai.js";
-import { libraryRoutes } from "./routes/library.js";
 import { accountGroupRoutes } from "./routes/accountGroups.js";
 import { canvasRoutes } from "./routes/canvas.js";
 import { designExportRoutes } from "./routes/designExport.js";
@@ -204,6 +202,7 @@ async function main() {
   await app.register(designTaskRoutes);
   await app.register(notificationRoutes);
   await app.register(reviewTaskRoutes);
+  await app.register(myTaskRoutes);
   await app.register(importRoutes);
   await app.register(dashboardRoutes);
   await app.register(uploadRoutes, { storage });
@@ -218,7 +217,6 @@ async function main() {
   await app.register(trackRoutes);
   await app.register(feedbackRoutes);
   await app.register(aiRoutes);
-  await app.register(libraryRoutes);
   await app.register(accountGroupRoutes);
   await app.register(canvasRoutes, { storage });
 
@@ -233,19 +231,6 @@ async function main() {
     }
     runCleanupNow().catch((e) => console.error("[run-cleanup] error:", e));
     return { ok: true, message: "cleanup triggered" };
-  });
-
-  // Admin — manually trigger drip cron
-  app.post("/admin/run-drip", async (req, reply) => {
-    if (process.env.NODE_ENV !== "development") {
-      const token = (req.headers["authorization"] ?? "").replace("Bearer ", "");
-      const adminPin = process.env.ADMIN_PIN ?? "";
-      if (adminPin && token !== adminPin) {
-        return reply.status(401).send({ error: "Unauthorized" });
-      }
-    }
-    runDripNow().catch((e) => console.error("[run-drip] error:", e));
-    return { ok: true, message: "drip triggered — watch server logs" };
   });
 
   // Admin — manually trigger stats sync (dev + admin only)
@@ -319,8 +304,6 @@ async function main() {
   setCleanupStorage(storage);
   startCleanupCron();
   startOnboardingCron();
-  startDripCron();
-  startLibraryDigestCron();
   startStuckJobCron();
 }
 

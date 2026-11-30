@@ -391,6 +391,8 @@ export async function accountRoutes(app: FastifyInstance, opts: { storage: Stora
 
     // Remove this account's targets from multi-account jobs, then delete the account.
     await prisma.postJobTarget.deleteMany({ where: { accountId: id } });
+    // A group whose source was this account has no source any more (the column has no foreign key): it becomes a plain set, off
+    await prisma.accountGroup.updateMany({ where: { workspaceId, sourceAccountId: id }, data: { sourceAccountId: null, mirroring: false } });
     await prisma.account.delete({ where: { id } });
 
     // Clean up stored avatar from profile-pics folder

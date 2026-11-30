@@ -7,9 +7,12 @@ import type { StorageAdapter } from "../lib/storage.js";
 
 const h = vi.hoisted(() => ({
   role: "member" as string,
+  approval: true,
   created: [] as Array<Record<string, any>>,
 }));
 
+// who may post to which account is tested in lib/accountAccess.test.ts; here nobody is limited to a group
+vi.mock("../lib/accountAccess.js", () => ({ accountsNotAllowed: async () => [], ACCOUNT_NOT_ALLOWED: { error: "not allowed", code: "ACCOUNT_NOT_ALLOWED" } }));
 vi.mock("../lib/prisma.js", () => ({
   prisma: {
     template: {
@@ -27,7 +30,7 @@ vi.mock("../lib/prisma.js", () => ({
 vi.mock("../lib/queue.js", () => ({ schedulePostJob: vi.fn(async () => {}), postJobQueue: {} }));
 vi.mock("../lib/auth/withApiKey.js", () => ({
   withApiKey: async (req: { apiKeyUser?: unknown }) => {
-    req.apiKeyUser = { id: "putri", workspaceId: "ws-1", role: h.role, approvalRequired: true, plan: "pro", planStatus: "active" };
+    req.apiKeyUser = { id: "putri", workspaceId: "ws-1", role: h.role, approvalRequired: h.approval, plan: "pro", planStatus: "active" };
   },
   canUseApi: () => true,
 }));
@@ -45,6 +48,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   h.role = "member";
+  h.approval = true;
   h.created = [];
 });
 
@@ -67,8 +71,16 @@ describe.each([
     expect(h.created[0].submittedAt).toBeInstanceOf(Date);
   });
 
-  it("an admin key schedules on its own: no review, so no stamp", async () => {
+  it("with approval on, an admin key cannot create a post at all: it only reviews", async () => {
     h.role = "admin";
+    const res = await send();
+    expect(res.statusCode).toBe(403);
+    expect(h.created).toHaveLength(0);
+  });
+
+  it("an admin key schedules on its own when the workspace has no approval: no review, so no stamp", async () => {
+    h.role = "admin";
+    h.approval = false;
     const res = await send();
     expect(res.statusCode).toBe(201);
     expect(h.created[0]).toMatchObject({ status: "pending", approvalStatus: null });

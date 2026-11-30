@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { getWorkspaceId, getUser, withAuth, requireContentEditorRole } from "../lib/auth/withAuth.js";
+import { accountsNotAllowed } from "../lib/accountAccess.js";
 import {
   CsvParseError,
   decodeUtf8,
@@ -380,6 +381,11 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
         const plan = commitFromDrafts(parsed.drafts, { include: upload.include, edits: upload.edits, existingKeys });
         if (!plan.ok) return refuse(plan.rowErrors, 422);
 
+        // A person limited to some account groups gets only those accounts on the drafts: the others are left out of the targets
+        // (a draft may have no account yet), never added behind the group rules.
+        const barred = new Set(await accountsNotAllowed(userId, workspaceId, accounts.map((a) => a.id)));
+        const usable = barred.size === 0 ? accounts : accounts.filter((a) => !barred.has(a.id));
+
         const importedAt = new Date().toISOString();
         type Created = { id: string; sourceRow: number; title: string; scheduledFor: string };
         let created: Created[];
@@ -389,7 +395,7 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
             async (tx) => {
               const out: Created[] = [];
               for (const row of plan.rows) {
-                const resolved = resolveTargets(row.platforms, accounts);
+                const resolved = resolveTargets(row.platforms, usable);
                 const content = {
                   text: row.caption,
                   mediaUrls: [],

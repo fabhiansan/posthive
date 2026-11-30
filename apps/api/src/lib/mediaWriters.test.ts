@@ -7,9 +7,9 @@ import { describe, expect, it } from "vitest";
 // future writer correct; it makes a forgotten one visible.
 
 const SRC = path.resolve(__dirname, "..");
-const WRITE = /\b(?:postJob|libraryItem|template|legacyTemplateMedia)\.(?:create|createMany|update|updateMany|upsert)\b/;
+const WRITE = /\b(?:postJob|template|legacyTemplateMedia)\.(?:create|createMany|update|updateMany|upsert)\b/;
 
-const MEMBERS = ["lib/dripCron.ts", "routes/jobs.ts", "routes/library.ts", "routes/mcp.ts", "routes/publicApi.ts", "routes/templates.ts", "runner/jobRunner.ts"];
+const MEMBERS = ["routes/jobs.ts", "routes/mcp.ts", "routes/publicApi.ts", "routes/templates.ts", "runner/jobRunner.ts"];
 const EXEMPT: Record<string, string> = {
   "lib/worker.ts": "only sets a status; never a media address",
   "routes/import.ts": "writes mediaUrls: [] (an import carries no pictures)",
@@ -56,7 +56,7 @@ describe("every writer of a row that can hold a media address", () => {
       .map((f) => ({ rel: path.relative(SRC, f).split(path.sep).join("/"), text: readFileSync(f, "utf8") }))
       .filter((f) => /\b(?:storage|storageAdapter|adapter)\.delete\(/.test(f.text))
       .map((f) => f.rel);
-    // Each direct caller is listed with what it deletes, so a new one is noticed. None deletes a post, Library or template image.
+    // Each direct caller is listed with what it deletes, so a new one is noticed. None deletes a post or template image.
     const ALLOWED: Record<string, string> = {
       "lib/mediaDelete.ts": "the protocol itself, after the Upload row is gone",
       "lib/cleanupCron.ts": "orphaned avatar files in profile-pics/ and avatars/",

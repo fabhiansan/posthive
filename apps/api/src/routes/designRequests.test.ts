@@ -4,6 +4,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
+  approval: false,
   role: "member" as string | null,
   viewer: "marketing-1",
   job: null as null | Record<string, unknown>,
@@ -45,7 +46,7 @@ vi.mock("../lib/prisma.js", () => {
 });
 vi.mock("../lib/auth/withAuth.js", async () => {
   const real = await vi.importActual<typeof import("../lib/auth/withAuth.js")>("../lib/auth/withAuth.js");
-  return { ...real, withAuth: async () => {}, getUser: () => ({ id: h.viewer }), getWorkspaceId: () => "ws-1", getWorkspaceRole: async () => h.role };
+  return { ...real, withAuth: async () => {}, getUser: () => ({ id: h.viewer }), getWorkspaceId: () => "ws-1", getWorkspaceRole: async () => h.role, getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: h.approval }) };
 });
 
 vi.mock("../lib/notifications.js", () => ({ notify: vi.fn(async (rows: unknown[]) => void h.notified.push(...rows)) }));
@@ -80,6 +81,7 @@ const call = (fn: string) => h.calls.filter((c) => c.fn === fn);
 
 beforeEach(() => {
   h.role = "member";
+  h.approval = false;
   h.viewer = "marketing-1";
   h.job = post();
   h.designer = { id: "m1" };
@@ -288,6 +290,15 @@ describe("PUT /jobs/:id/design-request", () => {
     h.job = null;
     expect((await put(body())).statusCode).toBe(404);
     expect(call("job.findFirst")[0].args).toMatchObject({ where: { id: "p1", workspaceId: "ws-1" } });
+  });
+
+  it("with approval on, an admin or an owner cannot ask for a design: Marketing does", async () => {
+    h.approval = true;
+    for (const role of ["admin", "owner"]) {
+      h.role = role;
+      expect((await put(body())).statusCode).toBe(403);
+    }
+    expect(call("job.findFirst")).toHaveLength(0);
   });
 
   it("the design team cannot ask for a design", async () => {

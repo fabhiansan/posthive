@@ -5,6 +5,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
+  approval: false, // the workspace needs approval: the approvers (owner/admin) then only review
   role: "member" as string | null,
   viewer: "colleague",
   job: null as null | Record<string, unknown>,
@@ -59,6 +60,7 @@ vi.mock("../lib/auth/withAuth.js", async () => {
     getUser: () => ({ id: h.viewer }),
     getWorkspaceId: () => "ws-1",
     getWorkspaceRole: async () => h.role,
+    getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: h.approval }),
     requireContentEditorRole: async () => (h.role === "designer" ? { error: "Content is created and edited by Admin and Marketing only.", code: "FORBIDDEN" } : null),
     // the real rule (owner/admin only): the mock stands in for the database read of the role, not for what the role may do
     requireManageRole: async () => (real.isManageRole(h.role) ? null : { error: real.MANAGE_FORBIDDEN_MSG, code: "FORBIDDEN" }),
@@ -89,6 +91,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   h.role = "member";
+  h.approval = false;
   h.viewer = "colleague";
   h.job = null;
   h.jobs = [];

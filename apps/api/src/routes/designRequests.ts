@@ -5,7 +5,7 @@ import {
   CONTENT_EDITOR_FORBIDDEN,
   getUser,
   getWorkspaceId,
-  getWorkspaceRole,
+  getWorkspaceAccess,
   isContentEditorRole,
   isDraftVisibleTo,
   withAuth,
@@ -32,15 +32,15 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
     const { id } = req.params as { id: string };
-    const role = await getWorkspaceRole(userId, workspaceId);
-    if (!isContentEditorRole(role)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
+    const access = await getWorkspaceAccess(userId, workspaceId);
+    if (!isContentEditorRole(access.role, access.approvalRequired)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
     const body = z.object({ note: z.string().trim().min(1).max(2000) }).safeParse(req.body);
     if (!body.success) return reply.status(400).send({ error: "Describe the design changes needed." });
     const result = await prisma.$transaction(async (tx) => {
       // Submission locks this same post row, preventing a submit from racing a reopened request.
       await tx.$queryRaw`SELECT id FROM "PostJob" WHERE id = ${id} AND "workspaceId" = ${workspaceId} FOR UPDATE`;
       const job = await tx.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true, userId: true, designRequest: true } });
-      if (!job || !isDraftVisibleTo(role, userId, job)) return { code: 404, error: "Job not found" };
+      if (!job || !isDraftVisibleTo(access.role, userId, job)) return { code: 404, error: "Job not found" };
       const r = job.designRequest;
       if (job.status !== "draft" || job.approvalStatus === "pending" || job.approvalStatus === "approved" || r?.status !== "done") return { code: 409, error: "Request changes on a returned or unsubmitted draft with a delivered design." };
       const member = r.assigneeId && await tx.workspaceMember.findFirst({ where: { workspaceId, userId: r.assigneeId, role: "designer" }, select: { id: true } });
@@ -62,7 +62,8 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
   app.get("/design-requests/designers", { preHandler: [withAuth] }, async (req, reply) => {
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
-    if (!isContentEditorRole(await getWorkspaceRole(userId, workspaceId))) {
+    const access = await getWorkspaceAccess(userId, workspaceId);
+    if (!isContentEditorRole(access.role, access.approvalRequired)) {
       return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
     }
     const members = await prisma.workspaceMember.findMany({
@@ -85,8 +86,8 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
       const workspaceId = getWorkspaceId(req);
       const { id } = req.params as { id: string };
 
-      const role = await getWorkspaceRole(userId, workspaceId);
-      if (!isContentEditorRole(role)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
+      const access = await getWorkspaceAccess(userId, workspaceId);
+      if (!isContentEditorRole(access.role, access.approvalRequired)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
 
       const parsed = requestBody.safeParse(req.body);
       if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
@@ -101,7 +102,7 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
         where: { id, workspaceId },
         select: { status: true, approvalStatus: true, scheduledFor: true, userId: true, designRequest: { select: { status: true } } },
       });
-      if (!job || !isDraftVisibleTo(role, userId, job)) return reply.status(404).send({ error: "Job not found" });
+      if (!job || !isDraftVisibleTo(access.role, userId, job)) return reply.status(404).send({ error: "Job not found" });
       if (job.status !== "draft") {
         return reply.status(409).send({ error: "Only a draft can be sent to a designer.", code: "NOT_DRAFT" });
       }
@@ -172,14 +173,14 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
       const workspaceId = getWorkspaceId(req);
       const { id } = req.params as { id: string };
 
-      const role = await getWorkspaceRole(userId, workspaceId);
-      if (!isContentEditorRole(role)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
+      const access = await getWorkspaceAccess(userId, workspaceId);
+      if (!isContentEditorRole(access.role, access.approvalRequired)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
 
       const job = await prisma.postJob.findFirst({
         where: { id, workspaceId },
         select: { status: true, approvalStatus: true, userId: true },
       });
-      if (!job || !isDraftVisibleTo(role, userId, job)) return reply.status(404).send({ error: "Job not found" });
+      if (!job || !isDraftVisibleTo(access.role, userId, job)) return reply.status(404).send({ error: "Job not found" });
 
       // who the task was with, read before the answer clears it: a designer's saved link and note go with the request
       const was = await prisma.designRequest.findUnique({ where: { postJobId: id }, select: { assigneeId: true } });

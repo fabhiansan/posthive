@@ -19,16 +19,17 @@ const APPROVED_MESSAGE = "Approved posts are locked. Ask an admin to change them
 export const APPROVED = { status: 403, body: { error: APPROVED_MESSAGE, code: "FORBIDDEN" } };
 
 /**
- * Admin/owner: any draft or scheduled post.
+ * Admin/owner: any draft or scheduled post, but only while the workspace has approval off: with approval on they review
+ * and Marketing edits.
  * Marketing (member): any draft, whoever made it, and only before approval — draft, in review or rejected. A quarter
  * plan is imported by one person and kept by the team, so a draft belongs to the workspace, not to its uploader.
  * Design team and unknown roles: never.
  */
-export function canEditJob(role: string | null | undefined, job: EditableJobState): EditCheck {
+export function canEditJob(role: string | null | undefined, job: EditableJobState, approvalRequired: boolean): EditCheck {
   if (job.status !== "pending" && job.status !== "draft") {
     return { ok: false, status: 409, error: `Cannot edit a job with status "${job.status}"` };
   }
-  if (role !== "owner" && role !== "admin" && role !== "member") {
+  if (role !== "member" && !((role === "owner" || role === "admin") && !approvalRequired)) {
     return { ok: false, status: 403, error: "Your role cannot edit content.", code: "FORBIDDEN" };
   }
   if (role === "member" && job.status === "pending") {

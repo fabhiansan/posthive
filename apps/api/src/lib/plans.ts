@@ -12,10 +12,6 @@ export interface Plan {
   allowTwitter: boolean;                  // X/Twitter posting (Pro & Team only)
   maxTwitterPostsPerMonth: number | null; // null = unlimited; 0 = blocked
   dodoProductId: string;
-  // Content Library limits
-  maxLibraries: number;                   // 0 = feature blocked
-  maxLibraryItems: number;                // total items across all libraries
-  maxDripPerDay: number;                  // hard cap on postsPerDay drip setting
 }
 
 export const PLANS: Record<PlanId, Plan> = {
@@ -31,9 +27,6 @@ export const PLANS: Record<PlanId, Plan> = {
     allowTwitter: false,
     maxTwitterPostsPerMonth: 0,
     dodoProductId: "",
-    maxLibraries: 0,
-    maxLibraryItems: 0,
-    maxDripPerDay: 0,
   },
   creator: {
     id: "creator",
@@ -47,9 +40,6 @@ export const PLANS: Record<PlanId, Plan> = {
     allowTwitter: false,
     maxTwitterPostsPerMonth: 0,
     dodoProductId: process.env.DODO_PRODUCT_CREATOR ?? "",
-    maxLibraries: 2,
-    maxLibraryItems: 1000,
-    maxDripPerDay: 10,
   },
   pro: {
     id: "pro",
@@ -63,9 +53,6 @@ export const PLANS: Record<PlanId, Plan> = {
     allowTwitter: true,
     maxTwitterPostsPerMonth: 100,
     dodoProductId: process.env.DODO_PRODUCT_PRO ?? "",
-    maxLibraries: 5,
-    maxLibraryItems: 20000,
-    maxDripPerDay: 40,
   },
   team: {
     id: "team",
@@ -79,9 +66,6 @@ export const PLANS: Record<PlanId, Plan> = {
     allowTwitter: true,
     maxTwitterPostsPerMonth: 100,
     dodoProductId: process.env.DODO_PRODUCT_TEAM ?? "",
-    maxLibraries: 20,
-    maxLibraryItems: 100000,
-    maxDripPerDay: 100,
   },
   cancelled: {
     id: "cancelled",
@@ -95,9 +79,6 @@ export const PLANS: Record<PlanId, Plan> = {
     allowTwitter: false,
     maxTwitterPostsPerMonth: 0,
     dodoProductId: "",
-    maxLibraries: 0,
-    maxLibraryItems: 0,
-    maxDripPerDay: 0,
   },
 };
 

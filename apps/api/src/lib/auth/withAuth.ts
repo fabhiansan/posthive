@@ -116,20 +116,42 @@ export async function requireManageRole(userId: string, workspaceId: string): Pr
 
 // ── Content-role gates (docs/role-access-matrix.md) ──────────────────────────────
 
-// Roles allowed to create/edit/delete content: Admin (owner/admin) + Marketing (member).
+// Roles that work on content at all (delete, retry a failed post): Admin (owner/admin) + Marketing (member).
 // Per spec, designer read-only: approve/reject only. Unknown/null roles are treated
 // like designer — they may still see their OWN drafts (jobVisibilityWhere).
-export function isContentEditorRole(role: string | null | undefined): boolean {
+export function isContentRole(role: string | null | undefined): boolean {
   return role === "owner" || role === "admin" || role === "member";
 }
 
-export const CONTENT_EDITOR_FORBIDDEN_MSG = "Content is created and edited by Admin and Marketing only.";
+/**
+ * Roles that create and EDIT content. When the workspace has approval on, the approvers (owner/admin) only review: Marketing
+ * writes, so an approver never edits what it approves. With approval off (a solo owner) they write as before.
+ */
+export function isContentEditorRole(role: string | null | undefined, approvalRequired: boolean): boolean {
+  if (role === "member") return true;
+  return (role === "owner" || role === "admin") && !approvalRequired;
+}
+
+export const CONTENT_EDITOR_FORBIDDEN_MSG = "Content is created and edited by Marketing. Approvers review it.";
 export const CONTENT_EDITOR_FORBIDDEN = { error: CONTENT_EDITOR_FORBIDDEN_MSG, code: "FORBIDDEN" } as const;
+
+/** Delete and retry: refused only to the design team and unknown roles (the approvers keep both). */
+export const CONTENT_ROLE_FORBIDDEN_MSG = "Posts are deleted and retried by Admin and Marketing only.";
+export const CONTENT_ROLE_FORBIDDEN = { error: CONTENT_ROLE_FORBIDDEN_MSG, code: "FORBIDDEN" } as const;
+
+/** The person's role in the workspace and whether the workspace needs approval, in one query. */
+export async function getWorkspaceAccess(userId: string, workspaceId: string): Promise<{ role: string | null; approvalRequired: boolean }> {
+  const membership = await prisma.workspaceMember.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId } },
+    select: { role: true, workspace: { select: { approvalRequired: true } } },
+  });
+  return { role: membership?.role ?? null, approvalRequired: membership?.workspace?.approvalRequired ?? false };
+}
 
 /** Returns 403 payload if the user may not create/edit content, null if allowed. */
 export async function requireContentEditorRole(userId: string, workspaceId: string): Promise<{ error: string; code: string } | null> {
-  const role = await getWorkspaceRole(userId, workspaceId);
-  return isContentEditorRole(role) ? null : CONTENT_EDITOR_FORBIDDEN;
+  const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
+  return isContentEditorRole(role, approvalRequired) ? null : CONTENT_EDITOR_FORBIDDEN;
 }
 
 // Template library (US-07): only Tim Desain uploads, replaces and deletes templates.

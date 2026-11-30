@@ -6,7 +6,7 @@ import type { StorageAdapter } from "./storage.js";
 /**
  * Who may attach an uploaded file to something, and who may delete it, without losing a file that is still in use.
  *
- * THE PROBLEM. A file can be used by several rows at once (a duplicate, a repeating post, a Library item, a template, a published post),
+ * THE PROBLEM. A file can be used by several rows at once (a duplicate, a repeating post, a template, a published post),
  * and PostJob.content is a JSON string, so the database cannot see which Upload a post uses: no foreign key can stop a delete. Checking
  * "is it still used?" and then deleting is not safe either, because a writer can attach the file between the check and the delete.
  *
@@ -26,7 +26,7 @@ import type { StorageAdapter } from "./storage.js";
  *    address without taking the lock can commit it between a deleter's scan and its commit, and the file is lost. mediaWriters.test.ts
  *    lists today's writers and fails when a new one appears unlisted; it cannot make a future writer correct. Making that impossible needs
  *    a reference table with a RESTRICT foreign key kept by a trigger: a migration, outside Gate S.
- *  - The scan is a substring search over PostJob.content and LibraryItem.mediaUrls for the stored address, so a reference written in some
+ *  - The scan is a substring search over PostJob.content for the stored address, so a reference written in some
  *    other form (a percent-encoded or re-based address) is not seen. Every writer stores the address exactly as /upload returned it.
  *  - A file whose Upload row does not exist is never deleted here (a leak, never a loss). A crash between the commit and the unlink leaves
  *    the file on disk with no row (also a leak). A file attached by a colleague other than the post's author is not removed when the post
@@ -84,7 +84,7 @@ export async function lockUploads(tx: Tx, urls: Iterable<string>): Promise<Map<s
  * For a WRITER that attaches files, inside the transaction that stores the reference.
  *  - Every url that is not in `keep` must be an Upload row of `userId` (it is then claimed, so the orphan cleaner leaves it alone), or
  *    MediaUnavailable (a stored path with no row, or somebody else's row) / BadMediaUrl (anything else).
- *  - `external`: the urls that may have NO row, because they are an outside address (a pasted YouTube link, a Library CSV's picture). They
+ *  - `external`: the urls that may have NO row, because they are an outside address (a pasted YouTube link). They
  *    must pass externalMediaUrl. A url that does have a row is always treated as an upload, whatever list it is in.
  *  - `keep`: what the row being edited already references. An edit resends every address it holds, and a draft is kept by the team, so a
  *    kept file may be a colleague's, or have no row at all: those are locked, not required, not claimed.
@@ -116,7 +116,7 @@ export async function attachUploads(
 }
 
 /**
- * For a WRITER that copies the files of an existing post or Library item into a new row (a duplicate, a repeat, a drip post).
+ * For a WRITER that copies the files of an existing post into a new row (a duplicate, a repeat).
  * The files are locked, then `stillThere` must confirm the row being copied from still exists. That second step is what makes the copy
  * safe: the source was read BEFORE this transaction, so a deleter may have removed the source, found nothing referencing the file, and
  * deleted it while this copy waited for the lock. If the source is still there once the lock is held, a deleter that comes later sees
@@ -145,7 +145,7 @@ export async function withUploads<T>(urls: Iterable<string>, prepare: (tx: Tx) =
 }
 
 /**
- * The urls (of those asked about) that something still points to: a post, a Library item, a template, a legacy template kit,
+ * The urls (of those asked about) that something still points to: a post, a template, a legacy template kit,
  * or an immutable review submission (which must keep its own media even after the draft's preview is detached).
  * `ignoreJobs`: posts that do not count (the failed posts whose files the cleanup is removing: the post row stays, its files go).
  */
@@ -156,7 +156,6 @@ export async function referencedUrls(tx: Tx, urls: string[], ignoreJobs: string[
   const inText = await tx.$queryRaw<{ url: string }[]>`
     SELECT u AS url FROM unnest(${urls}::text[]) AS u
     WHERE EXISTS (SELECT 1 FROM "PostJob" p WHERE p."id" <> ALL(${ignoreJobs}::text[]) AND strpos(p."content", u) > 0)
-       OR EXISTS (SELECT 1 FROM "LibraryItem" l WHERE strpos(l."mediaUrls"::text, u) > 0)
        OR EXISTS (SELECT 1 FROM "ContentSubmission" s WHERE u = ANY(s."mediaUrls"))`;
   for (const r of inText) found.add(r.url);
   const [templates, legacy] = await Promise.all([

@@ -11,6 +11,16 @@ const h = vi.hoisted(() => ({
   full: null as null | Record<string, unknown>,
   created: [] as Array<Record<string, any>>,
   createPost: vi.fn(async () => ({ platformPostId: "p-1", replyContext: { uri: "u", cid: "c" } })),
+  /** the target a mirroring group adds when it runs (none by default) */
+  mirror: null as null | { id: string; accountId: string },
+}));
+// Account-group mirroring has its own tests (lib/mirroring.test.ts); here only what the runner does with the result
+vi.mock("../lib/mirroring.js", () => ({
+  withMirrorTargets: async (_id: string, _ws: string | null, targets: Array<Record<string, unknown>>) => {
+    if (!h.mirror) return { targets, added: new Set<string>() };
+    const extra = { ...targets[0], id: h.mirror.id, accountId: h.mirror.accountId, mirrored: true, account: { platform: "linkedin" } };
+    return { targets: [...targets, extra], added: new Set([h.mirror.id]) };
+  },
 }));
 
 vi.mock("../lib/prisma.js", () => {
@@ -40,7 +50,6 @@ vi.mock("../lib/prisma.js", () => {
         updateMany: note("postJobTarget.updateMany"),
         findMany: note("postJobTarget.findMany", () => [{ status: "post_done" }]),
       },
-      libraryItem: { updateMany: note("libraryItem.updateMany"), count: note("libraryItem.count", 0) },
       user: { findUnique: note("user.findUnique", null) },
       upload: { deleteMany: note("upload.deleteMany") },
     },
@@ -72,6 +81,7 @@ beforeEach(() => {
   h.targetWrites = [];
   h.full = null;
   h.created = [];
+  h.mirror = null;
   h.createPost.mockClear();
 });
 
@@ -122,6 +132,14 @@ describe("runJob: a repeating post's next occurrence", () => {
     expect(h.created[0]).not.toHaveProperty("submitCount");
   });
 
+  it("an account a group mirrored this post to is not copied into the next one: the group decides again when it goes out", async () => {
+    h.mirror = { id: "t-mirror", accountId: "a-linkedin" };
+    h.full = finished({ targets: [{ id: "t1", accountId: "a1", mirrored: false }, { id: "t-mirror", accountId: "a-linkedin", mirrored: true }] });
+    await runJob(job(content));
+    expect(h.createPost).toHaveBeenCalledTimes(2); // it went out to the source and to the mirror
+    expect((h.created[0].targets as { create: Array<{ accountId: string }> }).create).toEqual([{ accountId: "a1" }]);
+  });
+
   it("the next one does not share the Studio design of this one: that link is copied by no one", async () => {
     h.full = finished({ content: JSON.stringify({ ...content, canvasInstanceId: "ci", canvasTemplateId: "ct" }) });
     await runJob(job(content));
@@ -155,6 +173,16 @@ describe("runJob: a post that does not go out says why in words a person can use
     await runJob(withPlatform("linkedin", "x".repeat(3214)));
     expect(h.createPost).not.toHaveBeenCalled();
     expect(failedWith()).toBe("This post has 3,214 characters. LinkedIn allows up to 3,000. Shorten it and try again.");
+  });
+
+  it("a mirror target is held to its own platform's rules: a post that fits LinkedIn but not the mirror fails ONLY on the mirror, with its reason", async () => {
+    h.mirror = { id: "t-mirror", accountId: "a-linkedin" }; // the mock gives the mirror target the "linkedin" platform
+    // 3,100 characters: over LinkedIn's 3,000, fine for the Instagram source (2,200 is its limit, so use a source with room: tiktok cuts its own text)
+    const j = job({ text: "x".repeat(3100), mediaUrls: [] }) as unknown as { targets: Array<{ account: { platform: string } }> };
+    j.targets[0].account.platform = "tiktok";
+    await runJob(j as never);
+    expect(h.createPost).toHaveBeenCalledTimes(1); // the source went out
+    expect(failedWith()).toMatch(/LinkedIn allows up to 3,000/); // the mirror did not, and says why
   });
 
   it("a post that fits goes out as before", async () => {

@@ -8,6 +8,8 @@ const h = vi.hoisted(() => ({
   created: [] as Array<Record<string, any>>,
 }));
 
+// who may post to which account is tested in lib/accountAccess.test.ts; here nobody is limited to a group
+vi.mock("../lib/accountAccess.js", () => ({ accountsNotAllowed: async () => [], ACCOUNT_NOT_ALLOWED: { error: "not allowed", code: "ACCOUNT_NOT_ALLOWED" } }));
 vi.mock("../lib/prisma.js", () => {
   const tx = () => ({
     $queryRaw: (...a: [TemplateStringsArray, ...unknown[]]) => h.uploads!.$queryRaw(...a),

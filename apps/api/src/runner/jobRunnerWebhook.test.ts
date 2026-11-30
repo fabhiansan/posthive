@@ -15,7 +15,6 @@ vi.mock("../lib/prisma.js", () => {
       postJob: { update: ok(), findUnique: ok(null), create: ok({ id: "n" }) },
       workspace: { findUnique: vi.fn(async () => ({ plan: "pro", planStatus: "active", webhookUrl: policy.webhookUrl })) },
       postJobTarget: { update: ok(), updateMany: ok(), findMany: ok([{ status: "post_done" }]) },
-      libraryItem: { updateMany: ok(), count: ok(0) },
       user: { findUnique: ok(null) },
       upload: { deleteMany: ok() },
     },

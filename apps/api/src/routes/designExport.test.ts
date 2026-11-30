@@ -10,6 +10,7 @@ type Instance = { id: string; workspaceId: string; kind: string; createdByUserId
 const h = vi.hoisted(() => ({
   userId: "u-me",
   workspace: "ws-1",
+  approval: false, // the workspace needs approval: the approvers (owner/admin) then only review
   role: "member",
   posts: new Map<string, Post>(),
   instances: new Map<string, Instance>(),
@@ -88,6 +89,7 @@ vi.mock("../lib/auth/withAuth.js", async () => {
     getUser: () => ({ id: h.userId }),
     getWorkspaceId: () => h.workspace,
     getWorkspaceRole: async () => h.role,
+    getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: h.approval }),
   };
 });
 
@@ -169,6 +171,7 @@ beforeEach(() => {
   h.userId = "u-me";
   h.workspace = "ws-1";
   h.role = "member";
+  h.approval = false;
   h.posts.clear();
   h.instances.clear();
   h.files.clear();
@@ -323,6 +326,16 @@ describe("POST /jobs/:id/design-export", () => {
     const detached = await remove();
     expect(detached.statusCode).toBe(403);
     expect(bodyOf(detached)).toEqual({ error: "Approved posts are locked. Ask an admin to change them.", code: "FORBIDDEN" });
+  });
+
+  it("with approval on, an admin or an owner cannot attach a Studio design: Marketing does", async () => {
+    h.approval = true;
+    for (const role of ["admin", "owner"]) {
+      h.role = role;
+      post();
+      instance();
+      expect((await attach(body(imageFiles()))).statusCode).toBe(403);
+    }
   });
 
   it("refuses a designer (not a content editor)", async () => {

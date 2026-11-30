@@ -86,9 +86,6 @@ model Workspace {
   webhookUrl String? // outbound webhook fired on post publish
 
   // Per-workspace overrides — set by admin to give a specific workspace higher limits than their plan
-  customMaxLibraries    Int? // overrides plan.maxLibraries when set
-  customMaxDripPerDay   Int? // overrides plan.maxDripPerDay when set
-  customMaxLibraryItems Int? // overrides plan.maxLibraryItems when set
 
   members          WorkspaceMember[]
   invites          WorkspaceInvite[]
@@ -97,7 +94,6 @@ model Workspace {
   templates        Template[]
   apiKeys          ApiKey[]
   feedbacks        Feedback[]
-  contentLibraries ContentLibrary[]
   accountGroups    AccountGroup[]
   designAssets     DesignAsset[]
   designs          Design[]
@@ -122,6 +118,10 @@ model WorkspaceMember {
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   role        String    @default("member") // owner | admin | designer | member
   joinedAt    DateTime  @default(now())
+  // Workspace Settings > Team: which accounts this person may post to. true = every account (owner/admin always, and everyone
+  // already in a workspace before groups gated posting); false = only the accounts of the groups in `groups`.
+  allGroups   Boolean   @default(true)
+  groups      WorkspaceMemberGroup[]
 
   @@unique([workspaceId, userId])
   @@index([userId])
@@ -139,6 +139,10 @@ model WorkspaceInvite {
   expiresAt   DateTime
   acceptedAt  DateTime?
   createdAt   DateTime  @default(now())
+  // The account groups the invited person will be able to post to, as in WorkspaceMember (ids are checked again on accept: a group
+  // may be deleted in between).
+  allGroups   Boolean   @default(true)
+  groupIds    String[]  @default([])
 
   @@index([token])
   @@index([workspaceId])
@@ -306,6 +310,9 @@ model PostJobTarget {
   replyContext   String?
   error          String?
   attempts       Int     @default(0)
+  // Added by an account group's mirroring when the post went out (lib/mirroring.ts). Never copied into a duplicate or the next repeat:
+  // the group decides again each time, and a person limited to some groups did not pick it.
+  mirrored       Boolean @default(false)
 
   stats PostStats?
 
@@ -648,7 +655,9 @@ model DesignRequest {
 
 // One line in a person's notification drawer. Only the facts are stored (who it is for, what happened, which post, who did
 // it); the title, picture and note are read from the post when the drawer opens, so a renamed post is renamed here too.
-// kind: task_assigned | task_cancelled | design_done | review_submitted | post_approved | post_sent_back | post_failed
+// kind: task_assigned | task_cancelled | design_done | review_submitted | post_approved | post_sent_back | post_failed | post_deleted
+// title + note: a copy kept ONLY by a row whose post is gone (post_deleted, and task_cancelled after a delete): the row cannot point at a post
+// that no longer exists (the foreign key cascades), so it carries the title and the reason itself.
 model Notification {
   id          String    @id @default(cuid())
   workspaceId String
@@ -660,6 +669,8 @@ model Notification {
   postJob     PostJob?  @relation(fields: [postJobId], references: [id], onDelete: Cascade)
   actorId     String?
   actor       User?     @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+  title       String?
+  note        String?
   readAt      DateTime?
   createdAt   DateTime  @default(now())
 
@@ -748,7 +759,13 @@ model AccountGroup {
   name        String
   workspaceId String
   workspace   Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  // Mirroring (Workspace Settings > Account groups): a post that goes to the source account also goes to the other accounts of the
+  // group, with the same caption, media and time, while `mirroring` is on. A group from before mirroring has no source (a plain set).
+  // No foreign key on the source: it is also one of `members`, and removing that member clears it (routes/accountGroups.ts).
+  sourceAccountId String?
+  mirroring       Boolean          @default(false)
   members     AccountGroupMember[]
+  access      WorkspaceMemberGroup[]
   createdAt   DateTime             @default(now())
   updatedAt   DateTime             @updatedAt
 
@@ -764,67 +781,19 @@ model AccountGroupMember {
 
   @@unique([groupId, accountId])
   @@index([groupId])
+  @@index([accountId])
 }
 
-// Content Library — stores a collection of posts to drip-publish over time.
-// Users upload CSV once; the drip cron picks items daily and creates PostJobs.
-model ContentLibrary {
-  id          String    @id @default(cuid())
-  workspaceId String
-  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+// A person who may post to the accounts of a group (only read when WorkspaceMember.allGroups is false).
+model WorkspaceMemberGroup {
+  id       String          @id @default(cuid())
+  memberId String
+  member   WorkspaceMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  groupId  String
+  group    AccountGroup    @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
-  name   String
-  status String @default("active") // "active" | "paused" | "exhausted"
-
-  // Drip settings
-  postsPerDay Int    @default(1) // how many items to publish per day (plan-capped)
-  timeSlots   Json // String[] — "HH:MM" in user's timezone e.g. ["09:00","14:00"]
-  timezone    String @default("UTC")
-  accountIds  Json // String[] — account IDs to post to
-
-  // Safety: track last drip run to avoid double-firing
-  lastDripAt DateTime?
-
-  items LibraryItem[]
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@index([workspaceId])
-  @@index([status])
-}
-
-// A single content item inside a ContentLibrary.
-// status flow: queued → scheduled → published | skipped | failed
-model LibraryItem {
-  id        String         @id @default(cuid())
-  libraryId String
-  library   ContentLibrary @relation(fields: [libraryId], references: [id], onDelete: Cascade)
-
-  workspaceId String // denormalized for fast workspace-scoped queries
-
-  // Content (mirrors PostJob content structure)
-  text        String  @default("")
-  commentText String?
-  mediaUrls   Json    @default("[]") // String[]
-
-  // Ordering — preserves CSV row order for drip sequence
-  order Int
-
-  // Lifecycle
-  status         String  @default("queued") // "queued" | "scheduled" | "published" | "skipped" | "failed"
-  scheduledJobId String? // FK to PostJob.id (set when scheduled, nullable)
-  publishedAt    String? // ISO string — when the PostJob finished
-
-  // Error tracking
-  errorMessage String?
-
-  createdAt DateTime @default(now())
-
-  @@index([libraryId, status])
-  @@index([libraryId, order])
-  @@index([workspaceId])
-  @@index([status])
+  @@unique([memberId, groupId])
+  @@index([groupId])
 }
 
 model OAuthClient {

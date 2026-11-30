@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
-import { getWorkspaceId, getWorkspaceRole, getUser, withAuth } from "../lib/auth/withAuth.js";
+import { getWorkspaceId, getWorkspaceAccess, getUser, withAuth } from "../lib/auth/withAuth.js";
 import { canEditJob } from "../lib/jobEditRules.js";
 import { attachUploads, mediaProblem, releaseMedia } from "../lib/mediaDelete.js";
 import { toStoredUrl } from "../lib/mediaUrl.js";
@@ -69,8 +69,8 @@ export async function designExportRoutes(app: FastifyInstance, { storage }: { st
       select: { id: true, content: true, status: true, approvalStatus: true, userId: true },
     });
     if (!job) return reply.status(404).send({ error: "Job not found" });
-    const role = await getWorkspaceRole(userId, workspaceId);
-    const editable = canEditJob(role, job);
+    const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
+    const editable = canEditJob(role, job, approvalRequired);
     if (!editable.ok) return reply.status(editable.status).send({ error: editable.error, ...(editable.code ? { code: editable.code } : {}) });
     if (job.status !== "draft" || job.approvalStatus === "pending") {
       return reply.status(409).send({ error: "A Studio design can only be attached to a plain draft. Send the post back to Draft first.", code: "NOT_A_DRAFT" });
@@ -205,8 +205,8 @@ export async function designExportRoutes(app: FastifyInstance, { storage }: { st
       select: { id: true, content: true, status: true, approvalStatus: true, userId: true },
     });
     if (!job) return reply.status(404).send({ error: "Job not found" });
-    const role = await getWorkspaceRole(userId, workspaceId);
-    const editable = canEditJob(role, job);
+    const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
+    const editable = canEditJob(role, job, approvalRequired);
     if (!editable.ok) return reply.status(editable.status).send({ error: editable.error, ...(editable.code ? { code: editable.code } : {}) });
     if (job.status !== "draft" || job.approvalStatus === "pending") {
       return reply.status(409).send({ error: "A Studio design can only be removed from a plain draft. Send the post back to Draft first.", code: "NOT_A_DRAFT" });

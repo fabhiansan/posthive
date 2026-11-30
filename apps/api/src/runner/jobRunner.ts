@@ -28,6 +28,7 @@ import { notify } from "../lib/notifications.js";
 import { explainPublishError, textLimitProblem } from "../lib/publishError.js";
 import { designImageProblems } from "../lib/designImage.js";
 import { withoutCanvasKeys } from "../lib/jobEditRules.js";
+import { withMirrorTargets } from "../lib/mirroring.js";
 import type { PostResult, CommentResult } from "../adapters/types.js";
 
 const MAX_ATTEMPTS = 3;
@@ -106,6 +107,10 @@ export async function runJob(job: PostJob & { targets: FullTarget[] }): Promise<
 
   const content: JobContent = JSON.parse(job.content);
 
+  // The accounts a group mirrors the post's source accounts to (Workspace Settings > Account groups) go out with it
+  const mirrored = await withMirrorTargets(job.id, job.workspaceId, job.targets);
+  job.targets = mirrored.targets;
+
   await Promise.allSettled(
     job.targets.map((target) => {
       const override = content.perAccount?.[target.accountId];
@@ -158,7 +163,7 @@ export async function runJob(job: PostJob & { targets: FullTarget[] }): Promise<
       where: { id: job.id },
       select: { repeatInterval: true, repeatEndsAt: true, repeatParentId: true, scheduledFor: true,
                 content: true, commentText: true, userId: true, workspaceId: true, approvalStatus: true,
-                targets: { select: { accountId: true } } },
+                targets: { select: { id: true, accountId: true, mirrored: true } } },
     });
     // Check workspace plan is still active before spawning next repeat
     const ws = fullJob?.workspaceId
@@ -196,7 +201,8 @@ export async function runJob(job: PostJob & { targets: FullTarget[] }): Promise<
                 repeatInterval: fullJob.repeatInterval,
                 repeatEndsAt: endsAt,
                 repeatParentId: parentId,
-                targets: { create: fullJob.targets.map(t => ({ accountId: t.accountId })) },
+                // the mirror accounts are not copied: the group decides again when the next occurrence goes out
+                targets: { create: fullJob.targets.filter(t => !t.mirrored).map(t => ({ accountId: t.accountId })) },
               },
             }),
         ).catch((err) => {
@@ -212,41 +218,26 @@ export async function runJob(job: PostJob & { targets: FullTarget[] }): Promise<
     }
   }
 
-  // Sync LibraryItem status if this job was drip-scheduled
-  if (finalStatus === "done" || finalStatus === "failed") {
-    await prisma.libraryItem.updateMany({
-      where: { scheduledJobId: job.id },
-      data: {
-        status: finalStatus === "done" ? "published" : "failed",
-        publishedAt: finalStatus === "done" ? new Date().toISOString() : undefined,
-        errorMessage: finalStatus === "failed" ? "One or more platforms failed" : undefined,
-      },
-    });
-  }
-
-  // Send failure email for non-library, non-dryRun failed jobs
+  // Send failure email for non-dryRun failed jobs
   if (finalStatus === "failed" && !job.dryRun) {
-    const isLibraryJob = await prisma.libraryItem.count({ where: { scheduledJobId: job.id } }) > 0;
-    if (!isLibraryJob) {
-      const user = await prisma.user.findUnique({
-        where: { id: job.userId },
-        select: { email: true },
+    const user = await prisma.user.findUnique({
+      where: { id: job.userId },
+      select: { email: true },
+    });
+    if (user?.email && job.scheduledFor) {
+      // job.targets is as the job started; the statuses and reasons the targets just got are in the database
+      const failedTargets = await prisma.postJobTarget.findMany({
+        where: { postJobId: job.id, status: { in: ["post_failed", "comment_failed"] } },
+        select: { error: true, account: { select: { platform: true } } },
       });
-      if (user?.email && job.scheduledFor) {
-        // job.targets is as the job started; the statuses and reasons the targets just got are in the database
-        const failedTargets = await prisma.postJobTarget.findMany({
-          where: { postJobId: job.id, status: { in: ["post_failed", "comment_failed"] } },
-          select: { error: true, account: { select: { platform: true } } },
-        });
-        const platforms = failedTargets.map((t) => t.account.platform);
-        const failures = failedTargets.flatMap((t) => (t.error ? [{ platform: t.account.platform, reason: t.error }] : []));
-        sendPostFailedEmail(user.email, platforms, job.scheduledFor, job.id, failures).catch((err) => {
-          console.warn(`[runner] failed to send failure email for job ${job.id}:`, err.message);
-        });
-      }
-      // the bell as well, whether or not there is an e-mail address or a date to put in it
-      if (job.workspaceId) await notify([{ workspaceId: job.workspaceId, userId: job.userId, kind: "post_failed", postJobId: job.id }]);
+      const platforms = failedTargets.map((t) => t.account.platform);
+      const failures = failedTargets.flatMap((t) => (t.error ? [{ platform: t.account.platform, reason: t.error }] : []));
+      sendPostFailedEmail(user.email, platforms, job.scheduledFor, job.id, failures).catch((err) => {
+        console.warn(`[runner] failed to send failure email for job ${job.id}:`, err.message);
+      });
     }
+    // the bell as well, whether or not there is an e-mail address or a date to put in it
+    if (job.workspaceId) await notify([{ workspaceId: job.workspaceId, userId: job.userId, kind: "post_failed", postJobId: job.id }]);
   }
 
   // Fire outbound webhook (silent fail — never affects job status)

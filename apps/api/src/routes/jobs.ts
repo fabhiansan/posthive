@@ -7,7 +7,7 @@ import { prisma } from "../lib/prisma.js";
 const sseConnections = new Map<string, number>();
 const SSE_MAX_PER_USER = 3;
 import { schedulePostJob, postJobQueue } from "../lib/queue.js";
-import { withAuth, getUser, getWorkspaceId, getWorkspaceRole, isManageRole, requireManageRole, isContentEditorRole, requireContentEditorRole, isDraftVisibleTo, jobVisibilityWhere, CONTENT_EDITOR_FORBIDDEN, MANAGE_FORBIDDEN_MSG, ACCESS_COOKIE_NAME } from "../lib/auth/withAuth.js";
+import { withAuth, getUser, getWorkspaceId, getWorkspaceRole, isManageRole, requireManageRole, isContentEditorRole, isContentRole, getWorkspaceAccess, requireContentEditorRole, isDraftVisibleTo, jobVisibilityWhere, CONTENT_EDITOR_FORBIDDEN, CONTENT_ROLE_FORBIDDEN, MANAGE_FORBIDDEN_MSG, ACCESS_COOKIE_NAME } from "../lib/auth/withAuth.js";
 import { authProvider } from "../lib/auth/index.js";
 import { enforcePlan } from "../lib/enforcePlan.js";
 import { getPlan } from "../lib/plans.js";
@@ -29,7 +29,8 @@ import { ARTIFACT_PLATFORMS, artifactBytesProblem, artifactProblem, artifactUrls
 import { isRefusal, type Refusal } from "../lib/canvasHttp.js";
 import { resolveDesigns } from "../lib/canvasDesigns.js";
 import { canvasDesignMetadataProblem, designImageProblems, designsOfContent, isCanvasDesignUploadPath } from "../lib/designImage.js";
-import { notify, notifyAdmins } from "../lib/notifications.js";
+import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
+import { DELETE_REASON_MAX, deletionRows, notify, notifyAdmins } from "../lib/notifications.js";
 
 // The approved Canvas designs on a post (T7): only the id of the approved submission and the picture's address are read from the client.
 // What is stored (and the size in bytes) comes from the server's own records, see lib/canvasDesigns.ts. It is NOT in CONTENT_KEYS: PATCH
@@ -334,6 +335,8 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     if (accounts.length !== accountIds.length) {
       return reply.status(400).send({ error: "One or more accountIds not found" });
     }
+    // A person limited to some account groups posts only to the accounts of those groups
+    if ((await accountsNotAllowed(userId, workspaceId, accountIds)).length > 0) return reply.status(403).send(ACCOUNT_NOT_ALLOWED);
     if (!draft) {
       const blocked = incompatible(storedContent, accounts.map((a) => a.platform));
       if (blocked) return reply.status(blocked.status).send(blocked.body);
@@ -617,13 +620,13 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       select: { status: true, content: true, commentText: true, approvalStatus: true, userId: true, targets: { select: { accountId: true, account: { select: { platform: true } } } } },
     });
     if (!job) return reply.status(404).send({ error: "Job not found" });
-    const role = await getWorkspaceRole(userId, workspaceId);
-    // Tim Desain (and unknown roles) cannot edit content — read-only + approve/reject
-    if (!isContentEditorRole(role)) {
+    const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
+    // Tim Desain (and unknown roles) cannot edit content — read-only + approve/reject. With approval on, neither can the approvers.
+    if (!isContentEditorRole(role, approvalRequired)) {
       return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
     }
-    // Marketing: any draft, before approval only. Admin/owner: any draft or scheduled post.
-    const editCheck = canEditJob(role, job);
+    // Marketing: any draft, before approval only. Admin/owner: any draft or scheduled post (approval off only).
+    const editCheck = canEditJob(role, job, approvalRequired);
     if (!editCheck.ok) {
       return reply.status(editCheck.status).send({ error: editCheck.error, ...(editCheck.code ? { code: editCheck.code } : {}) });
     }
@@ -755,6 +758,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       if (toAdd.length > 0) {
         const valid = await prisma.account.findMany({ where: { id: { in: toAdd }, workspaceId }, select: { id: true } });
         if (valid.length !== toAdd.length) return reply.status(400).send({ error: "One or more accountIds not found" });
+        if ((await accountsNotAllowed(userId, workspaceId, toAdd)).length > 0) return reply.status(403).send(ACCOUNT_NOT_ALLOWED);
       }
 
       if (toRemove.length > 0) {
@@ -866,7 +870,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
         } else {
           const when = realDate(row.scheduledFor);
           if (!when || when.getTime() <= Date.now()) {
-            skip("DATE_PASSED", "It has no go-live date, or the date has passed. Open the post to approve it with a new time.");
+            skip("DATE_PASSED", "It has no go-live date, or the date has passed. Approve it on its own to publish it in 5 minutes, or send it back for a new date.");
             continue;
           }
           result = await approvePost(userId, workspaceId, role, id, when);
@@ -904,7 +908,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const role = await getWorkspaceRole(userId, workspaceId);
     // Submitting is a content-editor action (designer reviews, never submits)
     // Any draft of the workspace: a plan is imported by one person and kept by the team
-    if (!isContentEditorRole(role)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
+    if (!isContentEditorRole(role, true)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
     // The design is with the designer: Marketing cancels the request or waits for the design
     if (job.designRequest?.status === "sent") return reply.status(409).send(IN_DESIGN);
     const missing = missingForReview(readinessInput(job));
@@ -1017,7 +1021,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const ws = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { approvalRequired: true } });
     if (!ws?.approvalRequired) return reply.status(400).send({ error: "Approval is not enabled for this workspace" });
     const role = await getWorkspaceRole(userId, workspaceId);
-    if (!isContentEditorRole(role)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
+    if (!isContentEditorRole(role, true)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
 
     const jobs = await prisma.postJob.findMany({
       where: { id: { in: body.data.ids }, workspaceId },
@@ -1069,8 +1073,8 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const { id } = req.params as { id: string };
 
     const role = await getWorkspaceRole(userId, workspaceId);
-    if (!isContentEditorRole(role)) {
-      return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
+    if (!isContentRole(role)) {
+      return reply.status(403).send(CONTENT_ROLE_FORBIDDEN);
     }
     const job = await prisma.postJob.findFirst({
       where: { id, workspaceId },
@@ -1114,13 +1118,17 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const workspaceId = getWorkspaceId(req);
     const { id } = req.params as { id: string };
 
-    const job = await prisma.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true, content: true, userId: true } });
+    // The reason an approver gives Marketing; optional, and a body is not required (a DELETE usually sends none)
+    const reason = z.object({ reason: z.string().trim().max(DELETE_REASON_MAX).optional() }).safeParse(req.body ?? {});
+    if (!reason.success) return reply.status(400).send({ error: `The reason is at most ${DELETE_REASON_MAX} characters.`, code: "REASON_TOO_LONG" });
+
+    const job = await prisma.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true, content: true, userId: true, submittedById: true, designRequest: { select: { status: true, assigneeId: true } } } });
     if (!job) return reply.status(404).send({ error: "Job not found" });
     if (job.status === "running") return reply.status(409).send({ error: "Cannot delete a job that is currently running" });
     const role = await getWorkspaceRole(userId, workspaceId);
-    // Tim Desain is read-only on content (docs/role-access-matrix.md)
-    if (!isContentEditorRole(role)) {
-      return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
+    // Tim Desain is read-only on content (docs/role-access-matrix.md); the approvers keep delete
+    if (!isContentRole(role)) {
+      return reply.status(403).send(CONTENT_ROLE_FORBIDDEN);
     }
     // In review: the snapshot the admin is looking at must not vanish under them (admins and the owner still can)
     if (role === "member" && job.approvalStatus === "pending") return reply.status(IN_REVIEW.status).send(IN_REVIEW.body);
@@ -1135,6 +1143,9 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
 
     // Targets are deleted automatically via onDelete: Cascade
     await prisma.postJob.delete({ where: { id } });
+
+    // An approver deleted it: Marketing (and a designer still on it) are told, with the reason. Never the person's own delete.
+    if (isManageRole(role)) await notify(deletionRows(workspaceId, userId, job, reason.data.reason ?? null));
 
     // The post no longer references its files, so they can be considered: each goes only if it is the author's (or the person deleting)
     // and nothing else uses it (a duplicate, a repeat, a Library item, a template, another post). Best effort, after the post is gone.
@@ -1154,20 +1165,21 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
 
     const parsed = z.object({
       ids: z.array(z.string().cuid()).min(1).max(500),
+      reason: z.string().trim().max(DELETE_REASON_MAX).optional(),
     }).safeParse(req.body);
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
-    const { ids } = parsed.data;
+    const { ids, reason } = parsed.data;
 
     // Fetch all jobs — verify ownership + skip running
     const jobs = await prisma.postJob.findMany({
       where: { id: { in: ids }, workspaceId },
-      select: { id: true, status: true, content: true, userId: true, approvalStatus: true },
+      select: { id: true, status: true, content: true, userId: true, submittedById: true, approvalStatus: true, designRequest: { select: { status: true, assigneeId: true } } },
     });
 
     const role = await getWorkspaceRole(userId, workspaceId);
-    // Tim Desain is read-only on content (docs/role-access-matrix.md)
-    if (!isContentEditorRole(role)) {
-      return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
+    // Tim Desain is read-only on content (docs/role-access-matrix.md); the approvers keep delete
+    if (!isContentRole(role)) {
+      return reply.status(403).send(CONTENT_ROLE_FORBIDDEN);
     }
     const isAdmin = role === "owner" || role === "admin";
 
@@ -1194,6 +1206,9 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
 
     // Bulk delete — targets cascade
     const { count } = await prisma.postJob.deleteMany({ where: { id: { in: deletableIds } } });
+
+    // An approver deleted these: each author and sender is told, with the one shared reason
+    if (isAdmin) await notify(jobs.filter((j) => deletableIds.includes(j.id)).flatMap((j) => deletionRows(workspaceId, userId, j, reason ?? null)));
 
     // Then the files, once the posts are gone: two of these posts may share a file (a duplicate, a repeat), and it goes only when the
     // last one is deleted (template designs and Library items that use a file keep it too)

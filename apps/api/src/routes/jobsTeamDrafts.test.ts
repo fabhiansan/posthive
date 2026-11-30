@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const h = vi.hoisted(() => ({
   /** the Upload table: every url a test attaches must be a row of the person who attaches it */
   uploads: null as null | ReturnType<typeof import("../lib/fakeUploads.js").fakeUploads>,
+  approval: false, // the workspace needs approval: the approvers (owner/admin) then only review
   role: "member" as string | null,
   viewer: "colleague",
   job: null as null | Record<string, unknown>,
@@ -16,6 +17,8 @@ const h = vi.hoisted(() => ({
   updateError: null as null | Error,
 }));
 
+// who may post to which account is tested in lib/accountAccess.test.ts; here nobody is limited to a group
+vi.mock("../lib/accountAccess.js", () => ({ accountsNotAllowed: async () => [], ACCOUNT_NOT_ALLOWED: { error: "not allowed", code: "ACCOUNT_NOT_ALLOWED" } }));
 vi.mock("../lib/prisma.js", () => {
   const record = (fn: string, result: (args: unknown) => unknown) =>
     vi.fn(async (args: unknown) => {
@@ -82,6 +85,7 @@ vi.mock("../lib/auth/withAuth.js", async () => {
     getUser: () => ({ id: h.viewer }),
     getWorkspaceId: () => "ws-1",
     getWorkspaceRole: async () => h.role,
+    getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: h.approval }),
     // the real one reads the membership through the module's own getWorkspaceRole, not through this mock
     requireContentEditorRole: async () => (h.role === "designer" ? { error: "Content is created and edited by Admin and Marketing only.", code: "FORBIDDEN" } : null),
   };
@@ -113,6 +117,7 @@ beforeEach(() => {
     { url: "/uploads/new.png", userId: "colleague", claimedAt: null },
   ]);
   h.role = "member";
+  h.approval = false;
   h.viewer = "colleague";
   h.job = null;
   h.jobs = [];
@@ -180,6 +185,25 @@ describe("PATCH /jobs/:id: a colleague edits a draft the head of marketing uploa
     h.viewer = "head-of-marketing";
     expect((await patch({ title: "x" })).statusCode).toBe(403);
     expect(call("update")).toHaveLength(0);
+  });
+
+  it("with approval on, an owner or an admin only reviews: no edit of any post, in review or not", async () => {
+    h.approval = true;
+    for (const role of ["admin", "owner"]) {
+      h.role = role;
+      for (const j of [draft(), draft({ approvalStatus: "pending" }), draft({ approvalStatus: "rejected" }), draft({ status: "pending", approvalStatus: "approved" })]) {
+        h.job = j;
+        const res = await patch({ title: "x" });
+        expect([res.statusCode, res.json().code]).toEqual([403, "FORBIDDEN"]);
+      }
+    }
+    expect(call("update")).toHaveLength(0);
+  });
+
+  it("with approval off, the owner edits as before", async () => {
+    h.role = "owner";
+    h.job = draft();
+    expect((await patch({ title: "x" })).statusCode).toBe(200);
   });
 
   it("a published post stays closed", async () => {

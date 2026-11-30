@@ -11,7 +11,9 @@ const h = vi.hoisted(() => ({
   created: [] as Array<{ data: Record<string, unknown> }>,
   queued: [] as unknown[],
   notified: [] as unknown[],
+  barred: false,
 }));
+vi.mock("../lib/accountAccess.js", () => ({ accountsNotAllowed: async (_u: string, _w: string, ids: string[]) => (h.barred ? ids : []), ACCOUNT_NOT_ALLOWED: { error: "not allowed", code: "ACCOUNT_NOT_ALLOWED" } }));
 
 vi.mock("../lib/prisma.js", () => ({
   prisma: {
@@ -128,6 +130,18 @@ describe("REST approve and MCP approve_draft", () => {
     await expect(mcpApprove()).rejects.toThrow(/at least one account/);
     expect(h.updates).toHaveLength(0);
     expect(h.queued).toHaveLength(0);
+  });
+});
+
+describe("duplicating a post onto accounts the person may not use", () => {
+  it("is refused, and nothing is copied: a member limited to some account groups cannot reach the others through a copy", async () => {
+    h.job = draft();
+    h.barred = true;
+    const res = await app.inject({ method: "POST", url: "/api/v1/posts/p1/duplicate" });
+    expect([res.statusCode, res.json().code]).toEqual([403, "ACCOUNT_NOT_ALLOWED"]);
+    await expect(handleTool("duplicate_post", { post_id: "p1" }, "admin-1", "ws-1", { role: "admin", approvalRequired: false })).rejects.toThrow(/not allowed/);
+    expect(h.created).toHaveLength(0);
+    h.barred = false;
   });
 });
 

@@ -5,6 +5,8 @@ import { prisma } from "../lib/prisma.js";
 import { withAuth, getUser, getWorkspaceId } from "../lib/auth/withAuth.js";
 import { sendWorkspaceInviteEmail } from "../lib/mailer.js";
 import { enforcePlan } from "../lib/enforcePlan.js";
+import { teamOf } from "../lib/accountGroups.js";
+import { getPlan } from "../lib/plans.js";
 
 const createBody = z.object({
   name: z.string().min(1).max(80).trim(),
@@ -18,10 +20,15 @@ const updateBody = z.object({
 const inviteBody = z.object({
   email: z.string().email(),
   role: z.enum(["admin", "designer", "member"]).default("member"),
+  /** Marketing (and design) may be limited to some account groups; an owner/admin never is. */
+  allGroups: z.boolean().default(true),
+  groupIds: z.array(z.string().min(1)).max(100).default([]),
 });
 
-const changRoleBody = z.object({
-  role: z.enum(["admin", "designer", "member"]),
+const memberBody = z.object({
+  role: z.enum(["admin", "designer", "member"]).optional(),
+  allGroups: z.boolean().optional(),
+  groupIds: z.array(z.string().min(1)).max(100).optional(),
 });
 
 export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
@@ -117,7 +124,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     const parsed = updateBody.safeParse(req.body);
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
-    if (!parsed.data.name && !parsed.data.approvalRequired) {
+    if (parsed.data.name === undefined && parsed.data.approvalRequired === undefined) {
       return reply.status(400).send({ error: "Nothing to update" });
     }
 
@@ -230,12 +237,23 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const members = await prisma.workspaceMember.findMany({
       where: { workspaceId: id },
       orderBy: { joinedAt: "asc" },
+      take: 500,
       include: {
         user: { select: { id: true, name: true, email: true, avatarUrl: true } },
+        groups: { select: { groupId: true } },
       },
     });
 
+    // "Seat available" on the Team tab: the plan's seats minus the people in it. Self-hosted (billing off) has no limit.
+    const seats = process.env.ENABLE_BILLING === "true"
+      ? await prisma.workspace.findUnique({ where: { id }, select: { plan: true } }).then((w) => {
+          const max = getPlan(w?.plan ?? "trialing").maxSeats;
+          return { used: members.length, max, available: Math.max(0, max - members.length) };
+        })
+      : null;
+
     return reply.send({
+      seats,
       members: members.map(m => ({
         id: m.id,
         userId: m.userId,
@@ -243,23 +261,32 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
         email: m.user.email,
         avatarUrl: m.user.avatarUrl,
         role: m.role,
+        team: teamOf(m.role),
+        // owner and admin are never limited, whatever the column says
+        allGroups: m.allGroups || m.role === "owner" || m.role === "admin",
+        groupIds: m.groups.map((g) => g.groupId),
         joinedAt: m.joinedAt,
         isCurrentUser: m.userId === userId,
       })),
     });
   });
 
-  // PATCH /workspaces/:id/members/:memberId — change role (owner only)
+  // PATCH /workspaces/:id/members/:memberId — change the role (owner only) and the account groups the person may post to (owner/admin)
   app.patch("/workspaces/:id/members/:memberId", { preHandler: [withAuth] }, async (req, reply) => {
     const { id: userId } = getUser(req);
     const { id, memberId } = req.params as { id: string; memberId: string };
-    const parsed = changRoleBody.safeParse(req.body);
+    const parsed = memberBody.safeParse(req.body);
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
+    const { role, allGroups, groupIds } = parsed.data;
+    if (role === undefined && allGroups === undefined && groupIds === undefined) return reply.status(400).send({ error: "Nothing to update" });
 
     const requester = await prisma.workspaceMember.findUnique({
       where: { workspaceId_userId: { workspaceId: id, userId } },
     });
-    if (!requester || requester.role !== "owner") {
+    if (!requester || !["owner", "admin"].includes(requester.role)) {
+      return reply.status(403).send({ error: "Only owners and admins can change a member" });
+    }
+    if (role !== undefined && requester.role !== "owner") {
       return reply.status(403).send({ error: "Only the owner can change roles" });
     }
 
@@ -267,12 +294,30 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       where: { id: memberId, workspaceId: id },
     });
     if (!target) return reply.status(404).send({ error: "Member not found" });
-    if (target.role === "owner") return reply.status(400).send({ error: "Cannot change owner role" });
+    if (target.role === "owner") return reply.status(400).send({ error: "Cannot change the owner" });
+    // an admin is not limited by groups
+    if ((allGroups !== undefined || groupIds !== undefined) && (target.role === "admin" || role === "admin")) {
+      return reply.status(400).send({ error: "An admin can post to every account group." });
+    }
 
-    await prisma.workspaceMember.update({
-      where: { id: memberId },
-      data: { role: parsed.data.role },
-    });
+    if (groupIds !== undefined) {
+      const valid = await prisma.accountGroup.count({ where: { id: { in: groupIds }, workspaceId: id } });
+      if (valid !== groupIds.length) return reply.status(400).send({ error: "One of the account groups is not in this workspace." });
+    }
+
+    await prisma.$transaction([
+      prisma.workspaceMember.update({
+        where: { id: memberId },
+        // an admin is never limited: promoting to admin clears the limit, so a later demotion does not silently re-limit the person
+        data: { ...(role !== undefined ? { role } : {}), ...(role === "admin" ? { allGroups: true } : allGroups !== undefined ? { allGroups } : {}) },
+      }),
+      ...(groupIds !== undefined
+        ? [
+            prisma.workspaceMemberGroup.deleteMany({ where: { memberId } }),
+            prisma.workspaceMemberGroup.createMany({ data: groupIds.map((groupId) => ({ memberId, groupId })) }),
+          ]
+        : []),
+    ]);
 
     return reply.send({ ok: true });
   });
@@ -327,6 +372,13 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const seatBlocked = await enforcePlan(userId, id, "seats");
     if (seatBlocked) return reply.status(402).send(seatBlocked);
 
+    if (parsed.data.groupIds.length > 0) {
+      const valid = await prisma.accountGroup.count({ where: { id: { in: parsed.data.groupIds }, workspaceId: id } });
+      if (valid !== parsed.data.groupIds.length) return reply.status(400).send({ error: "One of the account groups is not in this workspace." });
+    }
+    // an admin is not limited by groups
+    const allGroups = parsed.data.role === "admin" ? true : parsed.data.allGroups;
+
     // Check invitee is not already a member
     const existingUser = await prisma.user.findUnique({
       where: { email: parsed.data.email },
@@ -355,6 +407,8 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
         role: parsed.data.role,
         token,
         expiresAt,
+        allGroups,
+        groupIds: allGroups ? [] : parsed.data.groupIds,
       },
       select: { id: true, email: true, role: true, expiresAt: true, createdAt: true },
     });
@@ -380,10 +434,10 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const invites = await prisma.workspaceInvite.findMany({
       where: { workspaceId: id, acceptedAt: null, expiresAt: { gt: new Date() } },
       orderBy: { createdAt: "desc" },
-      select: { id: true, email: true, role: true, expiresAt: true, createdAt: true },
+      select: { id: true, email: true, role: true, expiresAt: true, createdAt: true, allGroups: true, groupIds: true },
     });
 
-    return reply.send({ invites });
+    return reply.send({ invites: invites.map((i) => ({ ...i, team: teamOf(i.role) })) });
   });
 
   // DELETE /workspaces/:id/invites/:inviteId — cancel a pending invite
@@ -406,6 +460,27 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     await prisma.workspaceInvite.delete({ where: { id: inviteId } });
 
     return reply.status(204).send();
+  });
+
+  // POST /workspaces/:id/invites/:inviteId/resend: a new link for a pending invite, valid 7 days again (owner/admin). The old link stops working.
+  app.post("/workspaces/:id/invites/:inviteId/resend", { preHandler: [withAuth], config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const { id: userId, name: inviterName } = getUser(req);
+    const { id, inviteId } = req.params as { id: string; inviteId: string };
+
+    const requester = await prisma.workspaceMember.findUnique({ where: { workspaceId_userId: { workspaceId: id, userId } } });
+    if (!requester || !["owner", "admin"].includes(requester.role)) {
+      return reply.status(403).send({ error: "Only owners and admins can resend invites" });
+    }
+
+    const invite = await prisma.workspaceInvite.findFirst({ where: { id: inviteId, workspaceId: id, acceptedAt: null, expiresAt: { gt: new Date() } }, include: { workspace: { select: { name: true } } } });
+    if (!invite) return reply.status(404).send({ error: "Invite not found" });
+
+    const token = crypto.randomBytes(32).toString("hex");
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    await prisma.workspaceInvite.update({ where: { id: invite.id }, data: { token, expiresAt } });
+    await sendWorkspaceInviteEmail(invite.email, inviterName, invite.workspace.name, invite.role, `${process.env.WEB_URL}/invite?token=${token}`);
+
+    return reply.send({ invite: { id: invite.id, email: invite.email, role: invite.role, expiresAt, createdAt: invite.createdAt } });
   });
 
   // ─── Public invite accept (no workspace auth context needed) ──────────────
@@ -467,9 +542,18 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const seatBlocked = await enforcePlan(userId, invite.workspaceId, "seats");
     if (seatBlocked) return reply.status(402).send(seatBlocked);
 
+    // the groups the invite named that still exist
+    const groupIds = invite.allGroups ? [] : (await prisma.accountGroup.findMany({ where: { workspaceId: invite.workspaceId, id: { in: invite.groupIds } }, select: { id: true } })).map((g) => g.id);
+
     await prisma.$transaction([
       prisma.workspaceMember.create({
-        data: { workspaceId: invite.workspaceId, userId, role: invite.role },
+        data: {
+          workspaceId: invite.workspaceId,
+          userId,
+          role: invite.role,
+          allGroups: invite.allGroups,
+          groups: { create: groupIds.map((groupId) => ({ groupId })) },
+        },
       }),
       prisma.workspaceInvite.delete({
         where: { id: invite.id },

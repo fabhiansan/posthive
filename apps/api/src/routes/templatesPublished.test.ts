@@ -30,6 +30,8 @@ const matches = (row: Record<string, any>, where: Record<string, any>): boolean 
 const byNewest = (a: Record<string, any>, b: Record<string, any>) => b.updatedAt.getTime() - a.updatedAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
 const project = (row: Record<string, any>, select: Record<string, boolean>) => Object.fromEntries(Object.keys(select).filter((k) => select[k]).map((k) => [k, row[k]]));
 
+// who may post to which account is tested in lib/accountAccess.test.ts; here nobody is limited to a group
+vi.mock("../lib/accountAccess.js", () => ({ accountsNotAllowed: async () => [], ACCOUNT_NOT_ALLOWED: { error: "not allowed", code: "ACCOUNT_NOT_ALLOWED" } }));
 vi.mock("../lib/prisma.js", () => {
   const record = (fn: string, result: (args: Record<string, any>) => unknown) =>
     vi.fn(async (args: Record<string, any>) => {

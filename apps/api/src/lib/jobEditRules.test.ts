@@ -31,11 +31,11 @@ describe("canEditJob: Marketing (member) changing the post date or content", () 
     ["plain draft", job()],
     ["draft sent back for changes", job({ approvalStatus: "rejected" })],
   ])("is allowed on a %s, whoever made it: a plan is imported by one person and kept by the team", (_name, j) => {
-    expect(canEditJob("member", j)).toEqual({ ok: true });
+    expect(canEditJob("member", j, true)).toEqual({ ok: true });
   });
 
   it("is locked while it is in review: the admin decides on what was sent", () => {
-    expect(canEditJob("member", job({ approvalStatus: "pending" }))).toEqual({
+    expect(canEditJob("member", job({ approvalStatus: "pending" }), true)).toEqual({
       ok: false,
       status: 403,
       error: "This post is in review. It is read-only until the admin approves it or sends it back.",
@@ -44,43 +44,55 @@ describe("canEditJob: Marketing (member) changing the post date or content", () 
   });
 
   it("is locked once approved (Scheduled)", () => {
-    const r = canEditJob("member", job({ status: "pending", approvalStatus: "approved" }));
+    const r = canEditJob("member", job({ status: "pending", approvalStatus: "approved" }), true);
     expect(r).toMatchObject({ ok: false, status: 403 });
   });
 
   it("is locked on published / failed posts", () => {
-    expect(canEditJob("member", job({ status: "done" }))).toMatchObject({ ok: false, status: 409 });
-    expect(canEditJob("member", job({ status: "failed" }))).toMatchObject({ ok: false, status: 409 });
+    expect(canEditJob("member", job({ status: "done" }), true)).toMatchObject({ ok: false, status: 409 });
+    expect(canEditJob("member", job({ status: "failed" }), true)).toMatchObject({ ok: false, status: 409 });
   });
 
   it("is not about who made the draft: the same answer for the uploader and for a colleague", () => {
     // the rule takes no user at all, so a draft cannot be one person's and closed to the others
-    expect(canEditJob.length).toBe(2);
+    expect(canEditJob.length).toBe(3); // role, post, approvalRequired: no user
     for (const j of [job(), job({ approvalStatus: "rejected" })]) {
-      expect(canEditJob("member", j)).toEqual({ ok: true });
+      expect(canEditJob("member", j, true)).toEqual({ ok: true });
     }
   });
 
   it("still locks an approved post for Marketing, whoever made it", () => {
-    expect(canEditJob("member", job({ status: "pending", approvalStatus: "approved" }))).toMatchObject({ ok: false, status: 403 });
-    expect(canEditJob("member", job({ status: "pending" }))).toMatchObject({ ok: false, status: 403 });
+    expect(canEditJob("member", job({ status: "pending", approvalStatus: "approved" }), true)).toMatchObject({ ok: false, status: 403 });
+    expect(canEditJob("member", job({ status: "pending" }), true)).toMatchObject({ ok: false, status: 403 });
   });
 });
 
 describe("canEditJob: other roles", () => {
   it("lets admin and owner edit an approved post, even someone else's", () => {
     const approved = job({ status: "pending", approvalStatus: "approved" });
-    expect(canEditJob("admin", approved)).toEqual({ ok: true });
-    expect(canEditJob("owner", approved)).toEqual({ ok: true });
+    expect(canEditJob("admin", approved, false)).toEqual({ ok: true });
+    expect(canEditJob("owner", approved, false)).toEqual({ ok: true });
   });
 
   it("lets an admin edit a draft that is in review (only the snapshot the admin sees is locked to Marketing)", () => {
-    expect(canEditJob("admin", job({ approvalStatus: "pending" }))).toEqual({ ok: true });
+    expect(canEditJob("admin", job({ approvalStatus: "pending" }), false)).toEqual({ ok: true });
+  });
+
+  it("with approval on, the approvers only review: owner and admin cannot edit any post", () => {
+    for (const role of ["admin", "owner"]) {
+      for (const j of [job(), job({ approvalStatus: "pending" }), job({ approvalStatus: "rejected" }), job({ status: "pending", approvalStatus: "approved" })]) {
+        expect(canEditJob(role, j, true)).toMatchObject({ ok: false, status: 403, code: "FORBIDDEN" });
+      }
+    }
+  });
+
+  it("with approval on, Marketing still edits as before", () => {
+    expect(canEditJob("member", job(), true)).toEqual({ ok: true });
   });
 
   it("denies the design team and unknown roles", () => {
-    expect(canEditJob("designer", job({ approvalStatus: "pending" }))).toMatchObject({ ok: false, status: 403 });
-    expect(canEditJob(null, job())).toMatchObject({ ok: false, status: 403 });
+    expect(canEditJob("designer", job({ approvalStatus: "pending" }), true)).toMatchObject({ ok: false, status: 403 });
+    expect(canEditJob(null, job(), true)).toMatchObject({ ok: false, status: 403 });
   });
 });
 

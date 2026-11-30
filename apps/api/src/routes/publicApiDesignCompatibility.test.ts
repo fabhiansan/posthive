@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
   targetCreates: vi.fn(async () => ({ count: 1 })),
 }));
 
+// who may post to which account is tested in lib/accountAccess.test.ts; here nobody is limited to a group
+vi.mock("../lib/accountAccess.js", () => ({ accountsNotAllowed: async () => [], ACCOUNT_NOT_ALLOWED: { error: "not allowed", code: "ACCOUNT_NOT_ALLOWED" } }));
 vi.mock("../lib/prisma.js", () => ({
   prisma: {
     account: { findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => h.accounts.filter((a) => where.id.in.includes(a.id))) },

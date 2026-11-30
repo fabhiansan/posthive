@@ -22,7 +22,7 @@ import {
 import { prisma } from "../lib/prisma.js";
 import { schedulePostJob } from "../lib/queue.js";
 import { withApiKey, canUseApi } from "../lib/auth/withApiKey.js";
-import { isManageRole, isContentEditorRole, isDraftVisibleTo, jobVisibilityWhere, CONTENT_EDITOR_FORBIDDEN_MSG, type DraftVisibilityJob } from "../lib/auth/withAuth.js";
+import { isManageRole, isContentEditorRole, isContentRole, isDraftVisibleTo, jobVisibilityWhere, CONTENT_EDITOR_FORBIDDEN_MSG, CONTENT_ROLE_FORBIDDEN_MSG, type DraftVisibilityJob } from "../lib/auth/withAuth.js";
 import { designReference, findExternalTemplate, listExternalTemplates } from "../lib/templates.js";
 import { firstSubmission } from "../lib/submitStamp.js";
 import { attachUploads, lockForCopy, lockUploads, MediaUnavailable, withUploads } from "../lib/mediaDelete.js";
@@ -30,7 +30,8 @@ import { contentMediaUrls, mediaUrlList } from "../lib/mediaUrl.js";
 import { promoteRefusal } from "../lib/promoteGate.js";
 import { withoutCanvasKeys } from "../lib/jobEditRules.js";
 import { canvasDesignMetadataProblem, designImageProblems, isCanvasDesignUploadPath } from "../lib/designImage.js";
-import { notify } from "../lib/notifications.js";
+import { deletionRows, notify } from "../lib/notifications.js";
+import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
 
 async function withMcpGate(req: FastifyRequest, reply: FastifyReply): Promise<void> {
   const user = req.apiKeyUser!;
@@ -428,7 +429,7 @@ export async function handleTool(
 
     case "create_post": {
       // Content creation is Admin + Marketing (designer is read-only)
-      if (!isContentEditorRole(ctx.role)) throw new Error(CONTENT_EDITOR_FORBIDDEN_MSG);
+      if (!isContentEditorRole(ctx.role, ctx.approvalRequired)) throw new Error(CONTENT_EDITOR_FORBIDDEN_MSG);
       const scheduleDirectly = args.schedule_directly === true;
       const scheduledTimeStr = args.scheduled_time as string | undefined;
 
@@ -454,6 +455,7 @@ export async function handleTool(
       if (accounts.length !== accountIds.length) {
         throw new Error("One or more account_ids are invalid or do not belong to your workspace");
       }
+      if ((await accountsNotAllowed(userId, workspaceId, accountIds)).length > 0) throw new Error(ACCOUNT_NOT_ALLOWED.error);
 
       const isDraft = !scheduleDirectly || forcedDraft;
       // Only files uploaded through POST /api/v1/upload by this key's owner may be attached (the tool says so); a failure here is thrown and
@@ -639,7 +641,7 @@ export async function handleTool(
         throw new Error(`Cannot update a post with status '${job.status}'. Only pending or draft posts can be updated.`);
       }
       // Tim Desain (and unknown roles) cannot edit content
-      if (!isContentEditorRole(ctx.role)) {
+      if (!isContentEditorRole(ctx.role, ctx.approvalRequired)) {
         throw new Error(CONTENT_EDITOR_FORBIDDEN_MSG);
       }
 
@@ -704,15 +706,17 @@ export async function handleTool(
     case "duplicate_post": {
       const postId = args.post_id as string;
       // Content creation is Admin + Marketing (Tim Desain is read-only)
-      if (!isContentEditorRole(ctx.role)) {
+      if (!isContentEditorRole(ctx.role, ctx.approvalRequired)) {
         throw new Error(CONTENT_EDITOR_FORBIDDEN_MSG);
       }
       const job = await prisma.postJob.findUnique({
         where: { id: postId },
-        include: { targets: { select: { accountId: true } } },
+        include: { targets: { select: { accountId: true, mirrored: true } } },
       });
       if (!job || job.workspaceId !== workspaceId) throw new Error("Post not found");
       if (!isDraftVisibleTo(ctx.role, userId, job as DraftVisibilityJob)) throw new Error("Post not found");
+      // the copy goes to the same accounts: a person limited to some account groups cannot copy a post onto the others
+      if ((await accountsNotAllowed(userId, workspaceId, job.targets.filter((t) => !t.mirrored).map((t) => t.accountId))).length > 0) throw new Error(ACCOUNT_NOT_ALLOWED.error);
 
       // the copy shares the source's files: locked, and the source must still exist once they are (a delete of the source may have just run)
       const duplicate = await withUploads(
@@ -728,7 +732,7 @@ export async function handleTool(
               content: withoutCanvasKeys(job.content),
               commentText: job.commentText,
               dryRun: false,
-              targets: { create: job.targets.map((t) => ({ accountId: t.accountId })) },
+              targets: { create: job.targets.filter((t) => !t.mirrored).map((t) => ({ accountId: t.accountId })) },
             },
             include: { targets: { select: { id: true, accountId: true, status: true } } },
           }),
@@ -746,12 +750,12 @@ export async function handleTool(
 
     case "delete_post": {
       const postId = args.post_id as string;
-      const job = await prisma.postJob.findUnique({ where: { id: postId } });
+      const job = await prisma.postJob.findUnique({ where: { id: postId }, include: { designRequest: { select: { status: true, assigneeId: true } } } });
       if (!job || job.workspaceId !== workspaceId) throw new Error("Post not found");
       if (job.status !== "pending" && job.status !== "draft") {
         throw new Error(`Cannot delete a post with status '${job.status}'. Only pending or draft posts can be deleted.`);
       }
-      if (!isContentEditorRole(ctx.role)) throw new Error(CONTENT_EDITOR_FORBIDDEN_MSG);
+      if (!isContentRole(ctx.role)) throw new Error(CONTENT_ROLE_FORBIDDEN_MSG);
       // Design-approval gate — member keys may only delete their own drafts
       if (forcedDraft && (job.userId !== userId || job.status !== "draft")) {
         throw new Error("Member API keys can only delete their own drafts.");
@@ -760,6 +764,7 @@ export async function handleTool(
         throw new Error("You can only delete your own posts.");
       }
       await prisma.postJob.delete({ where: { id: postId } });
+      if (isManageRole(ctx.role)) await notify(deletionRows(workspaceId, userId, job, null));
       return ok({ ok: true, deleted: postId });
     }
 
@@ -779,7 +784,7 @@ export async function handleTool(
     }
 
     case "create_from_template": {
-      if (!isContentEditorRole(ctx.role)) throw new Error(CONTENT_EDITOR_FORBIDDEN_MSG);
+      if (!isContentEditorRole(ctx.role, ctx.approvalRequired)) throw new Error(CONTENT_EDITOR_FORBIDDEN_MSG);
       const templateId = args.template_id as string;
       const template = await findExternalTemplate(templateId, workspaceId);
       if (!template) throw new Error("Template not found");
@@ -813,6 +818,7 @@ export async function handleTool(
       if (accounts.length !== accountIds.length) {
         throw new Error("One or more account_ids are invalid or do not belong to your workspace");
       }
+      if ((await accountsNotAllowed(userId, workspaceId, accountIds)).length > 0) throw new Error(ACCOUNT_NOT_ALLOWED.error);
 
       const isDraft = !scheduleDirectly || forcedDraft;
       const commentText = (args.first_comment_override as string | undefined) ?? null;

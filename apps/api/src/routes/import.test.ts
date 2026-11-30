@@ -6,7 +6,10 @@ const h = vi.hoisted(() => ({
   accounts: [] as Array<{ id: string; platform: string; displayName: string }>,
   taken: [] as Array<{ importKey: string }>,
   created: [] as unknown[],
+  /** the accounts the person may NOT use (a member limited to some account groups) */
+  barred: [] as string[],
 }));
+vi.mock("../lib/accountAccess.js", () => ({ accountsNotAllowed: async (_u: string, _w: string, ids: string[]) => ids.filter((id) => h.barred.includes(id)) }));
 
 vi.mock("../lib/prisma.js", () => ({
   prisma: {
@@ -58,6 +61,7 @@ beforeAll(async () => {
 afterAll(() => app.close());
 beforeEach(() => {
   h.accounts = [];
+  h.barred = [];
   h.taken = [];
   h.created = [];
 });
@@ -171,6 +175,18 @@ describe("POST /jobs/import/commit", () => {
     expect(res.statusCode).toBe(201);
     expect(res.json().summary).toEqual({ totalRows: 2, created: 2 });
     expect(h.created).toHaveLength(2);
+  });
+
+  it("gives a draft only the accounts the person may use: a limited member's import never lands on another account", async () => {
+    h.accounts = [{ id: "li-1", platform: "linkedin", displayName: "LinkedIn" }];
+    const csv = { name: "plan.csv", text: "Content Title,Post Date,Platform\nA,31-12-2099,LinkedIn" };
+    const mapping = JSON.stringify({ 0: "title", 1: "postDate", 2: "platform" });
+    await post("/jobs/import/commit", csv, { include: "[2]", mapping });
+    expect(JSON.stringify(h.created[0])).toContain("li-1");
+    h.created = [];
+    h.barred = ["li-1"];
+    expect((await post("/jobs/import/commit", csv, { include: "[2]", mapping })).statusCode).toBe(201);
+    expect(JSON.stringify(h.created[0])).not.toContain("li-1");
   });
 
   it("refuses a bad mapping before it saves anything", async () => {

@@ -7,13 +7,18 @@ const h = vi.hoisted(() => ({
   updates: [] as unknown[],
   created: [] as Array<{ data: Record<string, unknown> }>,
   missingCanvas: false,
+  deleted: [] as string[],
+  told: [] as Array<Record<string, unknown>>,
 }));
 
+// who may post to which account is tested in lib/accountAccess.test.ts; here nobody is limited to a group
+vi.mock("../lib/accountAccess.js", () => ({ accountsNotAllowed: async () => [], ACCOUNT_NOT_ALLOWED: { error: "not allowed", code: "ACCOUNT_NOT_ALLOWED" } }));
 vi.mock("../lib/prisma.js", () => {
   const db = {
     account: { findMany: vi.fn(async () => [{ id: "acc-1" }]) },
     postJob: {
       findUnique: vi.fn(async () => h.job),
+      delete: vi.fn(async (args: { where: { id: string } }) => void h.deleted.push(args.where.id)),
       create: vi.fn(async (args: { data: Record<string, unknown> }) => {
         h.created.push(args);
         return { id: "new", status: args.data.status, scheduledFor: null, targets: [] };
@@ -23,6 +28,7 @@ vi.mock("../lib/prisma.js", () => {
         return { id: "p1", status: h.job?.status, scheduledFor: null };
       }),
     },
+    notification: { createMany: vi.fn(async (args: { data: Array<Record<string, unknown>> }) => void h.told.push(...args.data)) },
     upload: { updateMany: vi.fn(async () => ({ count: 0 })) },
     $transaction: async (fn: (tx: unknown) => unknown) => fn(db),
     $queryRaw: vi.fn(async () => h.missingCanvas ? [] : [{ url: "/uploads/canvas-designs/s1/p.png", userId: "head-of-marketing", claimedAt: new Date() }]),
@@ -53,6 +59,8 @@ beforeEach(() => {
   h.job = null;
   h.updates = [];
   h.created = [];
+  h.deleted = [];
+  h.told = [];
   h.missingCanvas = false;
   vi.mocked(schedulePostJob).mockClear();
 });
@@ -90,7 +98,7 @@ describe("update_post: a colleague edits the head of marketing's draft", () => {
 
   it("the design team never edits, a draft in review included", async () => {
     h.job = stored({ approvalStatus: "pending" });
-    await expect(update({ role: "designer", approvalRequired: true })).rejects.toThrow(/Admin and Marketing only/);
+    await expect(update({ role: "designer", approvalRequired: true })).rejects.toThrow(/Marketing. Approvers review it/);
     expect(h.updates).toHaveLength(0);
   });
 
@@ -99,9 +107,19 @@ describe("update_post: a colleague edits the head of marketing's draft", () => {
     await expect(update({ role: "member", approvalRequired: true })).rejects.toThrow("Post not found");
   });
 
-  it("an admin edits any draft or scheduled post, as before", async () => {
+  it("an admin edits any draft or scheduled post when the workspace has no approval", async () => {
     h.job = stored({ status: "pending" });
-    await expect(update({ role: "admin", approvalRequired: true })).resolves.toBeTruthy();
+    await expect(update({ role: "admin", approvalRequired: false })).resolves.toBeTruthy();
+  });
+
+  it("with approval on, an admin key only reviews: it cannot edit, create, duplicate or use a template", async () => {
+    h.job = stored({ status: "pending" });
+    const ctx = { role: "admin", approvalRequired: true };
+    await expect(update(ctx)).rejects.toThrow(/Marketing/);
+    await expect(handleTool("create_post", { text: "x", account_ids: ["a"] }, "admin", "ws-1", ctx)).rejects.toThrow(/Marketing/);
+    await expect(handleTool("duplicate_post", { post_id: "p1" }, "admin", "ws-1", ctx)).rejects.toThrow(/Marketing/);
+    await expect(handleTool("create_from_template", { template_id: "t1" }, "admin", "ws-1", ctx)).rejects.toThrow(/Marketing/);
+    expect(h.updates).toHaveLength(0);
   });
 
   it("a text-only edit locks the final Canvas picture and refuses if its Upload row disappeared", async () => {
@@ -158,8 +176,8 @@ describe("create_post: a post that goes to review is its first send", () => {
     expect(h.created[0].data.submittedAt).toBeInstanceOf(Date);
   });
 
-  it("an owner key is not under the flow, so nothing was sent for review and nothing is stamped", async () => {
-    await create({ role: "owner", approvalRequired: true });
+  it("an owner key (approval off) is not under the flow, so nothing was sent for review and nothing is stamped", async () => {
+    await create({ role: "owner", approvalRequired: false });
     expect(h.created[0].data).toMatchObject({ approvalStatus: null });
     expect(h.created[0].data).not.toHaveProperty("submittedAt");
   });
@@ -168,5 +186,24 @@ describe("create_post: a post that goes to review is its first send", () => {
     await expect(handleTool("create_post", { content: "Caption", account_ids: ["acc-1"], media_urls: ["/uploads/canvas-designs/s1/p.png"] }, "colleague", "ws-1", { role: "member", approvalRequired: false }))
       .rejects.toThrow(/without its design details/);
     expect(h.created).toHaveLength(0);
+  });
+});
+
+describe("delete_post: an approver's key deletes Marketing's post", () => {
+  it("is allowed even with approval on (the approvers keep delete), and tells the author and the sender, never the key's owner", async () => {
+    h.job = stored({ status: "draft", submittedById: "rina" });
+    await handleTool("delete_post", { post_id: "p1" }, "dian", "ws-1", { role: "admin", approvalRequired: true });
+    expect(h.deleted).toEqual(["p1"]);
+    expect(h.told.map((r) => [r.userId, r.kind, r.title])).toEqual([["head-of-marketing", "post_deleted", "T"], ["rina", "post_deleted", "T"]]);
+  });
+
+  it("Marketing deleting its own draft tells nobody, and the design team may not delete", async () => {
+    h.job = stored({ userId: "colleague" });
+    await handleTool("delete_post", { post_id: "p1" }, "colleague", "ws-1", { role: "member", approvalRequired: false });
+    expect(h.deleted).toEqual(["p1"]);
+    expect(h.told).toEqual([]);
+    h.deleted = [];
+    await expect(handleTool("delete_post", { post_id: "p1" }, "d", "ws-1", { role: "designer", approvalRequired: false })).rejects.toThrow(/deleted and retried by Admin and Marketing/);
+    expect(h.deleted).toEqual([]);
   });
 });
