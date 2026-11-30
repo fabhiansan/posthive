@@ -20,10 +20,13 @@ caller's role in the **workspace that owns the post**.
 | `Workspace.approvalRequired` | `/team` in the web app, or `PATCH /workspaces/:id` | off |
 | Marketing needs a content role (`owner`, `admin`, `member`) | `WorkspaceMember.role` | — |
 | Approving/sending back needs `owner` or `admin` | `isManageRole` | — |
+| With approval on, `owner` and `admin` do NOT create or edit posts: Marketing does | `isContentEditorRole(role, approvalRequired)` | — |
 
 `POST /jobs/:id/submit` answers `400 "Approval is not enabled for this workspace"`
 when `approvalRequired` is off. The web app hides the action for the same reason
 (`canSubmitOwn` in `apps/web/src/lib/permissions.ts`).
+
+With approval on, the approvers only review. `POST /jobs`, `PATCH /jobs/:id`, `/jobs/:id/submit`, the design request, the Studio export and the same actions of the public API and MCP answer 403 `FORBIDDEN` for them. They keep approve, reject, delete and retry. Deleting tells the author and the sender (`post_deleted`, with the optional `reason`, max 500); a designer with the request still open gets `task_cancelled`. With approval off the owner and the admin write as before.
 
 With approval off, Marketing schedules directly (`POST /jobs/:id/schedule`, a
 manage-only action) and never submits.
@@ -281,7 +284,7 @@ Owner and admin only, 20 requests a minute, 1–50 ids.
 
 ## 6. Integration checklist for a My Tasks UI
 
-1. `GET /review-tasks` for the queue and its cards (§5.5); `GET /jobs?status=review` and `GET /jobs/counts` still work for the Content List.
+1. `GET /review-tasks` for the queue and its cards (§5.5); `GET /jobs?status=review` and `GET /jobs/counts` still work for the Content List. Marketing's own list is `GET /my-tasks?tab=todo|waiting|done|all&page=` (member only, 403 for the others).
 2. `GET /jobs/:id` on open; show `submissions[0]` (newest) and its `artifacts` — a PDF
    link for LinkedIn, ordered slide links for Instagram.
 3. `POST /jobs/:id/reject` with a required note for "Changes requested".

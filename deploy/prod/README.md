@@ -208,7 +208,7 @@ it, run `ALTER USER` in Postgres first.
 - **Logs are sensitive.** The API logs request URLs, which can include the `?token=<JWT>` of the live
   job stream. Without `RESEND_API_KEY` it also prints email-verification and password-reset links.
   Don't paste raw logs anywhere.
-- **Admin endpoints:** `/admin/run-cleanup`, `/admin/run-drip` and `/admin/sync-stats` require
+- **Admin endpoints:** `/admin/run-cleanup` and `/admin/sync-stats` require
   `Authorization: Bearer $ADMIN_PIN`. They are open when `ADMIN_PIN` is empty, so never leave it empty.
 - **No reverse-proxy awareness:** Fastify has no `trustProxy`, so behind Caddy every client looks like
   the proxy IP for rate limiting. The rate-limit key also looks for a cookie named `access_token` while
