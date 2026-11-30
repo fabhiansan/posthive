@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../prisma.js", () => ({ prisma: {} }));
 
-import { MANAGE_ROLES, isManageRole } from "./withAuth.js";
+import { MANAGE_ROLES, isDraftVisibleTo, isManageRole, jobVisibilityWhere } from "./withAuth.js";
 
 describe("isManageRole", () => {
   it.each(["owner", "admin"])("%s approves", (role) => {
@@ -17,5 +17,28 @@ describe("isManageRole", () => {
 
   it("the list has no designer in it", () => {
     expect([...MANAGE_ROLES]).toEqual(["owner", "admin"]);
+  });
+});
+
+// A post sent back stays visible to the approver who answered it (My Task's Rejected tab), and to nobody on the design team.
+describe("a rejected draft of someone else", () => {
+  const rejected = { status: "draft", approvalStatus: "rejected", userId: "marketing" };
+  it.each(["owner", "admin", "member"])("%s sees it", (role) => {
+    expect(isDraftVisibleTo(role, "viewer", rejected)).toBe(true);
+  });
+  it("the designer does not", () => {
+    expect(isDraftVisibleTo("designer", "viewer", rejected)).toBe(false);
+  });
+  it("a plain draft of someone else stays Marketing-only", () => {
+    const plain = { status: "draft", approvalStatus: null, userId: "marketing" };
+    expect(isDraftVisibleTo("admin", "viewer", plain)).toBe(false);
+    expect(isDraftVisibleTo("member", "viewer", plain)).toBe(true);
+  });
+  it("the list filter adds rejected for owner and admin only", () => {
+    const has = (role: string) => JSON.stringify(jobVisibilityWhere(role, "v")).includes('"rejected"');
+    expect(has("owner")).toBe(true);
+    expect(has("admin")).toBe(true);
+    expect(has("designer")).toBe(false);
+    expect(jobVisibilityWhere("member", "v")).toEqual({});
   });
 });

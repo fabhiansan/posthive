@@ -158,6 +158,7 @@ export function isDraftVisibleTo(role: string | null | undefined, viewerId: stri
   if (job.status !== "draft") return true;
   if (job.userId === viewerId) return true;               // own drafts are always visible
   if (job.approvalStatus === "pending") return true;      // in review — approvers must see it
+  if (job.approvalStatus === "rejected" && isManageRole(role)) return true; // sent back — the approver who answered it sees it
   return role === "member";                               // other plain drafts are Marketing-only
 }
 
@@ -168,6 +169,8 @@ export function jobVisibilityWhere(role: string | null | undefined, viewerId: st
     OR: [
       { status: { not: "draft" } },
       { approvalStatus: "pending" },
+      // owner/admin also see a draft sent back (My Task's Rejected tab); the designer does not
+      ...(isManageRole(role) ? [{ approvalStatus: "rejected" }] : []),
       { userId: viewerId },
     ],
   };

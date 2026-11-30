@@ -184,6 +184,16 @@ describe("approving is the owner's and the admin's: the design team may not", ()
     expect(h.notified).toEqual([{ workspaceId: "ws-1", userId: "marketing-1", kind: "post_approved", postJobId: "p1", actorId: "colleague" }]);
   });
 
+  it("an admin who can see a sent-back post still cannot schedule it: 409, and nothing is written or queued", async () => {
+    h.role = "admin";
+    h.job = draft({ approvalStatus: "rejected", userId: "marketing-1" });
+    const res = await schedule();
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: "CHANGES_REQUESTED" });
+    expect(call("update")).toHaveLength(0);
+    expect(h.notified).toEqual([]);
+  });
+
   it("an approval with no recorded sender tells the post's author", async () => {
     h.role = "admin";
     h.job = draft({ approvalStatus: "pending", submittedById: null });

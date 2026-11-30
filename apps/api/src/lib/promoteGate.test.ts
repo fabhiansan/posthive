@@ -24,6 +24,14 @@ describe("promoteRefusal", () => {
     expect(promoteRefusal(job({ targets: [] }))).toMatchObject({ status: 422, body: { code: "NO_ACCOUNT" } });
   });
 
+  it("a post that was sent back cannot be scheduled: the approver asked for changes, so approving it would skip them", () => {
+    expect(promoteRefusal(job({ approvalStatus: "rejected" }))).toMatchObject({ status: 409, body: { code: "CHANGES_REQUESTED" } });
+  });
+
+  it("an approved or plain post is not affected", () => {
+    expect(promoteRefusal(job({ approvalStatus: "approved" }))).toBeNull();
+  });
+
   it("the design comes first when both are true", () => {
     expect(promoteRefusal(job({ targets: [], designRequest: { status: "sent" } }))?.status).toBe(409);
   });

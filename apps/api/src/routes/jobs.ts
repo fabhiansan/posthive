@@ -21,11 +21,12 @@ import { promoteRefusal } from "../lib/promoteGate.js";
 import { missingForReview, type MissingField } from "../lib/submitReadiness.js";
 import { firstSubmission, nextSubmission } from "../lib/submitStamp.js";
 import { CATEGORIES, PILLARS, pillarFor, type Category, type Pillar } from "../lib/contentTypes.js";
-import { safeLink } from "../lib/contentList.js";
+import { safeLink, titleOf } from "../lib/contentList.js";
+import { realDate } from "../lib/dashboardData.js";
 import { IN_DESIGN, NOT_IN_DESIGN, designRequestSelect, toDesignRequestView } from "../lib/designRequest.js";
 import { LIMITS, readInstanceOverrides } from "../lib/canvas.js";
 import { ARTIFACT_PLATFORMS, artifactBytesProblem, artifactProblem, artifactUrls, submitBodySchema } from "../lib/contentSubmission.js";
-import { isRefusal } from "../lib/canvasHttp.js";
+import { isRefusal, type Refusal } from "../lib/canvasHttp.js";
 import { resolveDesigns } from "../lib/canvasDesigns.js";
 import { canvasDesignMetadataProblem, designImageProblems, designsOfContent, isCanvasDesignUploadPath } from "../lib/designImage.js";
 import { notify, notifyAdmins } from "../lib/notifications.js";
@@ -157,6 +158,101 @@ const createJobBody = z.object({
   repeatInterval: z.enum(["daily", "weekly", "monthly"]).optional(),
   repeatEndsAt: z.string().datetime().optional(),
 });
+
+/** Another answer got to the post first (two approvers at the same moment): the write's WHERE no longer matched. */
+const ALREADY_ANSWERED: Refusal = { status: 409, body: { error: "Someone else already answered this post.", code: "ALREADY_ANSWERED" } };
+const isNoRow = (err: unknown) => (err as { code?: string } | null)?.code === "P2025";
+
+/**
+ * Approve a post waiting in review and schedule it: the one place the single route and the bulk one share, so a rule added
+ * here reaches both. A refusal comes back as a status and a body; the caller sends it (or reports it per post).
+ */
+async function approvePost(userId: string, workspaceId: string, role: string | null, id: string, scheduledFor: Date): Promise<Refusal | { job: unknown }> {
+  const job = await prisma.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true, userId: true, submittedById: true, content: true, designRequest: { select: { status: true } }, targets: { select: { id: true, account: { select: { platform: true } } } } } });
+  // Other people's plain drafts are hidden from approvers — only in-review ones can be promoted
+  if (!job || !isDraftVisibleTo(role, userId, job)) return { status: 404, body: { error: "Job not found" } };
+  if (job.status !== "draft") return { status: 409, body: { error: "Only draft jobs can be scheduled" } };
+  // The design is with the designer, or there is no account to post to (approving a post already in review is unaffected)
+  const refused = promoteRefusal(job);
+  if (refused) return refused;
+  // Approving also publishes: an approved Canvas design a channel cannot take is refused here, with the reason
+  const designBlocked = incompatible(job.content, job.targets.flatMap((t) => (t.account ? [t.account.platform] : [])));
+  if (designBlocked) return designBlocked;
+
+  const blocked = await enforcePlan(userId, workspaceId, "scheduling");
+  if (blocked) return { status: 402, body: blocked };
+
+  const now = new Date();
+  // The write carries the state it was checked in: of two approvers (or an approve and a reject) at the same moment, one wins and
+  // the other finds no row, so a post is never both scheduled and sent back.
+  const updated = await prisma.$transaction(async (tx) => {
+    const updated = await tx.postJob.update({
+      where: { id, status: "draft", approvalStatus: job.approvalStatus },
+      data: {
+        status: "pending",
+        scheduledFor,
+        reviewNote: null,
+        ...(job.approvalStatus === "pending"
+          ? { approvalStatus: "approved", reviewedByUserId: userId, reviewedAt: now }
+          : {}),
+      },
+      include: { targets: { select: TARGET_SELECT } },
+    });
+    // The snapshot the admin approved is the one that carries the decision; the media it shows stays as it was sent.
+    if (job.approvalStatus === "pending") {
+      await tx.contentSubmission.updateMany({
+        where: { postJobId: id, status: "pending" },
+        data: { status: "approved", reviewedByUserId: userId, reviewedAt: now },
+      });
+    }
+    return updated;
+  }, { timeout: 30_000 }).catch((err) => {
+    if (isNoRow(err)) return null;
+    throw err;
+  });
+  if (!updated) return ALREADY_ANSWERED;
+
+  await schedulePostJob(id, scheduledFor);
+  // approving a post that was in review answers the person who sent it
+  if (job.approvalStatus === "pending") {
+    await notify([{ workspaceId, userId: job.submittedById ?? job.userId, kind: "post_approved", postJobId: id, actorId: userId }]);
+  }
+  return { job: updated };
+}
+
+/** Send a post waiting in review back to its author with a note: shared by the single route and the bulk one. */
+async function rejectPost(userId: string, workspaceId: string, id: string, note: string): Promise<Refusal | { job: unknown }> {
+  const job = await prisma.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true, userId: true, submittedById: true } });
+  if (!job) return { status: 404, body: { error: "Job not found" } };
+  if (job.status !== "draft" || job.approvalStatus !== "pending") {
+    return { status: 409, body: { error: "Only posts awaiting review can be rejected" } };
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const updated = await tx.postJob.update({
+      where: { id, status: "draft", approvalStatus: "pending" },
+      data: {
+        approvalStatus: "rejected",
+        reviewNote: note,
+        reviewedByUserId: userId,
+        reviewedAt: new Date(),
+      },
+      include: { targets: { select: TARGET_SELECT } },
+    });
+    // Only the snapshot that was waiting is answered. An older one keeps the note it was sent back with.
+    await tx.contentSubmission.updateMany({
+      where: { postJobId: id, status: "pending" },
+      data: { status: "changes_requested", note, reviewedByUserId: userId, reviewedAt: new Date() },
+    });
+    return updated;
+  }, { timeout: 30_000 }).catch((err) => {
+    if (isNoRow(err)) return null;
+    throw err;
+  });
+  if (!updated) return ALREADY_ANSWERED;
+  await notify([{ workspaceId, userId: job.submittedById ?? job.userId, kind: "post_sent_back", postJobId: id, actorId: userId }]);
+  return { job: updated };
+}
 
 export async function jobRoutes(app: FastifyInstance, { storage }: { storage: StorageAdapter }): Promise<void> {
 
@@ -696,8 +792,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
   });
 
   // Promote a draft to a scheduled job — this is the approve action.
-  // Only owner/admin/ (design team) may promote; a draft awaiting
-  // review gets approvalStatus=approved before entering the queue.
+  // Only owner/admin may approve; a draft awaiting review gets approvalStatus=approved before entering the queue.
   app.post("/jobs/:id/schedule", { preHandler: [withAuth] }, async (req, reply) => {
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
@@ -709,52 +804,9 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     if (!isManageRole(role)) {
       return reply.status(403).send({ error: MANAGE_FORBIDDEN_MSG, code: "FORBIDDEN" });
     }
-
-    const job = await prisma.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true, userId: true, submittedById: true, content: true, designRequest: { select: { status: true } }, targets: { select: { id: true, account: { select: { platform: true } } } } } });
-    // Other people's plain drafts are hidden from approvers — only in-review ones can be promoted
-    if (!job || !isDraftVisibleTo(role, userId, job)) return reply.status(404).send({ error: "Job not found" });
-    if (job.status !== "draft") return reply.status(409).send({ error: "Only draft jobs can be scheduled" });
-    // The design is with the designer, or there is no account to post to (approving a post already in review is unaffected)
-    const refused = promoteRefusal(job);
-    if (refused) return reply.status(refused.status).send(refused.body);
-    // Approving also publishes: an approved Canvas design a channel cannot take is refused here, with the reason
-    const designBlocked = incompatible(job.content, job.targets.flatMap((t) => (t.account ? [t.account.platform] : [])));
-    if (designBlocked) return reply.status(designBlocked.status).send(designBlocked.body);
-
-    const blocked = await enforcePlan(userId, workspaceId, "scheduling");
-    if (blocked) return reply.status(402).send(blocked);
-
-    const scheduledFor = new Date(body.data.scheduledFor);
-    const now = new Date();
-    const updated = await prisma.$transaction(async (tx) => {
-      const updated = await tx.postJob.update({
-        where: { id },
-        data: {
-          status: "pending",
-          scheduledFor,
-          reviewNote: null,
-          ...(job.approvalStatus === "pending"
-            ? { approvalStatus: "approved", reviewedByUserId: userId, reviewedAt: now }
-            : {}),
-        },
-        include: { targets: { select: TARGET_SELECT } },
-      });
-      // The snapshot the admin approved is the one that carries the decision; the media it shows stays as it was sent.
-      if (job.approvalStatus === "pending") {
-        await tx.contentSubmission.updateMany({
-          where: { postJobId: id, status: "pending" },
-          data: { status: "approved", reviewedByUserId: userId, reviewedAt: now },
-        });
-      }
-      return updated;
-    }, { timeout: 30_000 });
-
-    await schedulePostJob(id, scheduledFor);
-    // approving a post that was in review answers the person who sent it
-    if (job.approvalStatus === "pending") {
-      await notify([{ workspaceId, userId: job.submittedById ?? job.userId, kind: "post_approved", postJobId: id, actorId: userId }]);
-    }
-    return reply.send(updated);
+    const result = await approvePost(userId, workspaceId, role, id, new Date(body.data.scheduledFor));
+    if (isRefusal(result)) return reply.status(result.status).send(result.body);
+    return reply.send(result.job);
   });
 
   // Reject a post awaiting design approval — sent back to the creator with a note.
@@ -768,32 +820,65 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const forbidden = await requireManageRole(userId, workspaceId);
     if (forbidden) return reply.status(403).send(forbidden);
 
-    const job = await prisma.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true, userId: true, submittedById: true } });
-    if (!job) return reply.status(404).send({ error: "Job not found" });
-    if (job.status !== "draft" || job.approvalStatus !== "pending") {
-      return reply.status(409).send({ error: "Only posts awaiting review can be rejected" });
-    }
+    const result = await rejectPost(userId, workspaceId, id, body.data.note);
+    if (isRefusal(result)) return reply.status(result.status).send(result.body);
+    return reply.send(result.job);
+  });
 
-    const updated = await prisma.$transaction(async (tx) => {
-      const updated = await tx.postJob.update({
-        where: { id },
-        data: {
-          approvalStatus: "rejected",
-          reviewNote: body.data.note,
-          reviewedByUserId: userId,
-          reviewedAt: new Date(),
-        },
-        include: { targets: { select: TARGET_SELECT } },
-      });
-      // Only the snapshot that was waiting is answered. An older one keeps the note it was sent back with.
-      await tx.contentSubmission.updateMany({
-        where: { postJobId: id, status: "pending" },
-        data: { status: "changes_requested", note: body.data.note, reviewedByUserId: userId, reviewedAt: new Date() },
-      });
-      return updated;
-    }, { timeout: 30_000 });
-    await notify([{ workspaceId, userId: job.submittedById ?? job.userId, kind: "post_sent_back", postJobId: id, actorId: userId }]);
-    return reply.send(updated);
+  // The approver's My Task: approve or reject many posts at once. Each post is answered on its own (the rules of the two
+  // routes above), so one that cannot be approved never stops the rest: it comes back in "skipped" with its reason. An
+  // approval schedules the post at ITS OWN go-live date: one with no date or a date that has passed is skipped, never
+  // pushed to "now", or a pile of posts would go out at the same moment.
+  app.post("/jobs/review-bulk", { preHandler: [withAuth], config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const { id: userId } = getUser(req);
+    const workspaceId = getWorkspaceId(req);
+    const body = z
+      .object({
+        ids: z.array(z.string().min(1).max(64)).min(1).max(50),
+        action: z.enum(["approve", "reject"]),
+        note: z.string().trim().min(1).max(2000).optional(),
+      })
+      .safeParse(req.body);
+    if (!body.success) return reply.status(400).send({ error: "Pick 1 to 50 posts and an action.", code: "INVALID_REQUEST" });
+    if (body.data.action === "reject" && !body.data.note) return reply.status(400).send({ error: "A review note is required", code: "NOTE_REQUIRED" });
+
+    const role = await getWorkspaceRole(userId, workspaceId);
+    if (!isManageRole(role)) return reply.status(403).send({ error: MANAGE_FORBIDDEN_MSG, code: "FORBIDDEN" });
+
+    const ids = [...new Set(body.data.ids)];
+    const rows = await prisma.postJob.findMany({ where: { id: { in: ids }, workspaceId }, select: { id: true, status: true, approvalStatus: true, scheduledFor: true, content: true } });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+
+    const done: string[] = [];
+    const skipped: { id: string; title: string; code: string; error: string }[] = [];
+    for (const id of ids) {
+      const row = byId.get(id);
+      const title = row ? titleOf(contentFields(row.content)) : "Unknown post";
+      const skip = (code: string, error: string) => skipped.push({ id, title, code, error });
+      if (!row || row.status !== "draft" || row.approvalStatus !== "pending") {
+        skip("NOT_PENDING", "It is not waiting for review any more.");
+        continue;
+      }
+      try {
+        let result: Refusal | { job: unknown };
+        if (body.data.action === "reject") {
+          result = await rejectPost(userId, workspaceId, id, body.data.note as string);
+        } else {
+          const when = realDate(row.scheduledFor);
+          if (!when || when.getTime() <= Date.now()) {
+            skip("DATE_PASSED", "It has no go-live date, or the date has passed. Open the post to approve it with a new time.");
+            continue;
+          }
+          result = await approvePost(userId, workspaceId, role, id, when);
+        }
+        if (isRefusal(result)) skip(result.body.code ?? "REFUSED", result.body.error);
+        else done.push(id);
+      } catch (err) {
+        req.log.error({ err, id }, "review-bulk: one post failed");
+        skip("FAILED", "Something went wrong. Try it again from the post.");
+      }
+    }
+    return reply.send({ done, skipped });
   });
 
   // Submit a draft for design approval (approval-enabled workspaces only). A post with a Canvas design sends the final
