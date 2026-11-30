@@ -4,8 +4,8 @@ How a Marketing post becomes a review request, and how an admin approves or send
 back. Written from the API source (`apps/api/src/routes/jobs.ts`), not from memory.
 Where an endpoint does not exist, that is stated instead of invented.
 
-**Not in this document:** the Admin "My Tasks" review UI. It is not designed or built.
-These endpoints are the integration surface for it.
+The Admin "My Tasks" page (`/tasks` for an owner or an admin, `docs/design/My Task · Admin (Approve - Reject).png`)
+is built on these endpoints plus §5.5 and §5.6 below; the page itself is not described here.
 
 Base URL: `NEXT_PUBLIC_API_URL` (`http://localhost:3001` in development). All routes
 require a logged-in session (the web app sends its auth cookies); roles below are the
@@ -207,9 +207,10 @@ Implemented, manage roles only.
 - All of it in one transaction: a failure leaves the post in review with its snapshot
   still `pending`.
 
-**Gap for a future My Tasks UI:** there is no approve-without-scheduling call. If the UI
-must approve without choosing a time, a new endpoint is needed — do not fake it by
-calling this with a made-up date.
+**Gap:** there is no approve-without-scheduling call. If a UI must approve without choosing a
+time, a new endpoint is needed — do not fake it by calling this with a made-up date. The
+bulk route (§5.6) never invents a date either: a post with no date, or one that has passed,
+is skipped.
 
 ### 5.4 Changes requested — `POST /jobs/:id/reject`
 
@@ -229,11 +230,58 @@ Implemented, manage roles only.
   new send creates submission `number + 1`; the earlier snapshot keeps its status, note
   and media forever.
 
+### 5.5 The approver's list — `GET /review-tasks?tab=pending|approved|rejected|all&page=`
+
+Owner and admin only (`403` otherwise). Ten rows a page. The whole workspace, never a
+person's own: `jobVisibilityWhere` lets an owner or an admin see a draft that was sent back
+(`approvalStatus: "rejected"`) as well as one in review, so the Rejected tab is not empty and
+`GET /jobs/:id` opens them (a designer still gets `404`).
+
+```json
+{ "counts": { "pending": 3, "approved": 12, "rejected": 2, "all": 17, "approvedThisWeek": 4, "urgent": 1 },
+  "tab": "pending", "total": 3, "page": 1, "pageCount": 1, "pageSize": 10,
+  "items": [{ "id": "…", "title": "…", "scheduledFor": "…|null", "channels": ["linkedin"],
+              "path": "A|B|null", "review": "pending|approved|rejected", "postStatus": "draft",
+              "submittedBy": "Rina Anggraini", "submitCount": 2, "designer": "Rina Sari|null",
+              "attachments": [{ "platform": "linkedin", "format": "pdf" }],
+              "reviewedBy": "…|null", "reviewedAt": "…|null", "note": "…|null" }] }
+```
+
+- Tabs: `pending` = draft + pending; `rejected` = draft + rejected; `approved` = every post with
+  `approvalStatus: "approved"` (scheduled, published or failed); `all` = the three.
+- Order: soonest go-live first (no date last); `approved` newest approval first.
+- `approvedThisWeek`: approved since Monday 00:00 WIB (`reviewedAt`). `urgent`: pending posts that
+  go live within 24 hours or whose time has passed. The epoch is "no date" and is never urgent.
+- `path`: `B` when a designer was asked, `A` when the post has a Studio design, else `null` (an upload).
+- `attachments` come from the newest `pending` submission, so a post sent by a route that makes no
+  snapshot (bulk submit, the public API, MCP) has none. `submitCount` 2 or more means "resubmitted".
+- Rows carry these fields only; the content JSON never leaves the server.
+
+### 5.6 Many at once — `POST /jobs/review-bulk`
+
+Owner and admin only, 20 requests a minute, 1–50 ids.
+
+```json
+{ "ids": ["…", "…"], "action": "approve" }
+{ "ids": ["…", "…"], "action": "reject", "note": "Slide 2 has the old logo." }
+```
+
+- `reject` needs a note (`400 NOTE_REQUIRED`); one note goes to every post.
+- Each post is answered by the same code as `/schedule` and `/reject`, one by one, so a post that
+  cannot be answered never stops the others. The answer is `{ "done": ["id"], "skipped": [{ "id", "title",
+  "code", "error" }] }`.
+- `approve` schedules each post at **its own** `scheduledFor`. A post with no date, the epoch, or a
+  date that is not in the future is skipped with `DATE_PASSED`: it is never moved to "now", or a pile
+  of posts would go out at the same moment. The approver opens that post and approves it with a time.
+- Skipped, not failed: `NOT_PENDING` (already answered, not in review, not in this workspace), and the
+  single route's own refusals (`IN_DESIGN`, no account, an incompatible design, `PLAN_LIMIT`).
+- Each answered post notifies its sender, as the single routes do.
+
 ---
 
 ## 6. Integration checklist for a My Tasks UI
 
-1. `GET /jobs?status=review` for the queue; `GET /jobs/counts` for the badge.
+1. `GET /review-tasks` for the queue and its cards (§5.5); `GET /jobs?status=review` and `GET /jobs/counts` still work for the Content List.
 2. `GET /jobs/:id` on open; show `submissions[0]` (newest) and its `artifacts` — a PDF
    link for LinkedIn, ordered slide links for Instagram.
 3. `POST /jobs/:id/reject` with a required note for "Changes requested".
