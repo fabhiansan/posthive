@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ITEM_STATUS, POST_STATUS, approvalView, planStatusView, roleTone, statusView, usagePercent } from "./status";
+import { POST_STATUS, approvalView, planStatusView, roleTone, statusView, usagePercent } from "./status";
 import { TONE } from "./tone";
 import { platformLabel } from "./platforms";
 import { STATUS_GROUPS } from "./postList";
@@ -30,18 +30,7 @@ describe("POST_STATUS", () => {
   });
 
   it("every tone exists in lib/tone.ts", () => {
-    for (const table of [POST_STATUS, ITEM_STATUS])
-      for (const [name, v] of Object.entries(table)) expect(TONE[v.tone], name).toBeDefined();
-  });
-});
-
-describe("ITEM_STATUS", () => {
-  it("matches the library page", () => {
-    expect(ITEM_STATUS.queued.tone).toBe("brand");
-    expect(ITEM_STATUS.scheduled.tone).toBe("info");
-    expect(ITEM_STATUS.published.tone).toBe("success");
-    expect(ITEM_STATUS.skipped.tone).toBe("neutral");
-    expect(ITEM_STATUS.failed.tone).toBe("danger");
+    for (const [name, v] of Object.entries(POST_STATUS)) expect(TONE[v.tone], name).toBeDefined();
   });
 });
 

@@ -4,16 +4,17 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { usePermissions } from "@/lib/usePermissions";
 
 const DISMISS_KEY = "ph_ob_done";
 const COLLAPSE_KEY = "ph_ob_collapsed";
 
-const STEPS = [
+const ALL_STEPS = [
   {
     id: "connect",
     title: "Connect an account",
     hint: "Link Bluesky, LinkedIn, Instagram and more",
-    action: "/accounts",
+    action: "/settings?tab=platform",
     cta: "Go to Accounts →",
   },
   {
@@ -34,6 +35,9 @@ const STEPS = [
 
 export function OnboardingChecklist() {
   const router = useRouter();
+  // Writing and scheduling posts is Marketing's when the workspace needs approval: an approver's list is only the connection
+  const { canEditContent } = usePermissions();
+  const STEPS = canEditContent ? ALL_STEPS : ALL_STEPS.filter((s) => s.id === "connect");
   const [dismissed, setDismissed] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
   const [animating, setAnimating] = useState(false);
@@ -88,7 +92,7 @@ export function OnboardingChecklist() {
 
   if (dismissed) return null;
 
-  const completedCount = Object.values(done).filter(Boolean).length;
+  const completedCount = STEPS.filter((s) => done[s.id]).length;
   const total = STEPS.length;
   const allDone = completedCount === total;
   const activeStepId = STEPS.find((s) => !done[s.id])?.id ?? null;

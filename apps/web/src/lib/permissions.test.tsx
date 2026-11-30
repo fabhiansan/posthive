@@ -18,7 +18,7 @@ afterEach(cleanup);
 
 describe("role predicates (docs/role-access-matrix.md)", () => {
   it("who can make content: owner, admin and member, not the design team", () => {
-    expect(ROLES.filter(canEditContent)).toEqual(["owner", "admin", "member"]);
+    expect(ROLES.filter((r) => canEditContent(r))).toEqual(["owner", "admin", "member"]);
   });
 
   it("who can approve or reject: owner and admin only. The design team makes designs, marketing makes content", () => {
@@ -55,8 +55,8 @@ describe("role predicates (docs/role-access-matrix.md)", () => {
 describe("page access", () => {
   const open = (path: string) => ROLES.filter((r) => canAccessPage(path, r));
 
-  it("accounts, groups, team, settings, integrations, billing and library are for owner and admin", () => {
-    for (const p of ["/accounts", "/groups", "/team", "/settings", "/integrations", "/billing", "/library"]) {
+  it("settings (and the old accounts, groups and team addresses that forward to it), integrations and billing are for owner and admin", () => {
+    for (const p of ["/accounts", "/groups", "/team", "/settings", "/settings?tab=team", "/integrations", "/billing"]) {
       expect(open(p), p).toEqual(["owner", "admin"]);
     }
   });
@@ -110,10 +110,19 @@ describe("page access", () => {
 
 describe("permissionsFor", () => {
   it("gives all of it for each role", () => {
-    expect(permissionsFor("owner")).toEqual({ canEditContent: true, canReview: true, canManageTemplates: false, canSubmitOwn: false });
-    expect(permissionsFor("admin")).toEqual({ canEditContent: true, canReview: true, canManageTemplates: false, canSubmitOwn: false });
-    expect(permissionsFor("designer")).toEqual({ canEditContent: false, canReview: false, canManageTemplates: true, canSubmitOwn: false });
-    expect(permissionsFor("member")).toEqual({ canEditContent: true, canReview: false, canManageTemplates: false, canSubmitOwn: false });
+    expect(permissionsFor("owner")).toEqual({ canEditContent: true, canManagePosts: true, canReview: true, canManageTemplates: false, canSubmitOwn: false });
+    expect(permissionsFor("admin")).toEqual({ canEditContent: true, canManagePosts: true, canReview: true, canManageTemplates: false, canSubmitOwn: false });
+    expect(permissionsFor("designer")).toEqual({ canEditContent: false, canManagePosts: false, canReview: false, canManageTemplates: true, canSubmitOwn: false });
+    expect(permissionsFor("member")).toEqual({ canEditContent: true, canManagePosts: true, canReview: false, canManageTemplates: false, canSubmitOwn: false });
+  });
+
+  it("with approval on, the approvers only review: they cannot write, but still delete and retry posts; Marketing writes", () => {
+    for (const r of ["owner", "admin"]) {
+      expect(permissionsFor(r, { approvalRequired: true }), r).toEqual({ canEditContent: false, canManagePosts: true, canReview: true, canManageTemplates: false, canSubmitOwn: false });
+      expect(permissionsFor(r, { approvalRequired: false }).canEditContent, r).toBe(true);
+    }
+    expect(permissionsFor("member", { approvalRequired: true }).canEditContent).toBe(true);
+    expect(permissionsFor("designer", { approvalRequired: true }).canManagePosts).toBe(false);
   });
 
   it("canSubmitOwn: only when the workspace needs approval AND the person makes content but cannot approve", () => {
@@ -159,8 +168,10 @@ describe("usePermissions", () => {
 
   it("falls back to the session role when there is no workspace yet", () => {
     const p = as(null, { sessionRole: "admin" });
-    expect(p).toMatchObject({ canReview: true, canEditContent: true });
+    // the approval flag is not known yet: an approver is treated as in an approval workspace, so no write button flashes up
+    expect(p).toMatchObject({ canReview: true, canEditContent: false, canManagePosts: true });
     expect(p.canAccess("/billing")).toBe(true);
+    expect(p.canAccess("/compose")).toBe(false);
   });
 
   it("the workspace role wins over the session role", () => {

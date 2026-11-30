@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   apiFetch: vi.fn(),
   push: vi.fn(),
   role: "designer" as string,
+  approval: true,
   id: "case",
   toast: { toast: vi.fn(), success: vi.fn(), error: vi.fn(), danger: vi.fn(), warning: vi.fn() },
   // what the page asked useToast for: the Template Library puts its toasts under the header
@@ -18,7 +19,7 @@ const h = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({ apiFetch: h.apiFetch, assetUrl: (u: string) => u }));
 vi.mock("@/context/AuthContext", () => ({ useAuth: () => ({ user: { name: "Dewi Kusuma", role: h.role } }) }));
 vi.mock("@/context/WorkspaceContext", () => ({
-  useWorkspace: () => ({ activeWorkspace: { id: "ws-1", name: "Braga Tech", role: h.role, approvalRequired: true }, loading: false }),
+  useWorkspace: () => ({ activeWorkspace: { id: "ws-1", name: "Braga Tech", role: h.role, approvalRequired: h.approval }, loading: false }),
 }));
 vi.mock("@/components/Toast", () => ({ useToast: (position?: string) => { h.toastPosition(position); return h.toast; } }));
 vi.mock("@/components/TrialUrgentBanner", () => ({ TrialUrgentBanner: () => null }));
@@ -54,6 +55,7 @@ let list: DesignTemplate[];
 beforeEach(() => {
   vi.clearAllMocks();
   h.role = "designer";
+  h.approval = true;
   h.id = "case";
   h.usage = { created: 0, inReview: 0 };
   list = [{ ...CASE }];
@@ -394,6 +396,7 @@ describe("Template page: Marketing", () => {
   // Phase 5: a template made in Canvas can be customized into the person's own design.
   it.each(["member", "admin", "owner"])("%s: a template with a Canvas revision has Customize in Canvas, next to Use template, which is unchanged", async (role) => {
     h.role = role;
+    h.approval = role === "member"; // approval on: only Marketing writes; without it the approvers do too
     list = [{ ...CASE, published: true, canvasRevision: 2 }];
     render(<TemplateDetailPage />);
     await screen.findByRole("heading", { level: 1, name: "Case Study" });

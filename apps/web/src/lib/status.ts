@@ -28,15 +28,6 @@ export const POST_STATUS: Record<string, StatusView> = {
   comment_failed: { label: "Reply failed", tone: "warning", dot: "bg-red-400", bar: "border-l-red-400" },
 };
 
-/** Status of one item in a library (the drip queue). */
-export const ITEM_STATUS: Record<string, StatusView> = {
-  queued: { label: "Queued", tone: "brand", dot: "bg-brand-700" },
-  scheduled: { label: "Scheduled", tone: "info", dot: "bg-blue-500" },
-  published: { label: "Published", tone: "success", dot: "bg-green-500" },
-  skipped: { label: "Skipped", tone: "neutral", dot: "bg-neutral-400" },
-  failed: { label: "Failed", tone: "danger", dot: "bg-red-500" },
-};
-
 export function statusView(table: Record<string, StatusView>, status: string): StatusView {
   return table[status] ?? { label: status, tone: "neutral", dot: "bg-neutral-500" };
 }

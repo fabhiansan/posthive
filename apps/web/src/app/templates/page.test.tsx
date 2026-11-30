@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   apiFetch: vi.fn(),
   push: vi.fn(),
   role: "designer" as string,
+  approval: true,
   toast: { toast: vi.fn(), success: vi.fn(), error: vi.fn(), danger: vi.fn(), warning: vi.fn() },
   csv: vi.fn(),
   // what the page asked useToast for
@@ -17,7 +18,7 @@ const h = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({ apiFetch: h.apiFetch, assetUrl: (u: string) => u }));
 vi.mock("@/context/AuthContext", () => ({ useAuth: () => ({ user: { name: "Dewi Kusuma", role: h.role } }) }));
 vi.mock("@/context/WorkspaceContext", () => ({
-  useWorkspace: () => ({ activeWorkspace: { id: "ws-1", name: "Braga Tech", role: h.role, approvalRequired: true }, loading: false }),
+  useWorkspace: () => ({ activeWorkspace: { id: "ws-1", name: "Braga Tech", role: h.role, approvalRequired: h.approval }, loading: false }),
 }));
 vi.mock("@/components/Toast", () => ({ useToast: (position?: string) => { h.toastPosition(position); return h.toast; } }));
 vi.mock("@/components/TrialUrgentBanner", () => ({ TrialUrgentBanner: () => null }));
@@ -65,6 +66,7 @@ const serve = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   h.role = "designer";
+  h.approval = true;
   list = [CASE, BLOG, AMA];
   serve();
 });
@@ -334,8 +336,10 @@ describe("Template Library: a card says where the design lives", () => {
 describe("Template Library: Customize in Canvas", () => {
   const cardOf = async (category: string) => within((await screen.findByText(category, { selector: "h3" })).closest("li")!);
 
+  // With approval on the approvers only review, so "Use template" is Marketing's; a workspace without approval keeps it for them
   it.each(["member", "admin", "owner"])("%s: a published template with a Canvas revision has a Customize button on its card, and Use template is unchanged", async (role) => {
     h.role = role;
+    h.approval = role === "member";
     list = [make(1, { id: "native", category: "Case Study", linkUrl: null, designId: undefined, canvasRevision: 2, published: true })];
     render(<TemplatesPage />);
     const card = await cardOf("Case Study");

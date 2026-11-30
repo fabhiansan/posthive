@@ -38,7 +38,7 @@ export function PlatformCards({ accounts, accountIds, onChange, canConnect, disa
                   <span className="block type-body-sb-s text-muted">{platformLabel(platform)}</span>
                   <span className="block type-body-r-xs text-muted">
                     Not connected.{" "}
-                    {canConnect ? <Link href="/accounts" className="text-brand-800 underline underline-offset-2">Connect it</Link> : "Ask an admin to connect it."}
+                    {canConnect ? <Link href="/settings?tab=platform" className="text-brand-800 underline underline-offset-2">Connect it</Link> : "Ask an admin to connect it."}
                   </span>
                 </span>
               </div>

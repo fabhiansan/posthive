@@ -68,8 +68,8 @@ afterEach(() => {
 describe("AppSidebar: links by role", () => {
   it("an owner sees every page, with the design's group names", () => {
     render(<Shell />);
-    for (const group of ["Overview", "Content workspace", "Assets", "Channel", "Channel active", "Workspace"]) expect(screen.getByText(group)).toBeTruthy();
-    for (const label of ["Dashboard", "Import quarter plan", "Content list", "Analytics", "Templates", "Library", "Platform", "Groups", "Add account", "Team", "Billing", "Setting & integration"]) {
+    for (const group of ["Overview", "Content workspace", "Assets", "Channel active", "Workspace"]) expect(screen.getByText(group)).toBeTruthy();
+    for (const label of ["Dashboard", "Import quarter plan", "Content list", "Analytics", "Templates", "Add account", "Billing", "Setting & integration"]) {
       expect(labels().some((l) => l.startsWith(label)), label).toBe(true);
     }
   });
@@ -77,7 +77,7 @@ describe("AppSidebar: links by role", () => {
   it("a member gets no manage pages and no Add account", () => {
     h.workspace = { id: "w1", name: "Postly Studio", role: "member", isActive: true };
     render(<Shell />);
-    for (const gone of ["Team", "Billing", "Library", "Platform", "Groups", "Add account"]) {
+    for (const gone of ["Billing", "Add account"]) {
       expect(labels().some((l) => l.startsWith(gone)), gone).toBe(false);
     }
     expect(labels().some((l) => l.startsWith("Import quarter plan"))).toBe(true);
@@ -144,14 +144,18 @@ describe("AppSidebar: links by role", () => {
     expect(screen.getAllByText("Soon")).toHaveLength(2);
   });
 
-  it("Marketing's My task is not built: a dimmed row with 'Soon', not a link", () => {
+  it("Marketing's My task is a link to /tasks: its to-do list", () => {
     h.workspace = { id: "w1", name: "Postly Studio", role: "member", isActive: true };
     render(<Shell />);
-    const row = screen.getByText("My task").closest("[data-sidebar=menu-button]") as HTMLElement;
-    expect(row.getAttribute("aria-disabled")).toBe("true");
-    expect(row.tagName).toBe("BUTTON");
-    expect(screen.getAllByText("Soon")).toHaveLength(3);
-    expect(screen.queryByRole("link", { name: /My task/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "My task" }).getAttribute("href")).toBe("/tasks");
+    expect(screen.getAllByText("Soon")).toHaveLength(2);
+  });
+
+  it("with approval on, an owner has no Import quarter plan link: Marketing writes the posts", () => {
+    h.workspace = { id: "w1", name: "Postly Studio", role: "owner", isActive: true, approvalRequired: true };
+    render(<Shell />);
+    expect(screen.queryByRole("link", { name: "Import quarter plan" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Content list" })).toBeTruthy();
   });
 });
 

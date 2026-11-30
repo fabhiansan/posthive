@@ -115,8 +115,8 @@ describe("QuickStartBanner", () => {
     expect(steps).toHaveLength(4);
     expect(screen.getByRole("link", { name: /Import plan/ }).getAttribute("href")).toBe("/jobs/import");
     expect(screen.getByRole("link", { name: /Add content/ }).getAttribute("href")).toBe("/compose");
-    expect(screen.getByRole("link", { name: /Connect channel/ }).getAttribute("href")).toBe("/accounts");
-    expect(screen.getByRole("link", { name: /Invite team/ }).getAttribute("href")).toBe("/team");
+    expect(screen.getByRole("link", { name: /Connect channel/ }).getAttribute("href")).toBe("/settings?tab=platform");
+    expect(screen.getByRole("link", { name: /Invite team/ }).getAttribute("href")).toBe("/settings?tab=team");
   });
 
   it("with one step done and the rest not, all four stay: the done one says Done and the others still link", () => {

@@ -38,8 +38,10 @@ type Props = {
   /** The post to show; null closes the drawer. */
   id: string | null;
   templates: DesignTemplate[];
-  /** Edit, delete, submit and retry are for the people who make content. */
+  /** Edit and submit are for the people who make content (Marketing; the approvers only when the workspace needs no approval). */
   canEdit: boolean;
+  /** Delete and retry: also the approvers, who no longer edit. Marketing's own posts only (the server refuses the rest). */
+  canManage: boolean;
   canReview: boolean;
   /** This person sends their drafts for review (the approval flow applies to them). */
   canSubmitOwn: boolean;
@@ -52,7 +54,7 @@ type Props = {
 };
 
 /** The post of one row, read only: what it is, its caption, its design, what happened to it. Everything is edited in the full editor. */
-export function ContentDrawer({ id, templates, canEdit, canReview, canSubmitOwn, onClose, onEdit, onReview, onSubmit, onRetry, onDelete }: Props) {
+export function ContentDrawer({ id, templates, canEdit, canManage, canReview, canSubmitOwn, onClose, onEdit, onReview, onSubmit, onRetry, onDelete }: Props) {
   const [post, setPost] = useState<PostDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
@@ -83,7 +85,7 @@ export function ContentDrawer({ id, templates, canEdit, canReview, canSubmitOwn,
   // the post, or an admin (the server refuses the rest).
   const unsent = filter === "draft" || filter === "rejected";
   const complete = post ? post.missing.length === 0 : false;
-  const ownerOrAdmin = canEdit && Boolean(post && (canReview || post.mine));
+  const ownerOrAdmin = canManage && Boolean(post && (canReview || post.mine));
   const canEditPost = canEdit && (unsent || filter === "review" || (filter === "pending" && !canSubmitOwn));
   // In review the post has been sent: nothing to submit until an edit pulls it back to a draft
   // Sent back by the reviewer is the same: nothing to send until an edit changes the content (the server clears the

@@ -26,6 +26,13 @@ describe("notificationWords", () => {
     expect(notificationWords(item({ kind: "post_sent_back", note: null })).line).toBe("Rina A. sent the post back");
   });
 
+  it("a post an approver deleted says who, and why when they gave a reason; it has nowhere to open", () => {
+    expect(notificationWords(item({ kind: "post_deleted", by: "Dian Pratama", note: "Wrong brand colours" }))).toEqual({ pill: "Deleted", tone: "danger", line: "Dian P. deleted the post: Wrong brand colours" });
+    expect(notificationWords(item({ kind: "post_deleted", note: null })).line).toBe("Rina A. deleted the post");
+    expect(notificationHref({ kind: "post_deleted", postId: null })).toBeNull();
+    expect(notificationHref({ kind: "post_deleted", postId: "p1" })).toBeNull();
+  });
+
   it("a person who is gone is Someone, and a kind a newer server sends is shown plainly instead of dropped", () => {
     expect(notificationWords(item({ kind: "design_done", by: null })).line).toBe("Someone sent the Figma link");
     expect(notificationWords(item({ kind: "something_new" }))).toEqual({ pill: "Update", tone: "neutral", line: "Something changed on this post" });

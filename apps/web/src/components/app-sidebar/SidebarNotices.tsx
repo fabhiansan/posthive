@@ -44,7 +44,7 @@ export function VerifyEmailNotice() {
 const WHATS_NEW_KEY = "ph:dismissed:repeat-posts";
 
 /** A one-time "what's new" card; dismissing it is remembered in this browser. */
-export function WhatsNewCard() {
+export function WhatsNewCard({ canWrite = true }: { canWrite?: boolean }) {
   const [dismissed, setDismissed] = useState(true); // hidden until we know, so it does not flash
 
   useEffect(() => {
@@ -74,9 +74,11 @@ export function WhatsNewCard() {
       <p className="mb-1 type-body-sb-xxs tracking-widest text-brand-800 uppercase">New</p>
       <p className="mb-0.5 type-body-sb-xs text-fg">Repeat post scheduling</p>
       <p className="mb-2 type-body-r-xs text-muted">Schedule posts to repeat daily, weekly, or monthly. Set an end date and let it run.</p>
-      <Link href="/compose" className="type-body-sb-xs text-brand-800 transition-opacity hover:opacity-80">
-        Try it →
-      </Link>
+      {canWrite && (
+        <Link href="/compose" className="type-body-sb-xs text-brand-800 transition-opacity hover:opacity-80">
+          Try it →
+        </Link>
+      )}
     </div>
   );
 }

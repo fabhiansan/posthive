@@ -104,7 +104,6 @@ const NAV = [
       { label: "First comment", id: "first-comment" },
       { label: "Per-platform overrides", id: "per-platform-overrides" },
       { label: "Media uploads", id: "media-uploads" },
-      { label: "Content Library", id: "content-library" },
     ],
   },
   {
@@ -1097,46 +1096,6 @@ Website Refresh Announcement,12-11-2026,Website`}</CopyCode>
                 <li><strong>Pro / Team plans:</strong> up to 10 images per carousel.</li>
                 <li>Alt text is supported click any thumbnail to add descriptive text for accessibility.</li>
                 <li>In development, files are stored on local disk. In production, set <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">STORAGE_PROVIDER=r2</span> (Cloudflare R2, recommended) or <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">STORAGE_PROVIDER=supabase</span> and configure the relevant env vars.</li>
-              </ul>
-
-              {/* ── Content Library ── */}
-              <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="content-library">Content Library</h3>
-              <p className="mb-4 type-body-r-m text-muted">
-                The Content Library lets you build an evergreen queue of posts that drip out automatically at your configured time slots — no manual scheduling needed. Upload a CSV once and posts go out on autopilot for weeks or months.
-              </p>
-              <p className="mb-4 type-body-r-m text-muted">Available on Creator, Pro, and Team plans (not available during trial).</p>
-
-              <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">How it works</h4>
-              <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted">
-                <li>Go to <strong>Library</strong> in the sidebar and create a new library.</li>
-                <li>Choose the social accounts to post to, your timezone, posts per day, and time slots.</li>
-                <li>Upload a CSV of content items.</li>
-                <li>The drip engine fires every 5 minutes and schedules one post per matching time slot — automatically.</li>
-                <li>When all items are posted the library is marked <strong>Exhausted</strong>. Upload more content to reactivate it.</li>
-              </ol>
-
-              <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">CSV format</h4>
-              <p className="mb-4 type-body-r-m text-muted">Each row is one post. Supported columns:</p>
-              <CopyCode>{`text,commentText
-"Your post content here","Optional first comment"`}</CopyCode>
-              <ul className="mb-4 list-disc space-y-1.5 pl-5 type-body-r-m text-muted">
-                <li><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">text</span> — required. The post body.</li>
-                <li><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">commentText</span> — optional. Auto-posted as first comment after the post publishes.</li>
-              </ul>
-
-              <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Plan limits</h4>
-              <ul className="mb-4 list-disc space-y-1.5 pl-5 type-body-r-m text-muted">
-                <li><strong>Creator:</strong> 1,000 items across all libraries.</li>
-                <li><strong>Pro:</strong> 20,000 items.</li>
-                <li><strong>Team:</strong> 100,000 items.</li>
-              </ul>
-
-              <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Tips</h4>
-              <ul className="mb-4 list-disc space-y-1.5 pl-5 type-body-r-m text-muted">
-                <li>Create multiple libraries for different content themes or languages.</li>
-                <li>Uploading new content to an exhausted library automatically reactivates it.</li>
-                <li>Delete and recreate a library to start fresh with a new content set.</li>
-                <li>The library respects your timezone — time slots are in local time.</li>
               </ul>
 
               {/* ── Docker setup ── */}

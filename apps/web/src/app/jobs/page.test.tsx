@@ -9,7 +9,7 @@ const h = vi.hoisted(() => ({
   apiFetch: vi.fn(),
   push: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
-  perms: { canEditContent: true, canReview: false, canSubmitOwn: false },
+  perms: { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: false },
 }));
 
 vi.mock("@/lib/api", () => ({ apiFetch: h.apiFetch, assetUrl: (u: string) => u }));
@@ -114,7 +114,7 @@ beforeEach(() => {
   h.push.mockReset();
   h.toast.success.mockReset();
   h.toast.error.mockReset();
-  h.perms = { canEditContent: true, canReview: false, canSubmitOwn: false };
+  h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: false };
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-13T04:00:00Z"));
 });
@@ -186,7 +186,7 @@ describe("Content List page", () => {
   });
 
   it("a status card or tab shows that status from page 1", async () => {
-    h.perms = { canEditContent: true, canReview: true, canSubmitOwn: false };
+    h.perms = { canEditContent: true, canManagePosts: true, canReview: true, canSubmitOwn: false };
     serve((q) => answer({ counts: counts({ draft: 58, review: 2 }), items: [row(1)], page: Number(q.get("page")) }));
     render(<ContentListPage />);
     await screen.findByText("Post 1");
@@ -224,7 +224,7 @@ describe("Content List page", () => {
   });
 
   it("a role that cannot make content gets the empty state without the buttons", async () => {
-    h.perms = { canEditContent: false, canReview: true, canSubmitOwn: false };
+    h.perms = { canEditContent: false, canManagePosts: true, canReview: true, canSubmitOwn: false };
     serve(() => answer({ items: [], total: 0, pageCount: 1, counts: counts({ all: 0, draft: 0 }), source: null }));
     render(<ContentListPage />);
     await screen.findByText("No content yet");
@@ -305,7 +305,7 @@ describe("Content List page", () => {
     });
 
     it("Review (for the people who approve) opens the review dialog on a post in review", async () => {
-      h.perms = { canEditContent: false, canReview: true, canSubmitOwn: false };
+      h.perms = { canEditContent: false, canManagePosts: true, canReview: true, canSubmitOwn: false };
       serve(() => answer({ items: [row(1, { approvalStatus: "pending" })], counts: counts({ draft: 0, review: 60 }) }));
       h.apiFetch.mockImplementation(async (path: string) => {
         if (path.startsWith("/jobs/list")) return answer({ items: [row(1, { approvalStatus: "pending" })], counts: counts({ draft: 0, review: 60 }) });
@@ -338,7 +338,7 @@ describe("Content List page", () => {
     const footer = () => within(screen.getByRole("dialog").querySelector("footer")!).queryAllByRole("button").map((b) => b.textContent);
 
     it("a draft that lacks a field has Close and Edit Content; after the edit makes it complete, opening it again shows Submit for review and Delete", async () => {
-      h.perms = { canEditContent: true, canReview: false, canSubmitOwn: true };
+      h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
       let complete = false;
       serve();
       const base = h.apiFetch.getMockImplementation()!;
@@ -355,7 +355,7 @@ describe("Content List page", () => {
     });
 
     it("a post in review shows no Submit when it is opened again; once an edit pulls it back to a draft the button is back", async () => {
-      h.perms = { canEditContent: true, canReview: false, canSubmitOwn: true };
+      h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
       let state: { approvalStatus: string | null } = { approvalStatus: "pending" };
       serve();
       const base = h.apiFetch.getMockImplementation()!;
@@ -372,7 +372,7 @@ describe("Content List page", () => {
     });
 
     it("a post the reviewer sent back has no Submit when it is opened again; once an edit has cleared the rejection the button is back", async () => {
-      h.perms = { canEditContent: true, canReview: false, canSubmitOwn: true };
+      h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
       let state: { approvalStatus: string | null; reviewNote: string | null } = { approvalStatus: "rejected", reviewNote: "Fix the hook" };
       serve();
       const base = h.apiFetch.getMockImplementation()!;
@@ -389,7 +389,7 @@ describe("Content List page", () => {
     });
 
     it("Submit for review sends that post and closes the drawer", async () => {
-      h.perms = { canEditContent: true, canReview: false, canSubmitOwn: true };
+      h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
       serve();
       render(<ContentListPage />);
       await userEvent.click(await screen.findByRole("row", { name: "Open Post 1" }));
@@ -482,7 +482,7 @@ describe("Content List page", () => {
     });
 
     it("Submit selected for review is for the people under the approval flow, and sends the ticked ids", async () => {
-      h.perms = { canEditContent: true, canReview: false, canSubmitOwn: true };
+      h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
       serve();
       render(<ContentListPage />);
       await userEvent.click(await screen.findByRole("checkbox", { name: "Select Post 1" }));
@@ -493,7 +493,7 @@ describe("Content List page", () => {
     });
 
     it("a row sent back for changes ticked alone leaves no Submit under the list; ticking a plain draft too brings it back for that one only", async () => {
-      h.perms = { canEditContent: true, canReview: false, canSubmitOwn: true };
+      h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
       serve(() => answer({ items: [row(1, { approvalStatus: "rejected" }), row(2), row(3, { approvalStatus: "pending" })] }));
       render(<ContentListPage />);
       await userEvent.click(await screen.findByRole("checkbox", { name: "Select Post 1" }));
@@ -509,7 +509,7 @@ describe("Content List page", () => {
     });
 
     it("a ticked post that has been sent since (from the drawer) is no longer offered to Submit: the page's fresh row wins", async () => {
-      h.perms = { canEditContent: true, canReview: false, canSubmitOwn: true };
+      h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
       let inReview = false;
       serve(() => answer({ items: [row(1, { approvalStatus: inReview ? "pending" : null })] }));
       render(<ContentListPage />);
@@ -524,7 +524,7 @@ describe("Content List page", () => {
     });
 
     it("the header checkbox ticks the whole page; with only sent-back and in-review posts there is no Submit", async () => {
-      h.perms = { canEditContent: true, canReview: false, canSubmitOwn: true };
+      h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
       serve(() => answer({ items: [row(1, { approvalStatus: "rejected" }), row(3, { approvalStatus: "pending" })] }));
       render(<ContentListPage />);
       await userEvent.click(await screen.findByRole("checkbox", { name: "Select all on this page" }));
@@ -533,7 +533,7 @@ describe("Content List page", () => {
     });
 
     it("says which posts were skipped and why", async () => {
-      h.perms = { canEditContent: true, canReview: false, canSubmitOwn: true };
+      h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
       serve();
       const base = h.apiFetch.getMockImplementation()!;
       h.apiFetch.mockImplementation(async (path: string, init?: unknown) =>
@@ -549,7 +549,7 @@ describe("Content List page", () => {
 
   describe("roles", () => {
     it("the design team makes no drafts: no Draft card or tab, no checkboxes, no bar", async () => {
-      h.perms = { canEditContent: false, canReview: true, canSubmitOwn: false };
+      h.perms = { canEditContent: false, canManagePosts: false, canReview: true, canSubmitOwn: false };
       serve();
       render(<ContentListPage />);
       await screen.findByText("Post 1");
@@ -561,7 +561,7 @@ describe("Content List page", () => {
     });
 
     it("Marketing sees all six cards, and Revision Required is theirs", async () => {
-      h.perms = { canEditContent: true, canReview: false, canSubmitOwn: true };
+      h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
       serve();
       render(<ContentListPage />);
       await screen.findByText("Post 1");
@@ -569,7 +569,7 @@ describe("Content List page", () => {
     });
 
     it("an admin has no Revision Required card of their own", async () => {
-      h.perms = { canEditContent: true, canReview: true, canSubmitOwn: false };
+      h.perms = { canEditContent: true, canManagePosts: true, canReview: true, canSubmitOwn: false };
       serve();
       render(<ContentListPage />);
       await screen.findByText("Post 1");
@@ -686,7 +686,7 @@ describe("Content List page: calendar view", () => {
   });
 
   it("the day view says what the next step is, and offers the next post", async () => {
-    h.perms = { canEditContent: true, canReview: false, canSubmitOwn: true };
+    h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
     serve(undefined, (q) => (q.get("from") === "2026-10-26" ? calendar(q, { prev: mar7 }) : q.get("from") === "2026-03-07" ? calendar(q, { items: [mar7], next: mar12 }) : calendar(q, { items: [mar7, mar12] })));
     render(<ContentListPage />);
     await openView("Calendar view");
@@ -735,7 +735,7 @@ describe("Content List page: calendar view", () => {
   });
 
   it("a status tab asks for its own status", async () => {
-    h.perms = { canEditContent: true, canReview: true, canSubmitOwn: false };
+    h.perms = { canEditContent: true, canManagePosts: true, canReview: true, canSubmitOwn: false };
     serve(() => answer({ counts: counts({ draft: 58, review: 2 }) }));
     render(<ContentListPage />);
     await openView("Calendar view");
@@ -777,7 +777,7 @@ describe("Content List page: Kanban view", () => {
     q.get("filter") === "draft" || q.get("filter") === "all" ? answer({ items: [row(1), row(3)], total: 60 }) : answer({ items: [], total: 0, pageCount: 1 });
 
   it("asks for a few cards of each status the role has, and draws a column per status", async () => {
-    h.perms = { canEditContent: true, canReview: false, canSubmitOwn: true };
+    h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
     serve(board);
     render(<ContentListPage />);
     await openView("Kanban view");
@@ -842,7 +842,7 @@ describe("Content List page: Kanban view", () => {
   });
 
   it("a status tab leaves that column alone, with more cards", async () => {
-    h.perms = { canEditContent: true, canReview: true, canSubmitOwn: false };
+    h.perms = { canEditContent: true, canManagePosts: true, canReview: true, canSubmitOwn: false };
     serve((q) => answer({ counts: counts({ draft: 58, review: 2 }), items: [row(1)], page: Number(q.get("page")) }));
     render(<ContentListPage />);
     await openView("Kanban view");
@@ -891,7 +891,7 @@ describe("Content List page: links that open a post or a status tab", () => {
   });
 
   it("the designer's View all opens In Review at once: the first request already asks for it, with no request for All first", async () => {
-    h.perms = { canEditContent: false, canReview: true, canSubmitOwn: false };
+    h.perms = { canEditContent: false, canManagePosts: true, canReview: true, canSubmitOwn: false };
     open("?filter=review");
     serve(() => answer({ items: [row(1, { status: "draft", approvalStatus: "pending" })], counts: counts({ all: 9, draft: 0, review: 9 }), total: 9, pageCount: 1 }));
     render(<ContentListPage />);
@@ -901,7 +901,7 @@ describe("Content List page: links that open a post or a status tab", () => {
   });
 
   it("a tab this role does not have opens All, not a tab with nothing to click: a designer has no Draft", async () => {
-    h.perms = { canEditContent: false, canReview: true, canSubmitOwn: false };
+    h.perms = { canEditContent: false, canManagePosts: true, canReview: true, canSubmitOwn: false };
     open("?filter=draft");
     serve();
     render(<ContentListPage />);
@@ -922,7 +922,7 @@ describe("Content List page: links that open a post or a status tab", () => {
   });
 
   it("the tab can still be changed after a link opened it", async () => {
-    h.perms = { canEditContent: false, canReview: true, canSubmitOwn: false };
+    h.perms = { canEditContent: false, canManagePosts: true, canReview: true, canSubmitOwn: false };
     open("?filter=review");
     serve();
     render(<ContentListPage />);

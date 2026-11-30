@@ -121,10 +121,10 @@ export function AppSidebar() {
     router.replace("/login");
   }
 
-  const groups = navGroupsFor(role);
+  const groups = navGroupsFor(role, { approvalRequired: activeWorkspace?.approvalRequired });
   const manageGroup = manageGroupFor(role);
   const footerItems = footerItemsFor(role);
-  const canAddAccount = canAccessPage(ADD_ACCOUNT.href, role);
+  const canAddAccount = canAccessPage(ADD_ACCOUNT.page, role);
 
   return (
     <>
@@ -167,7 +167,7 @@ export function AppSidebar() {
 
           {/* Scrolls with the links, so it never pushes them off the screen */}
           <div className="p-2 group-data-[collapsible=icon]:hidden">
-            <WhatsNewCard />
+            <WhatsNewCard canWrite={canAccessPage("/compose", role, { approvalRequired: activeWorkspace?.approvalRequired })} />
           </div>
         </SidebarContent>
 

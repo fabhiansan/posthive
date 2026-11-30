@@ -60,7 +60,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { SectionCard } from "@/components/SectionCard";
 import { Spinner } from "@/components/Spinner";
 import { StatTile } from "@/components/StatTile";
-import { ApprovalBadge, ItemStatusBadge, PlanStatusBadge, RoleBadge, StatusBadge } from "@/components/StatusBadge";
+import { ApprovalBadge, PlanStatusBadge, RoleBadge, StatusBadge } from "@/components/StatusBadge";
 import { useToast } from "@/components/Toast";
 import { UsageBar } from "@/components/UsageBar";
 
@@ -203,7 +203,6 @@ export function UiShowcase() {
           <div className="flex flex-wrap gap-2">{POST_STATUSES.map((s) => <StatusBadge key={s} status={s} />)}</div>
         </Row>
         <Row label="approval"><ApprovalBadge approvalStatus="pending" /><ApprovalBadge approvalStatus="rejected" reviewedBy={{ name: "Rani" }} /><ApprovalBadge approvalStatus="approved" /></Row>
-        <Row label="library item">{["queued", "scheduled", "published", "skipped", "failed"].map((s) => <ItemStatusBadge key={s} status={s} />)}</Row>
         <Row label="plan">
           <PlanStatusBadge status="active" />
           <PlanStatusBadge status="trialing" trialDaysLeft={10} />

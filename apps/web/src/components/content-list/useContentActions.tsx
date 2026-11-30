@@ -4,10 +4,11 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ContentDrawer } from "@/components/content-list/ContentDrawer";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/Toast";
 import { apiFetch } from "@/lib/api";
 import { filterOf } from "@/lib/content-list";
-import { approveJob, deleteJob, deleteMany, fetchJob, rejectJob, retryFailed, submitForReview, submitMany } from "@/lib/jobActions";
+import { DELETE_REASON_MAX, approveJob, deleteJob, deleteMany, fetchJob, rejectJob, retryFailed, submitForReview, submitMany } from "@/lib/jobActions";
 import type { Job } from "@/lib/jobTypes";
 import { MISSING_LABEL, type MissingField } from "@/lib/submitReadiness";
 import type { DesignTemplate } from "@/lib/templates";
@@ -38,7 +39,7 @@ export interface ActionRow {
 export function useContentActions({ rows, reload, keepGone = true }: { rows: readonly ActionRow[]; reload: () => void; keepGone?: boolean }) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
-  const { canEditContent, canReview, canSubmitOwn } = usePermissions();
+  const { canEditContent, canManagePosts, canReview, canSubmitOwn } = usePermissions();
 
   const [openId, setOpenId] = useState<string | null>(null);
   // The rows ticked, with their status: the bar offers only what each of them may do (a page turn keeps them)
@@ -48,6 +49,8 @@ export function useContentActions({ rows, reload, keepGone = true }: { rows: rea
   const [templates, setTemplates] = useState<DesignTemplate[]>([]);
   const [reviewing, setReviewing] = useState<Job | null>(null);
   const [deleting, setDeleting] = useState<string[] | null>(null);
+  // An approver who deletes tells Marketing why (optional)
+  const [reason, setReason] = useState("");
 
   // The design references are for the drawer and the review dialog only: asked the first time one is wanted (a page that
   // only lists posts does not ask), and once. A failed answer leaves the list empty, as it always did.
@@ -146,7 +149,8 @@ export function useContentActions({ rows, reload, keepGone = true }: { rows: rea
     });
 
   async function confirmDelete(ids: string[]) {
-    const removed = ids.length === 1 ? (await deleteJob(ids[0]), 1) : await deleteMany(ids);
+    const why = canReview ? reason.trim() || undefined : undefined;
+    const removed = ids.length === 1 ? (await deleteJob(ids[0], why), 1) : await deleteMany(ids, why);
     // the server skips posts that are not the person's own, are publishing right now, or wait for review
     const skipped = "The rest are not yours, are publishing right now, or are waiting for review.";
     if (removed === 0) toastError(`Nothing was deleted. ${skipped}`);
@@ -163,6 +167,7 @@ export function useContentActions({ rows, reload, keepGone = true }: { rows: rea
         id={openId}
         templates={templates}
         canEdit={canEditContent}
+        canManage={canManagePosts}
         canReview={canReview}
         canSubmitOwn={canSubmitOwn}
         onClose={() => setOpenId(null)}
@@ -209,9 +214,14 @@ export function useContentActions({ rows, reload, keepGone = true }: { rows: rea
 
       <ConfirmDialog
         open={deleting !== null}
-        onOpenChange={(open) => !open && setDeleting(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleting(null);
+            setReason("");
+          }
+        }}
         title={deleting && deleting.length > 1 ? `Delete ${deleting.length} posts?` : "Delete this post?"}
-        description="This permanently deletes the post and cannot be undone."
+        description={canReview ? "This permanently deletes the post and cannot be undone. Marketing is told it was deleted." : "This permanently deletes the post and cannot be undone."}
         confirmLabel="Delete"
         pendingLabel="Deleting…"
         onConfirm={async () => {
@@ -223,7 +233,14 @@ export function useContentActions({ rows, reload, keepGone = true }: { rows: rea
             throw e;
           }
         }}
-      />
+      >
+        {canReview && (
+          <label className="mt-2 flex flex-col gap-1.5 type-body-m-xs text-neutral-950">
+            Reason for Marketing (optional)
+            <Textarea value={reason} maxLength={DELETE_REASON_MAX} rows={3} onChange={(e) => setReason(e.target.value)} placeholder="Why is it being deleted?" />
+          </label>
+        )}
+      </ConfirmDialog>
     </>
   );
 

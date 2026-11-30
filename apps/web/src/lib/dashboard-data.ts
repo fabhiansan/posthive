@@ -155,8 +155,8 @@ export function subtitleOf(api: ApiDashboard): string {
 export const QUICK_START: QuickStart[] = [
   { step: 1, title: "Plan your quarter", description: "Import a CSV plan for {quarter}. Each content category in it becomes a milestone.", cta: "Import planning", href: "/jobs/import" },
   { step: 2, title: "Create your first post", description: "Draft a post and send it into production.", cta: "Add content", href: "/compose" },
-  { step: 3, title: "Connect a channel", description: "Link Instagram or LinkedIn to publish straight from {brand}.", cta: "Connect channel", href: "/accounts" },
-  { step: 4, title: "Invite your team", description: "Add teammates to write, design and approve.", cta: "Invite team", href: "/team" },
+  { step: 3, title: "Connect a channel", description: "Link Instagram or LinkedIn to publish straight from {brand}.", cta: "Connect channel", href: "/settings?tab=platform" },
+  { step: 4, title: "Invite your team", description: "Add teammates to write, design and approve.", cta: "Invite team", href: "/settings?tab=team" },
 ];
 
 /**

@@ -14,8 +14,18 @@ function isAppRole(role: string | null | undefined): role is AppRole {
 // A missing or unknown role may do nothing that needs a role. This is the same as the API:
 // isManageRole(null) and isContentEditorRole(null) are false there, and the server decides anyway.
 
-/** Can make content: create, edit, duplicate, reschedule, delete, retry. (Matrix: Editor Konten, Planning Kalender) */
-export function canEditContent(role: string | null | undefined): boolean {
+/**
+ * Can make content: create, edit, duplicate, reschedule, submit. (Matrix: Editor Konten, Planning Kalender)
+ * When the workspace needs approval, the approvers (owner, admin) only review: Marketing writes, so nobody approves what they
+ * wrote themselves. The API refuses them too (isContentEditorRole there).
+ */
+export function canEditContent(role: string | null | undefined, approvalRequired = false): boolean {
+  if (!isAppRole(role) || !CONTENT_ROLES.includes(role)) return false;
+  return !(approvalRequired && REVIEW_ROLES.includes(role));
+}
+
+/** Works on existing content: delete a post, retry a failed one. The approvers keep both even when they no longer edit. */
+export function canManagePosts(role: string | null | undefined): boolean {
   return isAppRole(role) && CONTENT_ROLES.includes(role);
 }
 
@@ -40,7 +50,10 @@ export function isOwnerRole(role: string | null | undefined): boolean {
 }
 
 export interface Permissions {
+  /** Creates and edits posts (not the approvers when the workspace needs approval). */
   canEditContent: boolean;
+  /** Deletes posts and retries failed ones: also the approvers. Marketing only its own (the drawer checks the author). */
+  canManagePosts: boolean;
   canReview: boolean;
   canManageTemplates: boolean;
   /**
@@ -56,10 +69,11 @@ export function permissionsFor(
   { approvalRequired = false }: { approvalRequired?: boolean } = {}
 ): Permissions {
   return {
-    canEditContent: canEditContent(role),
+    canEditContent: canEditContent(role, approvalRequired),
+    canManagePosts: canManagePosts(role),
     canReview: canReview(role),
     canManageTemplates: canManageTemplates(role),
-    canSubmitOwn: approvalRequired && canEditContent(role) && !canReview(role),
+    canSubmitOwn: approvalRequired && canEditContent(role, approvalRequired) && !canReview(role),
   };
 }
 
@@ -76,11 +90,10 @@ const PAGE_ACCESS: Record<string, readonly AppRole[]> = {
   "/dashboard": ["owner", "admin", "designer", "member"],
   "/jobs": ["owner", "admin", "designer", "member"],
   "/templates": ["owner", "admin", "designer", "member"],
-  "/tasks": ["owner", "admin", "designer"],
+  "/tasks": ["owner", "admin", "designer", "member"],
   "/compose": ["owner", "admin", "member"],
   "/jobs/import": ["owner", "admin", "member"],
   "/analytics": ["owner", "admin", "member"],
-  "/library": ["owner", "admin"],
   "/accounts": ["owner", "admin"],
   "/groups": ["owner", "admin"],
   "/team": ["owner", "admin"],
@@ -89,10 +102,17 @@ const PAGE_ACCESS: Record<string, readonly AppRole[]> = {
   "/billing": ["owner", "admin"],
 };
 
+// Where the approvers write nothing when the workspace needs approval: Marketing makes the posts, so they have no editor,
+// no new post and no import.
+const WRITING_PAGES = [/^\/compose\/?$/, /^\/jobs\/import\/?$/, /^\/jobs\/[^/]+\/edit\/?$/];
+
 /** Pages a role can open; unmatched routes fall through to allowed (own-profile pages etc). */
-export function canAccessPage(pathname: string, role: string | null | undefined): boolean {
+export function canAccessPage(address: string, role: string | null | undefined, { approvalRequired = false }: { approvalRequired?: boolean } = {}): boolean {
+  const pathname = address.split(/[?#]/)[0]; // a link to a tab (/settings?tab=team) is the page
   const r = normalizeRole(role);
-  if (r === "owner" || r === "admin") return true;
+  if (r === "owner" || r === "admin") return !(approvalRequired && WRITING_PAGES.some((p) => p.test(pathname)));
+  // One design task is the design team's page; Marketing's /tasks is the list only (the approvers pass above)
+  if (/^\/tasks\/[^/]+/.test(pathname)) return r === "designer";
   // The edit page of a post is the editor, like /compose: the design team reads posts in the drawer and never edits
   if (/^\/jobs\/[^/]+\/edit\/?$/.test(pathname)) return PAGE_ACCESS["/compose"].includes(r);
   // Longest matching prefix wins, so "/jobs/import" isn't swallowed by "/jobs"

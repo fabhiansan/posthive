@@ -37,7 +37,7 @@ export default function DashboardPage() {
 // "use client": it reads the signed-in user, and the calendar and table are interactive.
 function MarketingDashboard() {
   const { user } = useAuth();
-  const { canAccess, canEditContent, canReview, canSubmitOwn } = usePermissions();
+  const { canAccess, canEditContent, canManagePosts, canReview, canSubmitOwn } = usePermissions();
 
   const now = useMemo(() => new Date(), []);
   const todayKey = wibDateKey(now);
@@ -110,7 +110,7 @@ function MarketingDashboard() {
             {/* grid-cols-1 is minmax(0, 1fr): without it the single column is as wide as its widest content (a long title) and the page scrolls sideways */}
             <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
               <div className="flex min-w-0 flex-col gap-3">
-                <PlanMarketingCard plan={data.plan} />
+                <PlanMarketingCard plan={data.plan} canWrite={canEditContent} />
                 <StatGrid data={data} />
                 <DashboardCalendar
                   todayKey={todayKey}
@@ -120,15 +120,16 @@ function MarketingDashboard() {
                   onOpen={actions.open}
                 />
               </div>
-              <SideColumn data={data} today={now} canImport={canAccess("/jobs/import")} onOpen={actions.open} />
+              <SideColumn data={data} today={now} canImport={canAccess("/jobs/import")} canWrite={canEditContent} onOpen={actions.open} />
             </div>
 
             <ContentTable
               rows={rows}
+              canWrite={canEditContent}
               tabCounts={data.tabCounts}
               todayKey={todayKey}
               // A designer reviews from the drawer and has no checkboxes: nothing for them to delete or send in bulk
-              selection={canEditContent ? { selected: actions.selected, onToggle: actions.toggle, onToggleAll: actions.toggleAll } : undefined}
+              selection={canManagePosts ? { selected: actions.selected, onToggle: actions.toggle, onToggleAll: actions.toggleAll } : undefined}
               onOpen={actions.open}
               openId={actions.openId}
               // a row ticked on a tab that is no longer shown must not be deleted unseen
@@ -147,11 +148,11 @@ function MarketingDashboard() {
               </InlineAlert>
             )}
 
-            {(canEditContent || canSubmitOwn) && (
+            {(canManagePosts || canSubmitOwn) && (
               <SelectionBar
                 count={actions.count}
                 submittable={actions.submittable}
-                canEdit={canEditContent}
+                canEdit={canManagePosts}
                 canSubmitOwn={canSubmitOwn}
                 busy={actions.busy}
                 onClear={actions.clear}

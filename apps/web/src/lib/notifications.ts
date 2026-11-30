@@ -4,7 +4,7 @@ import { apiFetch } from "./api";
 import { shortName } from "./dashboard-format";
 import { formatDate, formatTime, wibDateKey } from "./datetime";
 
-export const NOTIFICATION_KINDS = ["design_revision", "task_assigned", "task_cancelled", "design_done", "review_submitted", "post_approved", "post_sent_back", "post_failed"] as const;
+export const NOTIFICATION_KINDS = ["design_revision", "task_assigned", "task_cancelled", "design_done", "review_submitted", "post_approved", "post_sent_back", "post_failed", "post_deleted"] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 export interface NotificationItem {
@@ -48,6 +48,7 @@ const KIND: Record<NotificationKind, Words> = {
   post_approved: { pill: "Approved", tone: "success", line: (by) => `${by} approved the post` },
   post_sent_back: { pill: "Revision required", tone: "danger", line: (by, note) => (note ? `${by}: ${note}` : `${by} sent the post back`) },
   post_failed: { pill: "Failed", tone: "danger", line: () => "The post could not be published" },
+  post_deleted: { pill: "Deleted", tone: "danger", line: (by, note) => (note ? `${by} deleted the post: ${note}` : `${by} deleted the post`) },
 };
 
 const isKnown = (kind: string): kind is NotificationKind => (NOTIFICATION_KINDS as readonly string[]).includes(kind);
@@ -64,6 +65,7 @@ export function notificationWords(n: Pick<NotificationItem, "kind" | "by" | "not
  * rest open the post in the Content List. A post that is gone has nowhere to go: null (the row only marks itself read).
  */
 export function notificationHref(n: Pick<NotificationItem, "kind" | "postId">): string | null {
+  if (n.kind === "post_deleted") return null; // the post is gone: nothing to open
   if (n.kind === "task_cancelled") return "/tasks";
   if (!n.postId) return null;
   const id = encodeURIComponent(n.postId);

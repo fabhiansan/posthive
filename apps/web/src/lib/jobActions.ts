@@ -26,18 +26,20 @@ export const submitMany = (ids: string[]) => apiFetch<BulkSubmitResult>("/jobs/s
 
 export const retryFailed = (id: string) => apiFetch(`/jobs/${id}/retry-failed`, { method: "POST" });
 
-export const deleteJob = (id: string) => apiFetch(`/jobs/${id}`, { method: "DELETE" });
+/** `reason`: an approver tells Marketing why (optional, at most 500 characters); the server sends it with the notification. */
+export const deleteJob = (id: string, reason?: string) =>
+  apiFetch(`/jobs/${id}`, { method: "DELETE", ...(reason ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason }) } : {}) });
 
 /** One request for many; if it fails the posts are deleted one by one, so a partial success still counts. */
-export async function deleteMany(ids: string[]): Promise<number> {
+export async function deleteMany(ids: string[], reason?: string): Promise<number> {
   try {
-    const res = await apiFetch<{ deleted: number }>("/jobs/bulk", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) });
+    const res = await apiFetch<{ deleted: number }>("/jobs/bulk", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids, ...(reason ? { reason } : {}) }) });
     return res.deleted;
   } catch {
     let deleted = 0;
     for (const id of ids) {
       try {
-        await apiFetch(`/jobs/${id}`, { method: "DELETE" });
+        await deleteJob(id, reason);
         deleted++;
       } catch { /* the next one may still go */ }
     }
@@ -69,3 +71,6 @@ export const saveDesignRequest = (jobId: string, body: DesignRequestInput) =>
 
 export const cancelDesignRequest = (jobId: string) =>
   apiFetch<{ request: DesignRequestView }>(`/jobs/${jobId}/design-request/cancel`, { method: "POST" }).then((r) => r.request);
+
+/** The most an approver can write when deleting a post: the same limit the server holds. */
+export const DELETE_REASON_MAX = 500;

@@ -45,8 +45,9 @@ export function DashboardCalendar({ todayKey, version, role, openId, onOpen }: P
             size="inline"
             icon={<CalendarDaysIcon />}
             title="Your calendar is empty"
-            description={`Schedule your first post or import a quarter plan to fill ${range} with content.`}
+            description={role.canEditContent ? `Schedule your first post or import a quarter plan to fill ${range} with content.` : `Posts Marketing schedules fill ${range} with content.`}
             action={
+              role.canEditContent && (
               <>
                 <Button asChild variant="olive">
                   <Link href="/jobs/import">
@@ -61,6 +62,7 @@ export function DashboardCalendar({ todayKey, version, role, openId, onOpen }: P
                   </Link>
                 </Button>
               </>
+              )
             }
           />
         )}

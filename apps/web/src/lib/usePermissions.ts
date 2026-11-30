@@ -20,9 +20,12 @@ export function usePermissions(): UsePermissions {
   const { user } = useAuth();
   const { activeWorkspace, loading } = useWorkspace();
   const role = activeWorkspace?.role ?? user?.role;
+  // Until the workspace is known the approvers are treated as in an approval workspace: no write button flashes up for them and
+  // then goes (the server decides anyway). Only ever narrows: Marketing's rights do not depend on it.
+  const approvalRequired = activeWorkspace ? activeWorkspace.approvalRequired : true;
   return {
-    ...permissionsFor(role, { approvalRequired: activeWorkspace?.approvalRequired }),
+    ...permissionsFor(role, { approvalRequired }),
     loading,
-    canAccess: (pathname) => canAccessPage(pathname, role),
+    canAccess: (pathname) => canAccessPage(pathname, role, { approvalRequired }),
   };
 }

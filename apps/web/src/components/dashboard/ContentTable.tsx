@@ -83,6 +83,8 @@ type Props = {
   onOpen?: (id: string) => void;
   /** The row whose post is open, for its tint. */
   openId?: string | null;
+  /** The person writes posts (not the approvers when the workspace needs approval): without it there is no Add content or Import plan. */
+  canWrite?: boolean;
   /** The person picked another tab. */
   onTabChange?: (tab: TabKey) => void;
   /** The tab's rows come a page at a time: with this the table has a pager under it. Without it the rows are all there is. */
@@ -99,7 +101,7 @@ function SortIcon({ state }: { state: false | "asc" | "desc" }) {
  * The tabs and the table of content (sortable). The page decides what a row can do: with `selection` the rows can be
  * ticked, with `onOpen` they open the post. With no rows it is the empty state inside the table.
  */
-export function ContentTable({ rows: rowsByTab, tabCounts, todayKey, selection, onOpen, openId, onTabChange, paging }: Props) {
+export function ContentTable({ rows: rowsByTab, tabCounts, todayKey, selection, canWrite = true, onOpen, openId, onTabChange, paging }: Props) {
   const [tab, setTab] = useState<TabKey>("upcoming");
   const rows = rowsByTab?.[tab] ?? NO_ROWS;
   // The list starts in the order its footer promises: by publish date, soonest first
@@ -260,7 +262,7 @@ export function ContentTable({ rows: rowsByTab, tabCounts, todayKey, selection, 
               title={empty.title}
               description={empty.description}
               action={
-                tab === "upcoming" ? (
+                tab === "upcoming" && canWrite ? (
                   <>
                     <Button asChild variant="olive">
                       <Link href="/jobs/import">

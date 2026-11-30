@@ -270,7 +270,7 @@ describe("QuickStartStep", () => {
   it("a step that is done keeps its title and help, shows Done instead of its number and link, and no longer links anywhere", () => {
     render(
       <ul>
-        <QuickStartStep step={{ step: 4, title: "Invite your team", description: "Add teammates.", cta: "Invite team", href: "/team", done: true }} />
+        <QuickStartStep step={{ step: 4, title: "Invite your team", description: "Add teammates.", cta: "Invite team", href: "/settings?tab=team", done: true }} />
       </ul>
     );
     expect(screen.getByRole("heading", { level: 3, name: "Invite your team" })).toBeTruthy();

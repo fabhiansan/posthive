@@ -16,6 +16,8 @@ type Props = {
   today: Date;
   /** Whether the person's role opens the import page, which the empty milestones panel points to. */
   canImport?: boolean;
+  /** The person writes posts (not the approvers when the workspace needs approval): without it there is no Add content or Import plan. */
+  canWrite?: boolean;
   /** A post of either list was clicked: open it in the drawer. Without it the rows are plain text. */
   onOpen?: (id: string) => void;
 };
@@ -29,7 +31,7 @@ const SIDE_ROWS = 3;
  * Today's publishing (posts a reviewer approved, or that were scheduled directly: out of draft), today's tasks (the drafts
  * dated today, still to be made, reviewed or fixed), the quarter's milestones and the channels: the right-hand column.
  */
-export function SideColumn({ data, today, canImport = true, onOpen }: Props) {
+export function SideColumn({ data, today, canImport = true, canWrite = true, onOpen }: Props) {
   const { plan, today: publishToday, milestones, channels, tasksToday, taskRows } = data;
   const anyDisconnected = channels.some((c) => !c.connected);
   const connected = channels.filter((c) => c.connected).length;
@@ -53,7 +55,7 @@ export function SideColumn({ data, today, canImport = true, onOpen }: Props) {
         {publishToday.count > publishRows.length && (
           <p className="mt-3 type-body-r-xs text-muted-foreground">and {publishToday.count - publishRows.length} more</p>
         )}
-        {publishToday.count > 0 && (
+        {publishToday.count > 0 && canWrite && (
           <Button asChild variant="outline-brand" className="mt-4 w-full">
             <Link href="/compose">
               <PlusIcon />
@@ -68,12 +70,14 @@ export function SideColumn({ data, today, canImport = true, onOpen }: Props) {
             title="Nothing publishing today"
             description="Posts approved and scheduled for today, and any that went out, show up here."
             action={
-              <Button asChild variant="outline-brand" className="w-full">
-                <Link href="/compose">
-                  <PlusIcon />
-                  Add content
-                </Link>
-              </Button>
+              canWrite ? (
+                <Button asChild variant="outline-brand" className="w-full">
+                  <Link href="/compose">
+                    <PlusIcon />
+                    Add content
+                  </Link>
+                </Button>
+              ) : undefined
             }
           />
         )}

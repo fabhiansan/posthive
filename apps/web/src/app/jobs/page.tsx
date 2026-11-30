@@ -37,7 +37,7 @@ import { usePermissions } from "@/lib/usePermissions";
  */
 export default function ContentListPage() {
   const { user } = useAuth();
-  const { canEditContent, canReview, canSubmitOwn } = usePermissions();
+  const { canEditContent, canManagePosts, canReview, canSubmitOwn } = usePermissions();
   const now = useMemo(() => new Date(), []);
   const todayKey = wibDateKey(now);
   const calendarPosition = useCalendarPosition(todayKey);
@@ -190,7 +190,7 @@ export default function ContentListPage() {
                         items={items}
                         selected={actions.selected}
                         openId={actions.openId}
-                        selectable={canEditContent}
+                        selectable={canManagePosts}
                         firstNumber={(data.page - 1) * data.pageSize + 1}
                         onToggle={actions.toggle}
                         onToggleAll={actions.toggleAll}
@@ -231,11 +231,11 @@ export default function ContentListPage() {
               )}
             </Card>
 
-            {view === "table" && (canEditContent || canSubmitOwn) && (
+            {view === "table" && (canManagePosts || canSubmitOwn) && (
               <SelectionBar
                 count={actions.count}
                 submittable={actions.submittable}
-                canEdit={canEditContent}
+                canEdit={canManagePosts}
                 canSubmitOwn={canSubmitOwn}
                 busy={actions.busy}
                 onClear={actions.clear}

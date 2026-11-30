@@ -3,7 +3,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ApprovalBadge, ItemStatusBadge, PlanStatusBadge, RoleBadge, StatusBadge } from "./StatusBadge";
+import { ApprovalBadge, PlanStatusBadge, RoleBadge, StatusBadge } from "./StatusBadge";
 import { PageHeader } from "./PageHeader";
 import { SectionCard } from "./SectionCard";
 import { StatTile } from "./StatTile";
@@ -36,11 +36,6 @@ describe("status badges", () => {
   it("a status it does not know shows as text, neutral", () => {
     render(<StatusBadge status="paused_by_admin" />);
     expect(classesOf(screen.getByText("paused_by_admin"))).toContain("bg-surface");
-  });
-
-  it("ItemStatusBadge uses the library statuses", () => {
-    render(<ItemStatusBadge status="queued" />);
-    expect(classesOf(screen.getByText("Queued"))).toContain("bg-brand-100");
   });
 
   it("ApprovalBadge shows the review state with the reviewer in the tooltip, and nothing otherwise", () => {

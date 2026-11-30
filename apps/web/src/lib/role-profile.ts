@@ -36,8 +36,8 @@ export const ROLE_PROFILE: Record<AppRole, RoleProfile> = {
     label: "Admin",
     duty: "Manages the workspace",
     worksWith: "Marketing and Design teams",
-    can: "Manage the team, accounts and settings, import plans, create posts, review, schedule and publish",
-    cannot: "Create, edit or publish templates, or change roles and the plan",
+    can: "Manage the team, accounts and settings, approve or reject posts, delete a post and retry a failed one",
+    cannot: "Create or edit posts (Marketing does, when approval is on), edit templates, or change roles and the plan",
   },
   owner: {
     label: "Owner",

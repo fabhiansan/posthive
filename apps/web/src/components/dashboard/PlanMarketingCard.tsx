@@ -9,10 +9,12 @@ import type { PlanQuarter } from "./types";
 
 type Props = {
   plan: PlanQuarter;
+  /** The person writes posts (not the approvers when the workspace needs approval): without it there is no Add content or Import plan. */
+  canWrite?: boolean;
 };
 
 /** The quarter's plan: how many posts are planned of the quota, and the two ways to add more. */
-export function PlanMarketingCard({ plan }: Props) {
+export function PlanMarketingCard({ plan, canWrite = true }: Props) {
   const { label, quota, planned } = plan;
   return (
     <Card className="flex-col gap-4 px-5 py-4 xl:flex-row xl:items-center xl:gap-5">
@@ -31,6 +33,7 @@ export function PlanMarketingCard({ plan }: Props) {
         </p>
         {quota !== undefined && <Progress value={percentOf(planned, quota)} aria-label={`Posts planned: ${planned} of ${quota}`} />}
       </div>
+      {canWrite && (
       <div className="flex shrink-0 flex-wrap gap-2">
         <Button asChild variant="olive">
           <Link href="/jobs/import">
@@ -45,6 +48,7 @@ export function PlanMarketingCard({ plan }: Props) {
           </Link>
         </Button>
       </div>
+      )}
     </Card>
   );
 }

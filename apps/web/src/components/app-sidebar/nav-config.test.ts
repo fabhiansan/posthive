@@ -11,9 +11,9 @@ const ALL = [...NAV_GROUPS.flatMap((g) => g.items), ...MANAGE_GROUP.items, ...FO
 
 describe("nav config", () => {
   it("has the groups and rows of the design, in order", () => {
-    expect(NAV_GROUPS.map((g) => g.label)).toEqual(["Overview", "Content workspace", "Assets", "Channel"]);
+    expect(NAV_GROUPS.map((g) => g.label)).toEqual(["Overview", "Content workspace", "Assets"]);
     expect(NAV_GROUPS.flatMap((g) => g.items.map((i) => i.label))).toEqual([
-      "Dashboard", "Import quarter plan", "Content list", "My task", "Analytics", "Templates", "Media library", "Library", "Platform", "Groups",
+      "Dashboard", "Import quarter plan", "Content list", "My task", "Analytics", "Templates", "Media library",
     ]);
   });
 
@@ -27,16 +27,16 @@ describe("nav config", () => {
 
   it("the pages that do not exist yet are rows without a link", () => {
     const soon = ALL.filter((i) => i.href === null).map((i) => i.label);
-    expect(soon).toEqual(["My task", "Media library", "Help & support"]); // Marketing's My task is not built; the approver's and the design team's are
+    expect(soon).toEqual(["Media library", "Help & support"]); // every role has a My task page now
   });
 
   it("the footer holds only help and settings, so the links above stay on a laptop screen", () => {
     expect(FOOTER_ITEMS.map((i) => i.label)).toEqual(["Help & support", "Setting & integration"]);
   });
 
-  it("team and billing are their own group", () => {
+  it("billing is the workspace group: the accounts, groups and team are tabs of Workspace Settings", () => {
     expect(MANAGE_GROUP.label).toBe("Workspace");
-    expect(MANAGE_GROUP.items.map((i) => i.label)).toEqual(["Team", "Billing"]);
+    expect(MANAGE_GROUP.items.map((i) => i.label)).toEqual(["Billing"]);
   });
 });
 
@@ -69,7 +69,7 @@ describe("Setting & integration", () => {
 describe("navGroupsFor / footerItemsFor", () => {
   it("owner and admin see every page", () => {
     for (const r of ["owner", "admin"]) {
-      expect(hrefsOf(r)).toEqual(expect.arrayContaining(["/dashboard", "/jobs", "/jobs/import", "/analytics", "/templates", "/library", "/integrations", "/groups", "/settings", "/team", "/billing"]));
+      expect(hrefsOf(r)).toEqual(expect.arrayContaining(["/dashboard", "/jobs", "/jobs/import", "/analytics", "/templates", "/settings", "/billing"]));
       expect(labelsOf(r)).toHaveLength(ALL.length);
     }
   });
@@ -93,22 +93,35 @@ describe("navGroupsFor / footerItemsFor", () => {
     expect(hrefsOf("designer")).not.toContain("/jobs");
   });
 
-  it("the design team's My task is the page of its design requests; Marketing's is still a dimmed row", () => {
+  it("every role's My task is a link to /tasks: the design requests, the approval queue, Marketing's to-do list", () => {
     expect(DESIGN_GROUPS.flatMap((g) => g.items).find((i) => i.label === "My task")?.href).toBe("/tasks");
-    expect(NAV_GROUPS.flatMap((g) => g.items).find((i) => i.label === "My task")?.href).toBeNull();
-  });
-
-  it("the approver's My task is the review queue: a link to /tasks for the owner and the admin, a dimmed row for Marketing", () => {
+    expect(NAV_GROUPS.flatMap((g) => g.items).find((i) => i.label === "My task")?.href).toBe("/tasks");
     const myTask = (role: string) => navGroupsFor(role).flatMap((g) => g.items).find((i) => i.label === "My task");
-    for (const r of ["owner", "admin"]) expect(myTask(r)?.href, r).toBe("/tasks");
-    expect(myTask("member")?.href).toBeNull();
-    expect(myTask("designer")?.href).toBe("/tasks");
+    for (const r of ["owner", "admin", "member", "designer"]) expect(myTask(r)?.href, r).toBe("/tasks");
   });
 
-  it("/tasks is the design team's page (and the owner's and admin's by the rule that lets them everywhere), not Marketing's", () => {
+  it("with approval on, the approvers have no page to write a post: no quarter-plan import in their sidebar", () => {
+    const hrefs = (role: string, approvalRequired: boolean) => navGroupsFor(role, { approvalRequired }).flatMap((g) => g.items).map((i) => i.href);
+    for (const r of ["owner", "admin"]) {
+      expect(hrefs(r, true), r).not.toContain("/jobs/import");
+      expect(hrefs(r, false), r).toContain("/jobs/import");
+    }
+    expect(hrefs("member", true)).toContain("/jobs/import");
+  });
+
+  it("/tasks is every role's page; the approvers' editor, new post and import close when the workspace needs approval", () => {
     expect(canAccessPage("/tasks", "designer")).toBe(true);
     expect(canAccessPage("/tasks/ckabc123", "designer")).toBe(true);
-    expect(canAccessPage("/tasks", "member")).toBe(false);
+    expect(canAccessPage("/tasks", "member")).toBe(true);
+    for (const r of ["owner", "admin"]) {
+      for (const p of ["/compose", "/jobs/import", "/jobs/ckabc123/edit"]) {
+        expect(canAccessPage(p, r, { approvalRequired: true }), `${r} ${p} (approval on)`).toBe(false);
+        expect(canAccessPage(p, r, { approvalRequired: false }), `${r} ${p} (approval off)`).toBe(true);
+        expect(canAccessPage(p, r), `${r} ${p} (unknown)`).toBe(true);
+      }
+      expect(canAccessPage("/jobs", r, { approvalRequired: true })).toBe(true);
+      expect(canAccessPage("/tasks", r, { approvalRequired: true })).toBe(true);
+    }
     expect(isActiveHref("/tasks/ckabc123", "/tasks")).toBe(true);
   });
 
@@ -118,7 +131,7 @@ describe("navGroupsFor / footerItemsFor", () => {
   });
 
   it("a member also gets import and analytics, but none of the manage pages", () => {
-    expect(hrefsOf("member")).toEqual(["/dashboard", "/jobs/import", "/jobs", "/analytics", "/templates", "/profile"]);
+    expect(hrefsOf("member")).toEqual(["/dashboard", "/jobs/import", "/jobs", "/tasks", "/analytics", "/templates", "/profile"]);
     for (const p of ["/library", "/integrations", "/groups", "/settings", "/team", "/billing"]) expect(hrefsOf("member"), p).not.toContain(p);
   });
 
@@ -128,7 +141,7 @@ describe("navGroupsFor / footerItemsFor", () => {
     expect(navGroupsFor("designer").map((g) => g.label)).not.toContain("Assets");
     expect(manageGroupFor("designer")).toBeNull();
     expect(manageGroupFor("member")).toBeNull();
-    expect(manageGroupFor("owner")!.items.map((i) => i.label)).toEqual(["Team", "Billing"]);
+    expect(manageGroupFor("owner")!.items.map((i) => i.label)).toEqual(["Billing"]);
   });
 
   it("an unknown role gets the narrowest view and cannot reach the owner pages", () => {
@@ -138,9 +151,10 @@ describe("navGroupsFor / footerItemsFor", () => {
   });
 
   it("Add account points at a page with its own guard", () => {
-    expect(ADD_ACCOUNT.href).toBe("/accounts");
-    expect(canAccessPage(ADD_ACCOUNT.href, "member")).toBe(false);
-    expect(canAccessPage(ADD_ACCOUNT.href, "admin")).toBe(true);
+    expect(ADD_ACCOUNT.href).toBe("/settings?tab=platform");
+    expect(canAccessPage(ADD_ACCOUNT.page, "member")).toBe(false);
+    expect(canAccessPage(ADD_ACCOUNT.page, "admin")).toBe(true);
+    expect(canAccessPage(ADD_ACCOUNT.href, "member")).toBe(false); // a link with a query is judged by its page
   });
 });
 

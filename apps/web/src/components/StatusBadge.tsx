@@ -1,7 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
 import {
-  ITEM_STATUS,
   POST_STATUS,
   approvalView,
   planStatusView,
@@ -31,11 +30,6 @@ function View({ view, className, title }: { view: StatusView; className?: string
 /** Status of a post (PostJob.status): Scheduled, Published, Failed… The one badge for jobs, calendar and detail. */
 export function StatusBadge({ status, className }: { status: string; className?: string }) {
   return <View view={statusView(POST_STATUS, status)} className={className} />;
-}
-
-/** Status of one library item: Queued, Scheduled, Published, Skipped, Failed. */
-export function ItemStatusBadge({ status, className }: { status: string; className?: string }) {
-  return <View view={statusView(ITEM_STATUS, status)} className={className} />;
 }
 
 /** In review / Rejected / Approved on a draft. Renders nothing when the post is not under review. */

@@ -323,7 +323,7 @@ describe("ContentDrawer", () => {
   const open = async (post: PostDetail, role: Partial<Parameters<typeof ContentDrawer>[0]> = {}) => {
     h.apiFetch.mockResolvedValue(post);
     const handlers = { onClose: vi.fn(), onEdit: vi.fn(), onReview: vi.fn(), onSubmit: vi.fn(), onRetry: vi.fn(), onDelete: vi.fn() };
-    render(<ContentDrawer id="p1" templates={[]} canEdit canReview={false} canSubmitOwn={false} {...handlers} {...role} />);
+    render(<ContentDrawer id="p1" templates={[]} canEdit canManage canReview={false} canSubmitOwn={false} {...handlers} {...role} />);
     await screen.findByRole("heading", { name: post.title });
     return handlers;
   };
@@ -331,7 +331,7 @@ describe("ContentDrawer", () => {
   beforeEach(() => h.apiFetch.mockReset());
 
   it("asks for the post of its id, and shows nothing while closed", async () => {
-    render(<ContentDrawer id={null} templates={[]} canEdit canReview={false} canSubmitOwn={false} onClose={() => {}} onEdit={() => {}} onReview={() => {}} onSubmit={() => {}} onRetry={() => {}} onDelete={() => {}} />);
+    render(<ContentDrawer id={null} templates={[]} canEdit canManage canReview={false} canSubmitOwn={false} onClose={() => {}} onEdit={() => {}} onReview={() => {}} onSubmit={() => {}} onRetry={() => {}} onDelete={() => {}} />);
     expect(h.apiFetch).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
     cleanup();
@@ -545,13 +545,27 @@ describe("ContentDrawer", () => {
       expect(buttons()).toEqual(["Delete", "Close", "Edit Content"]);
     });
 
+    it("with approval on, an approver reads the post: Delete and Retry stay, Edit Content and Submit are gone", async () => {
+      const asApprover = { canEdit: false, canManage: true, canReview: true };
+      await open(detail({ mine: false, missing: [] }), asApprover);
+      expect(buttons()).toEqual(["Delete", "Close"]);
+      await open(detail({ mine: false, status: "post_failed", missing: [] }), asApprover);
+      expect(buttons()).toContain("Retry failed");
+      expect(buttons()).not.toContain("Edit Content");
+    });
+
+    it("an approver on a post in review: Review and Delete, no Edit Content", async () => {
+      await open(detail({ approvalStatus: "pending", missing: [], mine: false }), { canEdit: false, canManage: true, canReview: true });
+      expect(buttons()).toEqual(["Delete", "Review", "Close"]);
+    });
+
     it("the uploader keeps every button they had", async () => {
       await open(detail({ mine: true, missing: [] }), { canSubmitOwn: true });
       expect(buttons()).toEqual(["Delete", "Submit for review", "Close", "Edit Content"]);
     });
 
     it("a role that cannot make content can only read: Close, and the footer says only 'Preview only'", async () => {
-      await open(detail({ missing: [] }), { canEdit: false });
+      await open(detail({ missing: [] }), { canEdit: false, canManage: false });
       expect(buttons()).toEqual(["Close"]);
       expect(screen.getByText("Preview only")).toBeTruthy();
     });
@@ -618,7 +632,7 @@ describe("ContentDrawer", () => {
   it("when the post cannot be loaded it says why, and no action is offered on it", async () => {
     // the rejection is created when the drawer asks, so the drawer's own .catch is already attached
     h.apiFetch.mockImplementationOnce(() => new Promise((_, reject) => setTimeout(() => reject(new Error("Job not found")), 0)));
-    render(<ContentDrawer id="p1" templates={[]} canEdit canReview={false} canSubmitOwn={false} onClose={() => {}} onEdit={() => {}} onReview={() => {}} onSubmit={() => {}} onRetry={() => {}} onDelete={() => {}} />);
+    render(<ContentDrawer id="p1" templates={[]} canEdit canManage canReview={false} canSubmitOwn={false} onClose={() => {}} onEdit={() => {}} onReview={() => {}} onSubmit={() => {}} onRetry={() => {}} onDelete={() => {}} />);
     expect((await screen.findByRole("alert")).textContent).toBe("Job not found");
     expect(screen.getByRole("heading", { name: "This post can't be shown" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Edit Content" })).toBeNull();
@@ -627,7 +641,7 @@ describe("ContentDrawer", () => {
   it("an answer for a row the person already left does not land on the next one", async () => {
     let resolveFirst!: (v: PostDetail) => void;
     h.apiFetch.mockImplementation((path: string) => (path === "/jobs/p1/detail" ? new Promise((r) => (resolveFirst = r)) : Promise.resolve(detail({ id: "p2", title: "Second post" }))));
-    const props = { templates: [], canEdit: true, canReview: false, canSubmitOwn: false, onClose: () => {}, onEdit: () => {}, onReview: () => {}, onSubmit: () => {}, onRetry: () => {}, onDelete: () => {} };
+    const props = { templates: [], canEdit: true, canManage: true, canReview: false, canSubmitOwn: false, onClose: () => {}, onEdit: () => {}, onReview: () => {}, onSubmit: () => {}, onRetry: () => {}, onDelete: () => {} };
     const { rerender } = render(<ContentDrawer id="p1" {...props} />);
     rerender(<ContentDrawer id="p2" {...props} />);
     await screen.findByRole("heading", { name: "Second post" });

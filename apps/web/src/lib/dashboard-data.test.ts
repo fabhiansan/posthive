@@ -165,19 +165,19 @@ describe("quick start", () => {
   });
 
   it("a person who can open only some of the steps still gets the new-workspace heading when nothing is done", () => {
-    const member = (href: string) => !["/accounts", "/team"].includes(href);
+    const member = (href: string) => !["/settings?tab=platform", "/settings?tab=team"].includes(href);
     expect(quickStart(setup, "Q4", "Postly", member).title).toBeUndefined();
   });
 
   it("a person only sees steps whose page their role opens", () => {
-    const designer = (href: string) => !["/compose", "/jobs/import", "/accounts", "/team"].includes(href);
+    const designer = (href: string) => !["/compose", "/jobs/import", "/settings?tab=platform", "/settings?tab=team"].includes(href);
     expect(quickStart(setup, "Q4", "P", designer)).toMatchObject({ steps: [], done: true });
-    const member = (href: string) => !["/accounts", "/team"].includes(href);
+    const member = (href: string) => !["/settings?tab=platform", "/settings?tab=team"].includes(href);
     expect(quickStart(setup, "Q4", "P", member).steps.map((s) => s.step)).toEqual([1, 2]);
   });
 
   it("the banner is done when the steps a person can see are all done, even if one they cannot open is not", () => {
-    const member = (href: string) => !["/accounts", "/team"].includes(href);
+    const member = (href: string) => !["/settings?tab=platform", "/settings?tab=team"].includes(href);
     expect(quickStart({ ...setup, imported: true, created: true }, "Q4", "P", member).done).toBe(true);
     expect(quickStart({ ...setup, imported: true }, "Q4", "P", member).done).toBe(false);
   });
