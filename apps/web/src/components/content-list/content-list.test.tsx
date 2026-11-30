@@ -568,6 +568,11 @@ describe("ContentDrawer", () => {
       expect(buttons()).toEqual(["Delete", "Close", "Edit Content"]);
     });
 
+    it("a published post is still the maker's to delete", async () => {
+      await open(detail({ status: "done", approvalStatus: "approved", missing: [] }), { canSubmitOwn: true });
+      expect(buttons()).toEqual(["Delete", "Close"]);
+    });
+
     it("a failed post can be retried, by the people who make content, as well as deleted", async () => {
       const { onRetry } = await open(detail({ status: "post_failed", missing: [] }));
       expect(buttons()).toEqual(["Delete", "Retry failed", "Close"]);

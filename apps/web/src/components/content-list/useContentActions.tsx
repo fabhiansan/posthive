@@ -147,8 +147,8 @@ export function useContentActions({ rows, reload, keepGone = true }: { rows: rea
 
   async function confirmDelete(ids: string[]) {
     const removed = ids.length === 1 ? (await deleteJob(ids[0]), 1) : await deleteMany(ids);
-    // the server skips posts that are not the person's own or are publishing right now, and still answers 200
-    const skipped = "The rest are not yours, or are publishing right now.";
+    // the server skips posts that are not the person's own, are publishing right now, or wait for review
+    const skipped = "The rest are not yours, are publishing right now, or are waiting for review.";
     if (removed === 0) toastError(`Nothing was deleted. ${skipped}`);
     else if (removed < ids.length) success(`Deleted ${removed} of ${ids.length} posts. ${skipped}`);
     else success(`Deleted ${removed} post${removed === 1 ? "" : "s"}.`);

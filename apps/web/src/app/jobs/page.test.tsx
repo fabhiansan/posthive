@@ -459,13 +459,13 @@ describe("Content List page", () => {
       await userEvent.click(screen.getByRole("checkbox", { name: "Select Post 2" }));
       await userEvent.click(screen.getByRole("button", { name: "Delete 2" }));
       await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
-      await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Deleted 1 of 2 posts. The rest are not yours, or are publishing right now."));
+      await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Deleted 1 of 2 posts. The rest are not yours, are publishing right now, or are waiting for review."));
       deleted = 0;
       await userEvent.click(await screen.findByRole("checkbox", { name: "Select Post 1" }));
       await userEvent.click(screen.getByRole("checkbox", { name: "Select Post 2" }));
       await userEvent.click(screen.getByRole("button", { name: "Delete 2" }));
       await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
-      await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("Nothing was deleted. The rest are not yours, or are publishing right now."));
+      await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("Nothing was deleted. The rest are not yours, are publishing right now, or are waiting for review."));
       expect(h.toast.success).not.toHaveBeenCalledWith("Deleted 0 posts.");
     });
 

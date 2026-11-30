@@ -16,7 +16,7 @@ import { adapters } from "../adapters/index.js";
 import { attachUploads, lockUploads, MediaUnavailable, mediaProblem, releaseMedia, withUploads } from "../lib/mediaDelete.js";
 import { contentMediaUrls, mediaUrlList, toStoredUrl } from "../lib/mediaUrl.js";
 import { bucketJobCounts, jobFilterWhere } from "../lib/jobFilters.js";
-import { APPROVED, CANVAS_KEYS, IN_REVIEW, canEditJob, sameContent, shouldResetReview } from "../lib/jobEditRules.js";
+import { CANVAS_KEYS, IN_REVIEW, canEditJob, sameContent, shouldResetReview } from "../lib/jobEditRules.js";
 import { promoteRefusal } from "../lib/promoteGate.js";
 import { missingForReview, type MissingField } from "../lib/submitReadiness.js";
 import { firstSubmission, nextSubmission } from "../lib/submitStamp.js";
@@ -1124,8 +1124,8 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     }
     // In review: the snapshot the admin is looking at must not vanish under them (admins and the owner still can)
     if (role === "member" && job.approvalStatus === "pending") return reply.status(IN_REVIEW.status).send(IN_REVIEW.body);
-    // Approved: the post is queued as the admin approved it, so Marketing cannot remove it (Step 5).
-    if (role === "member" && job.approvalStatus === "approved") return reply.status(APPROVED.status).send(APPROVED.body);
+    // Approved, scheduled or published: the person who made the post may still delete it. The approval lock (Step 5) holds
+    // its fields, not its existence, so Marketing never needs an admin to take their own content down.
     if ((role !== "owner" && role !== "admin") && job.userId !== userId) {
       return reply.status(403).send({ error: "You can only delete your own posts.", code: "FORBIDDEN" });
     }
@@ -1178,9 +1178,9 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     for (const job of jobs) {
       if (job.status === "running") continue;
       if (!isAdmin && job.userId !== userId) continue;
-      // In review or approved: the admin is looking at these, or has already decided (Step 5 locks a member out of the
-      // whole post, not just its fields).
-      if (!isAdmin && (job.approvalStatus === "pending" || job.approvalStatus === "approved")) continue;
+      // In review: the snapshot the admin is looking at must not vanish under them. An approved, scheduled or published
+      // post of one's own goes like any other (Step 5 locks its fields, not its existence).
+      if (!isAdmin && job.approvalStatus === "pending") continue;
       deletableIds.push(job.id);
       owners.add(job.userId);
       mediaUrlsToDelete.push(...contentMediaUrls(job.content));

@@ -153,11 +153,25 @@ describe("DELETE /jobs/:id", () => {
     expect(h.posts.has(ID(1))).toBe(true);
   });
 
-  it("a member cannot delete their own APPROVED post, while an admin still can (Step 5)", async () => {
-    post(1, ["/uploads/a.png"], "u-author", "pending", "approved");
+  it("a member deletes their own approved, scheduled or published post, without an admin", async () => {
+    // Step 5 locks the fields of an approved post, not its existence: Marketing can take its own content down.
+    post(1, ["/uploads/a.png"], "u-author", "draft", "approved"); // approved, not yet scheduled
+    post(2, ["/uploads/b.png"], "u-author", "pending", "approved"); // scheduled
+    post(3, ["/uploads/a.png"], "u-author", "done", "approved"); // published
+    for (const n of [1, 2, 3]) {
+      expect((await del(n)).statusCode, String(n)).toBe(204);
+      expect(h.posts.has(ID(n)), String(n)).toBe(false);
+      if (n === 1) expect(removed()).toEqual([]); // posts 2 and 3 still hold a.png
+    }
+    // The files go with the last post that holds them, not before.
+    expect(removed()).toEqual(["/uploads/a.png", "/uploads/b.png"]);
+  });
+
+  it("a member still cannot delete their own post while it waits for review, while an admin can", async () => {
+    post(1, ["/uploads/a.png"], "u-author", "draft", "pending");
     const res = await del(1);
     expect(res.statusCode).toBe(403);
-    expect(res.json()).toEqual({ error: "Approved posts are locked. Ask an admin to change them.", code: "FORBIDDEN" });
+    expect(res.json()).toMatchObject({ code: "IN_REVIEW" });
     expect(h.posts.has(ID(1))).toBe(true);
     expect(storage.delete).not.toHaveBeenCalled();
 
@@ -202,16 +216,17 @@ describe("DELETE /jobs/bulk", () => {
     expect(h.posts.has(ID(2))).toBe(true);
   });
 
-  it("bulk delete skips a member's approved post and deletes it for an admin (Step 5)", async () => {
-    post(1, ["/uploads/a.png"], "u-author", "pending", "approved");
-    post(2, ["/uploads/b.png"]);
-    expect(((await bulk([1, 2])).json() as { deleted: number }).deleted).toBe(1);
-    expect(h.posts.has(ID(1))).toBe(true);
-    expect(removed()).toEqual(["/uploads/b.png"]);
+  it("bulk delete removes a member's own approved, scheduled or published posts, and keeps one waiting for review", async () => {
+    post(1, ["/uploads/a.png"], "u-author", "done", "approved"); // published
+    post(2, ["/uploads/b.png"], "u-author", "pending", "approved"); // scheduled
+    post(3, ["/uploads/a.png"], "u-author", "draft", "pending"); // waiting for review
+    expect(((await bulk([1, 2, 3])).json() as { deleted: number }).deleted).toBe(2);
+    expect(h.posts.has(ID(3))).toBe(true);
+    expect(removed()).toEqual(["/uploads/b.png"]); // a.png is still held by post 3
 
     h.role = "admin";
     h.viewer = "u-admin";
-    expect(((await bulk([1])).json() as { deleted: number }).deleted).toBe(1);
+    expect(((await bulk([3])).json() as { deleted: number }).deleted).toBe(1);
     expect(removed()).toEqual(["/uploads/a.png", "/uploads/b.png"]);
   });
 });
