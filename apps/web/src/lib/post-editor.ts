@@ -71,6 +71,8 @@ export interface StoredContent {
   canvasTemplateId?: string | null;
   /** The Studio's generated export (lib/designExport); the server writes it, the form never sends it. */
   canvasExport?: unknown;
+  /** The saved export of each template this draft has a design from, by template id; server-written like canvasExport. */
+  canvasPreviews?: unknown;
   sourceRow?: number;
   importSource?: { fileName?: string };
   perAccount?: PerAccount;

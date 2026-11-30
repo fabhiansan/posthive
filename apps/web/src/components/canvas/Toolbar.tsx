@@ -6,8 +6,13 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/Spinner";
 
 interface ToolbarProps {
-  /** The designer's tools. A Marketing design has none of them: leave all four out and only undo/redo and zoom remain. */
+  /**
+   * The tools offered. The designer's are rect, ellipse, text and an image; a Marketing design offers text and an image,
+   * and its own layers only. Leave `onAdd`, `onImage` and `onDeselect` out and only undo/redo and zoom remain.
+   */
   onAdd?(type: "rect" | "ellipse" | "text"): void;
+  /** Which add buttons to show; the default is the designer's full set. */
+  tools?: ReadonlyArray<"rect" | "ellipse" | "text">;
   /** A PNG or SVG the person picked. */
   onImage?(file: File): void;
   uploading?: boolean;
@@ -31,8 +36,9 @@ const ADD = [
 
 const Divider = () => <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border" />;
 
-export function Toolbar({ onAdd, onImage, uploading = false, onDeselect, canUndo, canRedo, onUndo, onRedo, zoom, onZoomIn, onZoomOut, onFit }: ToolbarProps) {
+export function Toolbar({ onAdd, tools, onImage, uploading = false, onDeselect, canUndo, canRedo, onUndo, onRedo, zoom, onZoomIn, onZoomOut, onFit }: ToolbarProps) {
   const file = useRef<HTMLInputElement>(null);
+  const shown = tools ?? ADD.map((t) => t.type);
   return (
     <>
       {onAdd && onImage && onDeselect && (
@@ -49,7 +55,7 @@ export function Toolbar({ onAdd, onImage, uploading = false, onDeselect, canUndo
           >
             <MousePointer2Icon />
           </Button>
-          {ADD.map(({ type, label, icon: Icon }) => (
+          {ADD.filter((t) => shown.includes(t.type)).map(({ type, label, icon: Icon }) => (
             <Button key={type} variant="ghost" size="icon-sm" aria-label={`Add ${label.toLowerCase()}`} title={`Add ${label.toLowerCase()}`} onClick={() => onAdd(type)}>
               <Icon />
             </Button>

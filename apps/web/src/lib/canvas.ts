@@ -1,6 +1,6 @@
 // Canvas client helpers: editor fonts, image assets (upload and private download), and saved designs.
 
-import type { CanvasDocument, OverrideEntry as EngineOverrideEntry } from "posthive-canvas"; // types only: Konva must stay out of server rendering
+import type { CanvasDocument, CanvasNode, OverrideEntry as EngineOverrideEntry } from "posthive-canvas"; // types only: Konva must stay out of server rendering
 import { API_BASE, apiFetch } from "./api";
 
 const FONT_TIMEOUT_MS = 10_000;
@@ -318,9 +318,10 @@ export const detachDesign = (templateId: string) => apiFetch<{ ok: true }>(templ
 // A Marketing design stores no document: it pins one published revision and keeps only what the person changed. Every call
 // is for the signed-in content editor and their own designs (a designer, or anyone else's design, is refused or a 404).
 // Error codes the pages read from `error.data.code`: NO_CANVAS_REVISION, INVALID_OVERRIDES, DUPLICATE_NODE, UNKNOWN_NODE,
-// LOCKED_NODE, TEXT_TOO_LONG, UNKNOWN_ASSET, INVALID_NAME, VERSION_CONFLICT, INVALID_LIMIT, INVALID_CURSOR.
+// LOCKED_NODE, INVALID_LAYER, TEXT_TOO_LONG, TOO_MANY_LAYERS, UNKNOWN_ASSET, INVALID_NAME, VERSION_CONFLICT, INVALID_LIMIT,
+// INVALID_CURSOR.
 
-/** One changed field: new text for a text layer, or the asset that replaces an image layer's image. The engine's own type (types only, like CanvasDocument), so the two can never drift. */
+/** One changed field: new text for a text layer, another asset for an image layer, or the whole layer with its properties changed. The engine's own type (types only, like CanvasDocument), so the two can never drift. */
 export type OverrideEntry = EngineOverrideEntry;
 
 /** One slide's changes. The slide index is the array position. */
@@ -339,6 +340,12 @@ export interface InstanceOverrides {
   baseSlideIds?: string[];
   /** One stable identity per slide, parallel to `fields`; independent of `baseSlideIds`, which may repeat. */
   slideIds?: string[];
+  /**
+   * The layers the person added to this design, parallel to `fields` (absent: none). They are drawn on top of the
+   * revision's layers and belong only to this design: the pinned revision and its template are never changed. Their
+   * permission is `protected`, so the design team's manifest can never list one.
+   */
+  added?: CanvasNode[][];
 }
 
 /** The two independent facts about a design's review (phase 6): the answer to the latest submission, and whether there is more work since. */
@@ -386,8 +393,14 @@ export function liveReview(
 export function sameInstanceOverrides(a: InstanceOverrides, b: InstanceOverrides, sameSlide: (a: readonly EngineOverrideEntry[], b: readonly EngineOverrideEntry[]) => boolean): boolean {
   const sameBases = a.baseSlideIds === undefined ? b.baseSlideIds === undefined : b.baseSlideIds !== undefined && a.baseSlideIds.length === b.baseSlideIds.length && a.baseSlideIds.every((id, i) => id === b.baseSlideIds![i]);
   const sameIds = a.slideIds === undefined ? b.slideIds === undefined : b.slideIds !== undefined && a.slideIds.length === b.slideIds.length && a.slideIds.every((id, i) => id === b.slideIds![i]);
-  return a.format === b.format && a.slides === b.slides && sameBases && sameIds && a.fields.length === b.fields.length && a.fields.every((f, i) => sameSlide(f, b.fields[i]));
+  return a.format === b.format && a.slides === b.slides && sameBases && sameIds && a.fields.length === b.fields.length && a.fields.every((f, i) => sameSlide(f, b.fields[i])) && sameAdded(a, b);
 }
+
+/** The same layers added to each slide (absent and an empty list are the same thing, like the server's own comparison). */
+const sameAdded = (a: InstanceOverrides, b: InstanceOverrides): boolean => {
+  const layers = (d: InstanceOverrides) => Array.from({ length: d.slides }, (_, i) => JSON.stringify(d.added?.[i] ?? [])).join("\n");
+  return layers(a) === layers(b);
+};
 
 /**
  * One unique id per slide, in order. The server sends them with every deck; this derives the same shape for a legacy

@@ -20,6 +20,13 @@ describe("layerRules", () => {
     expect(layerRules("marketing", new Set(), "head")).toEqual({ draggable: false, listening: false });
   });
 
+  it("marketing: the person's own layers are draggable and listen; a published layer is still only listened to", () => {
+    const mine = new Set(["my-text"]);
+    expect(layerRules("marketing", fields, "my-text", mine)).toEqual({ draggable: true, listening: true });
+    expect(layerRules("marketing", fields, "head", mine)).toEqual({ draggable: false, listening: true });
+    expect(layerRules("marketing", fields, "legal", mine)).toEqual({ draggable: false, listening: false });
+  });
+
   it("readonly: nothing is draggable and NOTHING listens, even a layer named in `selectable`", () => {
     for (const sel of [undefined, fields, new Set(["legal"])]) {
       for (const id of ["head", "photo", "legal", "unknown"]) expect(layerRules("readonly", sel, id), `${id}`).toEqual({ draggable: false, listening: false });
@@ -37,6 +44,12 @@ describe("handleRules", () => {
     expect(handleRules("designer").handles).toBe(true);
     expect(handleRules("marketing").handles).toBe(false);
     expect(handleRules("readonly").handles).toBe(false);
+  });
+
+  it("marketing gets handles only for the person's own layer", () => {
+    expect(handleRules("marketing", true).handles).toBe(true);
+    expect(handleRules("marketing", false).handles).toBe(false);
+    expect(handleRules("readonly", true).handles).toBe(false); // a read-only stage shows no handles, whatever the host says
   });
 
   it("designer and marketing outline the selected layer; readonly outlines nothing", () => {

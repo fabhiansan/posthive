@@ -25,6 +25,8 @@ export interface CanvasStageProps {
   mode?: StageMode;
   /** The layer ids Marketing may select (the revision's manifest). Used only in "marketing" mode. */
   selectable?: ReadonlySet<string>;
+  /** The layer ids Marketing added to its own design: selected, dragged and resized. Used only in "marketing" mode. */
+  movable?: ReadonlySet<string>;
   selectedId: string | null;
   /** Decoded image per asset id. A layer whose image is not here yet is drawn as a grey placeholder. */
   images: ReadonlyMap<string, HTMLImageElement>;
@@ -55,8 +57,7 @@ const SELECTION = "#876114";
 
 const isTextField = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-export function CanvasStage({ doc, mode = "designer", selectable, selectedId, images, fonts, onSelect, onChange, onEditText, onZoomChange, className, ref }: CanvasStageProps) {
-  const { handles, outline } = handleRules(mode);
+export function CanvasStage({ doc, mode = "designer", selectable, movable, selectedId, images, fonts, onSelect, onChange, onEditText, onZoomChange, className, ref }: CanvasStageProps) {
   const host = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const shadowLayer = useRef<Konva.Layer>(null);
@@ -125,7 +126,10 @@ export function CanvasStage({ doc, mode = "designer", selectable, selectedId, im
   useEffect(() => onZoomChange?.(view.scale), [view.scale, onZoomChange]);
 
   // A read-only stage has no selection, whatever the host passes: nothing is outlined.
+  const outline = mode !== "readonly";
   const selected = outline ? doc.nodes.find((n) => n.id === selectedId) : undefined;
+  // Marketing: handles only on the person's own layer; a published field is edited in the side panel, never dragged.
+  const { handles } = handleRules(mode, selected ? layerRules(mode, selectable, selected.id, movable).draggable : false);
   // The Transformer follows the selected Konva node. It is re-attached after every document change
   // because the node it holds may have been redrawn.
   useEffect(() => {
@@ -169,8 +173,8 @@ export function CanvasStage({ doc, mode = "designer", selectable, selectedId, im
     visible: n.visible,
     // Marketing: a locked layer does not listen, so a click passes through it to a field beneath, or to the artboard.
     // Read-only: no layer listens. (stageMode.ts)
-    draggable: !panning && layerRules(mode, selectable, n.id).draggable,
-    listening: layerRules(mode, selectable, n.id).listening,
+    draggable: !panning && layerRules(mode, selectable, n.id, movable).draggable,
+    listening: layerRules(mode, selectable, n.id, movable).listening,
     perfectDrawEnabled: false,
     onMouseDown: pick(n.id),
     onTouchStart: pick(n.id),

@@ -174,6 +174,21 @@ export function designExportImages(designExport: DesignExport | null): string[] 
 }
 
 /**
+ * The saved design of each template the draft has made one from, by template id (`content.canvasPreviews`, which the
+ * server writes beside `canvasExport`). Path A's cards read it, so picking another template never hides this one's
+ * design: the card shows the picture of the design that was saved for that same template.
+ */
+export function designPreviewsOf(value: unknown): Record<string, string> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    const image = designExportImages(designExportOf(entry))[0];
+    if (image) out[key] = image;
+  }
+  return out;
+}
+
+/**
  * Tells the compose tab, if it is still open, that the Studio saved. It only refreshes the export, never the form,
  * so unsaved fields stay. A browser without BroadcastChannel still refreshes when the tab gets focus.
  */

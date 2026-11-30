@@ -721,6 +721,31 @@ describe("overrides: a published revision plus what Marketing changed", () => {
       const { base } = make();
       expect(applyOverrides(base, { schemaVersion: 1, fields: [] }, [text("head", "x"), asset("photo", "y")])).toBe(base);
     });
+
+    it("takes a whole layer with its properties changed, and nothing else of it from the revision", () => {
+      const { base, manifest } = make();
+      const head = updateNode(base, "head", { fontSize: 96, fill: "#123456", align: "center", x: 12 });
+      const photo = updateNode(base, "photo", { fit: "contain", rotation: 15, opacity: 0.5 });
+      const out = applyOverrides(base, manifest, [
+        { nodeId: "head", node: nodeById(head, "head")! },
+        { nodeId: "photo", node: nodeById(photo, "photo")! },
+      ]);
+      expect(node(out, "head")).toEqual(node(head, "head"));
+      expect(node(out, "photo")).toEqual(node(photo, "photo"));
+      for (const id of ["legal", "box", "logo"]) expect(node(out, id)).toEqual(node(base, id));
+      expect(out.nodes.map((n) => n.id)).toEqual(base.nodes.map((n) => n.id));
+      expect(node(base, "head").fontSize).not.toBe(node(out, "head").fontSize); // the revision itself is untouched
+      expect({ ...out, nodes: [] }).toEqual({ ...base, nodes: [] });
+    });
+
+    it("ignores a whole-layer entry that names a locked layer, the wrong layer or a different kind", () => {
+      const { base, manifest } = make();
+      const head = nodeById(base, "head")!;
+      const changedLegal = { nodeId: "legal", node: nodeById(updateNode(base, "legal", { fontSize: 40 }), "legal")! };
+      const textOnImageField = { nodeId: "photo", node: { ...head, id: "photo" } }; // an image field given a text layer
+      const namesAnotherLayer = { nodeId: "head", node: { ...head, id: "photo" } };
+      expect(applyOverrides(base, manifest, [changedLegal, textOnImageField, namesAnotherLayer])).toBe(base);
+    });
   });
 
   describe("normalizeOverrides", () => {
@@ -739,6 +764,17 @@ describe("overrides: a published revision plus what Marketing changed", () => {
       const { base, manifest } = make();
       const once = normalizeOverrides(base, manifest, [asset("photo", "asset-2"), text("head", "New")]);
       expect(normalizeOverrides(base, manifest, once)).toEqual(once);
+    });
+
+    it("keeps a whole layer whose properties changed, in the manifest's order", () => {
+      const { base, manifest } = make();
+      const head = updateNode(base, "head", { fontSize: 88, fill: "#FF0000" });
+      const photo = updateNode(base, "photo", { fit: "contain", x: 40 });
+      const entry = (doc: CanvasDocument, id: string): OverrideEntry => ({ nodeId: id, node: nodeById(doc, id)! });
+      expect(normalizeOverrides(base, manifest, [entry(photo, "photo"), entry(head, "head")])).toEqual([entry(head, "head"), entry(photo, "photo")]);
+      expect(normalizeOverrides(base, manifest, [entry(base, "head")])).toEqual([]); // equal to the revision: nothing stored
+      expect(normalizeOverrides(base, manifest, [entry(base, "legal")])).toEqual([]); // locked
+      expect(normalizeOverrides(base, manifest, [{ nodeId: "head", node: nodeById(base, "photo")! }])).toEqual([]); // another layer
     });
   });
 
@@ -803,6 +839,15 @@ describe("overrides: a published revision plus what Marketing changed", () => {
     expect(sameOverrides([text("a", "x")], [asset("a", "x")])).toBe(false);
     expect(sameOverrides([text("a", "x"), text("b", "y")], [text("b", "y"), text("a", "x")])).toBe(false);
     expect(sameOverrides([], [])).toBe(true);
+  });
+
+  it("sameOverrides compares a whole layer by what it holds, whatever order its keys were written in", () => {
+    const { base } = make();
+    const head = nodeById(base, "head")!;
+    const a: OverrideEntry = { nodeId: "head", node: head };
+    const reordered = Object.fromEntries(Object.entries(head).reverse()) as CanvasNode;
+    expect(sameOverrides([a], [{ nodeId: "head", node: reordered }])).toBe(true);
+    expect(sameOverrides([a], [{ nodeId: "head", node: { ...head, x: head.x + 1 } as CanvasNode }])).toBe(false);
   });
 
   it("an override edit is one undo step, and undo puts the field back", () => {

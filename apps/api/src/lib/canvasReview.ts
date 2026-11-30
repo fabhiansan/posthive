@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { RevisionUnreadable, manifestSchema, readInstanceOverrides, sameInstanceOverrides, storable, type InstanceOverrides, type OverrideEntry } from "./canvas.js";
+import { RevisionUnreadable, manifestSchema, readInstanceOverrides, sameInstanceOverrides, storable, type AddedLayer, type InstanceOverrides, type OverrideEntry } from "./canvas.js";
 
 /**
  * Design review (phase 6): what Marketing submits and what a designer answers. Pure functions and request bodies only; the
@@ -47,17 +47,18 @@ const sameKeys = (a: Json, b: Json) => {
 };
 
 /**
- * The revision's document with the overrides applied: `text` on a text layer and `assetId` on an image layer, and only
- * where the revision's manifest lists that layer with that kind. The same rules as the engine's applyOverrides
- * (apps/canvas/src/document.ts; canvas.test.ts compares the two), written for a stored document.
+ * The revision's document with the overrides applied: `text` on a text layer, `assetId` on an image layer, or the whole
+ * layer as Marketing left it, and only where the revision's manifest lists that layer with that kind. The same rules as
+ * the engine's applyOverrides (apps/canvas/src/document.ts; canvas.test.ts compares the two), written for a stored document.
  *
  * Then the result is CHECKED, not trusted (verifyComposed): the layers, their order and their types are the revision's, and
- * every property is exactly the revision's except the permitted field of an overridden layer. This is deliberately not a
- * re-parse with the document schema, so a later tightening of that schema cannot make an old revision impossible to submit.
+ * every property is exactly the revision's except the permitted field of an overridden layer — or, for a whole-layer entry,
+ * exactly the layer that was validated and stored. This is deliberately not a re-parse with the document schema, so a later
+ * tightening of that schema cannot make an old revision impossible to submit.
  * Throws RevisionUnreadable when the revision is not what publishing wrote, ComposeFailed when the check fails.
  * `entries` must already be validated and normalized (validateOverrides).
  */
-export function composeDocument(revision: { document: unknown; manifest: unknown }, entries: readonly OverrideEntry[]): Json {
+export function composeDocument(revision: { document: unknown; manifest: unknown }, entries: readonly OverrideEntry[], added: readonly AddedLayer[] = []): Json {
   const manifest = manifestSchema.safeParse(revision.manifest);
   if (!manifest.success) throw new RevisionUnreadable("The revision's manifest is not valid.");
   const base = revision.document;
@@ -68,14 +69,17 @@ export function composeDocument(revision: { document: unknown; manifest: unknown
   const nodes = (base.nodes as Json[]).map((n) => {
     const o = typeof n.id === "string" ? byNode.get(n.id) : undefined;
     const kind = typeof n.id === "string" ? kinds.get(n.id) : undefined;
-    if (!o) return n;
-    if (n.type === "text" && kind === "text" && "text" in o && o.text !== n.text) return { ...n, text: o.text };
-    if (n.type === "image" && kind === "image" && "assetId" in o && o.assetId !== n.assetId) return { ...n, assetId: o.assetId };
+    if (!o || !kind || kind !== n.type) return n;
+    if ("text" in o && n.type === "text" && o.text !== n.text) return { ...n, text: o.text };
+    if ("assetId" in o && n.type === "image" && o.assetId !== n.assetId) return { ...n, assetId: o.assetId };
+    if ("node" in o && o.node.id === n.id && o.node.type === n.type) return o.node;
     return n;
   });
   const composed = { ...base, nodes };
   verifyComposed(base, kinds, byNode, entries.length, composed);
-  return composed;
+  // The layers the person added are appended AFTER the check: the revision's own layers are unchanged and in place, and
+  // every added layer was checked against this revision and the budgets before it got here (validateAdded).
+  return added.length === 0 ? composed : { ...composed, nodes: [...nodes, ...added] };
 }
 
 /** The post-condition of composeDocument, derived again from the inputs on its own (it shares no code with the composing). */
@@ -94,8 +98,14 @@ function verifyComposed(base: Json, kinds: ReadonlyMap<string, "text" | "image">
     const after = (now as unknown[])[i];
     if (!isObject(after)) return fail(`Layer ${i} is not an object.`);
     if (before.id !== after.id || before.type !== after.type) return fail(`Layer ${i} changed its id, type or place.`);
-    if (!sameKeys(before, after)) return fail(`Layer ${String(before.id)} gained or lost a property.`);
     const entry = typeof before.id === "string" ? byNode.get(before.id) : undefined;
+    // A whole-layer override is exactly the layer that was validated and stored, nothing else.
+    if (entry && "node" in entry) {
+      if (!isDeepStrictEqual(after, entry.node)) return fail(`Layer ${String(before.id)} is not the layer that was stored.`);
+      reflected++;
+      return;
+    }
+    if (!sameKeys(before, after)) return fail(`Layer ${String(before.id)} gained or lost a property.`);
     const kind = typeof before.id === "string" ? kinds.get(before.id) : undefined;
     // The one property an override may set on this layer, if any.
     const field = entry && before.type === "text" && kind === "text" && "text" in entry ? "text" : entry && before.type === "image" && kind === "image" && "assetId" in entry ? "assetId" : null;

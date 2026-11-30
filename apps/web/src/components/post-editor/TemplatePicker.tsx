@@ -24,8 +24,12 @@ type Props = {
   picked: DesignTemplate | null;
   canvasInstanceId: string | null;
   canvasTemplateId: string | null;
-  /** The preview of the draft's latest saved Studio design: the picked card shows it instead of "No preview". */
-  designPreview: string | null;
+  /**
+   * The design saved for each template the draft has made one from, by template id (the page reads the draft's
+   * `canvasPreviews`). A card shows its own saved design whatever template is picked; a template without one shows its
+   * own picture.
+   */
+  savedPreviews: Record<string, string>;
   /** Saves the form, creating the draft in Add mode, before the Studio opens. */
   save: () => Promise<string>;
   onOpened: (ids: { canvasInstanceId: string; canvasTemplateId: string }, postId: string) => Promise<void>;
@@ -37,7 +41,7 @@ type Props = {
 const ALL = "all";
 
 /** Path A: pick one of the published templates, then open it in the Studio. Picking only fills the pillar and the category. */
-export function TemplatePicker({ templates, loading, category, onPick, picked, canvasInstanceId, canvasTemplateId, designPreview, save, onOpened, onBusy, disabled }: Props) {
+export function TemplatePicker({ templates, loading, category, onPick, picked, canvasInstanceId, canvasTemplateId, savedPreviews, save, onOpened, onBusy, disabled }: Props) {
   const [filters, setFilters] = useState<LibraryFilters>(NO_FILTERS);
   const [chip, setChip] = useState(ALL);
 
@@ -108,7 +112,7 @@ export function TemplatePicker({ templates, loading, category, onPick, picked, c
                   onClick={() => onPick(t)}
                   className={cn("relative flex h-full w-full cursor-pointer flex-col gap-2 rounded-xl border bg-surface p-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60", on ? "border-brand-500 ring-1 ring-brand-500" : "border-border hover:bg-neutral-50")}
                 >
-                  <TemplateCover template={t} previewImage={on && canvasTemplateId === t.id ? (designPreview ?? undefined) : undefined} className="aspect-4/5" />
+                  <TemplateCover template={t} previewImage={savedPreviews[t.id]} className="aspect-4/5" />
                   {on && (
                     <span className="absolute top-3 right-3 flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground" aria-hidden="true">
                       <CheckIcon className="size-3.5" />

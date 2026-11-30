@@ -196,13 +196,14 @@ export function editableLayers(doc: CanvasDocument): { fields: EditableField[]; 
 }
 
 // ── Marketing's overrides (phase 5) ─────────────────────────────────────────
-// A Marketing design is a published revision plus a list of overrides: the new text of a text layer, or the asset that
-// replaces an image layer's image. The revision's manifest says which layers may be changed; everything else (position,
-// size, rotation, style, typography, `fit`, structure) is out of reach, because an override can carry nothing but those two
-// values. The effective document is composed here, in memory, each time it is drawn or exported, and never stored.
+// A Marketing design is a published revision plus a list of overrides: the new text of a text layer, the asset that
+// replaces an image layer's image, or the whole layer as Marketing left it (its text, typography, colour, fit, position and
+// size, set in the Inspector). The revision's manifest says which layers may be changed; the API checks a whole-layer
+// override property by property, so a protected layer, a layer's structure and the design team's Marketing access stay out
+// of reach. The effective document is composed here, in memory, each time it is drawn or exported, and never stored.
 
 /** One changed field. */
-export type OverrideEntry = { nodeId: string; text: string } | { nodeId: string; assetId: string };
+export type OverrideEntry = { nodeId: string; text: string } | { nodeId: string; assetId: string } | { nodeId: string; node: CanvasNode };
 
 /** The layers Marketing may change in one published revision (apps/api/src/lib/canvas.ts derives and stores it). */
 export interface FieldManifest {
@@ -210,16 +211,28 @@ export interface FieldManifest {
   fields: EditableField[];
 }
 
-const sameEntry = (a: OverrideEntry, b: OverrideEntry): boolean => a.nodeId === b.nodeId && ("text" in a ? "text" in b && a.text === b.text : "assetId" in b && a.assetId === b.assetId);
+/** The same value, key order aside: a stored layer and an edited one are the same layer. */
+const sameValue = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+};
+
+const sameEntry = (a: OverrideEntry, b: OverrideEntry): boolean =>
+  a.nodeId === b.nodeId &&
+  ("text" in a ? "text" in b && a.text === b.text : "assetId" in a ? "assetId" in b && a.assetId === b.assetId : "node" in b && sameValue(a.node, b.node));
+
 
 /** Two override lists hold the same entries in the same order. */
 export const sameOverrides = (a: readonly OverrideEntry[], b: readonly OverrideEntry[]): boolean => a.length === b.length && a.every((x, i) => sameEntry(x, b[i]));
 
 /**
- * The revision's document with the overrides applied: only `text` on a text layer and `assetId` on an image layer, and only
- * when the manifest lists that layer with that kind. An entry for anything else (a missing layer, a shape, a protected
- * layer, the wrong kind) is ignored, so even a damaged stored list cannot move or restyle a locked layer. Never changes
- * `base`; returns it itself when nothing applies. A layer's height is left alone: a text layer grows to its text when drawn.
+ * The revision's document with the overrides applied: `text` on a text layer, `assetId` on an image layer, or the whole
+ * layer as it was left (only a layer the manifest lists, of that kind, and never another layer's id). An entry for anything
+ * else (a missing layer, a shape, a protected layer, the wrong kind) is ignored, so even a damaged stored list cannot move
+ * or restyle a locked layer. Never changes `base`; returns it itself when nothing applies. A layer's height is left alone:
+ * a text layer grows to its text when drawn (a whole-layer override carries the height the editor gave it).
  */
 export function applyOverrides(base: CanvasDocument, manifest: FieldManifest, overrides: readonly OverrideEntry[]): CanvasDocument {
   if (overrides.length === 0) return base;
@@ -229,14 +242,18 @@ export function applyOverrides(base: CanvasDocument, manifest: FieldManifest, ov
   const nodes = base.nodes.map((n) => {
     const o = entries.get(n.id);
     const kind = kinds.get(n.id);
-    if (!o) return n;
-    if (n.type === "text" && kind === "text" && "text" in o && o.text !== n.text) {
+    if (!o || !kind || kind !== n.type) return n;
+    if ("text" in o && n.type === "text" && o.text !== n.text) {
       changed = true;
       return { ...n, text: o.text };
     }
-    if (n.type === "image" && kind === "image" && "assetId" in o && o.assetId !== n.assetId) {
+    if ("assetId" in o && n.type === "image" && o.assetId !== n.assetId) {
       changed = true;
       return { ...n, assetId: o.assetId };
+    }
+    if ("node" in o && o.node.id === n.id && o.node.type === n.type) {
+      changed = true;
+      return o.node;
     }
     return n;
   });
@@ -255,9 +272,12 @@ export function normalizeOverrides(base: CanvasDocument, manifest: FieldManifest
   for (const field of manifest.fields) {
     const o = latest.get(field.nodeId);
     const n = nodes.get(field.nodeId);
-    if (!o || !n) continue;
-    if (field.kind === "text" && n.type === "text" && "text" in o && o.text !== n.text) out.push({ nodeId: n.id, text: o.text });
-    else if (field.kind === "image" && n.type === "image" && "assetId" in o && o.assetId !== n.assetId) out.push({ nodeId: n.id, assetId: o.assetId });
+    if (!o || !n || field.kind !== n.type) continue;
+    if ("text" in o) {
+      if (n.type === "text" && o.text !== n.text) out.push({ nodeId: n.id, text: o.text });
+    } else if ("assetId" in o) {
+      if (n.type === "image" && o.assetId !== n.assetId) out.push({ nodeId: n.id, assetId: o.assetId });
+    } else if (o.node.id === n.id && o.node.type === n.type && !sameValue(o.node, n)) out.push(o);
   }
   return out;
 }

@@ -3,7 +3,8 @@
 // refused before anything is sent. Node environment, a stubbed fetch, no DOM.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIMITS } from "../../../canvas/src/limits";
-import { ASSET_ID, AssetLoadError, STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, assetContentUrl, canvasProblem, canvasReturnPath, createDesign, deleteDesign, deleteSlideAt, designDeck, getDesign, isCanvasDeck, listDesigns, loadAsset, moveSlideBy, saveDesign, slideIdsOf, storedArt, type InstanceOverrides } from "./canvas";
+import { sameOverrides } from "../../../canvas/src/document";
+import { ASSET_ID, AssetLoadError, STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, assetContentUrl, canvasProblem, canvasReturnPath, createDesign, deleteDesign, deleteSlideAt, designDeck, getDesign, isCanvasDeck, listDesigns, loadAsset, moveSlideBy, sameInstanceOverrides, saveDesign, slideIdsOf, storedArt, type InstanceOverrides } from "./canvas";
 
 const png = () => new Response(new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" }), { status: 200 });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -567,6 +568,26 @@ describe("liveReview and canSubmitReview", () => {
   });
 });
 
+describe("sameInstanceOverrides: what counts as a change to a Marketing deck", () => {
+  const one = (added?: unknown): InstanceOverrides => ({ schemaVersion: 2, format: "single", slides: 1, fields: [[]], ...(added === undefined ? {} : { added: added as never }) });
+  const same = (a: InstanceOverrides, b: InstanceOverrides) => sameInstanceOverrides(a, b, () => true);
+
+  it("the layers the person added count, and a missing list is the same as an empty one", () => {
+    expect(same(one(), one([[]]))).toBe(true);
+    expect(same(one([[]]), one([[{ id: "mine", type: "text", text: "Hi", permission: "protected" }]]))).toBe(false);
+    expect(same(one([[{ id: "mine", type: "text", text: "Hi", permission: "protected" }]]), one([[{ id: "mine", type: "text", text: "Bye", permission: "protected" }]]))).toBe(false);
+  });
+
+  it("a design-team layer whose only change is a property counts, whatever order its keys are in", () => {
+    const styled = { id: "head", type: "text", text: "Hi", permission: "text", fontSize: 30, fill: "#112233" };
+    const a: InstanceOverrides = { schemaVersion: 2, format: "single", slides: 1, fields: [[{ nodeId: "head", node: styled } as never]] };
+    const reordered = Object.fromEntries(Object.entries(styled).reverse());
+    const real = (x: InstanceOverrides, y: InstanceOverrides) => sameInstanceOverrides(x, y, sameOverrides);
+    expect(real(a, { ...a, fields: [[{ nodeId: "head", node: reordered } as never]] })).toBe(true);
+    expect(real(a, { ...a, fields: [[{ nodeId: "head", node: { ...styled, fontSize: 31 } as never }]] })).toBe(false);
+  });
+});
+
 describe("which images a Marketing design draws (instanceSource.imageIds)", () => {
   const image = (id: string, assetId: string) => ({ id, type: "image", assetId });
   const record = (nodes: unknown[], overrides: unknown[]) => ({ document: { nodes }, overrides: { schemaVersion: 2, format: "single", slides: 1, fields: [overrides] } }) as never;
@@ -583,6 +604,15 @@ describe("which images a Marketing design draws (instanceSource.imageIds)", () =
   it("a design with no image asks for none", async () => {
     const { instanceSource } = await import("../components/canvas/useCanvasBootstrap");
     expect(instanceSource.imageIds(record([{ id: "head", type: "text" }], [{ nodeId: "head", text: "x" }]))).toEqual([]);
+  });
+
+  it("includes the images the person added to a slide, which belong to the design and not the revision", async () => {
+    const { instanceSource } = await import("../components/canvas/useCanvasBootstrap");
+    const mine = { id: "mine", type: "image", assetId: "asset-9", permission: "protected" };
+    const withAdded = { document: { nodes: [image("photo", "asset-1")] }, overrides: { schemaVersion: 2, format: "single", slides: 1, fields: [[]], added: [[mine, { id: "mine-text", type: "text", text: "Hi", permission: "protected" }]] } } as never;
+    expect(instanceSource.imageIds(withAdded)).toEqual(["asset-1", "asset-9"]);
+    const replaced = { document: { nodes: [image("photo", "asset-1")] }, overrides: { schemaVersion: 2, format: "single", slides: 1, fields: [[{ nodeId: "photo", node: { id: "photo", type: "image", assetId: "asset-7" } }]] } } as never;
+    expect(instanceSource.imageIds(replaced)).toEqual(["asset-1", "asset-7"]); // a whole-layer replacement draws its own asset
   });
 });
 

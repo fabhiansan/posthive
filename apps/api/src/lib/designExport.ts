@@ -110,3 +110,22 @@ export function designExportOf(value: unknown): DesignExport | null {
   const exportVersion = typeof v.exportVersion === "number" && Number.isSafeInteger(v.exportVersion) && v.exportVersion >= 0 ? v.exportVersion : undefined;
   return { instanceId: v.instanceId, version: v.version, format, slides, files, ...(exportVersion === undefined ? {} : { exportVersion }) };
 }
+
+/** How many templates one draft remembers a saved design for; more than a post will use, and it bounds the JSON. */
+export const MAX_TEMPLATE_PREVIEWS = 20;
+
+/**
+ * The saved design of each template a draft has made one from (`content.canvasPreviews`): template id → the export of
+ * the instance created for that template. It is what lets a template card keep its own design after another template is
+ * picked. Anything that is not exactly a stored export is dropped, and the number of entries is capped.
+ */
+export function designPreviewsOf(value: unknown): Record<string, DesignExport> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  const out: Record<string, DesignExport> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (Object.keys(out).length >= MAX_TEMPLATE_PREVIEWS) break;
+    const preview = designExportOf(entry);
+    if (preview) out[key] = preview;
+  }
+  return out;
+}

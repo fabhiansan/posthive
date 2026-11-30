@@ -11,7 +11,7 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { apiFetch } from "@/lib/api";
-import { designExportImages } from "@/lib/designExport";
+import { designExportImages, designPreviewsOf } from "@/lib/designExport";
 import { crumbLabel, pathOf, scheduledOf } from "@/lib/post-editor";
 import { ActionBar } from "./ActionBar";
 import { BasicInfoCard } from "./BasicInfoCard";
@@ -39,6 +39,16 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
   const locked = readOnlyReason !== null;
   const canConnect = activeWorkspace?.role === "owner" || activeWorkspace?.role === "admin";
   const savedDesign = designExportImages(editor.designExport);
+  // The saved design belongs to ONE design instance. Opening another template gives the post a different instance, so the
+  // old design's preview is no longer this post's design; never show it on the card of the template that was opened next.
+  const designPreview = editor.designExport && editor.designExport.instanceId === stored.canvasInstanceId ? (savedDesign[0] ?? null) : null;
+  // Each template card shows the design saved for that same template (`canvasPreviews`, written by the server beside the
+  // export), so picking another template never takes one card's design away. The post's own export is the freshest copy of
+  // the current template's design, and covers drafts saved before the per-template map existed.
+  const savedPreviews = {
+    ...designPreviewsOf(stored.canvasPreviews),
+    ...(designPreview && stored.canvasTemplateId ? { [stored.canvasTemplateId]: designPreview } : {}),
+  };
 
   const crumbs = [{ label: "Content List", href: "/jobs" }, { label: editor.isNew ? "New content" : `Edit content · ${crumbLabel(stored)}` }];
   const title = editor.isNew ? "Add Content" : "Edit Content";
@@ -96,7 +106,7 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
                       onPick={(t) => set({ pillar: t.pillar, category: t.category })}
                       canvasInstanceId={stored.canvasInstanceId ?? null}
                       canvasTemplateId={stored.canvasTemplateId ?? null}
-                      designPreview={savedDesign[0] ?? null}
+                      savedPreviews={savedPreviews}
                       save={editor.persist}
                       onBusy={editor.setOpening}
                       onOpened={async (ids, id) => {

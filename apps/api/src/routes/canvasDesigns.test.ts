@@ -89,6 +89,8 @@ vi.mock("../lib/prisma.js", () => {
         return { ...p };
       },
     },
+    // The submit transaction records a snapshot (Step 5); this suite only reads the post's status afterwards.
+    contentSubmission: { updateMany: async () => ({ count: 0 }), findFirst: async () => null, create: async ({ data }: { data: unknown }) => data },
   });
   const db = {
     designSubmission: {

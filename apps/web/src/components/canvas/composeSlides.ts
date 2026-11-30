@@ -17,9 +17,14 @@ export function slideBases(instance: Instance, deck: InstanceOverrides): SlideBa
 }
 
 /**
- * Every slide as it is drawn: the base document with the person's changes applied. The editor, the thumbnails, the
- * export and the background submission all read slides through this, so they can never disagree about the design.
+ * Every slide as it is drawn: the base document with the person's changes applied, and then the layers the person added
+ * to that slide. The editor, the thumbnails, the export and the background submission all read slides through this, so
+ * they can never disagree about the design.
  */
 export function composeSlides(instance: Instance, deck: InstanceOverrides, applyOverrides: ApplyOverrides): CanvasDocument[] {
-  return slideBases(instance, deck).map((base, i) => applyOverrides(base.document, base.manifest, deck.fields[i] ?? []));
+  return slideBases(instance, deck).map((base, i) => {
+    const composed = applyOverrides(base.document, base.manifest, deck.fields[i] ?? []);
+    const added = deck.added?.[i] ?? [];
+    return added.length === 0 ? composed : { ...composed, nodes: [...composed.nodes, ...added] };
+  });
 }

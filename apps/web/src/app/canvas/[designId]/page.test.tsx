@@ -18,7 +18,11 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({ useParams: () => ({ designId: h.id }), useSearchParams: () => ({ get: (k: string) => (k === "view" ? h.view : null) }) }));
-vi.mock("@/lib/canvas", () => ({ listSubmissions: (...a: unknown[]) => h.listSubmissions(...a) }));
+vi.mock("@/lib/canvas", () => ({
+  listSubmissions: (...a: unknown[]) => h.listSubmissions(...a),
+  // The page asks where its back link goes (a step-1 return path): this suite renders the screens, not the link.
+  canvasReturnPath: (_returnTo: string | null, fallback: string) => fallback,
+}));
 vi.mock("@/components/canvas/SubmissionHistory", () => ({
   SubmissionHistory: ({ designId }: { designId: string }) => <p>HISTORY {designId}</p>,
 }));

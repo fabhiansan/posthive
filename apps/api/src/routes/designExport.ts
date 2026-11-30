@@ -7,7 +7,7 @@ import { attachUploads, mediaProblem, releaseMedia } from "../lib/mediaDelete.js
 import { toStoredUrl } from "../lib/mediaUrl.js";
 import { LIMITS, isCanvasDeck, readInstanceOverrides } from "../lib/canvas.js";
 import { INSTANCE } from "../lib/canvasHttp.js";
-import { MAX_EXPORT_FILES, MAX_EXPORT_SLIDES, designExportOf, designExportProblem, type DesignExport } from "../lib/designExport.js";
+import { MAX_EXPORT_FILES, MAX_EXPORT_SLIDES, designExportOf, designExportProblem, designPreviewsOf, type DesignExport } from "../lib/designExport.js";
 import type { StorageAdapter } from "../lib/storage.js";
 
 const fileBody = z.object({
@@ -89,7 +89,7 @@ export async function designExportRoutes(app: FastifyInstance, { storage }: { st
     const { instanceId, version, format, slides } = parsed.data;
     const instance = await prisma.design.findFirst({
       where: { id: instanceId, workspaceId, kind: INSTANCE, createdByUserId: userId },
-      select: { version: true, overrides: true, document: true, baseRevision: { select: { document: true } } },
+      select: { version: true, overrides: true, document: true, baseRevision: { select: { document: true } }, template: { select: { id: true } } },
     });
     if (!instance) return reply.status(404).send({ error: "Design not found" });
     if (instance.version !== version) {
@@ -142,6 +142,12 @@ export async function designExportRoutes(app: FastifyInstance, { storage }: { st
     const value: DesignExport = { instanceId, version, format, slides, files, exportVersion: expectedExportVersion + 1 };
     const urls = files.map((f) => f.mediaUrl);
     const previousUrls = previous?.files.map((f) => f.mediaUrl) ?? [];
+    // Path A keeps one saved design per template, beside the post's own export: the card of a template shows the design
+    // made from it, whatever template is picked now. The template comes from the instance itself, never from the client.
+    // The map lives in content, so its files stay referenced and a re-save of another template does not release them.
+    const templateId = instance.template?.id ?? null;
+    const previews = designPreviewsOf(current.canvasPreviews);
+    if (templateId) previews[templateId] = value;
 
     try {
       await prisma.$transaction(
@@ -161,6 +167,13 @@ export async function designExportRoutes(app: FastifyInstance, { storage }: { st
             SET "content" = jsonb_set("content"::jsonb, '{canvasExport}'::text[], ${JSON.stringify(value)}::jsonb, true)::text,
                 "updatedAt" = NOW()
             WHERE "id" = ${id} AND "workspaceId" = ${workspaceId}`;
+          if (templateId) {
+            await tx.$executeRaw`
+              UPDATE "PostJob"
+              SET "content" = jsonb_set("content"::jsonb, '{canvasPreviews}'::text[], ${JSON.stringify(previews)}::jsonb, true)::text,
+                  "updatedAt" = NOW()
+              WHERE "id" = ${id} AND "workspaceId" = ${workspaceId}`;
+          }
         },
         { timeout: 30_000 },
       );
@@ -223,6 +236,14 @@ export async function designExportRoutes(app: FastifyInstance, { storage }: { st
     const kept = previous && selector ? { ...previous, files: previous.files.filter((f) => !matches(f)) } : null;
     if (previous && selector && kept && kept.files.length === previous.files.length) return reply.send({ ok: true, canvasExport: previous }); // already gone
     const next = previous && selector ? (kept && kept.files.length > 0 ? { ...previous, files: kept.files, exportVersion: expected + 1 } : null) : null;
+    // The per-template map follows the post's own export: the entry of this design is replaced by what remains of it, or
+    // dropped with it. Other templates' saved designs are left alone.
+    const previews = designPreviewsOf(parseContent(job.content).canvasPreviews);
+    const previewKey = previous ? Object.keys(previews).find((key) => previews[key].instanceId === previous.instanceId) : undefined;
+    if (previewKey !== undefined) {
+      if (next) previews[previewKey] = next;
+      else delete previews[previewKey];
+    }
 
     try {
       await prisma.$transaction(async (tx) => {
@@ -242,6 +263,13 @@ export async function designExportRoutes(app: FastifyInstance, { storage }: { st
           await tx.$executeRaw`
             UPDATE "PostJob"
             SET "content" = ("content"::jsonb - 'canvasExport')::text,
+                "updatedAt" = NOW()
+            WHERE "id" = ${id} AND "workspaceId" = ${workspaceId}`;
+        }
+        if (previewKey !== undefined) {
+          await tx.$executeRaw`
+            UPDATE "PostJob"
+            SET "content" = jsonb_set("content"::jsonb, '{canvasPreviews}'::text[], ${JSON.stringify(previews)}::jsonb, true)::text,
                 "updatedAt" = NOW()
             WHERE "id" = ${id} AND "workspaceId" = ${workspaceId}`;
         }

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import type { CanvasDocument, CanvasStageHandle, ExportOptions, History, OverrideEntry } from "posthive-canvas";
+import type { CanvasDocument, CanvasNode, CanvasStageHandle, ExportOptions, History, NodePatch, OverrideEntry } from "posthive-canvas";
 import { DownloadIcon, SaveIcon } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
@@ -32,14 +32,14 @@ import { packSubmission, reviewPlatforms, submissionRender, submitContent, type 
 import { CanvasShell } from "./CanvasShell";
 import { ExportDialog } from "./ExportDialog";
 import { ExportMenu } from "./ExportMenu";
-import { FieldInspector, type FieldView } from "./FieldInspector";
 import { FieldsPanel, type FieldRow } from "./FieldsPanel";
+import { Inspector } from "./Inspector";
 import { ReviewAction } from "./ReviewAction";
 import { SaveDraftAction } from "./SaveDraftAction";
 import { needsBanner, SaveBanner, SaveStatus } from "./SaveStatus";
 import { SlideNavigator } from "./SlideNavigator";
 import { SlideRasterizer, type RasterHandle } from "./SlideRasterizer";
-import { slideBases } from "./composeSlides";
+import { slideBases, composeSlides } from "./composeSlides";
 import { Toolbar } from "./Toolbar";
 import { useAutosave } from "./useAutosave";
 
@@ -50,13 +50,15 @@ type Deck = InstanceOverrides;
 
 /**
  * The editor for a Marketing design: a published revision plus a deck of changes. A Single Image has one slide; a
- * Carousel has N (cloned from the revision, each with its own changes). The person can change the text and replace
- * the images the design team opened up (the revision's manifest) and nothing else: no layer can be added, moved,
- * resized, restyled or deleted, and the server refuses the same things. The stage shows the active slide; the bottom
- * navigator switches it. Mount it once per design (key it by id).
+ * Carousel has N (cloned from the revision, each with its own changes). The person can change the layers the design
+ * team opened up (the revision's manifest) — their text and every property the design team's own inspector offers —
+ * and add text and images of its own to the active slide. A layer the design team kept protected can never be
+ * selected, moved, resized or deleted, and Marketing access itself is never offered here; the server refuses the same
+ * things. The person's own layers are stored with this design, never with the revision. The stage shows the active
+ * slide; the bottom navigator switches it. Mount it once per design (key it by id).
  */
 export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasEngine; instance: InstanceDetail & LoadedImages; backHref?: string }) {
-  const { CanvasStage, applyOverrides, setOverride, clearOverride, sameOverrides, nodeById, textRoom, cleanName, createHistory, commit, seal, undo, redo, canUndo, canRedo, ExportError, LIMITS, newNodeId } = engine;
+  const { CanvasStage, applyOverrides, setOverride, clearOverride, sameOverrides, nodeById, textRoom, cleanName, createHistory, commit, seal, undo, redo, canUndo, canRedo, ExportError, LIMITS, newNodeId, createText, createImage, canAdd, updateNode } = engine;
   const toast = useToast();
   const router = useRouter();
   // The compose draft that opened this design (Path A): Save exports and attaches there. Opened from /canvas, there is none.
@@ -80,6 +82,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   const stage = useRef<CanvasStageHandle>(null);
   const rasterizer = useRef<RasterHandle>(null);
   const fonts = useMemo(() => editorFonts(), []);
+  const fontNames = useMemo(() => Object.keys(fonts), [fonts]);
 
   const deck = history.present;
   // Undo can remove the slide that was added; the active index is clamped to the deck that is stored.
@@ -89,11 +92,15 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   const base: CanvasDocument = (slideBasesOf[at] ?? slideBasesOf[0])?.document ?? instance.document;
   const manifest = (slideBasesOf[at] ?? slideBasesOf[0])?.manifest ?? instance.manifest;
   const overrides = deck.fields[at] ?? [];
+  /** The layers this design's own person added to the active slide (never the revision's). */
+  const added = deck.added?.[at] ?? [];
   // The composed document of every slide: the stage, the thumbnails and the export all read these.
-  const slideDocs = useMemo(() => slideBasesOf.map((b, i) => applyOverrides(b.document, b.manifest, deck.fields[i] ?? [])), [applyOverrides, slideBasesOf, deck]);
+  const slideDocs = useMemo(() => composeSlides(instance, deck, applyOverrides), [instance, deck, applyOverrides]);
   const effective = slideDocs[at] ?? base;
   const selectable = useMemo(() => new Set(manifest.fields.map((f) => f.nodeId)), [manifest]);
-  const selectedId = selection !== null && selectable.has(selection) ? selection : null;
+  /** Everything the person may move on the stage: the layers of its own and the revision's open ones. A protected layer is in neither set. */
+  const movable = useMemo(() => new Set([...added.map((n) => n.id), ...manifest.fields.map((f) => f.nodeId)]), [added, manifest]);
+  const selectedId = selection !== null && (selectable.has(selection) || movable.has(selection)) ? selection : null;
 
   // The post's channels, for the Export dialog and the Save defaults.
   useEffect(() => {
@@ -175,14 +182,47 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
     }
   }, [effective, images, toast]);
 
-  // ── Editing: the only two things a person can do, on the active slide ─────
-  /** Types into a text field. Typing in one field is one undo step (merged by its key). */
-  const onText = (nodeId: string, text: string) =>
+  // ── Editing: the revision's open fields, and the person's own layers, on the active slide ──
+  /** Replaces the active slide's added layers (a missing list counts as none). One undo step per `key`. */
+  const setAdded = (next: CanvasNode[] | ((current: CanvasNode[]) => CanvasNode[]), key?: string) =>
     setHistory((h) => {
       const current = h.present;
-      const next = setOverride(base, manifest, current.fields[at] ?? [], { nodeId, text });
-      return commit(h, { ...current, fields: current.fields.map((f, i) => (i === at ? next : f)) }, `text:${at}:${nodeId}`);
+      const layers = current.added ?? current.fields.map(() => []);
+      const list = typeof next === "function" ? next(layers[at] ?? []) : next;
+      return commit(h, { ...current, added: layers.map((l, i) => (i === at ? list : l)) }, key);
     });
+
+  const isAdded = (nodeId: string) => added.some((n) => n.id === nodeId);
+
+  /**
+   * Changes one layer through the engine's own rules (a text layer's height, the limits, unknown keys), wherever it
+   * lives: a layer of the person's own, or a revision layer the design team opened up. A revision layer's whole new
+   * shape becomes its override, so the revision itself is never touched.
+   */
+  const patchLayer = (nodeId: string, patch: NodePatch, key?: string) => {
+    const next = updateNode(effective, nodeId, patch).nodes.find((n) => n.id === nodeId);
+    if (!next) return;
+    if (isAdded(nodeId)) {
+      setAdded((cur) => cur.map((n) => (n.id === nodeId ? next : n)), key);
+      return;
+    }
+    setHistory((h) => {
+      const current = h.present;
+      const list = setOverride(base, manifest, current.fields[at] ?? [], { nodeId, node: next });
+      return commit(h, { ...current, fields: current.fields.map((f, i) => (i === at ? list : f)) }, key);
+    });
+  };
+
+  /**
+   * A property change from the inspector. Marketing access is not the person's to set: the key is dropped here, and
+   * the server refuses the same change in an override.
+   */
+  const onPatch = (patch: NodePatch, key: string) => {
+    if (!selectedId) return;
+    const { permission: _permission, ...allowed } = patch;
+    if (Object.keys(allowed).length === 0) return;
+    patchLayer(selectedId, allowed, key);
+  };
 
   /** Replaces an image on the active slide: the file is uploaded and decoded first, so the stage never shows a grey box for it. */
   const onImage = async (nodeId: string, file: File) => {
@@ -191,11 +231,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
       const asset = await uploadCanvasAsset(file);
       const image = await loadAsset(asset.id); // by id: an override names its image by id alone
       setImages((m) => new Map(m).set(asset.id, image));
-      setHistory((h) => {
-        const current = h.present;
-        const next = setOverride(base, manifest, current.fields[at] ?? [], { nodeId, assetId: asset.id });
-        return commit(h, { ...current, fields: current.fields.map((f, i) => (i === at ? next : f)) });
-      });
+      patchLayer(nodeId, { assetId: asset.id });
     } catch (err) {
       toast.error(canvasProblem(err, "The image could not be replaced."));
     } finally {
@@ -209,6 +245,46 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
       const next = clearOverride(current.fields[at] ?? [], nodeId);
       return commit(h, { ...current, fields: current.fields.map((f, i) => (i === at ? next : f)) });
     });
+
+  const onDelete = (nodeId: string) => {
+    if (!isAdded(nodeId)) return;
+    setAdded((cur) => cur.filter((n) => n.id !== nodeId));
+    setSelection(null);
+  };
+
+  /** Adds a text layer of the person's own to the active slide. It is drawn over the revision's layers and is not part of it. */
+  const addText = () => {
+    const node = createText(effective);
+    const problem = canAdd(effective, node);
+    if (problem) return toast.warning(problem);
+    setAdded((cur) => [...cur, node]);
+    setSelection(node.id);
+    setTextSignal((n) => n + 1); // the new text is ready to type over
+  };
+
+  /** Adds an imported PNG or SVG as a layer of the person's own: uploaded and decoded first, so it never shows as a grey box. */
+  const addImage = async (file: File) => {
+    const problem = canAdd(effective, createImage(effective, { id: "pending", width: 1, height: 1 }));
+    if (problem) return toast.warning(problem);
+    setUploading(true);
+    try {
+      const asset = await uploadCanvasAsset(file);
+      const image = await loadAsset(asset.id);
+      setImages((m) => new Map(m).set(asset.id, image));
+      const node = createImage(effective, { id: asset.id, width: asset.width, height: asset.height, name: file.name.replace(/\.[^.]+$/, "") });
+      setAdded((cur) => [...cur, node]);
+      setSelection(node.id);
+    } catch (err) {
+      toast.error(canvasProblem(err, "The image could not be added."));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  /** A finished drag or resize on the stage: a layer of the person's own or a revision layer the design team opened up. */
+  const onMove = (nodeId: string, patch: NodePatch) => {
+    patchLayer(nodeId, patch);
+  };
 
   /** Appends a slide that starts from the active slide's effective changes. Stops at MAX_SLIDES. */
   const addSlide = () => {
@@ -230,6 +306,8 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
           fields: [...current.fields, [...(current.fields[at] ?? [])]],
           baseSlideIds: [...currentBaseIds, baseSlideId],
           slideIds: [...currentSlideIds, newSlideId],
+          // The new slide starts with the same layers of the person's own as the one it was cloned from.
+          ...(current.added ? { added: [...current.added, [...(current.added[at] ?? [])]] } : {}),
         },
         `add-slide:${added}`,
       );
@@ -447,28 +525,20 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
 
   // ── What the side panels show ─────────────────────────────────────────────
   const rows = useMemo<FieldRow[]>(
-    () =>
-      manifest.fields.map((f) => ({
+    () => [
+      // The person's own layers are drawn over the revision's, so they come first (the panel shows the front-most first).
+      ...added
+        .filter((n) => n.type === "text" || n.type === "image")
+        .map((n) => ({ nodeId: n.id, kind: n.type as "text" | "image", name: n.name, changed: false })),
+      ...manifest.fields.map((f) => ({
         nodeId: f.nodeId,
         kind: f.kind,
         name: nodeById(base, f.nodeId)?.name ?? f.nodeId,
         changed: overrides.some((o) => o.nodeId === f.nodeId),
       })),
-    [manifest, base, overrides, nodeById],
+    ],
+    [added, manifest, base, overrides, nodeById],
   );
-
-  const field: FieldView | null = useMemo(() => {
-    if (!selectedId) return null;
-    const spec = manifest.fields.find((f) => f.nodeId === selectedId);
-    const shown = nodeById(effective, selectedId);
-    const original = nodeById(base, selectedId);
-    if (!spec || !shown || !original) return null;
-    const changed = overrides.some((o) => o.nodeId === selectedId);
-    if (spec.kind === "text" && shown.type === "text" && original.type === "text") {
-      return { nodeId: selectedId, kind: "text", name: shown.name, text: shown.text, original: original.text, changed, room: textRoom(effective, selectedId) };
-    }
-    return spec.kind === "image" ? { nodeId: selectedId, kind: "image", name: shown.name, changed } : null;
-  }, [selectedId, manifest, effective, base, overrides, nodeById, textRoom]);
 
   return (
     <>
@@ -487,6 +557,13 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
             canRedo={canRedo(history)}
             onUndo={() => setHistory(undo)}
             onRedo={() => setHistory(redo)}
+            onAdd={(type) => {
+              if (type === "text") addText();
+            }}
+            tools={["text"]}
+            onImage={(file) => void addImage(file)}
+            uploading={uploading}
+            onDeselect={() => setSelection(null)}
             zoom={zoom}
             onZoomIn={() => stage.current?.zoomBy(ZOOM_STEP)}
             onZoomOut={() => stage.current?.zoomBy(1 / ZOOM_STEP)}
@@ -520,7 +597,23 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
           </>
         }
         layers={<FieldsPanel fields={rows} lockedCount={Math.max(0, base.nodes.length - manifest.fields.length)} selectedId={selectedId} onSelect={setSelection} />}
-        properties={<FieldInspector field={field} onText={onText} onImage={(id, file) => void onImage(id, file)} onReset={onReset} onSeal={() => setHistory(seal)} uploading={uploading} focusSignal={textSignal} />}
+        properties={
+          <Inspector
+            doc={effective}
+            selected={selectedId ? nodeById(effective, selectedId) : undefined}
+            onPatch={onPatch}
+            onSeal={() => setHistory(seal)}
+            onDelete={selectedId && isAdded(selectedId) ? () => onDelete(selectedId) : undefined}
+            onReset={selectedId && !isAdded(selectedId) && overrides.some((o) => o.nodeId === selectedId) ? () => onReset(selectedId) : undefined}
+            onReplaceImage={selectedId ? (file) => void onImage(selectedId, file) : undefined}
+            uploading={uploading}
+            focusTextSignal={textSignal}
+            fonts={fontNames}
+            limits={LIMITS}
+            textRoom={selectedId ? textRoom(effective, selectedId) : 0}
+            showPermission={false}
+          />
+        }
       >
         <div className="flex h-full min-h-0 flex-col">
           <div className="relative min-h-0 flex-1">
@@ -528,12 +621,13 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
               ref={stage}
               mode="marketing"
               selectable={selectable}
+              movable={movable}
               doc={effective}
               selectedId={selectedId}
               images={images}
               fonts={fonts}
-              onSelect={(id) => setSelection(id !== null && selectable.has(id) ? id : null)}
-              onChange={() => {}} // nothing can be dragged or resized in this mode
+              onSelect={(id) => setSelection(id !== null && (selectable.has(id) || movable.has(id)) ? id : null)}
+              onChange={onMove} // a layer the person may edit moves; a protected layer is never draggable
               onEditText={(id) => {
                 setSelection(id);
                 setTextSignal((n) => n + 1);

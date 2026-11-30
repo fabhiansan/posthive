@@ -7,7 +7,7 @@ import { useToast } from "@/components/Toast";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { apiFetch } from "@/lib/api";
 import { normalizeCategory } from "@/lib/contentTypes";
-import { clearDesignExport, designExportOf, DESIGN_EXPORT_CHANNEL } from "@/lib/designExport";
+import { clearDesignExport, designExportOf, designPreviewsOf, DESIGN_EXPORT_CHANNEL } from "@/lib/designExport";
 import { fetchJob, submitForReview } from "@/lib/jobActions";
 import type { DesignRequestView, Job } from "@/lib/jobTypes";
 import {
@@ -104,17 +104,27 @@ export function usePostEditor(jobId: string | null) {
    * The Studio saved an export in its own tab: take ONLY that key from the server. The form (and every unsaved field)
    * stays exactly as the person left it. The BroadcastChannel message arrives at once; a focus/visibility change is
    * the fallback, and covers a browser without BroadcastChannel.
+   *
+   * Only the newest answer is applied: focus and visibility can both fire, and an older answer arriving last must not
+   * put an older design back on the page.
    */
+  const exportRequests = useRef(0);
   const refreshDesignExport = useCallback(async () => {
     if (!postId) return;
+    const ask = ++exportRequests.current;
     try {
       const fresh = await fetchJob(postId);
+      if (ask !== exportRequests.current) return;
       setJob((j) => {
         if (!j) return j;
         const content = parseContent(j.content);
-        const next = parseContent(fresh.content).canvasExport;
+        const freshContent = parseContent(fresh.content);
+        const next = freshContent.canvasExport;
         if (next === undefined) delete content.canvasExport;
         else content.canvasExport = next;
+        const previews = freshContent.canvasPreviews;
+        if (previews === undefined) delete content.canvasPreviews;
+        else content.canvasPreviews = previews;
         return { ...j, content: JSON.stringify(content) };
       });
     } catch {
@@ -334,8 +344,9 @@ export function usePostEditor(jobId: string | null) {
   }
 
   /**
-   * Removes every attached Canvas preview from this draft in one call: the server deletes `content.canvasExport` and
-   * releases its files only. The Canvas design, its slides, the manual uploads and an approved design stay untouched.
+   * Removes every attached Canvas preview from this draft in one call: the server deletes `content.canvasExport`,
+   * drops that design from `content.canvasPreviews` and releases its files only. The Canvas design, its slides, the
+   * manual uploads and an approved design stay untouched.
    */
   const detachDesignExport = async () => {
     if (!postId) return;
@@ -345,6 +356,9 @@ export function usePostEditor(jobId: string | null) {
         if (!j) return j;
         const content = parseContent(j.content);
         delete content.canvasExport;
+        const previews = designPreviewsOf(content.canvasPreviews);
+        if (stored.canvasTemplateId) delete previews[stored.canvasTemplateId];
+        content.canvasPreviews = previews;
         return { ...j, content: JSON.stringify(content) };
       });
       success("Preview detached.");

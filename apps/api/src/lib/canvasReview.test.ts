@@ -3,7 +3,7 @@
 // (the Docker build copies only apps/api): the composition is compared with the ENGINE's applyOverrides, so the snapshot a
 // designer reviews is exactly what Marketing's editor drew.
 import { describe, expect, it } from "vitest";
-import { applyOverrides, createDocument, createImage, createShape, createText, type CanvasDocument, type CanvasNode, type OverrideEntry as EngineEntry } from "../../../canvas/src/document";
+import { applyOverrides, createDocument, createImage, createShape, createText, updateNode, type CanvasDocument, type CanvasNode, type OverrideEntry as EngineEntry } from "../../../canvas/src/document";
 import { RevisionUnreadable, buildManifest, canvasDocument, validateOverrides, type InstanceOverrides, type OverrideEntry } from "./canvas.js";
 import { ComposeFailed, REVIEW_LIMITS, changedFields, changedSince, composeDocument, decisionBody, reviewSummary, submitBody, type SubmissionFacts } from "./canvasReview.js";
 
@@ -116,6 +116,42 @@ describe("composeDocument: the snapshot is the pinned revision plus the permitte
   it("is deterministic and idempotent for the same stored set", () => {
     const stored = norm([txt("head", "A"), img("photo", "asset-2")]);
     expect(composeDocument(rev, stored)).toEqual(composeDocument(rev, stored));
+  });
+
+  it("appends the layers Marketing added to its design, after the revision's unchanged layers", () => {
+    const base = rev.document as { nodes: unknown[] };
+    const mine = { ...createText(doc), id: "mine", permission: "protected" as const, text: "Added" };
+    const out = composeDocument(rev, norm([txt("head", "A")]), [mine]);
+    const nodes = out.nodes as Array<{ id: string; text?: string }>;
+    expect(nodes.map((n) => n.id)).toEqual([...base.nodes.map((n) => (n as { id: string }).id), "mine"]);
+    expect(nodes.at(-1)?.text).toBe("Added");
+    expect(nodes.slice(0, base.nodes.length)).toEqual(composeDocument(rev, norm([txt("head", "A")])).nodes);
+    // Without added layers the snapshot is exactly what it was before this feature existed.
+    expect(composeDocument(rev, norm([txt("head", "A")]), [])).toEqual(composeDocument(rev, norm([txt("head", "A")])));
+  });
+
+  it("takes a whole layer with its properties changed, and still refuses a layer it may not touch", () => {
+    const whole = (id: string, patch: Record<string, unknown>): OverrideEntry => ({ nodeId: id, node: clone(updateNode(doc, id, patch).nodes.find((n) => n.id === id)!) });
+    const stored = norm([whole("head", { fontFamily: "KoHo", fontSize: 84, fill: "#112233", align: "right" }), whole("photo", { fit: "contain", rotation: 15 })], rev);
+    const out = composeDocument(rev, stored);
+    expect(layer(out, "head")).toMatchObject({ id: "head", text: "Original headline", fontFamily: "KoHo", fontSize: 84, fill: "#112233", align: "right" });
+    expect(layer(out, "photo")).toMatchObject({ id: "photo", assetId: "asset-1", fit: "contain", rotation: 15 });
+    for (const id of ["legal", "box", "logo", "sub"]) expect(layer(out, id), id).toEqual(layer(rev.document, id));
+    expect((out.nodes as Layer[]).map((n) => n.id)).toEqual((rev.document as { nodes: Layer[] }).nodes.map((n) => n.id));
+    // the same document the engine draws with the same stored set
+    expect(out).toEqual(applyOverrides(doc, manifest, stored as EngineEntry[]));
+    for (const bad of [whole("legal", { fontSize: 40 }), whole("box", { opacity: 0.5 })]) {
+      expect(() => composeDocument(rev, [bad]), JSON.stringify(bad)).toThrow(ComposeFailed);
+    }
+  });
+
+  it("composes a whole layer and a plain text change together", () => {
+    const head = clone(updateNode(doc, "head", { fontSize: 30 }).nodes.find((n) => n.id === "head")!);
+    const out = composeDocument(rev, norm([txt("sub", "Changed subline"), { nodeId: "head", node: head }], rev));
+    expect(layer(out, "head").fontSize).toBe(30);
+    expect(layer(out, "head").text).toBe("Original headline");
+    expect(layer(out, "sub").text).toBe("Changed subline");
+    expect(layer(out, "photo")).toEqual(layer(rev.document, "photo"));
   });
 
   it("an entry for a layer that is not editable is not applied, and the post-condition refuses it (fails closed, not silently)", () => {

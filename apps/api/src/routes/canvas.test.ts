@@ -1026,6 +1026,11 @@ const textLayer = (id: string, change: Record<string, unknown> = {}) => ({
   id, name: `Layer ${id}`, parentId: null, x: 0, y: 0, width: 200, height: 40, rotation: 0, opacity: 1, visible: true, permission: "protected",
   type: "text", text: "Hello", fontFamily: "Inter", fontSize: 24, fontStyle: "400", align: "left", lineHeight: 1.2, letterSpacing: 0, ...change,
 });
+/** An image layer of a design (the campaign's "photo"), valid for the server's schema. */
+const photoLayer = (change: Record<string, unknown> = {}) => ({
+  id: "photo", name: "Photo", parentId: null, x: 0, y: 0, width: 300, height: 200, rotation: 0, opacity: 1, visible: true, permission: "image",
+  type: "image", assetId: "asset-1", fit: "cover", ...change,
+});
 const groupLayer = (id: string, change: Record<string, unknown> = {}) => ({
   id, name: `Layer ${id}`, parentId: null, x: 0, y: 0, width: 50, height: 50, rotation: 0, opacity: 1, visible: true, permission: "protected", type: "group", ...change,
 });
@@ -2680,6 +2685,35 @@ describe("PUT /canvas/instances/:id: the complete override set, checked against 
     expect(shown.document.nodes.find((n: { id: string }) => n.id === "head").text).toBe("Headline one"); // the base is untouched
   });
 
+  it("saves the layers Marketing added to its own slide, reads them back, and leaves the revision and its template untouched", async () => {
+    const mine = { id: "mine", name: "My text", parentId: null, x: 10, y: 20, width: 300, height: 60, rotation: 0, opacity: 1, visible: true, permission: "protected", type: "text", text: "Added by Marketing", fontFamily: "Inter", fontSize: 36, fontStyle: "400", align: "left", lineHeight: 1.2, letterSpacing: 0 };
+    const picture = { id: "mine-image", name: "My image", parentId: null, x: 10, y: 20, width: 200, height: 200, rotation: 0, opacity: 1, visible: true, permission: "protected", type: "image", assetId: "asset-2", fit: "cover" };
+    const untouched = JSON.stringify({ document: h.revisions[0].document, manifest: h.revisions[0].manifest, template: h.templates[0] });
+    const res = await putInstance(id, { version: 1, overrides: { schemaVersion: 2, format: "single", slides: 1, fields: [[{ nodeId: "head", text: "Mine" }]], added: [[mine, picture]] } });
+    expect(res.statusCode).toBe(200);
+    // Stored as the v2 deck: the flat v1 shape cannot hold a layer of the person's own.
+    expect(row().overrides).toEqual({ schemaVersion: 2, format: "single", slides: 1, slideIds: ["slide-1"], fields: [[{ nodeId: "head", text: "Mine" }]], added: [[mine, picture]] });
+    const shown = (await getInstance(id)).json().instance;
+    expect(shown.overrides.added).toEqual([[mine, picture]]); // a reopen draws them again
+    expect(shown.overrides.fields[0]).toEqual([{ nodeId: "head", text: "Mine" }]);
+    expect(shown.document.nodes.map((n: { id: string }) => n.id)).toEqual(["head", "photo", "legal"]); // the revision's own layers only
+    expect(JSON.stringify({ document: h.revisions[0].document, manifest: h.revisions[0].manifest, template: h.templates[0] })).toBe(untouched);
+  });
+
+  it("refuses a layer of Marketing's own that takes a revision layer's id, is an editable field, or names an image the workspace does not have", async () => {
+    const mine = { id: "mine", name: "My text", parentId: null, x: 10, y: 20, width: 300, height: 60, rotation: 0, opacity: 1, visible: true, permission: "protected", type: "text", text: "Added", fontFamily: "Inter", fontSize: 36, fontStyle: "400", align: "left", lineHeight: 1.2, letterSpacing: 0 };
+    const save = (added: unknown) => putInstance(id, { version: 1, overrides: { schemaVersion: 2, format: "single", slides: 1, fields: [[]], added: [added] } });
+    const dup = await save([{ ...mine, id: "legal" }]);
+    expect(dup.statusCode).toBe(400);
+    expect(dup.json()).toMatchObject({ code: "DUPLICATE_NODE", slide: 1 });
+    expect((await save([{ ...mine, permission: "text" }])).statusCode, "an editable layer would be a field of the revision").toBe(400);
+    const missing = await save([{ id: "gone", name: "Gone", parentId: null, x: 0, y: 0, width: 100, height: 100, rotation: 0, opacity: 1, visible: true, permission: "protected", type: "image", assetId: "not-here", fit: "cover" }]);
+    expect(missing.statusCode).toBe(400);
+    expect(missing.json()).toMatchObject({ code: "UNKNOWN_ASSET" });
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+    expect(row().version).toBe(1);
+  });
+
   it("an empty list resets every field, and a field sent with the revision's own value is not stored", async () => {
     await putInstance(id, { version: 1, overrides: [{ nodeId: "head", text: "One" }] });
     expect((await putInstance(id, { version: 2, overrides: [] })).json()).toEqual({ version: 3 });
@@ -2824,6 +2858,69 @@ describe("PUT /canvas/instances/:id: the complete override set, checked against 
     const res = await app.inject({ method: "PUT", url: `/canvas/instances/${id}`, payload: JSON.stringify({ version: 1, overrides: [], name: "a".repeat(1_100_000) }), headers: { "content-type": "application/json" } });
     expect(res.statusCode).toBe(413);
     expect(db.design.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("saves the properties Marketing changed on a design-team layer, reads them back, and leaves the revision and its template untouched", async () => {
+    const head = { ...textLayer("head", { permission: "text", text: "Headline one" }), fontFamily: "KoHo", fontSize: 84, fontStyle: "600", align: "right", lineHeight: 1.5, letterSpacing: 2, fill: "#112233" };
+    const photo = { ...photoLayer(), assetId: "asset-2", fit: "contain", rotation: 15, opacity: 0.8 };
+    const untouched = JSON.stringify({ document: h.revisions[0].document, manifest: h.revisions[0].manifest, template: h.templates[0] });
+    const res = await putInstance(id, { version: 1, overrides: [{ nodeId: "head", node: head }, { nodeId: "photo", node: photo }] });
+    expect(res.json()).toEqual({ version: 2 });
+    expect(stored(row())).toEqual([{ nodeId: "head", node: head }, { nodeId: "photo", node: photo }]);
+    const shown = (await getInstance(id)).json().instance;
+    expect(shown.overrides).toEqual([{ nodeId: "head", node: head }, { nodeId: "photo", node: photo }]); // a reopen draws them again
+    expect(shown.document.nodes.find((n: { id: string }) => n.id === "head")).toMatchObject({ fontSize: 24 }); // the revision's own layer, not composed into it
+    expect(JSON.stringify({ document: h.revisions[0].document, manifest: h.revisions[0].manifest, template: h.templates[0] })).toBe(untouched);
+  });
+
+  it("refuses a whole layer that changes what identifies or opens it up, a locked layer, and an image of another workspace", async () => {
+    const head = textLayer("head", { permission: "text", text: "Headline one" });
+    const save = (nodeId: string, node: unknown) => putInstance(id, { version: 1, overrides: [{ nodeId, node }] });
+    for (const [label, node, code] of [
+      ["Marketing access", { ...head, permission: "protected" }, "INVALID_LAYER"],
+      ["the layer's name", { ...head, name: "Mine" }, "INVALID_LAYER"],
+      ["another layer's id", { ...head, id: "photo" }, "INVALID_LAYER"],
+      ["another type", { ...photoLayer(), id: "head" }, "INVALID_LAYER"],
+      ["an image's fields on a text layer", { ...head, type: "image" }, "INVALID_OVERRIDES"],
+    ] as const) {
+      const res = await save("head", node);
+      expect(res.statusCode, label).toBe(400);
+      expect(res.json(), label).toMatchObject({ code });
+    }
+    const legal = await save("legal", textLayer("legal", { text: "Fixed legal text", fontSize: 40 }));
+    expect(legal.statusCode).toBe(400);
+    expect(legal.json()).toMatchObject({ code: "LOCKED_NODE" });
+    const missing = await save("photo", { ...photoLayer(), assetId: "not-here" });
+    expect(missing.statusCode).toBe(400);
+    expect(missing.json()).toMatchObject({ code: "UNKNOWN_ASSET" });
+    expect(db.designAsset.count.mock.calls.at(-1)![0].where).toEqual({ id: { in: ["not-here"] }, workspaceId: "ws-1" });
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+    expect(row().version).toBe(1);
+  });
+});
+
+describe("PUT /canvas/instances/:id: a carousel keeps each slide's properties apart", () => {
+  it("stores the properties changed on one slide only, and reads them back per slide", async () => {
+    h.role = "member";
+    seedCampaign({ revisions: 1 });
+    h.templates[0].format = "carousel";
+    h.templates[0].slides = 2;
+    const docs = ["One", "Two"].map((text) => docOf(textLayer("head", { permission: "text", text })));
+    const one = { schemaVersion: 1, fields: [{ nodeId: "head", kind: "text" }] };
+    h.revisions[0].document = { schemaVersion: 2, format: "carousel", slideIds: ["s1", "s2"], slides: docs };
+    h.revisions[0].manifest = { schemaVersion: 2, slideIds: ["s1", "s2"], slides: [one, one] };
+    const created = await customize("tpl");
+    expect(created.statusCode).toBe(201);
+    const iid = created.json().instance.id as string;
+    const untouched = JSON.stringify(h.revisions[0]);
+    const second = { ...textLayer("head", { permission: "text", text: "Two" }), fontSize: 60, fill: "#abcdef" };
+    const res = await putInstance(iid, { version: 1, overrides: { schemaVersion: 2, format: "carousel", slides: 2, baseSlideIds: ["s1", "s2"], fields: [[], [{ nodeId: "head", node: second }]] } });
+    expect(res.statusCode).toBe(200);
+    const shown = (await getInstance(iid)).json().instance;
+    expect(shown.overrides.fields[0]).toEqual([]);
+    expect(shown.overrides.fields[1]).toEqual([{ nodeId: "head", node: second }]);
+    expect(shown.slides[0].document).toEqual(docs[0]);
+    expect(JSON.stringify(h.revisions[0])).toBe(untouched);
   });
 });
 
@@ -3273,6 +3370,19 @@ describe("POST /canvas/instances/:id/submit", () => {
     expect(res.statusCode).toBe(201);
     expect(h.submissions[0].overrides).toEqual({ schemaVersion: 1, fields: [] });
     expect(h.submissions[0].document).toEqual(h.revisions[0].document); // the revision as published
+  });
+
+  it("a submission keeps the layers Marketing added: in the immutable snapshot, in its record, and never in the revision", async () => {
+    const { id } = await seedMine();
+    const mine = { id: "mine", name: "My text", parentId: null, x: 10, y: 20, width: 300, height: 60, rotation: 0, opacity: 1, visible: true, permission: "protected", type: "text", text: "Added by Marketing", fontFamily: "Inter", fontSize: 36, fontStyle: "400", align: "left", lineHeight: 1.2, letterSpacing: 0 };
+    expect((await putInstance(id, { version: 2, overrides: { schemaVersion: 2, format: "single", slides: 1, fields: [[{ nodeId: "head", text: "Mine" }]], added: [[mine]] } })).statusCode).toBe(200);
+    const revision = JSON.stringify(h.revisions[0]);
+    const res = await submit(id, { version: 3 });
+    expect(res.statusCode).toBe(201);
+    const s = h.submissions[0];
+    expect((s.document as { nodes: Array<{ id: string }> }).nodes.map((n) => n.id)).toEqual(["head", "photo", "legal", "mine"]); // appended, the revision's layers in place
+    expect(s.overrides).toMatchObject({ schemaVersion: 2, added: [[mine]] }); // the v2 deck, so the record can draw it again
+    expect(JSON.stringify(h.revisions[0])).toBe(revision);
   });
 
   it("a note is optional: none, or only spaces, is stored as null", async () => {

@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { getUser, getWorkspaceId } from "../lib/auth/withAuth.js";
 import { canvasWithAuth as withAuth } from "../lib/canvasAuthGate.js"; // the gated withAuth, see lib/canvasAuthGate.ts
 import { prisma } from "../lib/prisma.js";
-import { INSTANCE_PAGE, RevisionUnreadable, decodeCursor, encodeCursor, isCanvasDeck, parseLimit, readInstanceOverrides, validateInstanceOverrides } from "../lib/canvas.js";
+import { INSTANCE_PAGE, RevisionUnreadable, decodeCursor, encodeCursor, hasAdded, isCanvasDeck, overrideAssetIds, parseLimit, readInstanceOverrides, validateInstanceOverrides } from "../lib/canvas.js";
 import { ARCHIVED, YOURS, contentEditorOnly, designerOnly, errorCode, invalidBody, isRefusal, jsonOnly, lockInstance, notFound, refuse, wellFormedId } from "../lib/canvasHttp.js";
 import { changedFields, changedSince, composeDocument, decisionBody, submitBody } from "../lib/canvasReview.js";
 import { latestSubmission, namesOf } from "../lib/canvasReviewDb.js";
@@ -70,13 +70,19 @@ export async function canvasReviewRoutes(app: FastifyInstance): Promise<void> {
         // that is not what publishing wrote, is damage and fails closed (a logged 500, nothing written).
         const checked = validateInstanceOverrides(row.baseRevision, stored);
         if (!checked.ok) throw new Error(`The overrides of design ${id} no longer validate: ${checked.code}`);
-        const assetIds = [...new Set(checked.overrides.fields.flatMap((f) => f.flatMap((e) => ("assetId" in e ? [e.assetId] : []))))];
+        const added = checked.overrides.added ?? [];
+        const assetIds = [
+          ...new Set([
+            ...overrideAssetIds(checked.overrides.fields),
+            ...added.flat().flatMap((n) => (n.type === "image" ? [n.assetId] : [])),
+          ]),
+        ];
         if (assetIds.length > 0 && (await tx.designAsset.count({ where: { id: { in: assetIds }, workspaceId } })) !== assetIds.length) {
           return refuse(409, "An image in this design is no longer available in this workspace. Replace it and try again.", "UNKNOWN_ASSET");
         }
         // The immutable review snapshot keeps the whole deck in `overrides`; its preview document is the first slide
         // (the existing single-document review/T7 renderer stays unchanged). A later slice can render every slide.
-        const document = composeDocument(row.baseRevision, checked.overrides.fields[0] ?? []);
+        const document = composeDocument(row.baseRevision, checked.overrides.fields[0] ?? [], added[0] ?? []);
 
         // The previous pending review (if any) is replaced: both columns in one statement, because of the table's CHECK.
         await tx.designReviewRequest.updateMany({ where: { pendingInstanceId: id, status: "pending" }, data: { status: "superseded", pendingInstanceId: null } });
@@ -89,8 +95,8 @@ export async function canvasReviewRoutes(app: FastifyInstance): Promise<void> {
             name: row.name,
             note: note || null,
             baseRevisionId: row.baseRevision.id,
-            // A single image keeps the old flat JSON; a carousel stores the whole deck.
-            overrides: (checked.overrides.format === "single" && checked.overrides.slides === 1
+            // A single image keeps the old flat JSON, unless it has layers of the person's own (the flat shape cannot hold them).
+            overrides: (checked.overrides.format === "single" && checked.overrides.slides === 1 && !hasAdded(checked.overrides)
               ? { schemaVersion: 1, fields: checked.overrides.fields[0] }
               : checked.overrides) as unknown as Prisma.InputJsonObject,
             document: document as Prisma.InputJsonObject,

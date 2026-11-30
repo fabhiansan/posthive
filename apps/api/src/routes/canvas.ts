@@ -32,8 +32,10 @@ import {
   encodeCursor,
   firstIssue,
   hiddenMessage,
+  hasAdded,
   instanceOverrides,
   isCanvasDeck,
+  overrideAssetIds,
   parseLimit,
   publishBody,
   readCanvasDeck,
@@ -659,8 +661,8 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     // more to submit. It is the person's own design: nothing here is the reviewer's or anyone else's.
     const submittedDeck = latest ? readInstanceOverrides(latest.overrides) ?? EMPTY_INSTANCE_OVERRIDES : null;
     // A one-slide deck is sent in the v1 flat shape too, so a client from before carousels keeps reading it; the web
-    // normalizes both. A carousel is always the v2 deck.
-    const wire = <T extends InstanceOverrides>(o: T) => (o.format === "single" && o.slides === 1 ? o.fields[0] : o);
+    // normalizes both. A deck with a layer of the person's own is always the v2 deck: the flat shape cannot hold one.
+    const wire = <T extends InstanceOverrides>(o: T) => (o.format === "single" && o.slides === 1 && !hasAdded(o) ? o.fields[0] : o);
     const submitted = latest && submittedDeck ? { name: latest.name, overrides: wire(submittedDeck) } : null;
     // A cloned carousel returns every base slide, in order, beside the first slide's old fields for older clients. A legacy
     // instance with no clone falls back to its pinned revision exactly as before.
@@ -748,8 +750,9 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     if (sameInstanceOverrides(confirmed, storedDeck) && (name === undefined || name === row.name)) return reply.send({ version });
 
     // Images: each one must be an asset of this workspace, like a designer's. Every image in the deck is asked about, not only
-    // the new ones: one query, and an image that was valid when it was stored is still valid.
-    const assetIds = [...new Set(confirmed.fields.flatMap((f) => f.flatMap((e) => ("assetId" in e ? [e.assetId] : []))))];
+    // the new ones: one query, and an image that was valid when it was stored is still valid. A layer the person added and a
+    // whole-layer override are checked here too, since both name their image the same way.
+    const assetIds = [...new Set([...overrideAssetIds(confirmed.fields), ...(confirmed.added ?? []).flat().flatMap((n) => (n.type === "image" ? [n.assetId] : []))])];
     if (assetIds.length > 0 && (await prisma.designAsset.count({ where: { id: { in: assetIds }, workspaceId } })) !== assetIds.length) {
       return reply.status(400).send({ error: "An image in this design is not available in this workspace.", code: "UNKNOWN_ASSET" });
     }
@@ -757,9 +760,9 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     // Only overrides, the name and the version are ever written; the pinned revision, the kind, the owner and the dates never are.
     const { count } = await prisma.design.updateMany({
       where: { ...YOURS(id, workspaceId, userId), version, archivedAt: null }, // archived between the read and here: no row, not an edit
-      // A single image keeps the old flat JSON (the next carousel-only fields are in the v2 deck).
+      // A single image keeps the old flat JSON, unless it carries a layer of the person's own (the flat shape cannot hold one).
       data: {
-        overrides: (confirmed.format === "single" && confirmed.slides === 1
+        overrides: (confirmed.format === "single" && confirmed.slides === 1 && !hasAdded(confirmed)
           ? { schemaVersion: 1, fields: confirmed.fields[0] }
           : overridesJson(confirmed)) as unknown as Prisma.InputJsonObject,
         ...(name === undefined ? {} : { name }),

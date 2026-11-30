@@ -5,7 +5,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Post = { id: string; workspaceId: string; userId: string; status: string; approvalStatus: string | null; content: string };
-type Instance = { id: string; workspaceId: string; kind: string; createdByUserId: string; version: number; overrides: unknown; document?: unknown; baseRevision: { document: unknown } };
+type Instance = { id: string; workspaceId: string; kind: string; createdByUserId: string; version: number; overrides: unknown; document?: unknown; baseRevision: { document: unknown }; template?: { id: string } | null };
 
 const h = vi.hoisted(() => ({
   userId: "u-me",
@@ -23,6 +23,13 @@ vi.mock("../lib/prisma.js", () => {
     $queryRaw: async (...a: [TemplateStringsArray, ...unknown[]]) => h.uploads!.$queryRaw(...a),
     $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join("?");
+      if (sql.includes("{canvasPreviews}")) {
+        const post = h.posts.get(values[1] as string)!;
+        const content = JSON.parse(post.content) as Record<string, unknown>;
+        content.canvasPreviews = JSON.parse(values[0] as string);
+        post.content = JSON.stringify(content);
+        return 1;
+      }
       if (sql.includes("jsonb_set")) {
         const post = h.posts.get(values[1] as string)!;
         const content = JSON.parse(post.content) as Record<string, unknown>;
@@ -64,7 +71,7 @@ vi.mock("../lib/prisma.js", () => {
         findFirst: vi.fn(async ({ where }: { where: { id: string; workspaceId: string; kind: string; createdByUserId: string } }) => {
           const i = h.instances.get(where.id);
           return i && i.workspaceId === where.workspaceId && i.kind === where.kind && i.createdByUserId === where.createdByUserId
-            ? { version: i.version, overrides: i.overrides, document: i.document, baseRevision: i.baseRevision }
+            ? { version: i.version, overrides: i.overrides, document: i.document, baseRevision: i.baseRevision, template: i.template ?? null }
             : null;
         }),
       },
@@ -124,6 +131,7 @@ const instance = (patch: Partial<Instance> = {}) => {
     version: 3,
     overrides: overrides(),
     baseRevision: { document: { width: WIDTH, height: HEIGHT } },
+    template: { id: "tpl-a" },
     ...patch,
   };
   h.instances.set(i.id, i);
@@ -209,6 +217,50 @@ describe("POST /jobs/:id/design-export", () => {
       files: [{ format: "pdf", mediaUrl: "/uploads/a.pdf" }, { format: "png", mediaUrl: "/uploads/s1.png", slide: 1 }, { format: "png", mediaUrl: "/uploads/s2.png", slide: 2 }],
     });
     expect(h.uploads!.rows.get("/uploads/s1.png")!.claimedAt).not.toBeNull();
+  });
+
+  it("keeps the design saved for each template, so saving another template never takes the first card's preview away", async () => {
+    post();
+    instance();
+    upload("/uploads/a1.png", png);
+    upload("/uploads/a2.png", png);
+    expect(
+      (
+        await attach(
+          body([
+            { format: "png", mediaUrl: "/uploads/a1.png", slide: 1 },
+            { format: "png", mediaUrl: "/uploads/a2.png", slide: 2 },
+          ]),
+        )
+      ).statusCode,
+    ).toBe(201);
+
+    // The person switches to another template and opens its own instance in the Studio, then saves again.
+    instance({ id: OTHER_INSTANCE, template: { id: "tpl-b" } });
+    h.posts.get("p1")!.content = JSON.stringify({ ...JSON.parse(h.posts.get("p1")!.content), canvasInstanceId: OTHER_INSTANCE });
+    upload("/uploads/b1.png", png);
+    upload("/uploads/b2.png", png);
+    const second = await attach({
+      instanceId: OTHER_INSTANCE,
+      version: 3,
+      format: "carousel",
+      slides: 2,
+      files: [
+        { format: "png", mediaUrl: "/uploads/b1.png", slide: 1 },
+        { format: "png", mediaUrl: "/uploads/b2.png", slide: 2 },
+      ],
+      expectedExportVersion: 1,
+    });
+    expect(second.statusCode, second.body).toBe(201);
+
+    const previews = (JSON.parse(h.posts.get("p1")!.content) as { canvasPreviews: Record<string, { instanceId: string; files: Array<{ mediaUrl: string }> }> }).canvasPreviews;
+    expect(Object.keys(previews).sort()).toEqual(["tpl-a", "tpl-b"]);
+    expect(previews["tpl-a"].instanceId).toBe(INSTANCE);
+    expect(previews["tpl-a"].files.map((f) => f.mediaUrl)).toEqual(["/uploads/a1.png", "/uploads/a2.png"]);
+    expect(previews["tpl-b"].instanceId).toBe(OTHER_INSTANCE);
+    // Both designs are still referenced by the draft, so neither file is released.
+    expect(h.uploads!.rows.has("/uploads/a1.png")).toBe(true);
+    expect(h.deleted).not.toContain("/uploads/a1.png");
   });
 
   it("reads the dimensions of a Step 2 carousel from its cloned deck, not from the pinned revision (which is a deck too)", async () => {

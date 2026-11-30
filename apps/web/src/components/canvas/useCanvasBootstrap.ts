@@ -110,7 +110,14 @@ const designerSource: DesignSource<Design> = { load: async (id) => (await getDes
 /** A Marketing design: its revision's document, and the images that revision draws plus the ones Marketing replaced them with. */
 export const instanceSource: DesignSource<InstanceDetail> = {
   load: async (id) => (await getInstance(id)).instance,
-  imageIds: (i) => [...new Set([...assetIdsOf(i.document), ...i.overrides.fields.flat().flatMap((o) => ("assetId" in o ? [o.assetId] : []))])],
+  imageIds: (i) =>
+    [
+      ...new Set([
+        ...assetIdsOf(i.document),
+        ...i.overrides.fields.flat().flatMap((o) => ("assetId" in o ? [o.assetId] : "node" in o && o.node.type === "image" ? [o.node.assetId] : [])),
+        ...(i.overrides.added ?? []).flat().flatMap((n) => (n.type === "image" ? [n.assetId] : [])),
+      ]),
+    ],
 };
 
 /**

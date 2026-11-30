@@ -23,15 +23,21 @@ import {
   documentAssetIds,
   encodeCursor,
   firstIssue,
+  hasAdded,
   hiddenMessage,
   parseLimit,
   publishBody,
   readCanvasDeck,
+  readInstanceOverrides,
   readOverrides,
+  sameInstanceOverrides,
   sameOverrides,
   saveBody,
   saveInstanceBody,
+  validateAdded,
+  validateInstanceOverrides,
   validateOverrides,
+  type InstanceOverrides,
   type OverrideEntry,
 } from "./canvas.js";
 
@@ -706,6 +712,16 @@ describe("the instance request bodies", () => {
     }
   });
 
+  it("an entry may also carry the whole layer, so its properties can change; the layer is held to the document's own schema", () => {
+    const entry = (e: unknown) => saveInstanceBody.safeParse({ version: 1, overrides: deck([e]) });
+    const head = updateNode(campaign(), "head", { fontSize: 90, fill: "#FF0000" }).nodes.find((n) => n.id === "head");
+    expect(entry({ nodeId: "head", node: head }).success).toBe(true);
+    expect(entry({ nodeId: "head", node: { ...head, fontSize: 0 } }).success).toBe(false); // outside the font limits
+    expect(entry({ nodeId: "head", node: { ...head, extra: true } }).success).toBe(false); // a layer has no other property
+    expect(entry({ nodeId: "head", node: { ...head, type: "rect" } }).success).toBe(false); // a shape cannot be a layer here
+    expect(entry({ nodeId: "head", node: head, text: "x" }).success).toBe(false); // still exactly one of the three
+  });
+
   it("text is held to the same limits as a designer's: 5,000 characters, nothing PostgreSQL cannot store, and it is never trimmed", () => {
     const text = (t: string) => saveInstanceBody.safeParse({ version: 1, overrides: deck([{ nodeId: "a", text: t }]) });
     expect(text("x".repeat(LIMITS.text.length)).success).toBe(true);
@@ -830,6 +846,58 @@ describe("validateOverrides: only what the pinned revision's manifest allows", (
   });
 });
 
+describe("validateOverrides: a whole layer with its properties changed", () => {
+  /** The revision's layer after the editor's own change, as the editor would send it back. */
+  const layer = (id: string, patch: NodePatch, doc = campaign()): OverrideEntry => {
+    const next = updateNode(doc, id, patch).nodes.find((n) => n.id === id);
+    if (!next) throw new Error(`no layer ${id}`);
+    return { nodeId: id, node: JSON.parse(JSON.stringify(next)) };
+  };
+
+  it("accepts properties changed on a text field and on an image field, and keeps the manifest's order", () => {
+    const out = ok([layer("photo", { fit: "contain", rotation: 10 }), layer("head", { fontFamily: "KoHo", fontSize: 84, fontStyle: "400", align: "right", lineHeight: 1.5, letterSpacing: 2, fill: "#112233" })]);
+    expect(out.map((e) => e.nodeId)).toEqual(["head", "photo"]);
+    expect(out[0]).toMatchObject({ node: { id: "head", fontFamily: "KoHo", fontSize: 84, align: "right", fill: "#112233" } });
+    expect(out[1]).toMatchObject({ node: { id: "photo", fit: "contain", rotation: 10 } });
+  });
+
+  it("accepts movement, resizing and opacity, which are the properties the design team's inspector offers", () => {
+    expect(validateOverrides(revisionOf(campaign()), [layer("head", { x: 40, y: 50, width: 300, opacity: 0.5 })]).ok).toBe(true);
+    expect(validateOverrides(revisionOf(campaign()), [layer("photo", { width: 200, height: 120, rotation: 45 })]).ok).toBe(true);
+  });
+
+  it("drops a layer that carries no change, and treats the same layer with its keys in another order as no change", () => {
+    expect(ok([layer("head", {})])).toEqual([]);
+    const head = updateNode(campaign(), "head", { fontSize: 80 }).nodes.find((n) => n.id === "head")!;
+    const reordered = Object.fromEntries(Object.entries(head).reverse()) as CanvasNode;
+    expect(ok([layer("head", { fontSize: 80 })])).toHaveLength(1);
+    expect(ok([{ nodeId: "head", node: reordered }])).toHaveLength(1);
+  });
+
+  it("refuses a change to what identifies or opens up the layer: INVALID_LAYER", () => {
+    const head = updateNode(campaign(), "head", { fontSize: 80 }).nodes.find((n) => n.id === "head")!;
+    expect(fails([{ nodeId: "head", node: { ...head, permission: "protected" } }]), "Marketing access").toBe("INVALID_LAYER");
+    expect(fails([{ nodeId: "head", node: { ...head, name: "Renamed" } }]), "name").toBe("INVALID_LAYER");
+    expect(fails([{ nodeId: "head", node: { ...head, parentId: "legal" } }]), "place in the tree").toBe("INVALID_LAYER");
+    expect(fails([{ nodeId: "head", node: { ...head, id: "photo" } }]), "another layer's id").toBe("INVALID_LAYER");
+    expect(fails([{ nodeId: "head", node: { ...head, type: "image" } }]), "another type").toBe("INVALID_LAYER");
+  });
+
+  it("still refuses a layer the manifest does not list, and one that is not in the revision", () => {
+    expect(fails([layer("legal", { fontSize: 40 })]), "protected text").toBe("LOCKED_NODE");
+    expect(fails([layer("box", { opacity: 0.5 })]), "a shape").toBe("LOCKED_NODE");
+    expect(fails([{ nodeId: "nope", node: layer("head", { fontSize: 80 }).node! }])).toBe("UNKNOWN_NODE");
+    expect(fails([layer("head", { fontSize: 80 }), layer("head", { fontSize: 90 })]), "the same layer twice").toBe("DUPLICATE_NODE");
+  });
+
+  it("counts the text a whole layer carries by what it replaces, never on top of it", () => {
+    const rev = revisionOf(campaign());
+    const head = campaign().nodes.find((n) => n.type === "text" && n.id === "head") as CanvasNode;
+    const longer = { ...head, text: "x".repeat(head.type === "text" ? head.text.length + 10 : 10) } as CanvasNode;
+    expect(validateOverrides(rev, [{ nodeId: "head", node: longer }]).ok).toBe(true);
+  });
+});
+
 describe("validateOverrides: the text budget", () => {
   // A revision whose protected text (the "legal" layer and as many filler layers as needed) adds up to `otherText`
   // characters. Spread over layers of at most 5,000, because a real revision cannot hold more in one: it is parsed here
@@ -861,6 +929,14 @@ describe("validateOverrides: the text budget", () => {
     const rev = withBudget(LIMITS.totalText - fixed - 100);
     const each = 100 + "Original headline".length;
     expect(fails([txt("head", "x".repeat(each)), txt("sub", "z".repeat(each))], rev)).toBe("TEXT_TOO_LONG");
+  });
+
+  it("a whole-layer entry is held to the budget by the text it carries", () => {
+    const rev = withBudget(LIMITS.totalText - fixed); // the design is exactly full
+    const head = campaign().nodes.find((n) => n.type === "text" && n.id === "head") as CanvasNode;
+    const asText = (length: number): OverrideEntry => ({ nodeId: "head", node: { ...head, text: "x".repeat(length) } as CanvasNode });
+    expect(validateOverrides(rev, [asText("Original headline".length)]).ok, "the same length fits").toBe(true);
+    expect(fails([asText("Original headline".length + 1)], rev)).toBe("TEXT_TOO_LONG");
   });
 
   it("every set it accepts makes a document the real schema accepts", () => {
@@ -933,6 +1009,18 @@ describe("the server and the engine agree on what a valid set looks like (parity
     let list: readonly EngineEntry[] = [];
     for (const e of [txt("head", "H1"), img("photo", "asset-2"), txt("sub", "S1"), txt("head", "H2"), txt("sub", "Original subline")]) list = setOverride(doc, manifest, list, e as EngineEntry);
     expect(ok([...list] as OverrideEntry[], rev)).toEqual(list);
+  });
+
+  it("the editor and the server agree on a whole layer too, whatever order its properties are in", () => {
+    const head = updateNode(doc, "head", { fontSize: 90, fill: "#010203", x: 10 }).nodes.find((n) => n.id === "head")!;
+    const photo = updateNode(doc, "photo", { fit: "contain", rotation: 5 }).nodes.find((n) => n.id === "photo")!;
+    const entries: OverrideEntry[] = [
+      { nodeId: "photo", node: JSON.parse(JSON.stringify(photo)) },
+      { nodeId: "head", node: JSON.parse(JSON.stringify(head)) },
+    ];
+    const server = ok(entries, rev);
+    expect(normalizeOverrides(doc, manifest, entries as EngineEntry[])).toEqual(server);
+    expect(server.map((e) => e.nodeId)).toEqual(["head", "photo"]);
   });
 
   it("the editor and the server refuse (or ignore) the same locked layers", () => {
@@ -1078,5 +1166,63 @@ describe("the carousel deck (v2) and the v1 reader", () => {
   it("still accepts every v1 document exactly as before: no schemaVersion 2 key leaks into it", () => {
     expect(canvasDocument.safeParse(deck(2)).success).toBe(false);
     expect(canvasDocument.safeParse(slide("t")).success).toBe(true);
+  });
+});
+
+describe("the layers Marketing added to its own design", () => {
+  const layer = (over: Record<string, unknown> = {}) => ({ ...createText(blank), id: "mine", permission: "protected", text: "Added", ...over });
+  const deck = (added: unknown, extra: Record<string, unknown> = {}) => ({ schemaVersion: 2, format: "single", slides: 1, fields: [[]], added: [added], ...extra });
+
+  it("a save accepts them in the v2 deck and the stored row reads back exactly, so they survive a reload", () => {
+    const body = { version: 1, overrides: deck([layer()]) };
+    const parsed = saveInstanceBody.safeParse(body);
+    expect(parsed.success).toBe(true);
+    const stored = readInstanceOverrides(body.overrides)!;
+    expect(stored.added).toEqual([[layer()]]);
+    expect(hasAdded(stored)).toBe(true);
+    expect(hasAdded({ schemaVersion: 2, format: "single", slides: 1, fields: [[]] })).toBe(false);
+  });
+
+  it("refuses a layer that would be an editable field, an unknown property, and a list that does not match the slides", () => {
+    expect(saveInstanceBody.safeParse({ version: 1, overrides: deck([{ ...layer(), permission: "text" }]) }).success, "protected only").toBe(false);
+    expect(saveInstanceBody.safeParse({ version: 1, overrides: deck([{ ...layer(), parentId: "legal" }]) }).success, "never inside a revision group").toBe(false);
+    expect(saveInstanceBody.safeParse({ version: 1, overrides: deck([{ ...layer(), extra: 1 }]) }).success, "strict layers").toBe(false);
+    expect(saveInstanceBody.safeParse({ version: 1, overrides: deck([layer()], { added: [[layer()], []] }) }).success, "one list per slide").toBe(false);
+    expect(saveInstanceBody.safeParse({ version: 1, overrides: { ...deck([layer()]), added: [] } }).success, "one list per slide").toBe(false);
+    expect(saveInstanceBody.safeParse({ version: 1, overrides: deck([{ ...layer(), id: "a b" }]) }).success, "a layer id like every other").toBe(false);
+  });
+
+  it("validateAdded: a new id and room in the budgets; the revision's own id, or its text room, is refused", () => {
+    const rev = revisionOf(campaign());
+    expect(validateAdded(rev.document, [layer() as never])).toEqual({ ok: true });
+    expect(validateAdded(rev.document, [layer({ id: "head" }) as never])).toMatchObject({ ok: false, code: "DUPLICATE_NODE" });
+    expect(validateAdded(rev.document, [layer({ id: "x" }) as never, layer({ id: "x" }) as never])).toMatchObject({ ok: false, code: "DUPLICATE_NODE" });
+    const used = campaign().nodes.reduce((n, x) => n + (x.type === "text" ? x.text.length : 0), 0);
+    expect(validateAdded(rev.document, [layer({ id: "a", text: "x".repeat(LIMITS.totalText - used + 1) }) as never])).toMatchObject({ ok: false, code: "TEXT_TOO_LONG" });
+    expect(validateAdded(rev.document, [layer({ id: "a", text: "x".repeat(LIMITS.totalText - used) }) as never])).toEqual({ ok: true });
+  });
+
+  it("validateAdded: the layer budget counts the revision's layers", () => {
+    const full = { ...blank, nodes: Array.from({ length: LIMITS.nodes }, (_, i) => ({ ...createShape(blank, "rect"), id: `r${i}` })) };
+    expect(validateAdded(full, [layer() as never])).toMatchObject({ ok: false, code: "TOO_MANY_LAYERS" });
+    expect(validateAdded(full, [])).toEqual({ ok: true });
+  });
+
+  it("validateInstanceOverrides keeps them, and reports a bad one with its slide", () => {
+    const rev = revisionOf(campaign());
+    const one = (added: unknown): InstanceOverrides => ({ schemaVersion: 2, format: "single", slides: 1, fields: [[]], added: [added as never] });
+    const good = validateInstanceOverrides(rev, one([layer()]));
+    expect(good.ok && good.overrides.added).toEqual([[layer()]]);
+    expect(validateInstanceOverrides(rev, one([layer({ id: "legal" })]))).toMatchObject({ ok: false, slide: 1, code: "DUPLICATE_NODE" });
+  });
+
+  it("sameInstanceOverrides: a different added layer is a change; absent and empty are the same", () => {
+    const none: InstanceOverrides = { schemaVersion: 2, format: "single", slides: 1, fields: [[]] };
+    const empty: InstanceOverrides = { ...none, added: [[]] };
+    const withLayer: InstanceOverrides = { ...none, added: [[layer() as never]] };
+    expect(sameInstanceOverrides(none, empty)).toBe(true);
+    expect(sameInstanceOverrides(withLayer, empty)).toBe(false);
+    expect(sameInstanceOverrides(withLayer, { ...none, added: [[layer({ text: "Other" }) as never]] })).toBe(false);
+    expect(sameInstanceOverrides(withLayer, { ...none, added: [[layer() as never]] })).toBe(true);
   });
 });

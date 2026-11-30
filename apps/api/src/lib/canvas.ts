@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 /**
@@ -113,6 +114,7 @@ const imageNode = z
   .strict();
 
 const node = z.discriminatedUnion("type", [rect, ellipse, group, textNode, imageNode]);
+export type CanvasNodeJson = z.infer<typeof node>;
 
 export const canvasDocument = z
   .object({
@@ -325,10 +327,13 @@ export const documentAssetIds = (doc: CanvasDocumentJson): string[] => [...new S
 // ── Instance overrides (phase 5) ────────────────────────────────────────────
 // A Marketing design stores no document: it pins one published revision and keeps only what Marketing changed, as a list
 // of overrides. Every write is checked against the PINNED REVISION'S stored manifest and document, never against anything
-// the client sends. The only values that can ever be written are a text layer's `text` and an image layer's `assetId`.
+// the client sends. An entry is a text layer's `text`, an image layer's `assetId`, or the whole layer as Marketing left it
+// (the Inspector's properties). A whole layer is held to the revision: it must be a layer the manifest opens up, and it
+// keeps its id, name, place and the design team's Marketing access.
 
-/** One changed field: new text for a text layer, or the asset that replaces an image layer's image. */
-export type OverrideEntry = { nodeId: string; text: string } | { nodeId: string; assetId: string };
+/** One changed field: new text for a text layer, the asset that replaces an image layer's image, or the layer itself. */
+export type OverrideEntry = { nodeId: string; text: string } | { nodeId: string; assetId: string } | { nodeId: string; node: CanvasNodeJson };
+
 
 /** What `Design.overrides` holds. The versioned wrapper leaves room to change the format without a migration. */
 export interface StoredOverrides {
@@ -338,21 +343,35 @@ export interface StoredOverrides {
 
 export const EMPTY_OVERRIDES: StoredOverrides = { schemaVersion: 1, fields: [] };
 
-// One entry: a node id and EXACTLY one of `text` / `assetId`, nothing else. Text is validated and never rewritten, like a
-// designer's text (spaces, line breaks and empty text are all kept); only what PostgreSQL cannot store is refused.
+// One entry: a node id and EXACTLY one of `text` / `assetId` / `node`, nothing else. Text is validated and never
+// rewritten, like a designer's text (spaces, line breaks and empty text are all kept); only what PostgreSQL cannot store
+// is refused. `node` is a whole layer, checked against the revision in validateOverrides, not here.
 const overrideEntry = z
   .object({
     nodeId: identifier,
     text: z.string().max(LIMITS.text.length).refine(storable, "Text contains a character that cannot be stored.").optional(),
     assetId: identifier.optional(),
+    node: node.optional(),
   })
   .strict()
   .superRefine((e, ctx) => {
-    if ((e.text === undefined) === (e.assetId === undefined)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Give either text or assetId, not both and not neither." });
+    if ([e.text, e.assetId, e.node].filter((v) => v !== undefined).length !== 1) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Give text, assetId or node: one of them, not two and not none." });
   })
-  .transform((e): OverrideEntry => (e.text !== undefined ? { nodeId: e.nodeId, text: e.text } : { nodeId: e.nodeId, assetId: e.assetId as string }));
+  .transform(
+    (e): OverrideEntry =>
+      e.text !== undefined ? { nodeId: e.nodeId, text: e.text } : e.assetId !== undefined ? { nodeId: e.nodeId, assetId: e.assetId } : { nodeId: e.nodeId, node: e.node as CanvasNodeJson },
+  );
+
 
 const overrideList = z.array(overrideEntry).max(LIMITS.nodes);
+
+/**
+ * A layer Marketing added to its own design. It is a plain top-level layer whose permission is `protected`, so the
+ * revision's manifest can never list it, and it can never be nested inside one of the revision's groups.
+ */
+const addedNode = node.refine((n) => n.permission === "protected" && n.parentId === null, "A layer added to a design is a plain top-level layer, never an editable field.");
+export type AddedLayer = z.infer<typeof addedNode>;
+const addedLayers = z.array(addedNode).max(LIMITS.nodes);
 
 /** POST /canvas/instances. Only the template: the revision, kind, workspace and author are chosen by the server. */
 export const createInstanceBody = z.object({ templateId: identifier }).strict();
@@ -363,7 +382,14 @@ export function readOverrides(raw: unknown): OverrideEntry[] | null {
   return parsed.success ? parsed.data.fields : null;
 }
 
-const sameEntry = (a: OverrideEntry, b: OverrideEntry): boolean => a.nodeId === b.nodeId && ("text" in a ? "text" in b && a.text === b.text : "assetId" in b && a.assetId === b.assetId);
+const sameEntry = (a: OverrideEntry, b: OverrideEntry): boolean =>
+  a.nodeId === b.nodeId &&
+  ("text" in a ? "text" in b && a.text === b.text : "assetId" in a ? "assetId" in b && a.assetId === b.assetId : "node" in b && isDeepStrictEqual(a.node, b.node));
+
+/** The image assets an override list names: a replaced image, or the image of a whole-layer entry. */
+export const overrideAssetIds = (fields: readonly SlideOverrides[]): string[] => [
+  ...new Set(fields.flat().flatMap((e) => ("assetId" in e ? [e.assetId] : "node" in e && e.node.type === "image" ? [e.node.assetId] : []))),
+];
 
 /** Two normalized sets are the same: the same entries in the same (manifest) order. */
 export const sameOverrides = (a: readonly OverrideEntry[], b: readonly OverrideEntry[]): boolean => a.length === b.length && a.every((x, i) => sameEntry(x, b[i]));
@@ -384,6 +410,12 @@ export interface InstanceOverrides {
   baseSlideIds?: string[];
   /** One stable identity per slide, parallel to `fields`. Independent of `baseSlideIds`: two slides may clone the same base. */
   slideIds?: string[];
+  /**
+   * The layers the person added to each slide, parallel to `fields` (absent: none). Drawn over the revision's layers and
+   * stored only here: the pinned revision, its template and its published slides are never touched. Each one's permission
+   * is `protected`, so it can never become a field of the revision's manifest.
+   */
+  added?: AddedLayer[][];
 }
 
 export const EMPTY_INSTANCE_OVERRIDES: InstanceOverrides = { schemaVersion: 2, format: "single", slides: 1, fields: [[]] };
@@ -423,12 +455,14 @@ const instanceOverridesSchema = z
     fields: z.array(overrideList).max(MAX_SLIDES),
     baseSlideIds: z.array(identifier).min(1).max(MAX_SLIDES).optional(),
     slideIds: z.array(identifier).min(1).max(MAX_SLIDES).optional(),
+    added: z.array(addedLayers).max(MAX_SLIDES).optional(),
   })
   .strict()
   .superRefine((o, ctx) => {
     if (o.fields.length !== o.slides) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["fields"], message: "A slide deck needs one change list per slide." });
     if (o.baseSlideIds && o.baseSlideIds.length !== o.slides) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["baseSlideIds"], message: "A slide deck needs one base per slide." });
     if (o.slideIds && o.slideIds.length !== o.slides) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["slideIds"], message: "A slide deck needs one id per slide." });
+    if (o.added && o.added.length !== o.slides) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["added"], message: "A slide deck needs one list of added layers per slide." });
     if (o.slideIds && new Set(o.slideIds).size !== o.slideIds.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["slideIds"], message: "Each slide needs its own id." });
     if (o.format === "single" && o.slides !== 1) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["slides"], message: "A single image has one slide." });
     if (o.format === "carousel" && (o.slides < 2 || o.slides > MAX_SLIDES)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["slides"], message: `A carousel has 2 to ${MAX_SLIDES} slides.` });
@@ -446,8 +480,15 @@ export function readInstanceOverrides(raw: unknown): InstanceOverrides | null {
 export function sameInstanceOverrides(a: InstanceOverrides, b: InstanceOverrides): boolean {
   const sameBases = a.baseSlideIds === undefined ? b.baseSlideIds === undefined : b.baseSlideIds !== undefined && a.baseSlideIds.length === b.baseSlideIds.length && a.baseSlideIds.every((id, i) => id === b.baseSlideIds![i]);
   const sameIds = a.slideIds === undefined ? b.slideIds === undefined : b.slideIds !== undefined && a.slideIds.length === b.slideIds.length && a.slideIds.every((id, i) => id === b.slideIds![i]);
-  return a.format === b.format && a.slides === b.slides && sameBases && sameIds && a.fields.length === b.fields.length && a.fields.every((f, i) => sameOverrides(f, b.fields[i]));
+  return a.format === b.format && a.slides === b.slides && sameBases && sameIds && a.fields.length === b.fields.length && a.fields.every((f, i) => sameOverrides(f, b.fields[i])) && sameAdded(a, b);
 }
+
+/** The same layers added to each slide. Absent and empty lists are the same thing. */
+const sameAdded = (a: InstanceOverrides, b: InstanceOverrides): boolean =>
+  Array.from({ length: a.slides }, (_, i) => JSON.stringify(a.added?.[i] ?? [])).join("\n") === Array.from({ length: b.slides }, (_, i) => JSON.stringify(b.added?.[i] ?? [])).join("\n");
+
+/** Whether a deck carries a layer its person added (the flat v1 shape cannot hold one, so it must keep the v2 deck). */
+export const hasAdded = (o: InstanceOverrides): boolean => (o.added ?? []).some((layers) => layers.length > 0);
 
 /** The stored spelling: the complete deck (v2). The route casts it to Prisma's JSON input. */
 export const overridesJson = (o: InstanceOverrides): InstanceOverrides => o;
@@ -476,30 +517,39 @@ export const deckManifestSchema = z
 /** A pinned revision whose stored manifest or document is not what publishing wrote. */
 export class RevisionUnreadable extends Error {}
 
-type BaseNode = { type: string; text: string; assetId: string };
+type BaseNode = { type: string; text: string; assetId: string; name: string; parentId: string | null; permission: string; node: Record<string, unknown> };
 
-/** The few facts about the base document an override is checked against: each layer's type, its text and its image. */
+/** The facts about the base document an override is checked against: each layer's identity and its stored value. */
 function indexDocument(document: unknown): Map<string, BaseNode> {
   const nodes = typeof document === "object" && document !== null ? (document as { nodes?: unknown }).nodes : undefined;
   if (!Array.isArray(nodes)) throw new RevisionUnreadable("The revision's document has no layers.");
   const out = new Map<string, BaseNode>();
   for (const n of nodes) {
     if (typeof n !== "object" || n === null || typeof (n as { id?: unknown }).id !== "string" || typeof (n as { type?: unknown }).type !== "string") throw new RevisionUnreadable("A layer of the revision's document is malformed.");
-    const { id, type, text, assetId } = n as { id: string; type: string; text?: unknown; assetId?: unknown };
+    const { id, type, text, assetId, name, parentId, permission } = n as { id: string; type: string; text?: unknown; assetId?: unknown; name?: unknown; parentId?: unknown; permission?: unknown };
     if ((type === "text" && typeof text !== "string") || (type === "image" && typeof assetId !== "string")) throw new RevisionUnreadable("A layer of the revision's document is malformed.");
-    out.set(id, { type, text: typeof text === "string" ? text : "", assetId: typeof assetId === "string" ? assetId : "" });
+    out.set(id, {
+      type,
+      text: typeof text === "string" ? text : "",
+      assetId: typeof assetId === "string" ? assetId : "",
+      name: typeof name === "string" ? name : id,
+      parentId: typeof parentId === "string" ? parentId : null,
+      permission: typeof permission === "string" ? permission : "",
+      node: n as Record<string, unknown>,
+    });
   }
   return out;
 }
 
-export type OverrideFailure = { code: "DUPLICATE_NODE" | "UNKNOWN_NODE" | "LOCKED_NODE" | "TEXT_TOO_LONG" | "INVALID_BASE"; error: string };
+export type OverrideFailure = { code: "DUPLICATE_NODE" | "UNKNOWN_NODE" | "LOCKED_NODE" | "INVALID_LAYER" | "TEXT_TOO_LONG" | "TOO_MANY_LAYERS" | "INVALID_BASE"; error: string };
 
 /**
  * Checks a complete override set against one pinned revision's STORED manifest and document, and returns what to store:
  * only entries that really change something, in the manifest's order. Throws RevisionUnreadable when the revision itself
  * is not what publishing wrote. A layer is writable only if it is in the manifest, the entry is of the manifest's kind
- * and the layer really is of that type; everything else (shapes, groups, protected layers, geometry, style, typography,
- * `fit`) cannot be reached, because an entry can carry nothing but `text` or `assetId`.
+ * and the layer really is of that type. A `text` or `assetId` entry stays one field; a whole-layer entry is checked
+ * property by property: the layer keeps its id, name, place in the tree and the design team's Marketing access, so a
+ * locked layer, a shape or a group cannot be reached through it. Everything is held to the document's budgets.
  *
  * Does NOT check that an asset exists in the workspace: that is one query, made by the route.
  * MIRRORED by normalizeOverrides in apps/canvas/src/document.ts for what a valid set looks like (canvas.test.ts compares).
@@ -521,8 +571,17 @@ export function validateOverrides(
     const was = base.get(entry.nodeId);
     if (!was) return { ok: false, code: "UNKNOWN_NODE", error: `overrides.${at}: this layer is not in the design.` };
     const field = order.get(entry.nodeId);
-    const kind = "text" in entry ? "text" : "image";
+    const kind = "text" in entry ? "text" : "assetId" in entry ? "image" : was.type;
     if (!field || field.kind !== kind || was.type !== kind) return { ok: false, code: "LOCKED_NODE", error: `overrides.${at}: the design team has locked this layer.` };
+    if ("node" in entry) {
+      const next = entry.node;
+      // The layer stays the layer it is: the design team's Marketing access, its name and its place are not Marketing's.
+      if (next.id !== entry.nodeId || next.type !== was.type || next.name !== was.name || next.parentId !== was.parentId || next.permission !== was.permission) {
+        return { ok: false, code: "INVALID_LAYER", error: `overrides.${at}: a layer's name, place and Marketing access cannot be changed.` };
+      }
+      if (!isDeepStrictEqual(next, was.node)) kept.push({ entry, i: field.i, was });
+      continue;
+    }
     const same = "text" in entry ? entry.text === was.text : entry.assetId === was.assetId;
     if (!same) kept.push({ entry, i: field.i, was });
   }
@@ -531,10 +590,38 @@ export function validateOverrides(
   // The one rule of the document schema that spans layers: all the text together stays within the budget.
   let total = 0;
   for (const n of base.values()) if (n.type === "text") total += n.text.length;
-  for (const { entry, was } of kept) if ("text" in entry) total += entry.text.length - was.text.length;
+  for (const { entry, was } of kept) {
+    if ("text" in entry) total += entry.text.length - was.text.length;
+    else if ("node" in entry && entry.node.type === "text") total += entry.node.text.length - was.text.length;
+  }
   if (total > LIMITS.totalText) return { ok: false, code: "TEXT_TOO_LONG", error: `A design can hold up to ${LIMITS.totalText} characters of text in all.` };
 
   return { ok: true, fields: kept.map((k) => k.entry) };
+}
+
+/**
+ * The layers Marketing added to one slide, checked against the slide's own document: every id is new (the revision's
+ * layers cannot be replaced or renamed), and the whole slide stays within the layer and text budgets. The schema has
+ * already checked each layer and that its permission is `protected`. Does not check that an image exists in the
+ * workspace: that is one query, made by the route.
+ */
+export function validateAdded(
+  revisionDocument: unknown,
+  added: readonly AddedLayer[],
+): { ok: true } | ({ ok: false } & OverrideFailure) {
+  if (added.length === 0) return { ok: true };
+  const base = indexDocument(revisionDocument);
+  const seen = new Set(base.keys());
+  let text = 0;
+  for (const n of base.values()) if (n.type === "text") text += n.text.length;
+  for (const [at, n] of added.entries()) {
+    if (seen.has(n.id)) return { ok: false, code: "DUPLICATE_NODE", error: `added.${at}: this layer id is already used in the design.` };
+    seen.add(n.id);
+    if (n.type === "text") text += n.text.length;
+  }
+  if (seen.size > LIMITS.nodes) return { ok: false, code: "TOO_MANY_LAYERS", error: `A design can hold up to ${LIMITS.nodes} layers.` };
+  if (text > LIMITS.totalText) return { ok: false, code: "TEXT_TOO_LONG", error: `A design can hold up to ${LIMITS.totalText} characters of text in all.` };
+  return { ok: true };
 }
 
 /**
@@ -549,6 +636,8 @@ export function validateInstanceOverrides(
   for (let i = 0; i < overrides.slides; i++) {
     const checked = validateOverrides(revision, overrides.fields[i] ?? []);
     if (!checked.ok) return { ...checked, slide: i + 1, error: `slide ${i + 1}: ${checked.error}` };
+    const layers = validateAdded(revision.document, overrides.added?.[i] ?? []);
+    if (!layers.ok) return { ...layers, slide: i + 1, error: `slide ${i + 1}: ${layers.error}` };
     fields.push(checked.fields);
   }
   return { ok: true, overrides: { ...overrides, fields } };
@@ -578,6 +667,8 @@ export function validateInstanceDeck(
     if (baseAt < 0) return { ok: false, slide: i + 1, code: "INVALID_BASE", error: `slide ${i + 1}: its base slide is not in the published design.` };
     const checked = validateOverrides({ document: deck.slides[baseAt], manifest: manifest.data.slides[baseAt] }, overrides.fields[i] ?? []);
     if (!checked.ok) return { ...checked, slide: i + 1, error: `slide ${i + 1}: ${checked.error}` };
+    const layers = validateAdded(deck.slides[baseAt], overrides.added?.[i] ?? []);
+    if (!layers.ok) return { ...layers, slide: i + 1, error: `slide ${i + 1}: ${layers.error}` };
     fields.push(checked.fields);
   }
   return { ok: true, overrides: { ...overrides, baseSlideIds, fields } };

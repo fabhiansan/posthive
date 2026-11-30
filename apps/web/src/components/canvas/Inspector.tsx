@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { MousePointerClickIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ImagePlusIcon, MousePointerClickIcon, PlusIcon, RotateCcwIcon, Trash2Icon, XIcon } from "lucide-react";
 import type { CanvasDocument, CanvasNode, Limits, NodePatch, Permission, TextNode } from "posthive-canvas";
+import { Spinner } from "@/components/Spinner";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
@@ -18,9 +19,18 @@ interface InspectorProps {
    * onSeal ends that run (a field lost focus).
    */
   onPatch(patch: NodePatch, key: string): void;
-  onBackground(color: string): void;
+  /** Changes the artboard's background. Omitted where the background is not the person's to set. */
+  onBackground?(color: string): void;
   onSeal(): void;
-  onDelete(): void;
+  /** Deletes the selected layer. Omitted for a layer the person may not delete. */
+  onDelete?(): void;
+  /** Offers the Marketing access control. False for Marketing: the design team's setting is authoritative and hidden there. */
+  showPermission?: boolean;
+  /** Takes the selected layer back to the revision's own properties. Omitted when there is nothing to reset. */
+  onReset?(): void;
+  /** Replaces the selected image. */
+  onReplaceImage?(file: File): void;
+  uploading?: boolean;
   /** Changes whenever the text box should take focus (a double-click on a text layer). */
   focusTextSignal: number;
   /** The font names the editor can draw. */
@@ -101,8 +111,24 @@ function ColorField({ label, value, onChange, onSeal }: { label: string; value: 
   );
 }
 
-export function Inspector({ doc, selected, onPatch, onBackground, onSeal, onDelete, focusTextSignal, fonts, limits, textRoom }: InspectorProps) {
+export function Inspector({
+  doc,
+  selected,
+  onPatch,
+  onBackground,
+  onSeal,
+  onDelete,
+  showPermission = true,
+  onReset,
+  onReplaceImage,
+  uploading = false,
+  focusTextSignal,
+  fonts,
+  limits,
+  textRoom,
+}: InspectorProps) {
   const textBox = useRef<HTMLTextAreaElement>(null);
+  const file = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (focusTextSignal > 0) {
       textBox.current?.focus();
@@ -117,9 +143,11 @@ export function Inspector({ doc, selected, onPatch, onBackground, onSeal, onDele
           <dt className="text-muted">Canvas size</dt>
           <dd className="text-right text-fg">{doc.width} × {doc.height} px</dd>
         </dl>
-        <div className="border-b border-border p-4">
-          <ColorField label="Background" value={doc.background.color} onChange={onBackground} onSeal={onSeal} />
-        </div>
+        {onBackground && (
+          <div className="border-b border-border p-4">
+            <ColorField label="Background" value={doc.background.color} onChange={onBackground} onSeal={onSeal} />
+          </div>
+        )}
         <Empty className="border-0">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -154,28 +182,39 @@ export function Inspector({ doc, selected, onPatch, onBackground, onSeal, onDele
     <div className="flex min-h-0 flex-1 flex-col gap-4 p-4">
       <div className="flex items-center justify-between gap-2">
         <p className="min-w-0 truncate type-body-sb-s text-fg">{n.name}</p>
-        <Button variant="ghost" size="icon-sm" aria-label="Delete layer" onClick={onDelete}>
-          <Trash2Icon />
-        </Button>
+        <div className="flex shrink-0 items-center gap-1">
+          {onReset && (
+            <Button variant="ghost" size="sm" onClick={onReset}>
+              <RotateCcwIcon /> Reset
+            </Button>
+          )}
+          {onDelete && (
+            <Button variant="ghost" size="icon-sm" aria-label="Delete layer" onClick={onDelete}>
+              <Trash2Icon />
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Who may change this layer once the design is published to a template. Only text and image layers can be opened up. */}
-      <section className="flex flex-col gap-2">
-        <h3 className="section-label">Marketing access</h3>
-        {text || n.type === "image" ? (
-          <>
-            <NativeSelect size="sm" aria-label="Marketing access" value={n.permission} onChange={(e) => onPatch({ permission: e.target.value as Permission }, key("permission"))} onBlur={onSeal}>
-              <NativeSelectOption value="protected">Protected</NativeSelectOption>
-              <NativeSelectOption value={text ? "text" : "image"}>{text ? "Text editable" : "Image replaceable"}</NativeSelectOption>
-            </NativeSelect>
-            <p className="type-body-r-xs text-muted">
-              {n.permission === "protected" ? "Marketing cannot change this layer." : text ? "Marketing can change this layer's text only." : "Marketing can replace this layer's image only."}
-            </p>
-          </>
-        ) : (
-          <p className="type-body-r-xs text-muted">Shapes are always protected: Marketing cannot change them.</p>
-        )}
-      </section>
+      {showPermission && (
+        <section className="flex flex-col gap-2">
+          <h3 className="section-label">Marketing access</h3>
+          {text || n.type === "image" ? (
+            <>
+              <NativeSelect size="sm" aria-label="Marketing access" value={n.permission} onChange={(e) => onPatch({ permission: e.target.value as Permission }, key("permission"))} onBlur={onSeal}>
+                <NativeSelectOption value="protected">Protected</NativeSelectOption>
+                <NativeSelectOption value={text ? "text" : "image"}>{text ? "Text editable" : "Image replaceable"}</NativeSelectOption>
+              </NativeSelect>
+              <p className="type-body-r-xs text-muted">
+                {n.permission === "protected" ? "Marketing cannot change this layer." : text ? "Marketing can change this layer's text only." : "Marketing can replace this layer's image only."}
+              </p>
+            </>
+          ) : (
+            <p className="type-body-r-xs text-muted">Shapes are always protected: Marketing cannot change them.</p>
+          )}
+        </section>
+      )}
 
       {text && (
         <section className="flex flex-col gap-2">
@@ -230,7 +269,25 @@ export function Inspector({ doc, selected, onPatch, onBackground, onSeal, onDele
               <NativeSelectOption value="contain">Show the whole image</NativeSelectOption>
             </NativeSelect>
           </div>
-          <p className="type-body-r-xs text-muted">When Marketing replaces this image, it keeps this fit. Marketing cannot change it.</p>
+          {onReplaceImage && (
+            <>
+              <Button variant="secondary" size="sm" className="self-start" disabled={uploading} aria-busy={uploading} onClick={() => file.current?.click()}>
+                {uploading ? <Spinner size="sm" label="Uploading image" /> : <ImagePlusIcon />} Replace image
+              </Button>
+              <input
+                ref={file}
+                type="file"
+                accept="image/png,image/svg+xml,.png,.svg"
+                hidden
+                onChange={(e) => {
+                  const picked = e.target.files?.[0];
+                  e.target.value = ""; // so picking the same file again still fires
+                  if (picked) onReplaceImage(picked);
+                }}
+              />
+            </>
+          )}
+          {showPermission && <p className="type-body-r-xs text-muted">When Marketing replaces this image, it keeps this fit. Marketing cannot change it.</p>}
         </section>
       )}
 

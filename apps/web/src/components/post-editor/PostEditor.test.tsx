@@ -821,7 +821,7 @@ describe("the Studio's generated export on the draft", () => {
   it("keeps each template's own preview when another template is selected", async () => {
     const second: DesignTemplate = { ...TEMPLATE, id: "ckdddddddddddddddddddddd", category: "Blog Post", pillar: "Educational", previewUrl: "/uploads/b.png" };
     templates = [TEMPLATE, second];
-    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasTemplateId: TEMPLATE.id, canvasExport: EXPORT }) });
+    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasTemplateId: TEMPLATE.id, canvasInstanceId: EXPORT.instanceId, canvasExport: EXPORT }) });
     render(<PostEditor jobId="p1" />);
     await ready();
 
@@ -832,6 +832,63 @@ describe("the Studio's generated export on the draft", () => {
     const next = await screen.findByRole("button", { name: /Blog Post/, pressed: true });
     expect(next.querySelector("img")?.getAttribute("src")).toContain("b.png");
     expect(next.querySelector("img")?.getAttribute("src")).not.toContain("d1.jpg");
+  });
+
+  it("never shows an earlier design's saved preview on the template that was opened next", async () => {
+    // the post was moved to another template's design, but the saved preview is still the previous design's (instance i1)
+    const second: DesignTemplate = { ...TEMPLATE, id: "ckdddddddddddddddddddddd", category: "Blog Post", pillar: "Educational", previewUrl: "/uploads/b.png" };
+    templates = [TEMPLATE, second];
+    current = job({ content: JSON.stringify({ ...STORED, category: "Blog Post", pillar: "Educational", canvasTemplateId: second.id, canvasInstanceId: "ckeeeeeeeeeeeeeeeeeeeeeeee", canvasExport: EXPORT }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+
+    const card = await screen.findByRole("button", { name: /Blog Post/, pressed: true });
+    expect(card.querySelector("img")?.getAttribute("src")).toContain("b.png");
+    expect(card.querySelector("img")?.getAttribute("src")).not.toContain("d1.jpg");
+    // the design is still the draft's own saved one; only the card of the template it was not made from is clean
+    expect(screen.getByAltText("Saved slide 1").getAttribute("src")).toContain("d1.jpg");
+  });
+
+  it("keeps each template's own picture through quick back-and-forth switching", async () => {
+    const second: DesignTemplate = { ...TEMPLATE, id: "ckdddddddddddddddddddddd", category: "Blog Post", pillar: "Educational", previewUrl: "/uploads/b.png" };
+    templates = [TEMPLATE, second];
+    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasTemplateId: TEMPLATE.id, canvasInstanceId: EXPORT.instanceId, canvasExport: EXPORT }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+
+    for (const pick of ["Blog Post", "Case Study", "Blog Post", "Case Study"]) {
+      await userEvent.click(screen.getByRole("button", { name: new RegExp(pick) }));
+      const card = await screen.findByRole("button", { name: new RegExp(pick), pressed: true });
+      const src = card.querySelector("img")?.getAttribute("src") ?? "";
+      if (pick === "Blog Post") expect(src).toContain("b.png");
+      else expect(src).toContain("d1.jpg");
+    }
+  });
+
+  it("a slower, older preview refresh does not put an older design back on the page", async () => {
+    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasTemplateId: TEMPLATE.id, canvasInstanceId: EXPORT.instanceId, canvasExport: EXPORT }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect((await screen.findByRole("button", { name: /Case Study/, pressed: true })).querySelector("img")?.getAttribute("src")).toContain("d1.jpg");
+
+    // focus twice: two refreshes of the same post, answered out of order
+    const base = h.apiFetch.getMockImplementation()!;
+    const pending: Array<(value: unknown) => void> = [];
+    h.apiFetch.mockImplementation((path: string, init?: { method?: string; body?: string }) =>
+      path === "/jobs/p1" && (init?.method ?? "GET") === "GET"
+        ? new Promise((resolve) => pending.push(resolve))
+        : base(path, init),
+    );
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(pending).toHaveLength(2));
+
+    const newer = { ...EXPORT, files: [{ format: "png", mediaUrl: "/uploads/d2.png", slide: 1 }] };
+    pending[1](job({ content: JSON.stringify({ ...STORED, category: "Case Study", canvasTemplateId: TEMPLATE.id, canvasInstanceId: EXPORT.instanceId, canvasExport: newer }) }));
+    pending[0](job({ content: JSON.stringify({ ...STORED, category: "Case Study", canvasTemplateId: TEMPLATE.id, canvasInstanceId: EXPORT.instanceId, canvasExport: EXPORT }) }));
+    await waitFor(() => expect((screen.getByRole("button", { name: /Case Study/, pressed: true }).querySelector("img")?.getAttribute("src"))).toContain("d2.png"));
+    // the older answer landed last and is thrown away
+    expect(screen.getByRole("button", { name: /Case Study/, pressed: true }).querySelector("img")?.getAttribute("src")).not.toContain("d1.jpg");
   });
 
   it("Detach Preview removes every saved slide in one call; manual uploads and the Canvas design stay", async () => {
@@ -864,7 +921,7 @@ describe("the Studio's generated export on the draft", () => {
   });
 
   it("the picked template card previews the latest saved Studio design instead of saying there is none", async () => {
-    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasTemplateId: TEMPLATE.id, canvasExport: EXPORT }) });
+    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasTemplateId: TEMPLATE.id, canvasInstanceId: EXPORT.instanceId, canvasExport: EXPORT }) });
     render(<PostEditor jobId="p1" />);
     await ready();
     const card = await screen.findByRole("button", { name: /Case Study/, pressed: true });
