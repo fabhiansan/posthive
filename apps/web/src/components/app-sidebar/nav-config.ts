@@ -15,7 +15,7 @@ import {
   UsersRound,
   type LucideIcon,
 } from "lucide-react";
-import { canAccessPage, normalizeRole } from "@/lib/permissions";
+import { canAccessPage, canReview, normalizeRole } from "@/lib/permissions";
 
 // The sidebar's links, as data (no JSX). Role filtering uses the same page map as RoleGuard, so
 // the sidebar never links to a page the guard would bounce the person from.
@@ -24,6 +24,8 @@ export interface NavItem {
   label: string;
   /** null = the page does not exist yet: shown dimmed with "Soon", not a link. */
   href: string | null;
+  /** Where the row goes for the people who approve posts (owner, admin), when it is a page for them and not yet for the others. */
+  approverHref?: string;
   icon: LucideIcon;
 }
 
@@ -43,7 +45,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { label: "Import quarter plan", href: "/jobs/import", icon: Download },
       { label: "Content list", href: "/jobs", icon: List },
-      { label: "My task", href: null, icon: ListChecks },
+      { label: "My task", href: null, approverHref: "/tasks", icon: ListChecks },
       { label: "Analytics", href: "/analytics", icon: ChartColumn },
     ],
   },
@@ -108,7 +110,10 @@ const visible = (item: NavItem, role: string | null | undefined) => item.href ==
 /** The links a role may see. A group with nothing left is dropped. An unknown role has the narrowest view, a designer's. */
 export function navGroupsFor(role: string | null | undefined): NavGroup[] {
   const groups = normalizeRole(role) === "designer" ? DESIGN_GROUPS : NAV_GROUPS;
-  return groups.map((g) => ({ ...g, items: g.items.filter((i) => visible(i, role)) })).filter((g) => g.items.length > 0);
+  const approves = canReview(role);
+  return groups
+    .map((g) => ({ ...g, items: g.items.filter((i) => visible(i, role)).map((i) => (approves && i.approverHref ? { ...i, href: i.approverHref } : i)) }))
+    .filter((g) => g.items.length > 0);
 }
 
 /** The workspace group (team, billing), or null when the role may open neither. */

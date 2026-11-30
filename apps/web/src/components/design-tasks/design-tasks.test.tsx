@@ -19,7 +19,7 @@ vi.mock("@/components/Toast", () => ({ useToast: () => h.toast }));
 vi.mock("@/context/AuthContext", () => ({ useAuth: () => ({ user: { name: "Dewi Kusuma", avatarUrl: null } }) }));
 vi.mock("@/components/templates/TemplatesHeader", () => ({ TemplatesHeader: ({ title, subtitle }: { title: string; subtitle?: string }) => <header><h1>{title}</h1><p>{subtitle}</p></header> }));
 
-import MyTasksPage from "@/app/tasks/page";
+import { DesignTasksPage as MyTasksPage } from "./DesignTasksPage";
 import TaskDetailPage from "@/app/tasks/[id]/page";
 import { SendDesignCard } from "./SendDesignCard";
 

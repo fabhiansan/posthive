@@ -16,7 +16,7 @@ export interface AsyncState<T> {
 }
 
 /** One request, re-asked when `key` changes or `reload()` is called. An answer for a request the person already left is dropped. */
-function useAsync<T>(key: string, ask: () => Promise<T>): AsyncState<T> {
+export function useAsync<T>(key: string, ask: () => Promise<T>): AsyncState<T> {
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

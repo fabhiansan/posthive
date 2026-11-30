@@ -133,13 +133,23 @@ describe("AppSidebar: links by role", () => {
     expect(screen.getAllByText("Soon")).toHaveLength(1);
   });
 
-  it("pages that do not exist yet are dimmed rows with 'Soon', not links", () => {
+  it("an owner's My task is a link to the approval queue; Media library and Help & support are still dimmed 'Soon' rows", () => {
     render(<Shell />);
-    for (const name of ["My task", "Media library", "Help & support"]) {
+    expect(screen.getByRole("link", { name: "My task" }).getAttribute("href")).toBe("/tasks");
+    for (const name of ["Media library", "Help & support"]) {
       const row = screen.getByText(name).closest("[data-sidebar=menu-button]") as HTMLElement;
       expect(row.getAttribute("aria-disabled"), name).toBe("true");
       expect(row.tagName, name).toBe("BUTTON");
     }
+    expect(screen.getAllByText("Soon")).toHaveLength(2);
+  });
+
+  it("Marketing's My task is not built: a dimmed row with 'Soon', not a link", () => {
+    h.workspace = { id: "w1", name: "Postly Studio", role: "member", isActive: true };
+    render(<Shell />);
+    const row = screen.getByText("My task").closest("[data-sidebar=menu-button]") as HTMLElement;
+    expect(row.getAttribute("aria-disabled")).toBe("true");
+    expect(row.tagName).toBe("BUTTON");
     expect(screen.getAllByText("Soon")).toHaveLength(3);
     expect(screen.queryByRole("link", { name: /My task/ })).toBeNull();
   });

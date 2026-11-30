@@ -27,7 +27,7 @@ describe("nav config", () => {
 
   it("the pages that do not exist yet are rows without a link", () => {
     const soon = ALL.filter((i) => i.href === null).map((i) => i.label);
-    expect(soon).toEqual(["My task", "Media library", "Help & support"]); // Marketing's My task is not built; the design team's is
+    expect(soon).toEqual(["My task", "Media library", "Help & support"]); // Marketing's My task is not built; the approver's and the design team's are
   });
 
   it("the footer holds only help and settings, so the links above stay on a laptop screen", () => {
@@ -96,6 +96,13 @@ describe("navGroupsFor / footerItemsFor", () => {
   it("the design team's My task is the page of its design requests; Marketing's is still a dimmed row", () => {
     expect(DESIGN_GROUPS.flatMap((g) => g.items).find((i) => i.label === "My task")?.href).toBe("/tasks");
     expect(NAV_GROUPS.flatMap((g) => g.items).find((i) => i.label === "My task")?.href).toBeNull();
+  });
+
+  it("the approver's My task is the review queue: a link to /tasks for the owner and the admin, a dimmed row for Marketing", () => {
+    const myTask = (role: string) => navGroupsFor(role).flatMap((g) => g.items).find((i) => i.label === "My task");
+    for (const r of ["owner", "admin"]) expect(myTask(r)?.href, r).toBe("/tasks");
+    expect(myTask("member")?.href).toBeNull();
+    expect(myTask("designer")?.href).toBe("/tasks");
   });
 
   it("/tasks is the design team's page (and the owner's and admin's by the rule that lets them everywhere), not Marketing's", () => {
