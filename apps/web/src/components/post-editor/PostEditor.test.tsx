@@ -34,6 +34,7 @@ vi.mock("@/components/canvas/CanvasSubmitter", () => ({
   CanvasSubmitter: ({ instanceId, postId, onDone }: { instanceId: string; postId: string; onDone: (o: { ok: true } | { ok: false; message: string }) => void }) => (
     <div data-testid="canvas-submitter" data-instance={instanceId} data-post={postId}>
       <button type="button" onClick={() => onDone({ ok: false, message: "The design could not be drawn." })}>fail the send</button>
+      <button type="button" onClick={() => onDone({ ok: true })}>finish the send</button>
     </div>
   ),
 }));
@@ -226,6 +227,20 @@ describe("Edit Content: Submit for Review", () => {
     expect(screen.getAllByTestId("canvas-submitter")).toHaveLength(1);
   });
 
+  it("a Studio post that was sent goes back to the Content List, like any other submit", async () => {
+    h.perms = { ...permissionsFor("member", { approvalRequired: true }), loading: false };
+    current = job({
+      content: JSON.stringify({ ...STORED, category: "Case Study", format: "carousel", mediaUrls: [], canvasInstanceId: "ckcccccccccccccccccccccc" }),
+      targets: [{ id: "t1", accountId: "acc-li" }],
+    });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await waitFor(() => expect(button("Submit for Review").disabled).toBe(false));
+    await userEvent.click(button("Submit for Review"));
+    await userEvent.click(await screen.findByRole("button", { name: "finish the send" }));
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/jobs"));
+  });
+
   it("a failed send says why, keeps the content editable and offers Submit for Review again", async () => {
     h.perms = { ...permissionsFor("member", { approvalRequired: true }), loading: false };
     current = job({
@@ -303,6 +318,43 @@ describe("Edit Content: who sees which buttons", () => {
     render(<PostEditor jobId="p1" />);
     expect(await screen.findByText("Post not found")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Back to Content List" }).getAttribute("href")).toBe("/jobs");
+  });
+});
+
+// Path B: the finished design comes from the designer, so Upload design stays hidden until the request is Done
+describe("Edit Content: Upload design and the design path", () => {
+  const UPLOAD = "C · Upload design";
+
+  it("hides Upload design while the design is with the designer", async () => {
+    current = job({ designRequest: request() });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(await screen.findByText("Path B · Design request sent")).toBeTruthy();
+    expect(screen.queryByText(UPLOAD)).toBeNull();
+  });
+
+  it("hides it on a saved brief too, and when Path B is picked on a post with no request", async () => {
+    current = job({ designRequest: request({ status: "draft" }) });
+    const { unmount } = render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(screen.queryByText(UPLOAD)).toBeNull();
+    unmount();
+    current = job();
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(screen.getByText(UPLOAD)).toBeTruthy();
+    await userEvent.click(screen.getByRole("radio", { name: /Path B/ }));
+    expect(screen.queryByText(UPLOAD)).toBeNull();
+    await userEvent.click(screen.getByRole("radio", { name: /Path A/ }));
+    expect(screen.getByText(UPLOAD)).toBeTruthy();
+  });
+
+  it("shows it once the designer is done, so Marketing can check the post and add the media", async () => {
+    current = job({ designRequest: request({ status: "done", doneAt: "2030-03-03T08:00:00.000Z", figmaUrl: "https://www.figma.com/design/Xk3aPq/env" }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(await screen.findByText("Path B · Design done")).toBeTruthy();
+    expect(screen.getByText(UPLOAD)).toBeTruthy();
   });
 });
 

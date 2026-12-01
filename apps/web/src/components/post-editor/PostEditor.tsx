@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { FileTextIcon, LockIcon } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
@@ -16,7 +17,7 @@ import { crumbLabel, pathOf, scheduledOf } from "@/lib/post-editor";
 import { ActionBar } from "./ActionBar";
 import { BasicInfoCard } from "./BasicInfoCard";
 import { CanvasSubmitter } from "@/components/canvas/CanvasSubmitter";
-import { DesignPathCard } from "./DesignPathCard";
+import { DesignPathCard, shownPath } from "./DesignPathCard";
 import { DesignRequestForm } from "./DesignRequestForm";
 import { PreviewCard } from "./PreviewCard";
 import { StatusStrip } from "./StatusStrip";
@@ -37,6 +38,7 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
   // the post as the cards read it: a post that is not saved yet has none, and an answer with no approval is not in review
   const post = job ? { status: job.status, approvalStatus: job.approvalStatus ?? null, commentText: job.commentText, updatedAt: job.updatedAt } : null;
   const locked = readOnlyReason !== null;
+  const [pickedPath, setPickedPath] = useState<"A" | "B" | null>(null);
   const canConnect = activeWorkspace?.role === "owner" || activeWorkspace?.role === "admin";
   const savedDesign = designExportImages(editor.designExport);
   // The saved design belongs to ONE design instance. Opening another template gives the post a different instance, so the
@@ -59,6 +61,8 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
   const notDraft = editor.status !== "draft";
   const disabledB = notDraft ? "Only a draft can be sent to a designer." : inReview ? "This post is in review. It can be designed again if the admin sends it back." : null;
   const disabledA = request?.status === "sent" ? "The design is with the designer. Cancel the request to use a template." : null;
+  // Path B: the finished design comes from the designer, so Upload design stays hidden until the request is Done
+  const waitingForDesigner = shownPath(pickedPath, pathOf(request, editor.template !== null), disabledA, disabledB) === "B" && request?.status !== "done";
 
   return (
     <div className="theme-dashboard flex-1 overflow-y-auto bg-background">
@@ -94,6 +98,8 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
                 <BasicInfoCard form={form} set={set} stored={stored} post={post} accounts={accounts} canConnect={canConnect} locked={locked} />
 
                 <DesignPathCard
+                  picked={pickedPath}
+                  onPick={setPickedPath}
                   initial={pathOf(request, editor.template !== null)}
                   disabledA={disabledA}
                   disabledB={disabledB}
@@ -129,6 +135,7 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
                   }
                 />
 
+                {!waitingForDesigner && (
                 <UploadDesignCard
                   format={form.format}
                   mediaUrls={form.mediaUrls}
@@ -142,6 +149,7 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
                   onBusy={editor.setUploading}
                   disabled={locked}
                 />
+                )}
               </div>
 
               <div className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-6">

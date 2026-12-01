@@ -304,16 +304,15 @@ export function usePostEditor(jobId: string | null) {
       router.push("/jobs");
     });
 
-  /** The background send finished: the page stays here, showing In Review, or says why it could not be sent. */
+  /** The background send finished: back to the Content List, like any other submit, or a message saying why it could not be sent. */
   async function finishCanvasSend(outcome: { ok: true } | { ok: false; message: string }) {
-    const sending = canvasSend;
     setCanvasSend(null);
     if (!outcome.ok) {
       toastError(outcome.message);
       return;
     }
     success("Sent for design review: waiting for approval.");
-    if (sending) await reloadJob(sending.postId);
+    router.push("/jobs");
   }
 
   const schedule = () =>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { PenToolIcon, LayoutTemplateIcon } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
@@ -8,6 +8,9 @@ import { cn } from "@/lib/cn";
 type Path = "A" | "B";
 
 type Props = {
+  /** The path the person picked, if any. The page owns it: it also decides what else is shown (card C). */
+  picked: Path | null;
+  onPick: (path: Path) => void;
   /** Which path opens first: worked out from the post, never stored. */
   initial: Path | null;
   /** Path A is off while a request is with the designer; Path B is off while the post cannot take a request. */
@@ -42,12 +45,15 @@ function Option({ path, on, title, hint, icon, reason, onPick }: { path: Path; o
   );
 }
 
+/** The path that is open: the picked one, else the first one, and never a path that is off. */
+export function shownPath(picked: Path | null, initial: Path | null, disabledA?: string | null, disabledB?: string | null): Path | null {
+  const open = picked ?? initial;
+  return open === "A" && disabledA ? null : open === "B" && disabledB ? null : open;
+}
+
 /** Card B: how the design of this post is made. A template Marketing customises (A), or a designer who makes it (B). */
-export function DesignPathCard({ initial, disabledA, disabledB, pathA, pathB }: Props) {
-  const [picked, setPicked] = useState<Path | null>(null);
-  // a path that is off cannot be the open one
-  const open: Path | null = picked ?? initial;
-  const shown: Path | null = open === "A" && disabledA ? null : open === "B" && disabledB ? null : open;
+export function DesignPathCard({ picked, onPick, initial, disabledA, disabledB, pathA, pathB }: Props) {
+  const shown = shownPath(picked, initial, disabledA, disabledB);
 
   return (
     <Card className="gap-4 border-0 p-5" role="region" aria-labelledby="path-heading">
@@ -56,9 +62,9 @@ export function DesignPathCard({ initial, disabledA, disabledB, pathA, pathB }: 
         <p className="type-body-r-xs text-muted">Choose one before sending to Admin</p>
       </div>
       <div role="radiogroup" aria-labelledby="path-heading" className="flex flex-col gap-3">
-        <Option path="A" on={shown === "A"} title="Use a template" hint="A template fits this content type. Pick one, then open it in the Studio." icon={<LayoutTemplateIcon className="size-5" />} reason={disabledA} onPick={() => setPicked("A")} />
+        <Option path="A" on={shown === "A"} title="Use a template" hint="A template fits this content type. Pick one, then open it in the Studio." icon={<LayoutTemplateIcon className="size-5" />} reason={disabledA} onPick={() => onPick("A")} />
         {shown === "A" && pathA}
-        <Option path="B" on={shown === "B"} title="Assign to Designer" hint="No template yet? Send a design request to the design team." icon={<PenToolIcon className="size-5" />} reason={disabledB} onPick={() => setPicked("B")} />
+        <Option path="B" on={shown === "B"} title="Assign to Designer" hint="No template yet? Send a design request to the design team." icon={<PenToolIcon className="size-5" />} reason={disabledB} onPick={() => onPick("B")} />
         {shown === "B" && pathB}
       </div>
     </Card>
