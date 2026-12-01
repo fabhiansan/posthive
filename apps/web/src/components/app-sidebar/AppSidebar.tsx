@@ -26,7 +26,7 @@ import { Wordmark } from "@/components/Wordmark";
 import { useAuth } from "@/context/AuthContext";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { apiFetch } from "@/lib/api";
-import { canAccessPage } from "@/lib/permissions";
+import { canAccessPage, canManageAccounts } from "@/lib/permissions";
 import { FeedbackDialog } from "./FeedbackDialog";
 import { NewWorkspaceDialog } from "./NewWorkspaceDialog";
 import { VerifyEmailNotice, WhatsNewCard } from "./SidebarNotices";
@@ -124,7 +124,8 @@ export function AppSidebar() {
   const groups = navGroupsFor(role, { approvalRequired: activeWorkspace?.approvalRequired });
   const manageGroup = manageGroupFor(role);
   const footerItems = footerItemsFor(role);
-  const canAddAccount = canAccessPage(ADD_ACCOUNT.page, role);
+  // Marketing limited to some groups may open the settings but not add an account (the Platform tab is read-only for it)
+  const canAddAccount = canAccessPage(ADD_ACCOUNT.page, role) && canManageAccounts(role, activeWorkspace?.allGroups);
 
   return (
     <>

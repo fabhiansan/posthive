@@ -36,7 +36,7 @@ vi.mock("../lib/auth/withAuth.js", () => ({
   getUser: () => ({ id: "u1" }),
   getWorkspaceId: () => "ws",
   getUserWorkspaceId: async () => null,
-  requireAdminRole: async () => null,
+  requireAccountsRole: async () => null,
   setAuthCookies: () => {},
 }));
 vi.mock("../lib/enforcePlan.js", () => ({ enforcePlan: async () => null }));

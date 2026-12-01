@@ -74,6 +74,8 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
         isActive: m.workspace.id === activeWorkspaceId,
         createdAt: m.workspace.createdAt,
         approvalRequired: m.workspace.approvalRequired,
+        // the same rule as the members list: an admin is never limited
+        allGroups: m.allGroups || m.role === "owner" || m.role === "admin",
       })),
     });
   });

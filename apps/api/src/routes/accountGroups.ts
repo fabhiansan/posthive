@@ -1,12 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
-import { withAuth, getUser, getWorkspaceId, requireAdminRole } from "../lib/auth/withAuth.js";
+import { withAuth, getUser, getWorkspaceId, requireAccountsRole } from "../lib/auth/withAuth.js";
 import { GROUP_SELECT, groupStats, toGroupView, type AccountHealth } from "../lib/accountGroups.js";
 
 // Workspace Settings > Account groups. A group has a source account and the accounts it is mirrored to; while mirroring is on, a post
 // for the source also goes to the mirrors (lib/accountGroups.ts: `mirrorTargets`, applied where a post is made and scheduled).
-// Read by every role (the editor limits what a person may pick by the groups they were given); written by owner/admin only.
+// Read by every role (the editor limits what a person may pick by the groups they were given); written by owner/admin and by Marketing with access to all groups (requireAccountsRole).
 
 const NAME_MAX = 80;
 
@@ -61,7 +61,7 @@ export async function accountGroupRoutes(app: FastifyInstance) {
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
     if (!workspaceId) return reply.status(400).send({ error: "No active workspace" });
-    const roleBlocked = await requireAdminRole(userId, workspaceId);
+    const roleBlocked = await requireAccountsRole(userId, workspaceId);
     if (roleBlocked) return reply.status(403).send(roleBlocked);
 
     const parsed = groupBody.safeParse(req.body);
@@ -82,7 +82,7 @@ export async function accountGroupRoutes(app: FastifyInstance) {
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
     if (!workspaceId) return reply.status(400).send({ error: "No active workspace" });
-    const roleBlocked = await requireAdminRole(userId, workspaceId);
+    const roleBlocked = await requireAccountsRole(userId, workspaceId);
     if (roleBlocked) return reply.status(403).send(roleBlocked);
 
     const { id } = req.params as { id: string };
@@ -120,7 +120,7 @@ export async function accountGroupRoutes(app: FastifyInstance) {
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
     if (!workspaceId) return reply.status(400).send({ error: "No active workspace" });
-    const roleBlocked = await requireAdminRole(userId, workspaceId);
+    const roleBlocked = await requireAccountsRole(userId, workspaceId);
     if (roleBlocked) return reply.status(403).send(roleBlocked);
 
     const { id } = req.params as { id: string };

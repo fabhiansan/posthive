@@ -12,6 +12,7 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { apiFetch } from "@/lib/api";
+import { canManageAccounts } from "@/lib/permissions";
 import { designExportImages, designPreviewsOf } from "@/lib/designExport";
 import { crumbLabel, pathOf, scheduledOf } from "@/lib/post-editor";
 import { ActionBar } from "./ActionBar";
@@ -39,7 +40,7 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
   const post = job ? { status: job.status, approvalStatus: job.approvalStatus ?? null, commentText: job.commentText, updatedAt: job.updatedAt } : null;
   const locked = readOnlyReason !== null;
   const [pickedPath, setPickedPath] = useState<"A" | "B" | null>(null);
-  const canConnect = activeWorkspace?.role === "owner" || activeWorkspace?.role === "admin";
+  const canConnect = canManageAccounts(activeWorkspace?.role, activeWorkspace?.allGroups);
   const savedDesign = designExportImages(editor.designExport);
   // The saved design belongs to ONE design instance. Opening another template gives the post a different instance, so the
   // old design's preview is no longer this post's design; never show it on the card of the template that was opened next.

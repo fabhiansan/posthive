@@ -22,7 +22,7 @@ type Props = {
   accounts: ConnectedAccount[];
   groups: AccountGroup[];
   stats: GroupStats;
-  isAdmin: boolean;
+  canManage: boolean;
   reload: () => void;
 };
 
@@ -146,7 +146,7 @@ function GroupDialog({ accounts, initial, onClose, onSaved }: { accounts: Connec
 }
 
 /** The account groups: a source account and what it is mirrored to, with the switch to pause it. */
-export function GroupsTab({ accounts, groups, stats, isAdmin, reload }: Props) {
+export function GroupsTab({ accounts, groups, stats, canManage, reload }: Props) {
   const { success, error: toastError } = useToast();
   const [editing, setEditing] = useState<AccountGroup | "new" | null>(null);
   const [deleting, setDeleting] = useState<AccountGroup | null>(null);
@@ -181,7 +181,7 @@ export function GroupsTab({ accounts, groups, stats, isAdmin, reload }: Props) {
           <h2 id="groups-heading" className="type-head-sb-5 text-brand-800">
             Groups · {groups.length}
           </h2>
-          {isAdmin && (
+          {canManage && (
             <Button onClick={() => setEditing("new")} disabled={accounts.length < 2} title={accounts.length < 2 ? "Connect at least two accounts to make a group." : undefined}>
               <PlusIcon /> Create group
             </Button>
@@ -210,7 +210,7 @@ export function GroupsTab({ accounts, groups, stats, isAdmin, reload }: Props) {
                         {pill && (
                           <button
                             type="button"
-                            disabled={!isAdmin}
+                            disabled={!canManage}
                             onClick={() => toggle(g)}
                             aria-label={g.state === "paused" ? "Turn mirroring on" : "Pause mirroring"}
                             className={cn("inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 type-body-sb-xxs disabled:cursor-default", g.state === "mirroring" ? "bg-green-600/10 text-green-700" : "bg-neutral-100 text-neutral-500")}
@@ -219,7 +219,7 @@ export function GroupsTab({ accounts, groups, stats, isAdmin, reload }: Props) {
                             {pill}
                           </button>
                         )}
-                        {isAdmin && (
+                        {canManage && (
                           <>
                             <Button variant="secondary" className="border-neutral-500 text-neutral-600" onClick={() => setEditing(g)}>
                               Edit group

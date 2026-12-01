@@ -17,6 +17,8 @@ export interface Workspace {
   /** When the signed-in person joined this workspace. */
   joinedAt?: string;
   approvalRequired?: boolean;
+  /** May post to every account group (an admin always). Marketing limited to some groups cannot manage accounts and groups. */
+  allGroups?: boolean;
 }
 
 interface WorkspaceContextValue {

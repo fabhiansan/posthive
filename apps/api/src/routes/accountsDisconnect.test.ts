@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 const h = vi.hoisted(() => ({
   role: "admin" as string | null,
+  allGroups: true,
   groupWrites: [] as Array<Record<string, unknown>>,
   deleted: [] as string[],
 }));
@@ -27,7 +28,7 @@ vi.mock("../lib/auth/withAuth.js", async () => {
     withAuth: async () => {},
     getUser: () => ({ id: "dian" }),
     getWorkspaceId: () => "ws-1",
-    requireAdminRole: async () => (h.role === "owner" || h.role === "admin" ? null : { error: "Only workspace admins can perform this action.", code: "FORBIDDEN" }),
+    requireAccountsRole: async () => ((h.role === "owner" || h.role === "admin" || (h.role === "member" && h.allGroups)) ? null : { error: "Only admins and Marketing with access to all groups can manage accounts and groups.", code: "FORBIDDEN" }),
   };
 });
 vi.mock("../lib/enforcePlan.js", () => ({ enforcePlan: async () => null }));
@@ -46,6 +47,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   h.role = "admin";
+  h.allGroups = true;
   h.groupWrites = [];
   h.deleted = [];
 });
@@ -57,8 +59,15 @@ describe("DELETE /accounts/:id", () => {
     expect(h.deleted).toEqual(["ig"]);
   });
 
-  it("only an admin may disconnect: nothing is touched for anyone else", async () => {
+  it("Marketing with access to all groups may disconnect too", async () => {
     h.role = "member";
+    expect((await app.inject({ method: "DELETE", url: "/accounts/ig" })).statusCode).toBe(204);
+    expect(h.deleted).toEqual(["ig"]);
+  });
+
+  it("Marketing limited to some groups may not disconnect: nothing is touched", async () => {
+    h.role = "member";
+    h.allGroups = false;
     expect((await app.inject({ method: "DELETE", url: "/accounts/ig" })).statusCode).toBe(403);
     expect(h.groupWrites).toEqual([]);
     expect(h.deleted).toEqual([]);

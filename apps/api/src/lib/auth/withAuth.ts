@@ -77,11 +77,23 @@ export async function getWorkspaceRole(userId: string, workspaceId: string): Pro
   return membership?.role ?? null;
 }
 
-/** Returns 403 payload if the user is not owner/admin, null if allowed. */
-export async function requireAdminRole(userId: string, workspaceId: string): Promise<{ error: string; code: string } | null> {
-  const role = await getWorkspaceRole(userId, workspaceId);
-  if (!role || !["owner", "admin"].includes(role)) {
-    return { error: "Only workspace admins can perform this action.", code: "FORBIDDEN" };
+/**
+ * Who may connect, reconnect and disconnect social accounts and change the account groups: the admins, and Marketing with
+ * access to ALL groups. A Marketing person limited to some groups may not: they could put any account in their own group and
+ * post there. The designer never does.
+ */
+export function mayManageAccounts(role: string | null | undefined, allGroups: boolean): boolean {
+  return role === "owner" || role === "admin" || (role === "member" && allGroups);
+}
+
+/** Returns 403 payload if the user may not manage the accounts and groups (see mayManageAccounts), null if allowed. */
+export async function requireAccountsRole(userId: string, workspaceId: string): Promise<{ error: string; code: string } | null> {
+  const m = await prisma.workspaceMember.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId } },
+    select: { role: true, allGroups: true },
+  });
+  if (!m || !mayManageAccounts(m.role, m.allGroups)) {
+    return { error: "Only admins and Marketing with access to all groups can manage accounts and groups.", code: "FORBIDDEN" };
   }
   return null;
 }

@@ -4,7 +4,24 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../prisma.js", () => ({ prisma: {} }));
 
-import { MANAGE_ROLES, isDraftVisibleTo, isManageRole, jobVisibilityWhere } from "./withAuth.js";
+import { MANAGE_ROLES, isDraftVisibleTo, isManageRole, jobVisibilityWhere, mayManageAccounts } from "./withAuth.js";
+
+// Accounts and groups: the admins, and Marketing with access to all groups. A limited Marketing person could put any account
+// in their own group, so they only read.
+describe("mayManageAccounts", () => {
+  it.each([
+    ["owner", true, true],
+    ["admin", true, true],
+    ["admin", false, true],
+    ["member", true, true],
+    ["member", false, false],
+    ["designer", true, false],
+    [null, true, false],
+    [undefined, true, false],
+  ] as const)("%s (allGroups %s) -> %s", (role, allGroups, expected) => {
+    expect(mayManageAccounts(role, allGroups)).toBe(expected);
+  });
+});
 
 describe("isManageRole", () => {
   it.each(["owner", "admin"])("%s approves", (role) => {

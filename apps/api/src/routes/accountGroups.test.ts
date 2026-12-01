@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 const h = vi.hoisted(() => ({
   role: "admin" as string | null,
+  allGroups: true,
   accounts: new Map<string, { id: string; platform: string; expiresAt: Date | null }>(),
   groups: new Map<string, { id: string; name: string; sourceAccountId: string | null; mirroring: boolean; members: { accountId: string }[] }>(),
   calls: [] as string[],
@@ -52,7 +53,7 @@ vi.mock("../lib/auth/withAuth.js", async () => {
     withAuth: async () => {},
     getUser: () => ({ id: "dian" }),
     getWorkspaceId: () => "ws-1",
-    requireAdminRole: async () => (h.role === "owner" || h.role === "admin" ? null : { error: "Only workspace admins can perform this action.", code: "FORBIDDEN" }),
+    requireAccountsRole: async () => ((h.role === "owner" || h.role === "admin" || (h.role === "member" && h.allGroups)) ? null : { error: "Only admins and Marketing with access to all groups can manage accounts and groups.", code: "FORBIDDEN" }),
   };
 });
 
@@ -69,6 +70,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   h.role = "admin";
+  h.allGroups = true;
   h.calls = [];
   h.accounts = new Map([
     ["ig", { id: "ig", platform: "instagram", expiresAt: null }],
@@ -100,12 +102,25 @@ describe("reading", () => {
 });
 
 describe("writing", () => {
-  it.each(["member", "designer", null])("%s cannot create, change or delete: 403 and nothing is written", async (role) => {
+  it.each([
+    ["a designer", "designer", true],
+    ["no role", null, true],
+    ["Marketing limited to some groups", "member", false],
+  ] as const)("%s cannot create, change or delete: 403 and nothing is written", async (_who, role, allGroups) => {
     h.role = role;
+    h.allGroups = allGroups;
     expect((await post({ name: "G", sourceAccountId: "ig", mirrorAccountIds: ["li"] })).statusCode).toBe(403);
     expect((await patch("g1", { mirroring: false })).statusCode).toBe(403);
     expect((await app.inject({ method: "DELETE", url: "/account-groups/g1" })).statusCode).toBe(403);
     expect(h.calls).toEqual([]);
+  });
+
+  it("Marketing with access to all groups writes like an admin", async () => {
+    h.role = "member";
+    h.allGroups = true;
+    expect((await post({ name: "G", sourceAccountId: "ig", mirrorAccountIds: ["li"] })).statusCode).toBe(201);
+    expect((await patch("g1", { mirroring: false })).statusCode).toBe(200);
+    expect((await app.inject({ method: "DELETE", url: "/account-groups/g1" })).statusCode).toBe(204);
   });
 
   it("creates a group: the source is also a member, and mirroring is on by default", async () => {

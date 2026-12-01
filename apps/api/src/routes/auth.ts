@@ -5,7 +5,7 @@ import { encrypt } from "../lib/encryption.js";
 import { prisma } from "../lib/prisma.js";
 import { getPlan } from "../lib/plans.js";
 import { enforcePlan } from "../lib/enforcePlan.js";
-import { withAuth, getUser, getWorkspaceId, requireAdminRole, setAuthCookies } from "../lib/auth/withAuth.js";
+import { withAuth, getUser, getWorkspaceId, requireAccountsRole, setAuthCookies } from "../lib/auth/withAuth.js";
 import { createLocalTokens } from "../lib/auth/localAuth.js";
 import { findOrCreateOAuthUser } from "../lib/auth/oauthUser.js";
 import { safeReturnTo } from "../lib/auth/returnTo.js";
@@ -268,7 +268,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const credentials = encrypt(JSON.stringify({ accessToken: longLivedToken, userId: threadsUserId }));
     const workspaceId = await getUserWorkspaceId(userId);
     if (workspaceId) {
-      const roleBlocked = await requireAdminRole(userId, workspaceId);
+      const roleBlocked = await requireAccountsRole(userId, workspaceId);
       if (roleBlocked) return reply.redirect(buildRedirect(redirectBase, { error: roleBlocked.error }));
     }
     const threadsExisting = await prisma.account.findFirst({
@@ -413,7 +413,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const credentials = encrypt(JSON.stringify({ accessToken: longToken, userId: igUserId, expiresAt: expiresAt.toISOString(), ...(shortLivedFallback && { shortLivedFallback: true }) }));
     const workspaceId = await getUserWorkspaceId(userId);
     if (workspaceId) {
-      const roleBlocked = await requireAdminRole(userId, workspaceId);
+      const roleBlocked = await requireAccountsRole(userId, workspaceId);
       if (roleBlocked) return reply.redirect(buildRedirect(redirectBase, { error: roleBlocked.error }));
     }
     const existing = await prisma.account.findFirst({ where: workspaceId ? { platform: "instagram", displayName, workspaceId } : { platform: "instagram", displayName, userId } });
@@ -531,7 +531,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const expiresAt = new Date(Date.now() + expiresIn * 1000);
     const workspaceId = await getUserWorkspaceId(userId);
     if (workspaceId) {
-      const roleBlocked = await requireAdminRole(userId, workspaceId);
+      const roleBlocked = await requireAccountsRole(userId, workspaceId);
       if (roleBlocked) return reply.redirect(buildRedirect(redirectBase, { error: roleBlocked.error }));
     }
     const existing = await prisma.account.findFirst({ where: workspaceId ? { platform: "linkedin", displayName, workspaceId } : { platform: "linkedin", displayName, userId } });
@@ -553,7 +553,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post("/auth/threads/manual", { preHandler: [withAuth] }, async (req, reply) => {
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
-    const roleBlocked = await requireAdminRole(userId, workspaceId);
+    const roleBlocked = await requireAccountsRole(userId, workspaceId);
     if (roleBlocked) return reply.status(403).send(roleBlocked);
     const { accessToken } = req.body as { accessToken: string };
     if (!accessToken) return reply.status(400).send({ error: "accessToken required" });
@@ -672,7 +672,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
     const workspaceId = await getUserWorkspaceId(userId);
     if (workspaceId) {
-      const roleBlocked = await requireAdminRole(userId, workspaceId);
+      const roleBlocked = await requireAccountsRole(userId, workspaceId);
       if (roleBlocked) return reply.redirect(`${WEB_URL}/accounts?error=${encodeURIComponent(roleBlocked.error)}`);
     }
     const existing = await prisma.account.findFirst({
@@ -836,7 +836,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
     const workspaceId = await getUserWorkspaceId(userId);
     if (workspaceId) {
-      const roleBlocked = await requireAdminRole(userId, workspaceId);
+      const roleBlocked = await requireAccountsRole(userId, workspaceId);
       if (roleBlocked) return reply.redirect(`${WEB_URL}/accounts?error=${encodeURIComponent(roleBlocked.error)}`);
     }
     const existing = await prisma.account.findFirst({
@@ -963,7 +963,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const expiresAt = new Date(Date.now() + (expiresIn - 60) * 1000);
     const workspaceId = await getUserWorkspaceId(userId);
     if (workspaceId) {
-      const roleBlocked = await requireAdminRole(userId, workspaceId);
+      const roleBlocked = await requireAccountsRole(userId, workspaceId);
       if (roleBlocked) return reply.redirect(buildRedirect(redirectBase, { error: roleBlocked.error }));
     }
     const existing = await prisma.account.findFirst({ where: workspaceId ? { platform: "youtube", displayName, workspaceId } : { platform: "youtube", displayName, userId } });
@@ -1073,7 +1073,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const expiresAt = new Date(Date.now() + (expiresIn - 60) * 1000);
     const workspaceId = await getUserWorkspaceId(userId);
     if (workspaceId) {
-      const roleBlocked = await requireAdminRole(userId, workspaceId);
+      const roleBlocked = await requireAccountsRole(userId, workspaceId);
       if (roleBlocked) return reply.redirect(buildRedirect(redirectBase, { error: roleBlocked.error }));
     }
     const existing = await prisma.account.findFirst({
@@ -1189,7 +1189,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const credentials = encrypt(JSON.stringify({ accessToken, accessSecret, twitterUserId }));
     const workspaceId = await getUserWorkspaceId(userId);
     if (workspaceId) {
-      const roleBlocked = await requireAdminRole(userId, workspaceId);
+      const roleBlocked = await requireAccountsRole(userId, workspaceId);
       if (roleBlocked) return reply.redirect(buildRedirect(redirectTo, { error: roleBlocked.error }));
     }
     const existing = await prisma.account.findFirst({ where: workspaceId ? { platform: "twitter", displayName, workspaceId } : { platform: "twitter", displayName, userId } });
@@ -1359,7 +1359,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
     const workspaceId = await getUserWorkspaceId(userId);
     if (workspaceId) {
-      const roleBlocked = await requireAdminRole(userId, workspaceId);
+      const roleBlocked = await requireAccountsRole(userId, workspaceId);
       if (roleBlocked) return reply.redirect(buildRedirect(redirectBase, { error: roleBlocked.error }));
     }
     const existing = await prisma.account.findFirst({ where: workspaceId ? { platform: "pinterest", displayName, workspaceId } : { platform: "pinterest", displayName, userId } });
@@ -1550,7 +1550,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
     const workspaceId = await getUserWorkspaceId(userId);
     if (workspaceId) {
-      const roleBlocked = await requireAdminRole(userId, workspaceId);
+      const roleBlocked = await requireAccountsRole(userId, workspaceId);
       if (roleBlocked) return reply.redirect(buildRedirect(redirectBase, { error: roleBlocked.error }));
     }
     // Connect all pages the user manages (or just the first one if many)
@@ -1585,7 +1585,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post("/auth/telegram", { preHandler: [withAuth] }, async (req, reply) => {
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
-    const roleBlocked = await requireAdminRole(userId, workspaceId);
+    const roleBlocked = await requireAccountsRole(userId, workspaceId);
     if (roleBlocked) return reply.status(403).send(roleBlocked);
     const { botToken, chatId } = req.body as { botToken?: string; chatId?: string };
     if (!botToken?.trim() || !chatId?.trim()) {
@@ -1616,7 +1616,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post("/auth/lemmy", { preHandler: [withAuth] }, async (req, reply) => {
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
-    const roleBlocked = await requireAdminRole(userId, workspaceId);
+    const roleBlocked = await requireAccountsRole(userId, workspaceId);
     if (roleBlocked) return reply.status(403).send(roleBlocked);
     const { instanceUrl, username, password, community } = req.body as {
       instanceUrl?: string; username?: string; password?: string; community?: string;
@@ -1794,7 +1794,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post("/auth/discord/connect", { preHandler: [withAuth] }, async (req, reply) => {
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
-    const roleBlocked = await requireAdminRole(userId, workspaceId);
+    const roleBlocked = await requireAccountsRole(userId, workspaceId);
     if (roleBlocked) return reply.status(403).send(roleBlocked);
     const { guildId, guildName, channelId, channelName } = req.body as {
       guildId: string; guildName: string; channelId: string; channelName: string;
@@ -1937,7 +1937,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const credentials = encryptTumblrCredentials({ accessToken, accessSecret, blogName });
     const workspaceId = await getUserWorkspaceId(userId);
     if (workspaceId) {
-      const roleBlocked = await requireAdminRole(userId, workspaceId);
+      const roleBlocked = await requireAccountsRole(userId, workspaceId);
       if (roleBlocked) return reply.redirect(buildRedirect(redirectTo, { error: roleBlocked.error }));
     }
     const existing = await prisma.account.findFirst({ where: workspaceId ? { platform: "tumblr", displayName, workspaceId } : { platform: "tumblr", displayName, userId } });
@@ -2418,7 +2418,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const expiresAt = new Date(Date.now() + expiresIn * 1000);
     const workspaceId = await getUserWorkspaceId(userId);
     if (workspaceId) {
-      const roleBlocked = await requireAdminRole(userId, workspaceId);
+      const roleBlocked = await requireAccountsRole(userId, workspaceId);
       if (roleBlocked) return reply.redirect(buildRedirect(redirectBase, { error: roleBlocked.error }));
     }
     const existing = await prisma.account.findFirst({

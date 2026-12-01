@@ -23,7 +23,7 @@ type Props = {
   stats: Record<string, number>;
   groups: AccountGroup[];
   plan: PlanStatus | null;
-  isAdmin: boolean;
+  canManage: boolean;
   reload: () => void;
 };
 
@@ -67,7 +67,7 @@ function Row({ icon, title, subtitle, state, head, tail, action, alert }: { icon
 }
 
 /** The social accounts of the workspace: the ones connected, then the platforms that can still be connected. */
-export function PlatformTab({ accounts, stats, groups, plan, isAdmin, reload }: Props) {
+export function PlatformTab({ accounts, stats, groups, plan, canManage, reload }: Props) {
   const { success, error: toastError } = useToast();
   const [dialog, setDialog] = useState<ConnectDialog | null>(null);
   const [threadsToken, setThreadsToken] = useState(false);
@@ -105,10 +105,10 @@ export function PlatformTab({ accounts, stats, groups, plan, isAdmin, reload }: 
     window.location.href = method.url;
   }
 
-  const blocked = (platform: string) => connectBlockedReason({ isAdmin, planStatus: plan, accountCount: accounts.length, platform });
+  const blocked = (platform: string) => connectBlockedReason({ canManage, planStatus: plan, accountCount: accounts.length, platform });
 
   function ConnectButton({ platform, reconnectUrl }: { platform: string; reconnectUrl?: string }) {
-    const why = reconnectUrl ? (isAdmin ? null : "Only workspace admins can connect accounts.") : blocked(platform);
+    const why = reconnectUrl ? (canManage ? null : "Only admins and Marketing with access to all groups can connect accounts.") : blocked(platform);
     return (
       <Button
         variant={reconnectUrl ? "default" : "secondary"}
@@ -157,7 +157,7 @@ export function PlatformTab({ accounts, stats, groups, plan, isAdmin, reload }: 
           <h2 id="connected-heading" className="type-head-sb-5 text-brand-800">
             Connected accounts · {accounts.length}
           </h2>
-          {isAdmin && firstFree && (
+          {canManage && firstFree && (
             <Button onClick={() => connect(firstFree)} disabled={Boolean(blocked(firstFree))} title={blocked(firstFree) ?? undefined}>
               <PlusIcon /> Connect account
             </Button>
@@ -192,7 +192,7 @@ export function PlatformTab({ accounts, stats, groups, plan, isAdmin, reload }: 
                             {refreshing === a.id ? "…" : "Refresh"}
                           </Button>
                         )}
-                        <Button variant="secondary" className="border-neutral-500 text-neutral-600" disabled={!isAdmin} title={isAdmin ? undefined : "Only workspace admins can manage accounts."} onClick={() => setDisconnect(a)}>
+                        <Button variant="secondary" className="border-neutral-500 text-neutral-600" disabled={!canManage} title={canManage ? undefined : "Only admins and Marketing with access to all groups can manage accounts."} onClick={() => setDisconnect(a)}>
                           Manage
                         </Button>
                       </div>
@@ -225,10 +225,10 @@ export function PlatformTab({ accounts, stats, groups, plan, isAdmin, reload }: 
                 subtitle={NOT_CONNECTED_LINE}
                 state="not_connected"
                 head={method.kind === "oauth" ? "Connect with your account" : method.kind === "dialog" ? "Connect with a login or token" : "Not available yet"}
-                tail={method.kind === "unavailable" ? method.reason : isAdmin ? "Takes a minute" : "Needs an admin"}
+                tail={method.kind === "unavailable" ? method.reason : canManage ? "Takes a minute" : "Needs an admin"}
                 action={
                   <div className="flex items-center gap-2">
-                    {p === "threads" && isAdmin && (
+                    {p === "threads" && canManage && (
                       <Button variant="ghost" onClick={() => setThreadsToken(true)}>
                         Use a token
                       </Button>

@@ -10,6 +10,7 @@ import {
   platformState,
   reconnectBanner,
   tabFromQuery,
+  tabsFor,
   tabSubtitle,
   teamCounts,
   type AccountGroup,
@@ -25,6 +26,14 @@ describe("the tabs", () => {
   it("the one in the address, else Platform", () => {
     expect([tabFromQuery("groups"), tabFromQuery("team"), tabFromQuery("platform")]).toEqual(["groups", "team", "platform"]);
     expect([tabFromQuery(null), tabFromQuery(undefined), tabFromQuery("nope"), tabFromQuery("")]).toEqual(["platform", "platform", "platform", "platform"]);
+  });
+
+  it("Team is the admins' only: Marketing does not see the tab and ?tab=team falls back to Platform", () => {
+    expect(tabsFor(true).map((t) => t.id)).toEqual(["platform", "groups", "team"]);
+    expect(tabsFor(false).map((t) => t.id)).toEqual(["platform", "groups"]);
+    expect(tabFromQuery("team", false)).toBe("platform");
+    expect(tabFromQuery("groups", false)).toBe("groups");
+    expect(tabFromQuery("team", true)).toBe("team");
   });
 
   it("each has its own line under the title", () => {

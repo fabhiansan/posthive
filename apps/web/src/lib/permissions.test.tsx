@@ -4,6 +4,7 @@ import { cleanup, renderHook } from "@testing-library/react";
 import {
   canAccessPage,
   canEditContent,
+  canManageAccounts,
   canManageTemplates,
   canReview,
   isAdminRole,
@@ -52,12 +53,36 @@ describe("role predicates (docs/role-access-matrix.md)", () => {
   });
 });
 
+// Connect and disconnect accounts, change the account groups: the admins, and Marketing with access to all groups. Marketing limited to
+// some groups only reads (it could put any account in its own group). The API says the same (mayManageAccounts).
+describe("canManageAccounts", () => {
+  it.each([
+    ["owner", true, true],
+    ["admin", true, true],
+    ["admin", false, true],
+    ["member", true, true],
+    ["member", undefined, true],
+    ["member", false, false],
+    ["designer", true, false],
+    [null, true, false],
+    [undefined, true, false],
+  ] as const)("%s (allGroups %s) -> %s", (role, allGroups, expected) => {
+    expect(canManageAccounts(role, allGroups)).toBe(expected);
+  });
+});
+
 describe("page access", () => {
   const open = (path: string) => ROLES.filter((r) => canAccessPage(path, r));
 
-  it("settings (and the old accounts, groups and team addresses that forward to it), integrations and billing are for owner and admin", () => {
-    for (const p of ["/accounts", "/groups", "/team", "/settings", "/settings?tab=team", "/integrations", "/billing"]) {
+  it("integrations, billing and the old team address are for owner and admin", () => {
+    for (const p of ["/team", "/integrations", "/billing"]) {
       expect(open(p), p).toEqual(["owner", "admin"]);
+    }
+  });
+
+  it("settings (and the old accounts and groups addresses that forward to it) are also Marketing's: its Platform and Account groups tabs", () => {
+    for (const p of ["/accounts", "/groups", "/settings", "/settings?tab=groups"]) {
+      expect(open(p), p).toEqual(["owner", "admin", "member"]);
     }
   });
 
@@ -88,7 +113,8 @@ describe("page access", () => {
   });
 
   it("a sub-path follows its parent, and a page that is not listed is open", () => {
-    expect(canAccessPage("/accounts/anything", "member")).toBe(false);
+    expect(canAccessPage("/accounts/anything", "designer")).toBe(false);
+    expect(canAccessPage("/team/anything", "member")).toBe(false);
     expect(canAccessPage("/profile", "designer")).toBe(true);
   });
 

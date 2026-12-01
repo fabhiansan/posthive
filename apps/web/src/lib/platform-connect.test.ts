@@ -51,14 +51,14 @@ describe("tokenStatus", () => {
 });
 
 describe("connectBlockedReason", () => {
-  const ok = { isAdmin: true, planStatus: plan(), accountCount: 1, platform: "linkedin" };
+  const ok = { canManage: true, planStatus: plan(), accountCount: 1, platform: "linkedin" };
 
   it("nothing blocks an admin with room left", () => {
     expect(connectBlockedReason(ok)).toBeNull();
   });
 
   it("only an admin connects", () => {
-    expect(connectBlockedReason({ ...ok, isAdmin: false })).toBe("Only workspace admins can connect accounts.");
+    expect(connectBlockedReason({ ...ok, canManage: false })).toBe("Only admins and Marketing with access to all groups can connect accounts.");
   });
 
   it("a cancelled subscription and the plan's account limit, in the old words", () => {

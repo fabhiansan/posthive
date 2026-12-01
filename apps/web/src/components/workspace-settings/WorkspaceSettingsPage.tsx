@@ -14,8 +14,8 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useWorkspace, type Workspace } from "@/context/WorkspaceContext";
 import { apiFetch } from "@/lib/api";
 import { type ConnectedAccount, type PlanStatus } from "@/lib/platform-connect";
-import { isAdminRole, isOwnerRole } from "@/lib/permissions";
-import { SETTINGS_TABS, fetchGroups, fetchTeam, tabFromQuery, tabSubtitle, type GroupList, type SettingsTab, type TeamData } from "@/lib/workspace-settings";
+import { canManageAccounts, isAdminRole, isOwnerRole } from "@/lib/permissions";
+import { fetchGroups, fetchTeam, tabFromQuery, tabSubtitle, tabsFor, type GroupList, type SettingsTab, type TeamData } from "@/lib/workspace-settings";
 import { useAsync } from "@/lib/useDesignTasks";
 
 const EMPTY_GROUPS: GroupList = { groups: [], stats: { groups: 0, mirroring: 0, inGroups: 0, ungrouped: 0 } };
@@ -71,7 +71,9 @@ function SettingsOf({ workspace: activeWorkspace }: { workspace: Workspace }) {
   const { refresh } = useWorkspace();
   const isAdmin = isAdminRole(activeWorkspace.role);
   const isOwner = isOwnerRole(activeWorkspace.role);
-  const tab = tabFromQuery(params.get("tab"));
+  // connect and disconnect accounts, change the groups: the admins, and Marketing with access to all groups
+  const canManage = canManageAccounts(activeWorkspace.role, activeWorkspace.allGroups);
+  const tab = tabFromQuery(params.get("tab"), isAdmin);
   const { data, loading, error, reload } = useSettingsData(activeWorkspace.id, isAdmin);
 
   // The tab lives in the address, so a link, a reload and the OAuth return all land on the same one
@@ -84,12 +86,12 @@ function SettingsOf({ workspace: activeWorkspace }: { workspace: Workspace }) {
   const wsId = activeWorkspace.id;
   const body = useMemo(() => {
     if (!data) return null;
-    if (tab === "groups") return <GroupsTab accounts={data.accounts} groups={data.groups.groups} stats={data.groups.stats} isAdmin={isAdmin} reload={reload} />;
+    if (tab === "groups") return <GroupsTab accounts={data.accounts} groups={data.groups.groups} stats={data.groups.stats} canManage={canManage} reload={reload} />;
     if (tab === "team") {
       return <TeamTab workspaceId={wsId} team={data.team} groups={data.groups.groups} isAdmin={isAdmin} isOwner={isOwner} approvalRequired={activeWorkspace.approvalRequired ?? false} onApprovalChanged={refresh} reload={reload} />;
     }
-    return <PlatformTab accounts={data.accounts} stats={data.stats} groups={data.groups.groups} plan={data.plan} isAdmin={isAdmin} reload={reload} />;
-  }, [data, tab, wsId, isAdmin, isOwner, activeWorkspace.approvalRequired, reload, refresh]);
+    return <PlatformTab accounts={data.accounts} stats={data.stats} groups={data.groups.groups} plan={data.plan} canManage={canManage} reload={reload} />;
+  }, [data, tab, wsId, isAdmin, isOwner, canManage, activeWorkspace.approvalRequired, reload, refresh]);
 
   return (
     // The shell clips its content, so the page scrolls inside this box
@@ -99,7 +101,7 @@ function SettingsOf({ workspace: activeWorkspace }: { workspace: Workspace }) {
 
         <Tabs value={tab} onValueChange={(v) => pick(v as SettingsTab)} className="min-w-0 max-w-full">
           <TabsList aria-label="Workspace settings" className="max-w-full flex-wrap justify-start">
-            {SETTINGS_TABS.map((t) => (
+            {tabsFor(isAdmin).map((t) => (
               <TabsTrigger key={t.id} value={t.id} className="group-data-[variant=default]/tabs-list:px-5 group-data-[variant=default]/tabs-list:py-2">
                 {t.label}
               </TabsTrigger>

@@ -7,7 +7,7 @@ import { decodeNsec, generateNostrKeypair, fetchNostrProfile } from "../adapters
 import { nip19 } from "nostr-tools";
 import { decrypt, encrypt } from "../lib/encryption.js";
 import { prisma } from "../lib/prisma.js";
-import { withAuth, getUser, getWorkspaceId, requireAdminRole } from "../lib/auth/withAuth.js";
+import { withAuth, getUser, getWorkspaceId, requireAccountsRole } from "../lib/auth/withAuth.js";
 import { enforcePlan } from "../lib/enforcePlan.js";
 import type { StorageAdapter } from "../lib/storage.js";
 import { downloadAndStoreAvatar } from "../lib/avatarStore.js";
@@ -27,7 +27,7 @@ export async function accountRoutes(app: FastifyInstance, opts: { storage: Stora
   app.post("/accounts/bluesky", { preHandler: [withAuth] }, async (req, reply) => {
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
-    const roleBlocked = await requireAdminRole(userId, workspaceId);
+    const roleBlocked = await requireAccountsRole(userId, workspaceId);
     if (roleBlocked) return reply.status(403).send(roleBlocked);
     const parsed = connectBlueskyBody.safeParse(req.body);
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
@@ -90,7 +90,7 @@ export async function accountRoutes(app: FastifyInstance, opts: { storage: Stora
   app.post("/accounts/nostr", { preHandler: [withAuth] }, async (req, reply) => {
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
-    const roleBlocked = await requireAdminRole(userId, workspaceId);
+    const roleBlocked = await requireAccountsRole(userId, workspaceId);
     if (roleBlocked) return reply.status(403).send(roleBlocked);
     const { nsec } = req.body as { nsec?: string };
     if (!nsec?.trim()) return reply.status(400).send({ error: "nsec is required" });
@@ -370,7 +370,7 @@ export async function accountRoutes(app: FastifyInstance, opts: { storage: Stora
   app.delete("/accounts/:id", { preHandler: [withAuth] }, async (req, reply) => {
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
-    const roleBlocked = await requireAdminRole(userId, workspaceId);
+    const roleBlocked = await requireAccountsRole(userId, workspaceId);
     if (roleBlocked) return reply.status(403).send(roleBlocked);
     const { id } = req.params as { id: string };
     const account = await prisma.account.findFirst({ where: { id, workspaceId } });

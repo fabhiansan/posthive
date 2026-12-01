@@ -128,11 +128,11 @@ export function allowTwitter(plan: Pick<PlanStatus, "plan"> | null): boolean {
 }
 
 /** Why the connect button of a platform is off, in the words the old page used, or null when it can be used. */
-export function connectBlockedReason(input: { isAdmin: boolean; planStatus: PlanStatus | null; accountCount: number; platform: string }): string | null {
+export function connectBlockedReason(input: { canManage: boolean; planStatus: PlanStatus | null; accountCount: number; platform: string }): string | null {
   const method = CONNECT[input.platform as PlatformId];
   if (method?.kind === "unavailable") return method.reason;
   if (input.platform === "twitter" && !allowTwitter(input.planStatus)) return "X/Twitter posting is available on the Pro and Team plans.";
-  if (!input.isAdmin) return "Only workspace admins can connect accounts.";
+  if (!input.canManage) return "Only admins and Marketing with access to all groups can connect accounts.";
   const plan = input.planStatus;
   if (plan?.planStatus === "cancelled") return "Your subscription is cancelled. Resubscribe to connect new accounts.";
   if (plan && input.accountCount >= plan.maxAccounts) return `You've reached your ${plan.maxAccounts}-account limit. Disconnect an account or upgrade your plan.`;

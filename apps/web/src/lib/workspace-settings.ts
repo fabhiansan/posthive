@@ -13,9 +13,12 @@ export const SETTINGS_TABS = [
 ] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
 
-/** The tab named by `?tab=`; anything else is Platform, the first. */
-export function tabFromQuery(value: string | null | undefined): SettingsTab {
-  return SETTINGS_TABS.some((t) => t.id === value) ? (value as SettingsTab) : "platform";
+/** The tabs a person sees: Team (people and roles) is the admins' only. */
+export const tabsFor = (isAdmin: boolean) => SETTINGS_TABS.filter((t) => isAdmin || t.id !== "team");
+
+/** The tab named by `?tab=`; anything else, or a tab the person may not see, is Platform, the first. */
+export function tabFromQuery(value: string | null | undefined, isAdmin = true): SettingsTab {
+  return tabsFor(isAdmin).some((t) => t.id === value) ? (value as SettingsTab) : "platform";
 }
 
 export const tabSubtitle = (tab: SettingsTab): string => SETTINGS_TABS.find((t) => t.id === tab)!.subtitle;

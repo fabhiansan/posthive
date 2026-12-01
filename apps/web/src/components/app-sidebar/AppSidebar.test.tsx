@@ -74,29 +74,32 @@ describe("AppSidebar: links by role", () => {
     }
   });
 
-  it("a member gets no manage pages and no Add account", () => {
+  it("a member gets no billing; Add account only with access to all groups", () => {
     h.workspace = { id: "w1", name: "Postly Studio", role: "member", isActive: true };
+    const { unmount } = render(<Shell />);
+    expect(labels().some((l) => l.startsWith("Billing"))).toBe(false);
+    expect(labels().some((l) => l.startsWith("Add account"))).toBe(true);
+    unmount();
+    h.workspace = { id: "w1", name: "Postly Studio", role: "member", isActive: true, allGroups: false };
     render(<Shell />);
-    for (const gone of ["Billing", "Add account"]) {
-      expect(labels().some((l) => l.startsWith(gone)), gone).toBe(false);
-    }
+    expect(labels().some((l) => l.startsWith("Add account"))).toBe(false);
     expect(labels().some((l) => l.startsWith("Import quarter plan"))).toBe(true);
     expect(screen.queryByText("Workspace")).toBeNull();
   });
 
-  it("Setting & integration opens /settings for an admin and My profile for a member", () => {
+  it("Setting & integration opens /settings for an admin and My profile for a designer", () => {
     const hrefOfSetting = () => screen.getByRole("link", { name: /Setting & integration/ }).getAttribute("href");
     h.workspace = { id: "w1", name: "Postly Studio", role: "admin", isActive: true };
     const { unmount } = render(<Shell />);
     expect(hrefOfSetting()).toBe("/settings");
     unmount();
-    h.workspace = { id: "w1", name: "Postly Studio", role: "member", isActive: true };
+    h.workspace = { id: "w1", name: "Postly Studio", role: "designer", isActive: true };
     render(<Shell />);
     expect(hrefOfSetting()).toBe("/profile");
   });
 
   it("the row is the one that lights up on /profile", () => {
-    h.workspace = { id: "w1", name: "Postly Studio", role: "member", isActive: true };
+    h.workspace = { id: "w1", name: "Postly Studio", role: "designer", isActive: true };
     h.pathname = "/profile";
     render(<Shell />);
     expect(screen.getByRole("link", { name: /Setting & integration/ }).getAttribute("aria-current")).toBe("page");

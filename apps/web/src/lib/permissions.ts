@@ -44,6 +44,15 @@ export function isAdminRole(role: string | null | undefined): boolean {
   return role === "owner" || role === "admin";
 }
 
+/**
+ * Connect, reconnect and disconnect social accounts and change the account groups (Workspace Settings > Platform, Account groups):
+ * the admins, and Marketing with access to ALL groups. Marketing limited to some groups only reads, or they could put any account
+ * in their own group. The same rule as the API (mayManageAccounts). `allGroups` unknown counts as all (an older answer).
+ */
+export function canManageAccounts(role: string | null | undefined, allGroups: boolean | undefined = true): boolean {
+  return isAdminRole(role) || (role === "member" && allGroups);
+}
+
 /** Only the workspace owner: change roles, delete the workspace, cancel or change the plan. */
 export function isOwnerRole(role: string | null | undefined): boolean {
   return role === "owner";
@@ -94,10 +103,11 @@ const PAGE_ACCESS: Record<string, readonly AppRole[]> = {
   "/compose": ["owner", "admin", "member"],
   "/jobs/import": ["owner", "admin", "member"],
   "/analytics": ["owner", "admin", "member"],
-  "/accounts": ["owner", "admin"],
-  "/groups": ["owner", "admin"],
+  // Marketing opens Workspace Settings for the Platform and Account groups tabs; its Team tab is the admins' only (the page hides it)
+  "/accounts": ["owner", "admin", "member"],
+  "/groups": ["owner", "admin", "member"],
   "/team": ["owner", "admin"],
-  "/settings": ["owner", "admin"],
+  "/settings": ["owner", "admin", "member"],
   "/integrations": ["owner", "admin"],
   "/billing": ["owner", "admin"],
 };

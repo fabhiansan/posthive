@@ -47,8 +47,12 @@ describe("Setting & integration", () => {
     for (const r of ["owner", "admin"]) expect(setting(r)!.href).toBe("/settings");
   });
 
+  it("opens /settings for Marketing too (its Platform and Account groups tabs)", () => {
+    expect(setting("member")!.href).toBe("/settings");
+  });
+
   it("opens My profile for the roles that may not open /settings, so the row is still there", () => {
-    for (const r of ["member", "designer", "nobody"]) expect(setting(r)!.href, r).toBe(PROFILE_HREF);
+    for (const r of ["designer", "nobody"]) expect(setting(r)!.href, r).toBe(PROFILE_HREF);
     expect(PROFILE_HREF).toBe("/profile");
   });
 
@@ -130,9 +134,9 @@ describe("navGroupsFor / footerItemsFor", () => {
     expect(navGroupsFor("designer")).toEqual(DESIGN_GROUPS);
   });
 
-  it("a member also gets import and analytics, but none of the manage pages", () => {
-    expect(hrefsOf("member")).toEqual(["/dashboard", "/jobs/import", "/jobs", "/tasks", "/analytics", "/templates", "/profile"]);
-    for (const p of ["/library", "/integrations", "/groups", "/settings", "/team", "/billing"]) expect(hrefsOf("member"), p).not.toContain(p);
+  it("a member also gets import, analytics and the settings, but not the admin pages", () => {
+    expect(hrefsOf("member")).toEqual(["/dashboard", "/jobs/import", "/jobs", "/tasks", "/analytics", "/templates", "/settings"]);
+    for (const p of ["/library", "/integrations", "/groups", "/team", "/billing"]) expect(hrefsOf("member"), p).not.toContain(p);
   });
 
   it("a group with nothing left is dropped", () => {
@@ -152,9 +156,9 @@ describe("navGroupsFor / footerItemsFor", () => {
 
   it("Add account points at a page with its own guard", () => {
     expect(ADD_ACCOUNT.href).toBe("/settings?tab=platform");
-    expect(canAccessPage(ADD_ACCOUNT.page, "member")).toBe(false);
+    expect(canAccessPage(ADD_ACCOUNT.page, "designer")).toBe(false);
     expect(canAccessPage(ADD_ACCOUNT.page, "admin")).toBe(true);
-    expect(canAccessPage(ADD_ACCOUNT.href, "member")).toBe(false); // a link with a query is judged by its page
+    expect(canAccessPage(ADD_ACCOUNT.href, "designer")).toBe(false); // a link with a query is judged by its page
   });
 });
 
