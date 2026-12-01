@@ -1,6 +1,6 @@
-# Posthive on the production server (`marketing.playmates.dev`)
+# Lilt on the production server (`marketing.playmates.dev`)
 
-Production deployment of Posthive on a single box with Docker Compose and Caddy TLS. Nothing in this
+Production deployment of Lilt on a single box with Docker Compose and Caddy TLS. Nothing in this
 directory is used by the app itself; it is the operations layer around the unmodified repository.
 
 Two facts drive everything below:

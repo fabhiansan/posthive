@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Posthive deploy on the production server (source of truth: deploy/prod/scripts/deploy.sh).
+# Lilt deploy on the production server (source of truth: deploy/prod/scripts/deploy.sh).
 #
 # Usage: deploy.sh [branch]        default: main
 #

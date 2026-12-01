@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Posthive backup: verified Postgres dump + uploads archive into /root/posthive/backups.
+# Lilt backup: verified Postgres dump + uploads archive into /root/posthive/backups.
 #
 # Usage: backup.sh [label]      e.g. daily | pre-migrate | pre-deploy-<sha7> | manual
 #

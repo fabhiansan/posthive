@@ -1,5 +1,5 @@
 [Unit]
-Description=Daily Posthive backup
+Description=Daily Lilt backup
 
 [Timer]
 OnCalendar=*-*-* 03:17:00 UTC

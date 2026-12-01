@@ -21,7 +21,7 @@ assignees: ''
 <!-- What happened instead? -->
 
 ## Environment
-- Posthive version / commit:
+- Lilt version / commit:
 - Browser (if UI issue):
 - Self-hosted? Yes / No (cloud)
 - Platform affected (Bluesky / Threads / LinkedIn / etc.):

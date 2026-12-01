@@ -1,5 +1,5 @@
 [Unit]
-Description=Posthive verified database and uploads backup
+Description=Lilt verified database and uploads backup
 Requires=docker.service
 After=docker.service
 

@@ -9,7 +9,7 @@ assignees: ''
 ## Platform name
 <!-- e.g. Bluesky, Mastodon instance, TikTok, etc. -->
 
-## Why should Posthive support it?
+## Why should Lilt support it?
 <!-- Who uses it? How popular is it? Any relevant API docs? -->
 
 ## API / docs link

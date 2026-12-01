@@ -1,4 +1,4 @@
-# Contributing to Posthive
+# Contributing to Lilt
 
 Thanks for taking the time to contribute! This is a self-hosted, open-source project and all contributions are welcome.
 
