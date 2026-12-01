@@ -26,8 +26,8 @@ export function wibStart(key: string): Date {
 }
 
 /** The years a calendar can be asked about. Year 0000 is a real day to JavaScript, but its WIB start is a negative year Postgres refuses. */
-const FIRST_YEAR = 2000;
-const LAST_YEAR = 2100;
+export const FIRST_YEAR = 2000;
+export const LAST_YEAR = 2100;
 
 /** A "YYYY-MM-DD" that is a real day (not 2026-02-31) in a year the calendar covers. */
 export function isDateKey(value: unknown): value is string {

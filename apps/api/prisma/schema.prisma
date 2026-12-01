@@ -60,6 +60,7 @@ model User {
   events             Event[]
   workspaceMembers   WorkspaceMember[]
   feedbacks          Feedback[]
+  importedPlans      ContentPlan[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -101,6 +102,7 @@ model Workspace {
   designReviewRequests DesignReviewRequest[]
   designRequests       DesignRequest[]
   notifications        Notification[]
+  contentPlans         ContentPlan[]
 
   // Back-ref for users whose activeWorkspace points here
   activeForUsers User[] @relation("UserActiveWorkspace")
@@ -264,6 +266,9 @@ model PostJob {
 
   // Content-plan import idempotency — hash of title + date + platforms.
   importKey String?
+  // The imported plan file the post came in with (Plan Quartal); null for a post made here.
+  planId String?
+  plan   ContentPlan? @relation(fields: [planId], references: [id], onDelete: SetNull)
 
   // Repeat / evergreen
   repeatInterval String? // "daily" | "weekly" | "monthly"
@@ -291,8 +296,27 @@ model PostJob {
   @@index([workspaceId, scheduledFor, id])
   @@index([workspaceId, approvalStatus])
   @@index([workspaceId, submittedAt])
+  @@index([workspaceId, planId])
   @@index([repeatParentId])
   @@unique([workspaceId, importKey])
+}
+
+// One imported plan file: the name Marketing gave it (or the quarter it was named after), the file, and who imported it when.
+// The posts of the import point back with PostJob.planId.
+model ContentPlan {
+  id           String    @id @default(cuid())
+  workspaceId  String
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name         String
+  fileName     String
+  importedAt   DateTime
+  importedById String?
+  importedBy   User?     @relation(fields: [importedById], references: [id], onDelete: SetNull)
+  posts        PostJob[]
+
+  createdAt DateTime @default(now())
+
+  @@index([workspaceId, importedAt])
 }
 
 // One row per (PostJob × Account).

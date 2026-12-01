@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityOf, channelsOf, importMarker, importSourceOf, safeLink, titleOf, toDetail, toListItem, type DetailRecord, type ListRecord } from "./contentList.js";
+import { activityOf, channelsOf, importSourceOf, safeLink, titleOf, toDetail, toListItem, type DetailRecord, type ListRecord } from "./contentList.js";
 
 const row = (patch: Partial<ListRecord> & { content?: unknown } = {}): ListRecord => {
   const { content, ...rest } = patch;
@@ -123,12 +123,6 @@ describe("importSourceOf", () => {
 
   it("cuts a long file name", () => {
     expect(importSourceOf({ importSource: { fileName: "n".repeat(500), importedAt: "2026-11-13T03:42:00.000Z" } })?.fileName).toHaveLength(200);
-  });
-
-  it("the marker that counts an import's posts is exactly how the commit writes the timestamp", () => {
-    const json = JSON.stringify({ importSource: { fileName: "a.xlsx", importedAt: "2026-11-13T03:42:00.000Z", format: "xlsx" } });
-    expect(json).toContain(importMarker("2026-11-13T03:42:00.000Z"));
-    expect(json).not.toContain(importMarker("2026-11-13T03:42:00.001Z"));
   });
 });
 

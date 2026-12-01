@@ -66,7 +66,7 @@ export async function designExportRoutes(app: FastifyInstance, { storage }: { st
 
     const job = await prisma.postJob.findFirst({
       where: { id, workspaceId },
-      select: { id: true, content: true, status: true, approvalStatus: true, userId: true },
+      select: { id: true, content: true, status: true, approvalStatus: true, scheduledFor: true, userId: true },
     });
     if (!job) return reply.status(404).send({ error: "Job not found" });
     const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
@@ -202,7 +202,7 @@ export async function designExportRoutes(app: FastifyInstance, { storage }: { st
 
     const job = await prisma.postJob.findFirst({
       where: { id, workspaceId },
-      select: { id: true, content: true, status: true, approvalStatus: true, userId: true },
+      select: { id: true, content: true, status: true, approvalStatus: true, scheduledFor: true, userId: true },
     });
     if (!job) return reply.status(404).send({ error: "Job not found" });
     const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);

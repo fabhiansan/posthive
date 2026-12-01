@@ -100,15 +100,6 @@ export function toListItem(job: ListRecord): ListItem {
 
 // ── The file a plan came from ───────────────────────────────────────────────
 
-export interface ImportSource {
-  fileName: string;
-  /** ISO instant of the import. */
-  importedAt: string;
-  importedBy: string | null;
-  /** Posts that came in with that import, the ones this person may see. */
-  count: number;
-}
-
 /** The import a post came in with, as `importSource` in its content. Null for a post made here. */
 export function importSourceOf(content: Record<string, unknown>): { fileName: string; importedAt: string } | null {
   const source = content.importSource;
@@ -118,13 +109,6 @@ export function importSourceOf(content: Record<string, unknown>): { fileName: st
   const at = text(importedAt);
   return name && at && !Number.isNaN(Date.parse(at)) ? { fileName: name.slice(0, 200), importedAt: new Date(at).toISOString() } : null;
 }
-
-/**
- * The text every post of one import carries in its content, to count them: the import's own timestamp, written
- * once per commit. The column is a string, so this is a substring match, and an exact one (an ISO instant has
- * nothing to escape).
- */
-export const importMarker = (importedAt: string): string => `"importedAt":${JSON.stringify(importedAt)}`;
 
 // ── The whole post, for the drawer ──────────────────────────────────────────
 

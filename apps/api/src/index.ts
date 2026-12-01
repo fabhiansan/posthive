@@ -33,6 +33,7 @@ import { accountRoutes } from "./routes/accounts.js";
 import { authRoutes } from "./routes/auth.js";
 import { jobRoutes } from "./routes/jobs.js";
 import { jobsListRoutes } from "./routes/jobsList.js";
+import { planRoutes } from "./routes/plans.js";
 import { designRequestRoutes } from "./routes/designRequests.js";
 import { designTaskRoutes } from "./routes/designTasks.js";
 import { notificationRoutes } from "./routes/notifications.js";
@@ -198,6 +199,7 @@ async function main() {
   await app.register(jobRoutes, { storage });
   await app.register(designExportRoutes, { storage });
   await app.register(jobsListRoutes);
+  await app.register(planRoutes);
   await app.register(designRequestRoutes);
   await app.register(designTaskRoutes);
   await app.register(notificationRoutes);

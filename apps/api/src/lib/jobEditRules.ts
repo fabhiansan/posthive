@@ -1,9 +1,12 @@
 // Who may edit a post, and when an edit sends it back out of design review.
 // Pure so the rules are testable without the database.
+import { PAST_QUARTER, isPastQuarter, pastQuarterMessage } from "./quarter.js";
 
 export interface EditableJobState {
   status: string;
   approvalStatus: string | null;
+  /** Dated in a quarter that is over: read-only (lib/quarter.ts). Left out, nothing is locked. */
+  scheduledFor?: Date | null;
 }
 
 export type EditCheck = { ok: true } | { ok: false; status: 403 | 409; error: string; code?: string };
@@ -31,6 +34,10 @@ export function canEditJob(role: string | null | undefined, job: EditableJobStat
   }
   if (role !== "member" && !((role === "owner" || role === "admin") && !approvalRequired)) {
     return { ok: false, status: 403, error: "Your role cannot edit content.", code: "FORBIDDEN" };
+  }
+  // A quarter that is over: its posts can be read (Plan Quartal) but not changed, by anyone who edits
+  if (isPastQuarter(job.scheduledFor)) {
+    return { ok: false, status: 409, error: pastQuarterMessage(job.scheduledFor as Date), code: PAST_QUARTER };
   }
   if (role === "member" && job.status === "pending") {
     return { ok: false, status: 403, error: APPROVED_MESSAGE, code: "FORBIDDEN" };

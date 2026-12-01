@@ -3,6 +3,8 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { getWorkspaceId, getUser, withAuth, requireContentEditorRole } from "../lib/auth/withAuth.js";
 import { accountsNotAllowed } from "../lib/accountAccess.js";
+import { PLAN_NAME_MAX, defaultPlanName } from "../lib/quarter.js";
+import { isDateKey, wibStart } from "../lib/dashboardData.js";
 import {
   CsvParseError,
   decodeUtf8,
@@ -52,6 +54,8 @@ interface ImportUpload {
   edits?: PlanningEdits;
   /** Which column is read as which field, when the user changed the importer's guess. */
   mapping?: PlanningMapping;
+  /** The name of the plan (commit only); the quarter's own name when it is left out. */
+  planName?: string;
 }
 
 interface ImportAccount {
@@ -131,6 +135,7 @@ async function readUpload(req: FastifyRequest): Promise<ImportUpload> {
   let include: number[] | undefined;
   let edits: PlanningEdits | undefined;
   let mapping: PlanningMapping | undefined;
+  let planName: string | undefined;
 
   for await (const part of req.parts()) {
     if (part.type === "file") {
@@ -168,6 +173,7 @@ async function readUpload(req: FastifyRequest): Promise<ImportUpload> {
     if (part.fieldname === "include") include = parseInclude(String(part.value));
     if (part.fieldname === "edits") edits = parseEdits(String(part.value));
     if (part.fieldname === "mapping") mapping = parseMapping(String(part.value));
+    if (part.fieldname === "planName") planName = String(part.value).trim().slice(0, PLAN_NAME_MAX) || undefined;
   }
 
   if (!file) {
@@ -195,7 +201,7 @@ async function readUpload(req: FastifyRequest): Promise<ImportUpload> {
     );
   }
 
-  return { ...file, format, include, edits, mapping };
+  return { ...file, format, include, edits, mapping, planName };
 }
 
 function resolveTargets(platforms: string[], accounts: ImportAccount[]): {
@@ -270,6 +276,9 @@ function importError(reply: { status: (code: number) => { send: (body: unknown) 
   }
   throw error;
 }
+
+/** A plan cell as a date ("2026-03-05"), or null when it is not one: only used to name the plan. */
+const dateOfCell = (value: string): Date | null => (isDateKey(value.trim()) ? wibStart(value.trim()) : null);
 
 const isUniqueViolation = (err: unknown) =>
   typeof err === "object" && err !== null && (err as { code?: unknown }).code === "P2002";
@@ -347,6 +356,8 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
           },
           rows,
           accountCount,
+          // what the plan is called unless Marketing types another name: the quarter most of its posts are dated in
+          suggestedPlanName: defaultPlanName(parsed.drafts.map((d) => dateOfCell(d.fields.postDate))),
         });
       } catch (error) {
         return importError(reply, error);
@@ -386,14 +397,22 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
         const barred = new Set(await accountsNotAllowed(userId, workspaceId, accounts.map((a) => a.id)));
         const usable = barred.size === 0 ? accounts : accounts.filter((a) => !barred.has(a.id));
 
-        const importedAt = new Date().toISOString();
+        const importedAtDate = new Date();
+        const importedAt = importedAtDate.toISOString();
+        const planName = upload.planName ?? defaultPlanName(plan.rows.map((r) => r.scheduledFor)) ?? "Imported plan";
         type Created = { id: string; sourceRow: number; title: string; scheduledFor: string };
         let created: Created[];
+        let planId = "";
         try {
           // All or nothing: one failed row saves none of them
           created = await prisma.$transaction(
             async (tx) => {
               const out: Created[] = [];
+              const contentPlan = await tx.contentPlan.create({
+                data: { workspaceId, name: planName, fileName: upload.filename.slice(0, 200), importedAt: importedAtDate, importedById: userId },
+                select: { id: true },
+              });
+              planId = contentPlan.id;
               for (const row of plan.rows) {
                 const resolved = resolveTargets(row.platforms, usable);
                 const content = {
@@ -436,6 +455,7 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
                     userId,
                     workspaceId,
                     importKey: row.importKey,
+                    planId: contentPlan.id,
                     ...(resolved.targets.length > 0
                       ? { targets: { create: resolved.targets.map((target) => ({ accountId: target.accountId })) } }
                       : {}),
@@ -464,6 +484,7 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
 
         return reply.status(201).send({
           summary: { totalRows: parsed.totalDataRows, created: created.length },
+          plan: { id: planId, name: planName },
           jobs: created,
         });
       } catch (error) {

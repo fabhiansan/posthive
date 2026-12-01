@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   accounts: [] as Array<{ id: string; platform: string; displayName: string }>,
   taken: [] as Array<{ importKey: string }>,
   created: [] as unknown[],
+  plans: [] as unknown[],
   /** the accounts the person may NOT use (a member limited to some account groups) */
   barred: [] as string[],
 }));
@@ -14,6 +15,12 @@ vi.mock("../lib/accountAccess.js", () => ({ accountsNotAllowed: async (_u: strin
 vi.mock("../lib/prisma.js", () => ({
   prisma: {
     account: { findMany: vi.fn(async () => h.accounts) },
+    contentPlan: {
+      create: vi.fn(async (args: unknown) => {
+        h.plans.push(args);
+        return { id: "plan-1" };
+      }),
+    },
     postJob: {
       findMany: vi.fn(async () => h.taken),
       create: vi.fn(async (args: unknown) => {
@@ -64,6 +71,7 @@ beforeEach(() => {
   h.barred = [];
   h.taken = [];
   h.created = [];
+  h.plans = [];
 });
 
 const post = (url: string, file: { name: string; text: string }, fields?: Record<string, string>) =>
@@ -175,6 +183,24 @@ describe("POST /jobs/import/commit", () => {
     expect(res.statusCode).toBe(201);
     expect(res.json().summary).toEqual({ totalRows: 2, created: 2 });
     expect(h.created).toHaveLength(2);
+  });
+
+  it("saves the plan with the name Marketing typed, the file and the importer, and points every post at it", async () => {
+    const res = await post("/jobs/import/commit", own, { include: "[2,3]", planName: "  Harbolnas 12.12 Campaign " });
+    expect(res.statusCode).toBe(201);
+    expect(h.plans).toEqual([{ data: expect.objectContaining({ workspaceId: "ws-1", name: "Harbolnas 12.12 Campaign", fileName: "plan.csv", importedById: "user-1" }), select: { id: true } }]);
+    expect(h.created.map((c) => (c as { data: { planId: string } }).data.planId)).toEqual(["plan-1", "plan-1"]);
+    expect(res.json().plan).toEqual({ id: "plan-1", name: "Harbolnas 12.12 Campaign" });
+  });
+
+  it("without a name the plan is named after the quarter most of its posts are dated in", async () => {
+    await post("/jobs/import/commit", { name: "plan.csv", text: "Content Title,Post Date,Platform\nA,10-03-2099,LinkedIn\nB,11-03-2099,IG\nC,01-07-2099,IG" }, { include: "[2,3,4]" });
+    expect((h.plans[0] as { data: { name: string } }).data.name).toBe("Q1 2099 Content Plan");
+  });
+
+  it("the preview suggests that name", async () => {
+    const res = await post("/jobs/import/preview", own);
+    expect(res.json().suggestedPlanName).toBe("Q1 2099 Content Plan");
   });
 
   it("gives a draft only the accounts the person may use: a limited member's import never lands on another account", async () => {

@@ -132,7 +132,7 @@ const draft = (patch: Record<string, unknown> = {}) => ({
   status: "draft",
   approvalStatus: null,
   userId: "head-of-marketing",
-  scheduledFor: new Date("2026-03-07T01:00:00Z"),
+  scheduledFor: new Date("2030-03-07T01:00:00Z"),
   commentText: null,
   content: JSON.stringify({ title: "T", text: "Caption", category: "Blog Post", format: "single", mediaUrls: ["/uploads/a.png"] }),
   targets: [{ accountId: "acc-1", account: { platform: "instagram" } }],
@@ -175,7 +175,7 @@ describe("PATCH /jobs/:id: a colleague edits a draft the head of marketing uploa
   it("a date-only change by a manager does not pull it back out of review", async () => {
     h.role = "admin";
     h.job = draft({ approvalStatus: "pending" });
-    await patch({ scheduledFor: "2026-03-09T01:00:00.000Z" });
+    await patch({ scheduledFor: "2030-03-09T01:00:00.000Z" });
     expect((call("update")[0].args as { data: Record<string, unknown> }).data).not.toHaveProperty("approvalStatus");
   });
 
@@ -365,7 +365,7 @@ describe("POST /jobs/:id/submit: a colleague sends the head's draft for review",
 
   it("an edit that does not change the content leaves the rejection in place, so the draft still cannot be sent", async () => {
     h.job = draft({ approvalStatus: "rejected" });
-    await patch({ scheduledFor: "2026-03-09T01:00:00.000Z" });
+    await patch({ scheduledFor: "2030-03-09T01:00:00.000Z" });
     expect((call("update")[0].args as { data: Record<string, unknown> }).data).not.toHaveProperty("approvalStatus");
     expect((await submit()).statusCode).toBe(409);
   });

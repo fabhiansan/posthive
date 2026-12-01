@@ -7,8 +7,11 @@ const h = vi.hoisted(() => ({
   calls: [] as Array<{ fn: string; args: unknown }>,
   groups: [] as Array<{ status: string; approvalStatus: string | null; _count: number }>,
   rows: [] as unknown[],
-  newest: null as unknown,
-  importCount: 0,
+  /** the dates of every post the person sees (the quarter pills are counted from them) */
+  dates: [] as Array<Date | null>,
+  byPlan: [] as Array<{ planId: string | null; _count: number }>,
+  plan: null as unknown,
+  planCount: 0,
   job: null as unknown,
   next: null as unknown,
   prev: null as unknown,
@@ -23,16 +26,21 @@ vi.mock("../lib/prisma.js", () => {
   return {
     prisma: {
       postJob: {
-        groupBy: record("groupBy", () => h.groups),
-        findMany: record("findMany", () => h.rows),
-        // the newest import, else a calendar's closest post (latest first = the one before the range), else one post by id
+        groupBy: record("groupBy", (args) => ((args as { by: string[] }).by.includes("planId") ? h.byPlan : h.groups)),
+        // the dates behind the quarter pills ask for nothing else; the rows of the page ask for more
+        findMany: vi.fn(async (args: { select?: Record<string, unknown> }) => {
+          const dates = Object.keys(args.select ?? {}).join() === "scheduledFor";
+          h.calls.push({ fn: dates ? "dates" : "findMany", args });
+          return dates ? h.dates.map((scheduledFor) => ({ scheduledFor })) : h.rows;
+        }),
+        // a calendar's closest post (latest first = the one before the range), else one post by id
         findFirst: record("findFirst", (args) => {
           const json = JSON.stringify(args);
-          if (json.includes('"importKey"')) return h.newest;
           return json.includes('"orderBy"') ? (json.includes('"desc"') ? h.prev : h.next) : h.job;
         }),
-        count: record("count", () => h.importCount),
+        count: record("count", () => h.planCount),
       },
+      contentPlan: { findFirst: record("plan", () => h.plan) },
     },
   };
 });
@@ -62,8 +70,10 @@ beforeEach(() => {
   h.calls = [];
   h.groups = [];
   h.rows = [];
-  h.newest = null;
-  h.importCount = 0;
+  h.dates = [];
+  h.byPlan = [];
+  h.plan = null;
+  h.planCount = 0;
   h.job = null;
   h.next = null;
   h.prev = null;
@@ -92,7 +102,7 @@ describe("GET /jobs/list", () => {
     expect(json.counts).toEqual({ all: 60, draft: 60, review: 0, rejected: 0, pending: 0, done: 0, failed: 0 });
     expect(json.items).toHaveLength(2);
     expect(json.items[0]).toMatchObject({ id: "a", title: "Post a", channels: ["linkedin"], sourceRow: 1 });
-    expect(json).not.toHaveProperty("source");
+    expect(json).not.toHaveProperty("quarters");
   });
 
   it("reads the page asked for: skip and take follow the page and its size", async () => {
@@ -169,38 +179,89 @@ describe("GET /jobs/list", () => {
   });
 
   it("every query is for the workspace", async () => {
-    await app.inject({ method: "GET", url: "/jobs/list?source=1" });
+    await app.inject({ method: "GET", url: "/jobs/list?meta=1" });
     for (const c of h.calls) expect(JSON.stringify(c.args), c.fn).toContain('"workspaceId":"ws-1"');
   });
 
-  it("with source=1 it tells which file the newest import came from, who imported it and how many posts came in", async () => {
-    h.newest = {
-      content: JSON.stringify({ importSource: { fileName: "_2026 Content Marketing Plan Braga - Caption.xlsx", importedAt: "2026-11-13T03:42:00.000Z" } }),
-      user: { name: "Putri Anggraini" },
-    };
-    h.importCount = 60;
-    const json = (await app.inject({ method: "GET", url: "/jobs/list?source=1" })).json();
-    expect(json.source).toEqual({
-      fileName: "_2026 Content Marketing Plan Braga - Caption.xlsx",
-      importedAt: "2026-11-13T03:42:00.000Z",
-      importedBy: "Putri Anggraini",
-      count: 60,
+  describe("the quarter and the plan", () => {
+    // today is in the fake clock below: Q4 2026
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-13T04:00:00Z"));
     });
-    // the count is of that import's own timestamp, on posts that came in by import
-    const countArgs = JSON.stringify(call("count")[0].args);
-    expect(countArgs).toContain("2026-11-13T03:42:00.000Z");
-    expect(countArgs).toContain('"importKey":{"not":null}');
-  });
+    afterAll(() => vi.useRealTimers());
 
-  it("with source=1 and no import it says so with null (not by leaving the field out)", async () => {
-    const json = (await app.inject({ method: "GET", url: "/jobs/list?source=1" })).json();
-    expect(json.source).toBeNull();
-    expect(call("count")).toHaveLength(0);
-  });
+    const whereOf = (fn: string, n = 0) => JSON.stringify((call(fn)[n].args as { where: unknown }).where);
 
-  it("an import whose post has no readable source is no source", async () => {
-    h.newest = { content: JSON.stringify({ title: "x" }), user: null };
-    expect((await app.inject({ method: "GET", url: "/jobs/list?source=1" })).json().source).toBeNull();
+    it("with no quarter it opens the one we are in when it has posts, and counts and lists only that quarter", async () => {
+      h.dates = [new Date("2026-11-20T02:00:00Z"), new Date("2026-03-07T01:00:00Z")];
+      const json = (await app.inject({ method: "GET", url: "/jobs/list" })).json();
+      expect(json.quarter).toBe("2026-Q4");
+      // 1 Oct 2026 00:00 WIB .. 1 Jan 2027 00:00 WIB, the undated posts too (they are due now)
+      expect(whereOf("groupBy")).toContain("2026-09-30T17:00:00.000Z");
+      expect(whereOf("groupBy")).toContain("2026-12-31T17:00:00.000Z");
+      expect(whereOf("groupBy")).toContain('"scheduledFor":null');
+      expect(whereOf("findMany")).toContain("2026-09-30T17:00:00.000Z");
+    });
+
+    it("with no quarter and nothing dated in this one it opens the newest quarter that has posts", async () => {
+      h.dates = [new Date("2026-03-07T01:00:00Z"), new Date("2026-06-07T01:00:00Z")];
+      // the current quarter is always a pill, but it is empty: the list opens on Q2
+      expect((await app.inject({ method: "GET", url: "/jobs/list" })).json().quarter).toBe("2026-Q2");
+    });
+
+    it("an older quarter has no undated clause and is asked for by its key; a bad key is a 400", async () => {
+      const json = (await app.inject({ method: "GET", url: "/jobs/list?quarter=2026-Q1" })).json();
+      expect(json.quarter).toBe("2026-Q1");
+      expect(whereOf("groupBy")).toContain("2025-12-31T17:00:00.000Z");
+      expect(whereOf("groupBy")).not.toContain('"scheduledFor":null');
+      // an asked quarter needs no scan of the dates
+      expect(call("dates")).toHaveLength(0);
+      expect((await app.inject({ method: "GET", url: "/jobs/list?quarter=2026-Q5" })).statusCode).toBe(400);
+      expect((await app.inject({ method: "GET", url: "/jobs/list?quarter=Q1" })).statusCode).toBe(400);
+    });
+
+    it("a plan is asked for by id and the quarter is left out", async () => {
+      const json = (await app.inject({ method: "GET", url: "/jobs/list?plan=cp1" })).json();
+      expect(json.quarter).toBeNull();
+      expect(whereOf("groupBy")).toContain('"planId":"cp1"');
+      expect(whereOf("groupBy")).not.toContain("2026-09-30");
+    });
+
+    it("meta=1 answers the pills (newest first, with counts) and the plan most of the quarter's posts came in with", async () => {
+      h.dates = [new Date("2026-11-20T02:00:00Z"), new Date("2026-03-07T01:00:00Z"), new Date("2026-03-09T01:00:00Z"), null];
+      h.byPlan = [
+        { planId: "cp-small", _count: 1 },
+        { planId: "cp-big", _count: 5 },
+      ];
+      h.plan = { id: "cp-big", name: "Q4 2026 Content Plan", fileName: "plan.csv", importedAt: new Date("2026-11-13T03:42:00.000Z"), importedBy: { name: "Putri Anggraini", avatarUrl: null } };
+      h.planCount = 60;
+      const json = (await app.inject({ method: "GET", url: "/jobs/list?meta=1" })).json();
+      // the undated post is counted in the quarter we are in
+      expect(json.quarters).toEqual([
+        { key: "2026-Q4", count: 2 },
+        { key: "2026-Q1", count: 2 },
+      ]);
+      expect(json.plan).toEqual({ id: "cp-big", name: "Q4 2026 Content Plan", fileName: "plan.csv", importedAt: "2026-11-13T03:42:00.000Z", importedBy: { name: "Putri Anggraini", avatarUrl: null }, count: 60 });
+      expect(JSON.stringify(call("plan")[0].args)).toContain('"id":"cp-big"');
+      expect(JSON.stringify(call("plan")[0].args)).toContain('"workspaceId":"ws-1"');
+    });
+
+    it("meta=1 on a quarter with no plan says so with null; without meta there are no pills", async () => {
+      const json = (await app.inject({ method: "GET", url: "/jobs/list?quarter=2026-Q1&meta=1" })).json();
+      expect(json.plan).toBeNull();
+      // the quarter asked for is a pill even with no post in it, after the one we are in
+      expect(json.quarters).toEqual([{ key: "2026-Q4", count: 0 }, { key: "2026-Q1", count: 0 }]);
+      expect(call("plan")).toHaveLength(0);
+      expect((await app.inject({ method: "GET", url: "/jobs/list?quarter=2026-Q1" })).json()).not.toHaveProperty("quarters");
+    });
+
+    it("a plan of another workspace is no card (the lookup is by workspace)", async () => {
+      h.plan = null;
+      const json = (await app.inject({ method: "GET", url: "/jobs/list?plan=elsewhere&meta=1" })).json();
+      expect(json.plan).toBeNull();
+      expect(call("count")).toHaveLength(0);
+    });
   });
 
   it("a row never carries the content JSON: a hostile design copy stays out of the answer", async () => {

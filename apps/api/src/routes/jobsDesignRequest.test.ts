@@ -107,7 +107,7 @@ const draft = (patch: Record<string, unknown> = {}) => ({
   status: "draft",
   approvalStatus: null,
   userId: "head-of-marketing",
-  scheduledFor: new Date("2026-03-07T01:00:00Z"),
+  scheduledFor: new Date("2030-03-07T01:00:00Z"),
   commentText: null,
   content: JSON.stringify(STORED),
   targets: [{ accountId: "acc-1", account: { platform: "instagram" } }],

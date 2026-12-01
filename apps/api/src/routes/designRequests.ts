@@ -12,6 +12,7 @@ import {
 } from "../lib/auth/withAuth.js";
 import { safeLink } from "../lib/contentList.js";
 import { realDate } from "../lib/dashboardData.js";
+import { PAST_QUARTER, isPastQuarter, pastQuarterMessage } from "../lib/quarter.js";
 import { DEADLINE_MESSAGE, deadlineProblem, designRequestSelect, toDesignRequestView } from "../lib/designRequest.js";
 import { notify } from "../lib/notifications.js";
 import { designHistory } from "../lib/designHistory.js";
@@ -39,8 +40,9 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
     const result = await prisma.$transaction(async (tx) => {
       // Submission locks this same post row, preventing a submit from racing a reopened request.
       await tx.$queryRaw`SELECT id FROM "PostJob" WHERE id = ${id} AND "workspaceId" = ${workspaceId} FOR UPDATE`;
-      const job = await tx.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true, userId: true, designRequest: true } });
+      const job = await tx.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true, scheduledFor: true, userId: true, designRequest: true } });
       if (!job || !isDraftVisibleTo(access.role, userId, job)) return { code: 404, error: "Job not found" };
+      if (isPastQuarter(job.scheduledFor)) return { code: 409, error: pastQuarterMessage(job.scheduledFor as Date) };
       const r = job.designRequest;
       if (job.status !== "draft" || job.approvalStatus === "pending" || job.approvalStatus === "approved" || r?.status !== "done") return { code: 409, error: "Request changes on a returned or unsubmitted draft with a delivered design." };
       const member = r.assigneeId && await tx.workspaceMember.findFirst({ where: { workspaceId, userId: r.assigneeId, role: "designer" }, select: { id: true } });
@@ -103,6 +105,7 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
         select: { status: true, approvalStatus: true, scheduledFor: true, userId: true, designRequest: { select: { status: true } } },
       });
       if (!job || !isDraftVisibleTo(access.role, userId, job)) return reply.status(404).send({ error: "Job not found" });
+      if (isPastQuarter(job.scheduledFor)) return reply.status(409).send({ error: pastQuarterMessage(job.scheduledFor as Date), code: PAST_QUARTER });
       if (job.status !== "draft") {
         return reply.status(409).send({ error: "Only a draft can be sent to a designer.", code: "NOT_DRAFT" });
       }
@@ -178,9 +181,10 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
 
       const job = await prisma.postJob.findFirst({
         where: { id, workspaceId },
-        select: { status: true, approvalStatus: true, userId: true },
+        select: { status: true, approvalStatus: true, scheduledFor: true, userId: true },
       });
       if (!job || !isDraftVisibleTo(access.role, userId, job)) return reply.status(404).send({ error: "Job not found" });
+      if (isPastQuarter(job.scheduledFor)) return reply.status(409).send({ error: pastQuarterMessage(job.scheduledFor as Date), code: PAST_QUARTER });
 
       // who the task was with, read before the answer clears it: a designer's saved link and note go with the request
       const was = await prisma.designRequest.findUnique({ where: { postJobId: id }, select: { assigneeId: true } });

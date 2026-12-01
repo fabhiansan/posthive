@@ -67,6 +67,26 @@ describe("canEditJob: Marketing (member) changing the post date or content", () 
   });
 });
 
+describe("canEditJob: a quarter that is over", () => {
+  const past = { scheduledFor: new Date("2020-03-07T01:00:00Z") };
+
+  it("locks a draft dated in a past quarter for Marketing, and for an admin with approval off: 409 PAST_QUARTER", () => {
+    expect(canEditJob("member", { ...job(), ...past }, true)).toMatchObject({ ok: false, status: 409, code: "PAST_QUARTER" });
+    expect(canEditJob("admin", { ...job(), ...past }, false)).toMatchObject({ ok: false, status: 409, code: "PAST_QUARTER" });
+    expect(canEditJob("member", { ...job({ approvalStatus: "rejected" }), ...past }, true)).toMatchObject({ code: "PAST_QUARTER" });
+  });
+
+  it("does not lock a post with no date, the epoch, or a date in the future", () => {
+    expect(canEditJob("member", { ...job(), scheduledFor: null }, true)).toEqual({ ok: true });
+    expect(canEditJob("member", { ...job(), scheduledFor: new Date(0) }, true)).toEqual({ ok: true });
+    expect(canEditJob("member", { ...job(), scheduledFor: new Date("2099-03-07T01:00:00Z") }, true)).toEqual({ ok: true });
+  });
+
+  it("a role that cannot edit is still 403, not told about the quarter", () => {
+    expect(canEditJob("designer", { ...job(), ...past }, true)).toMatchObject({ status: 403 });
+  });
+});
+
 describe("canEditJob: other roles", () => {
   it("lets admin and owner edit an approved post, even someone else's", () => {
     const approved = job({ status: "pending", approvalStatus: "approved" });

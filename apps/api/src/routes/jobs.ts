@@ -23,6 +23,7 @@ import { firstSubmission, nextSubmission } from "../lib/submitStamp.js";
 import { CATEGORIES, PILLARS, pillarFor, type Category, type Pillar } from "../lib/contentTypes.js";
 import { safeLink, titleOf } from "../lib/contentList.js";
 import { realDate } from "../lib/dashboardData.js";
+import { PAST_QUARTER, isPastQuarter, pastQuarterMessage } from "../lib/quarter.js";
 import { IN_DESIGN, NOT_IN_DESIGN, designRequestSelect, toDesignRequestView } from "../lib/designRequest.js";
 import { LIMITS, readInstanceOverrides } from "../lib/canvas.js";
 import { ARTIFACT_PLATFORMS, artifactBytesProblem, artifactProblem, artifactUrls, submitBodySchema } from "../lib/contentSubmission.js";
@@ -617,7 +618,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
 
     const job = await prisma.postJob.findFirst({
       where: { id, workspaceId },
-      select: { status: true, content: true, commentText: true, approvalStatus: true, userId: true, targets: { select: { accountId: true, account: { select: { platform: true } } } } },
+      select: { status: true, content: true, commentText: true, approvalStatus: true, scheduledFor: true, userId: true, targets: { select: { accountId: true, account: { select: { platform: true } } } } },
     });
     if (!job) return reply.status(404).send({ error: "Job not found" });
     const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
@@ -909,6 +910,8 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     // Submitting is a content-editor action (designer reviews, never submits)
     // Any draft of the workspace: a plan is imported by one person and kept by the team
     if (!isContentEditorRole(role, true)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
+    // A quarter that is over: the post can be read, no longer sent
+    if (isPastQuarter(job.scheduledFor)) return reply.status(409).send({ error: pastQuarterMessage(job.scheduledFor as Date), code: PAST_QUARTER });
     // The design is with the designer: Marketing cancels the request or waits for the design
     if (job.designRequest?.status === "sent") return reply.status(409).send(IN_DESIGN);
     const missing = missingForReview(readinessInput(job));
@@ -1041,6 +1044,8 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
         skipped.push({ id, title, reason: "Already in review" });
       } else if (job.approvalStatus === "rejected") {
         skipped.push({ id, title, reason: "Sent back for changes: change it first" });
+      } else if (isPastQuarter(job.scheduledFor)) {
+        skipped.push({ id, title, reason: "From a quarter that is over: it can no longer be sent" });
       } else if (job.designRequest?.status === "sent") {
         skipped.push({ id, title, reason: "Design requested: waiting for the designer" });
       } else if (typeof contentFields(job.content).canvasInstanceId === "string") {

@@ -3,16 +3,9 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { getUser, getWorkspaceId, getWorkspaceRole, isDraftVisibleTo, jobVisibilityWhere, withAuth } from "../lib/auth/withAuth.js";
 import { bucketJobCounts, jobFilterWhere, type JobCounts } from "../lib/jobFilters.js";
-import { CALENDAR_LIMIT, MAX_CALENDAR_DAYS, addDays, contentOf, isDateKey, rangeWhere, wibStart } from "../lib/dashboardData.js";
-import {
-  LIST_PAGE_MAX,
-  LIST_PAGE_SIZE,
-  importMarker,
-  importSourceOf,
-  toDetail,
-  toListItem,
-  type ImportSource,
-} from "../lib/contentList.js";
+import { CALENDAR_LIMIT, MAX_CALENDAR_DAYS, QUARTER_LIMIT, addDays, isDateKey, rangeWhere, wibStart } from "../lib/dashboardData.js";
+import { LIST_PAGE_MAX, LIST_PAGE_SIZE, toDetail, toListItem } from "../lib/contentList.js";
+import { isQuarterKey, quarterCounts, quarterKey, quarterWhere, type QuarterKey } from "../lib/quarter.js";
 
 const LIST_SELECT = {
   id: true,
@@ -40,45 +33,56 @@ const DETAIL_SELECT = {
   designRequest: { select: { status: true, deadline: true, doneAt: true, brief: true, referenceUrl: true, sentAt: true, figmaUrl: true, designerNote: true, revisionNote: true, history: true, assignee: { select: { name: true } } } },
 } satisfies Prisma.PostJobSelect;
 
-/** The newest plan file imported into the workspace, and how many posts came in with it. */
-async function latestImport(base: Prisma.PostJobWhereInput): Promise<ImportSource | null> {
-  const newest = await prisma.postJob.findFirst({
-    where: { AND: [base, { importKey: { not: null } }] },
-    orderBy: { createdAt: "desc" },
-    select: { content: true, user: { select: { name: true } } },
+/** The plan a posts list is about, with who imported it and how many of its posts this person sees. */
+async function planCard(workspaceId: string, visible: Prisma.PostJobWhereInput, id: string) {
+  const plan = await prisma.contentPlan.findFirst({
+    where: { id, workspaceId },
+    select: { id: true, name: true, fileName: true, importedAt: true, importedBy: { select: { name: true, avatarUrl: true } } },
   });
-  const source = newest ? importSourceOf(contentOf(newest.content)) : null;
-  if (!newest || !source) return null;
-  // the posts of that import: the substring is the import's own timestamp, on rows that have an import key
-  const count = await prisma.postJob.count({
-    where: { AND: [base, { importKey: { not: null } }, { content: { contains: importMarker(source.importedAt) } }] },
-  });
-  return { ...source, importedBy: newest.user?.name ?? null, count };
+  if (!plan) return null;
+  const count = await prisma.postJob.count({ where: { AND: [visible, { planId: id }] } });
+  return { id: plan.id, name: plan.name, fileName: plan.fileName, importedAt: plan.importedAt.toISOString(), importedBy: plan.importedBy, count };
 }
 
 /** The where of a status filter: `{}` for "all", null when it is not a filter we know. */
 const filterWhereOf = (filter: string): Prisma.PostJobWhereInput | null => (filter === "all" ? {} : jobFilterWhere(filter));
 
+/** How many quarter pills the list draws: the newest ones. Older plans are reached from Plan Quartal (?plan=). */
+const PILLS_MAX = 8;
+
 export async function jobsListRoutes(app: FastifyInstance): Promise<void> {
   // One page of the Content List: the rows of a status filter, soonest first (drafts with no date last), with the
   // count of every filter. The role decides which drafts are visible (the Posts page's rule), so a count here is
-  // a count there. `source=1` also answers which plan file the newest import came from: the page asks once, not on
-  // every page turn.
+  // a count there. The list is about ONE QUARTER (`quarter=2026-Q1`, the one we are in, or the newest with posts, when it is
+  // left out) or ONE PLAN (`plan=<id>`, from Plan Quartal): the rows and the counts follow it. `meta=1` also answers the quarter
+  // pills and the plan card: the page asks once per scope, not on every page turn.
   app.get(
     "/jobs/list",
     { preHandler: [withAuth], config: { rateLimit: { max: 120, timeWindow: "1 minute" } } },
     async (req, reply) => {
       const { id: userId } = getUser(req);
       const workspaceId = getWorkspaceId(req);
-      const query = req.query as { filter?: string; page?: string; limit?: string; source?: string };
+      const query = req.query as { filter?: string; page?: string; limit?: string; meta?: string; quarter?: string; plan?: string };
 
       const filter = query.filter ?? "all";
       const filterWhere = filterWhereOf(filter);
       if (!filterWhere) return reply.status(400).send({ error: "Unknown filter.", code: "INVALID_FILTER" });
+      if (query.quarter !== undefined && !isQuarterKey(query.quarter)) return reply.status(400).send({ error: "The quarter must look like 2026-Q1.", code: "INVALID_QUARTER" });
       const size = Math.min(Math.max(Math.trunc(Number(query.limit)) || LIST_PAGE_SIZE, 1), LIST_PAGE_MAX);
 
       const role = await getWorkspaceRole(userId, workspaceId);
-      const base: Prisma.PostJobWhereInput = { workspaceId, AND: [jobVisibilityWhere(role, userId)] };
+      const visible: Prisma.PostJobWhereInput = { workspaceId, AND: [jobVisibilityWhere(role, userId)] };
+      const now = new Date();
+
+      // shortcut: the quarters come from the dates of the posts this person sees (at most QUARTER_LIMIT), counted here; fine for a
+      // team's plans, move to a grouped query when a workspace holds more
+      const needQuarters = query.meta === "1" || (query.quarter === undefined && !query.plan);
+      const dates = needQuarters ? (await prisma.postJob.findMany({ where: visible, select: { scheduledFor: true }, orderBy: { scheduledFor: "desc" }, take: QUARTER_LIMIT })).map((d) => d.scheduledFor) : [];
+      const all = quarterCounts(dates, now);
+      let quarter: QuarterKey | null = null;
+      if (!query.plan) quarter = (query.quarter as QuarterKey | undefined) ?? (all.find((q) => q.count > 0 && q.key === quarterKey(now)) ?? all.find((q) => q.count > 0) ?? all[0]).key;
+
+      const base: Prisma.PostJobWhereInput = { AND: [visible, query.plan ? { planId: query.plan } : quarterWhere(quarter as QuarterKey, now)] };
 
       const groups = await prisma.postJob.groupBy({ by: ["status", "approvalStatus"], where: base, _count: true });
       const counts = bucketJobCounts(groups);
@@ -86,26 +90,28 @@ export async function jobsListRoutes(app: FastifyInstance): Promise<void> {
       const pageCount = Math.max(1, Math.ceil(total / size));
       const page = Math.min(Math.max(Math.trunc(Number(query.page)) || 1, 1), pageCount);
 
-      const [rows, source] = await Promise.all([
-        prisma.postJob.findMany({
-          where: { AND: [base, filterWhere] },
-          orderBy: [{ scheduledFor: { sort: "asc", nulls: "last" } }, { id: "asc" }],
-          skip: (page - 1) * size,
-          take: size,
-          select: LIST_SELECT,
-        }),
-        query.source === "1" ? latestImport(base) : Promise.resolve(undefined),
-      ]);
-
-      return reply.send({
-        items: rows.map(toListItem),
-        total,
-        page,
-        pageSize: size,
-        pageCount,
-        counts,
-        ...(source !== undefined ? { source } : {}),
+      const rows = await prisma.postJob.findMany({
+        where: { AND: [base, filterWhere] },
+        orderBy: [{ scheduledFor: { sort: "asc", nulls: "last" } }, { id: "asc" }],
+        skip: (page - 1) * size,
+        take: size,
+        select: LIST_SELECT,
       });
+
+      let meta = {};
+      if (query.meta === "1") {
+        // the plan of a quarter: the one most of its posts came in with
+        let planId = query.plan ?? null;
+        if (!planId) {
+          const byPlan = await prisma.postJob.groupBy({ by: ["planId"], where: { AND: [base, { planId: { not: null } }] }, _count: true });
+          planId = byPlan.sort((x, y) => y._count - x._count)[0]?.planId ?? null;
+        }
+        const pills = all.slice(0, PILLS_MAX);
+        if (quarter && !pills.some((p) => p.key === quarter)) pills.push({ key: quarter, count: all.find((p) => p.key === quarter)?.count ?? 0 });
+        meta = { quarters: pills, plan: planId ? await planCard(workspaceId, visible, planId) : null };
+      }
+
+      return reply.send({ items: rows.map(toListItem), total, page, pageSize: size, pageCount, counts, quarter, ...meta });
     },
   );
 
@@ -118,7 +124,7 @@ export async function jobsListRoutes(app: FastifyInstance): Promise<void> {
     async (req, reply) => {
       const { id: userId } = getUser(req);
       const workspaceId = getWorkspaceId(req);
-      const query = req.query as { filter?: string; from?: string; to?: string };
+      const query = req.query as { filter?: string; from?: string; to?: string; quarter?: string; plan?: string };
 
       const filterWhere = filterWhereOf(query.filter ?? "all");
       if (!filterWhere) return reply.status(400).send({ error: "Unknown filter.", code: "INVALID_FILTER" });
@@ -130,8 +136,12 @@ export async function jobsListRoutes(app: FastifyInstance): Promise<void> {
         return reply.status(400).send({ error: `The range must be 1 to ${MAX_CALENDAR_DAYS} days.`, code: "INVALID_RANGE" });
       }
 
+      if (query.quarter !== undefined && !isQuarterKey(query.quarter)) return reply.status(400).send({ error: "The quarter must look like 2026-Q1.", code: "INVALID_QUARTER" });
+
       const role = await getWorkspaceRole(userId, workspaceId);
-      const base: Prisma.PostJobWhereInput = { AND: [{ workspaceId, AND: [jobVisibilityWhere(role, userId)] }, filterWhere] };
+      // the same scope as the list: one plan, or one quarter, when the page asks for it
+      const scope: Prisma.PostJobWhereInput = query.plan ? { planId: query.plan } : query.quarter ? quarterWhere(query.quarter as QuarterKey) : {};
+      const base: Prisma.PostJobWhereInput = { AND: [{ workspaceId, AND: [jobVisibilityWhere(role, userId)] }, filterWhere, scope] };
       const closest = (scheduledFor: Prisma.DateTimeNullableFilter, sort: "asc" | "desc") =>
         prisma.postJob.findFirst({
           where: { AND: [base, { scheduledFor }] },

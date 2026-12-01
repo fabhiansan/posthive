@@ -48,7 +48,7 @@ const stored = (patch: Record<string, unknown> = {}) => ({
   status: "draft",
   approvalStatus: null,
   content: JSON.stringify({ title: "T", text: "Caption" }),
-  scheduledFor: new Date("2026-03-07T01:00:00Z"),
+  scheduledFor: new Date("2030-03-07T01:00:00Z"),
   ...patch,
 });
 
@@ -63,6 +63,15 @@ beforeEach(() => {
   h.told = [];
   h.missingCanvas = false;
   vi.mocked(schedulePostJob).mockClear();
+});
+
+describe("update_post: a quarter that is over", () => {
+  it("refuses a draft dated in a past quarter and writes nothing, whoever the key is for", async () => {
+    h.job = stored({ scheduledFor: new Date("2020-03-07T01:00:00Z") });
+    await expect(update({ role: "member", approvalRequired: true })).rejects.toThrow(/a quarter that is over/);
+    await expect(update({ role: "admin", approvalRequired: false }, "admin")).rejects.toThrow(/a quarter that is over/);
+    expect(h.updates).toHaveLength(0);
+  });
 });
 
 describe("update_post: a colleague edits the head of marketing's draft", () => {

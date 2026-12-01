@@ -117,6 +117,24 @@ describe("design revision", () => {
   });
 });
 
+describe("a post from a quarter that is over", () => {
+  // Q1 2020: read-only, whatever the request says
+  const old = () => post({ scheduledFor: new Date("2020-03-07T01:00:00Z") });
+
+  it("PUT, cancel and a revision answer 409 PAST_QUARTER and write nothing", async () => {
+    h.job = old();
+    const saved = await put(body());
+    expect(saved.statusCode).toBe(409);
+    expect(saved.json().code).toBe("PAST_QUARTER");
+    expect((await cancel()).statusCode).toBe(409);
+    h.job = { ...old(), designRequest: { id: "dr1", status: "done", assigneeId: DESIGNER, history: [] } };
+    const revise = await app.inject({ method: "POST", url: "/jobs/p1/design-request/revision", payload: { note: "Change the map" } });
+    expect(revise.statusCode).toBe(409);
+    expect(call("dr.create")).toHaveLength(0);
+    expect(call("dr.updateMany")).toHaveLength(0);
+  });
+});
+
 describe("GET /design-requests/designers", () => {
   it("Marketing sees the designers of the workspace: id, name and photo, no e-mail", async () => {
     h.members = [{ user: { id: DESIGNER, name: "Rina S.", avatarUrl: null } }];

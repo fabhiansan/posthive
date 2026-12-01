@@ -23,6 +23,7 @@ import { prisma } from "../lib/prisma.js";
 import { schedulePostJob } from "../lib/queue.js";
 import { withApiKey, canUseApi } from "../lib/auth/withApiKey.js";
 import { isManageRole, isContentEditorRole, isContentRole, isDraftVisibleTo, jobVisibilityWhere, CONTENT_EDITOR_FORBIDDEN_MSG, CONTENT_ROLE_FORBIDDEN_MSG, type DraftVisibilityJob } from "../lib/auth/withAuth.js";
+import { isPastQuarter, pastQuarterMessage } from "../lib/quarter.js";
 import { designReference, findExternalTemplate, listExternalTemplates } from "../lib/templates.js";
 import { firstSubmission } from "../lib/submitStamp.js";
 import { attachUploads, lockForCopy, lockUploads, MediaUnavailable, withUploads } from "../lib/mediaDelete.js";
@@ -644,6 +645,8 @@ export async function handleTool(
       if (!isContentEditorRole(ctx.role, ctx.approvalRequired)) {
         throw new Error(CONTENT_EDITOR_FORBIDDEN_MSG);
       }
+      // A quarter that is over: the post can be read, no longer changed (the editor and PATCH /jobs/:id say the same)
+      if (isPastQuarter(job.scheduledFor)) throw new Error(pastQuarterMessage(job.scheduledFor as Date));
 
       // Design-approval gate — member keys may only edit their own drafts,
       // and editing resets the review when the draft was pending/rejected.
