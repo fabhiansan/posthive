@@ -9,6 +9,7 @@ import { apiFetch } from "@/lib/api";
 import { normalizeCategory } from "@/lib/contentTypes";
 import { clearDesignExport, designExportOf, designPreviewsOf, DESIGN_EXPORT_CHANNEL } from "@/lib/designExport";
 import { fetchJob, submitForReview } from "@/lib/jobActions";
+import { shownPath } from "./DesignPathCard";
 import type { DesignRequestView, Job } from "@/lib/jobTypes";
 import {
   EMPTY_FORM,
@@ -20,6 +21,7 @@ import {
   editorMissing,
   formFromJob,
   parseContent,
+  pathOf,
   saveBlock,
   scheduleBlock,
   scheduledOf,
@@ -58,6 +60,7 @@ export function usePostEditor(jobId: string | null) {
   const [initial, setInitial] = useState<PostForm>(EMPTY_FORM);
   const [form, setForm] = useState<PostForm>(EMPTY_FORM);
   const [briefDirty, setBriefDirty] = useState(false);
+  const [pickedPath, setPickedPath] = useState<"A" | "B" | null>(null);
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState<Busy>(null);
   /** The Studio is being opened: it saves on the post by itself, so no other save runs meanwhile (two writes of one post's JSON would lose one). */
@@ -211,9 +214,19 @@ export function usePostEditor(jobId: string | null) {
   const category = normalizeCategory(form.category);
   const template = category && templates ? templatesByCategory(templates).get(category) ?? null : null;
 
+  // What the design request may do right now: only a plain draft can have one, and a post in review has nothing left to design
+  const disabledB = status !== "draft" ? "Only a draft can be sent to a designer." : approvalStatus === "pending" ? "This post is in review. It can be designed again if the admin sends it back." : null;
+  const disabledA = request?.status === "sent" ? "The design is with the designer. Cancel the request to use a template." : null;
+  // Path B: the finished design comes from the designer, so nothing goes out (and Upload design stays hidden) until it is Done
+  const waitingForDesigner = shownPath(pickedPath, pathOf(request, template !== null), disabledA, disabledB) === "B" && request?.status !== "done";
+
   const link = saveBlock(form, initial);
   const primaryBlock =
     link ??
+    // a request already sent says "Waiting for the design from …" in submitBlock / scheduleBlock
+    (waitingForDesigner && request?.status !== "sent" && (actions.primary?.kind === "submit" || actions.primary?.kind === "schedule")
+      ? "Send the design request to a designer, or pick Path A to add the design yourself."
+      : null) ??
     (actions.primary?.kind === "submit"
       ? submitBlock({ approvalStatus, contentChanged: contentChanged(initial, form), hasCanvas: Boolean(stored.canvasInstanceId), request }) ?? missingMessage(missing)
       : actions.primary?.kind === "schedule"
@@ -369,6 +382,7 @@ export function usePostEditor(jobId: string | null) {
   return {
     // state
     job, stored, load, loadError, accounts, templates, templatesLoading: templatesState.loading, form, initial, set, dirty, uploading, setUploading, opening, setOpening, saveBlocked: link,
+    pickedPath, setPickedPath, disabledA, disabledB, waitingForDesigner,
     briefDirty, setBriefDirty, busy, request, setRequest: (r: DesignRequestView | null) => setJob((j) => (j ? { ...j, designRequest: r } : j)),
     designExport,
     // what the page may do

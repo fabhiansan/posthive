@@ -358,6 +358,19 @@ describe("Edit Content: Upload design and the design path", () => {
   });
 });
 
+describe("Edit Content: nothing goes out while the designer has the design to make", () => {
+  it("a saved brief on Path B blocks Submit for Review, and picking Path A lifts the block", async () => {
+    current = job({ designRequest: request({ status: "draft" }), targets: [{ id: "t1", accountId: "acc-li" }] });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.type(screen.getByLabelText(/Content description/), "!");
+    await waitFor(() => expect(screen.getByRole("status", { name: "" }).textContent).toContain("Send the design request to a designer, or pick Path A to add the design yourself."));
+    expect(button("Submit for Review").disabled).toBe(true);
+    await userEvent.click(screen.getByRole("radio", { name: /Path A/ }));
+    await waitFor(() => expect(button("Submit for Review").disabled).toBe(false));
+  });
+});
+
 describe("Edit Content: Path B, the design request", () => {
   const PATH_B = /Path B · Assign to Designer/;
 
@@ -484,16 +497,20 @@ describe("Edit Content: Path B, the design request", () => {
     expect(bodyOf("/jobs/p1/design-request", "PUT").deadline).toBe("2030-03-04T10:45:00.000Z");
   });
 
-  it("moving only the deadline's hour of a saved brief is an unsaved change: the bar says so and Cancel asks first", async () => {
+  it("moving only the deadline's hour of a saved brief is an unsaved change: Cancel asks first, and not once it is back", async () => {
+    // (the bar's one line is taken by why Submit is off on Path B, so the unsaved state shows in what Cancel does)
     current = job({ designRequest: request({ status: "draft", deadline: "2030-03-04T10:30:00.000Z" }) });
     render(<PostEditor jobId="p1" />);
     await ready();
     await screen.findByText("Path B · Design request");
-    expect(screen.queryByText("Unsaved changes")).toBeNull();
     await userEvent.selectOptions(screen.getByLabelText("Deadline hour"), "18");
-    expect(await screen.findByText("Unsaved changes")).toBeTruthy();
+    await userEvent.click(button("Cancel"));
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Keep editing" }));
     await userEvent.selectOptions(screen.getByLabelText("Deadline hour"), "17"); // back to what is saved
-    await waitFor(() => expect(screen.queryByText("Unsaved changes")).toBeNull());
+    h.push.mockClear();
+    await userEvent.click(button("Cancel"));
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/jobs"));
   });
 
   it("a sent request with no deadline says so, and a publishing time before a deadline shows the warning", async () => {

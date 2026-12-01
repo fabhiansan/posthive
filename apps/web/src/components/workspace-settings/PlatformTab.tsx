@@ -225,7 +225,7 @@ export function PlatformTab({ accounts, stats, groups, plan, canManage, reload }
                 subtitle={NOT_CONNECTED_LINE}
                 state="not_connected"
                 head={method.kind === "oauth" ? "Connect with your account" : method.kind === "dialog" ? "Connect with a login or token" : "Not available yet"}
-                tail={method.kind === "unavailable" ? method.reason : canManage ? "Takes a minute" : "Needs an admin"}
+                tail={method.kind === "unavailable" ? method.reason : canManage ? "Takes a minute" : "Needs access to all groups"}
                 action={
                   <div className="flex items-center gap-2">
                     {p === "threads" && canManage && (
