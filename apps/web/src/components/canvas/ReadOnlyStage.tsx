@@ -3,7 +3,7 @@
 import { useMemo, useRef, type RefObject } from "react";
 import type { CanvasDocument, CanvasStageHandle } from "posthive-canvas";
 import { Button } from "@/components/ui/button";
-import { editorFonts } from "@/lib/canvas";
+import { editorFonts, ensureFonts } from "@/lib/canvas";
 import type { CanvasEngine } from "./useCanvasBootstrap";
 
 const ZOOM_STEP = 1.25;
@@ -31,6 +31,7 @@ export function ReadOnlyStage({ engine, doc, images, stageRef }: { engine: Canva
         selectedId={null}
         images={images}
         fonts={fonts}
+        loadFonts={ensureFonts}
         onSelect={() => {}}
         onChange={() => {}}
         className="absolute inset-0 touch-none overflow-hidden outline-none data-[panning]:cursor-grab"

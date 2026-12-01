@@ -12,7 +12,9 @@ import {
   MAX_SLIDES,
   STORAGE_UNSUPPORTED_MESSAGE,
   canvasProblem,
+  documentFonts,
   editorFonts,
+  ensureFonts,
   getInstance,
   liveReview,
   loadAsset,
@@ -494,6 +496,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
     if (!stage.current) return;
     setExporting(true);
     try {
+      await ensureFonts(documentFonts(effective)).catch(() => {});
       const blob = await stage.current.exportImage(options);
       download(blob, `${slugOf(name)}${options.multiplier === 2 ? "@2x" : ""}.${options.format === "png" ? "png" : "jpg"}`);
     } catch (err) {
@@ -626,6 +629,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
               selectedId={selectedId}
               images={images}
               fonts={fonts}
+              loadFonts={ensureFonts}
               onSelect={(id) => setSelection(id !== null && (selectable.has(id) || movable.has(id)) ? id : null)}
               onChange={onMove} // a layer the person may edit moves; a protected layer is never draggable
               onEditText={(id) => {

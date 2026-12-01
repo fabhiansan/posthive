@@ -1,48 +1,109 @@
 // Canvas client helpers: editor fonts, image assets (upload and private download), and saved designs.
 
 import type { CanvasDocument, CanvasNode, OverrideEntry as EngineOverrideEntry } from "posthive-canvas"; // types only: Konva must stay out of server rendering
+import { CANVAS_FONTS, googleFontQuery, type CanvasFont } from "posthive-canvas/fonts"; // the data-only entry point: no Konva on the server
 import { API_BASE, apiFetch } from "./api";
 
 const FONT_TIMEOUT_MS = 10_000;
-// The faces the Inspector offers (Inter and KoHo, Regular 400 and Semibold 600). Konva does not redraw
-// when a font arrives late, so every face it can pick is loaded before the editor opens.
+// Built-ins are served by next/font; every face they ship is loaded before the editor opens because
+// Konva does not redraw when a font arrives late. Google faces are loaded on demand (ensureFonts).
+const BUILTIN_FONT_VARS: Readonly<Record<string, string>> = { Inter: "--font-inter", KoHo: "--font-koho" };
 const FONT_FACES: Array<[weight: number, variable: string]> = [
   [400, "--font-inter"],
+  [500, "--font-inter"],
   [600, "--font-inter"],
+  [700, "--font-inter"],
   [400, "--font-koho"],
+  [500, "--font-koho"],
   [600, "--font-koho"],
 ];
 
-/**
- * Loads the faces the editor draws text with. Next's font loader gives each family a generated
- * name, exposed on <html> as --font-inter / --font-koho, so the real name is read from there.
- * Rejects if a face fails to load or takes longer than 10s, so the loader can offer a retry.
- */
-export async function loadEditorFonts(): Promise<void> {
-  const root = getComputedStyle(document.documentElement);
-  const loading = Promise.all(
-    FONT_FACES.map(([weight, variable]) => {
-      const family = root.getPropertyValue(variable).trim() || "sans-serif";
-      return document.fonts.load(`${weight} 16px ${family}`);
-    }),
-  );
-
+/** How long a person waits for faces before the editor offers a retry. */
+async function withFontTimeout<T>(loading: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("Fonts took too long to load")), FONT_TIMEOUT_MS);
   });
   try {
-    await Promise.race([loading, timeout]);
+    return await Promise.race([loading, timeout]);
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Loads the built-in faces the editor draws text with. Next's font loader gives each family a generated
+ * name, exposed on <html> as --font-inter / --font-koho, so the real name is read from there.
+ * Rejects if a face fails to load or takes longer than 10s, so the loader can offer a retry.
+ */
+export async function loadEditorFonts(): Promise<void> {
+  const root = getComputedStyle(document.documentElement);
+  await withFontTimeout(
+    Promise.all(
+      FONT_FACES.map(([weight, variable]) => {
+        const family = root.getPropertyValue(variable).trim() || "sans-serif";
+        return document.fonts.load(`${weight} 16px ${family}`);
+      }),
+    ),
+  );
 }
 
 /** The real font-family behind each name the editor offers, for the Konva stage. */
 export function editorFonts(): Record<string, string> {
   const root = getComputedStyle(document.documentElement);
   const family = (variable: string) => root.getPropertyValue(variable).trim() || "sans-serif";
-  return { Inter: family("--font-inter"), KoHo: family("--font-koho") };
+  const out: Record<string, string> = {};
+  for (const font of CANVAS_FONTS) out[font.name] = font.google ? font.name : family(BUILTIN_FONT_VARS[font.name] ?? "--font-inter");
+  return out;
+}
+
+// One stylesheet per Google family per session. A failed request is forgotten so a later export can retry.
+const fontRequests = new Map<string, Promise<void>>();
+
+function loadGoogleFont(font: CanvasFont): Promise<void> {
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = `https://fonts.googleapis.com/css2?family=${googleFontQuery(font)}&display=swap`;
+  const sheet = new Promise<void>((resolve, reject) => {
+    link.addEventListener("load", () => resolve(), { once: true });
+    link.addEventListener("error", () => reject(new Error(`The font ${font.name} could not be loaded.`)), { once: true });
+  });
+  document.head.appendChild(link);
+  return sheet
+    .then(() => Promise.all(font.weights.map((weight) => document.fonts.load(`${weight} 16px "${font.name}"`))))
+    .then(() => undefined);
+}
+
+/**
+ * Loads the Google families a document actually uses, once each. Built-ins (already loaded by
+ * loadEditorFonts) and names outside the catalogue are ignored. Never injects the whole collection.
+ */
+export function ensureFonts(names: readonly string[]): Promise<void> {
+  if (typeof document === "undefined" || typeof document.fonts === "undefined") return Promise.resolve();
+  const wanted = names.flatMap((name) => {
+    const font = CANVAS_FONTS.find((candidate) => candidate.name === name && candidate.google);
+    return font ? [font] : [];
+  });
+  return withFontTimeout(
+    Promise.all(
+      wanted.map((font) => {
+        let request = fontRequests.get(font.name);
+        if (!request) {
+          request = loadGoogleFont(font).catch((err: unknown) => {
+            fontRequests.delete(font.name);
+            throw err;
+          });
+          fontRequests.set(font.name, request);
+        }
+        return request;
+      }),
+    ),
+  ).then(() => undefined);
+}
+
+/** Distinct font families a document draws, for loading them before a client-side export. */
+export function documentFonts(doc: CanvasDocument): readonly string[] {
+  return [...new Set(doc.nodes.flatMap((n) => (n.type === "text" ? [n.fontFamily] : [])))];
 }
 
 // ── Image assets ────────────────────────────────────────────────────────────

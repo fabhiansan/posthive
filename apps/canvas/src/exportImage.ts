@@ -37,6 +37,8 @@ export async function exportStage(
   }
   // Text must be drawn with the real fonts, not a fallback that is replaced a moment later.
   await document.fonts.ready;
+  // Konva caches line breaks from when a face may not have been loaded yet; re-setting the family forces a re-measure.
+  stage.find("Text").forEach((node) => node.setAttr("fontFamily", (node as Konva.Text).fontFamily()));
 
   const view = { scale: stage.scale(), position: stage.position() };
   const shown = hide.map((layer) => layer.visible());

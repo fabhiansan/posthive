@@ -32,6 +32,8 @@ export interface CanvasStageProps {
   images: ReadonlyMap<string, HTMLImageElement>;
   /** The real font family behind each name in the document (next/font generates them). */
   fonts?: Readonly<Record<string, string>>;
+  /** Loads families the document draws, injected by the host: the engine never imports a web loader. */
+  loadFonts?: (names: readonly string[]) => Promise<void>;
   onSelect(id: string | null): void;
   /** One finished drag or resize: position, rotation and size of a layer. */
   onChange(id: string, patch: NodePatch): void;
@@ -57,7 +59,7 @@ const SELECTION = "#876114";
 
 const isTextField = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-export function CanvasStage({ doc, mode = "designer", selectable, movable, selectedId, images, fonts, onSelect, onChange, onEditText, onZoomChange, className, ref }: CanvasStageProps) {
+export function CanvasStage({ doc, mode = "designer", selectable, movable, selectedId, images, fonts, loadFonts, onSelect, onChange, onEditText, onZoomChange, className, ref }: CanvasStageProps) {
   const host = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const shadowLayer = useRef<Konva.Layer>(null);
@@ -78,6 +80,28 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+
+  // Konva paints with the fallback face when a stylesheet arrives late and does not redraw by itself.
+  useEffect(() => {
+    if (!loadFonts) return;
+    const names = [...new Set(doc.nodes.flatMap((n) => (n.type === "text" ? [n.fontFamily] : [])))];
+    if (names.length === 0) return;
+    let live = true;
+    void Promise.resolve()
+      .then(() => loadFonts(names))
+      .then(() => {
+        if (!live) return;
+        const stage = stageRef.current;
+        if (!stage) return;
+        // Konva caches line breaks; re-setting the family makes it measure again with the face that just arrived.
+        stage.find("Text").forEach((node) => node.setAttr("fontFamily", (node as Konva.Text).fontFamily()));
+        stage.batchDraw();
+      })
+      .catch(() => {}); // a missing face must not break the editor
+    return () => {
+      live = false;
+    };
+  }, [doc, loadFonts]);
 
   // Space + drag pans. Only while focus is on the canvas (or nowhere), so Space still presses a focused button.
   useEffect(() => {

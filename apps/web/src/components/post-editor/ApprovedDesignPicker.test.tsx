@@ -19,6 +19,8 @@ vi.mock("@/lib/canvas", () => ({
   getSubmission: h.getSubmission,
   canvasProblem: (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback),
   formatWhen: (iso: string) => `on ${iso.slice(0, 10)}`,
+  documentFonts: () => [],
+  ensureFonts: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/components/canvas/useCanvasBootstrap", () => ({ assetIdsOf: () => [], useOpenedDesign: () => h.opened }));
 vi.mock("@/components/canvas/ReadOnlyStage", () => ({

@@ -3,8 +3,10 @@
  * the Inspector reads them for its fields, and the API enforces the same numbers with a strict schema
  * (apps/api/src/lib/canvas.ts). KEEP THE TWO IDENTICAL: apps/api/src/lib/canvas.test.ts fails when they drift.
  *
- * Plain data and no imports, so the web can read it through the engine and the API test can import it directly.
+ * Plain data (fonts.ts is data too), so the web can read it through the engine and the API test can import it directly.
  */
+
+import { CANVAS_FONT_NAMES, CANVAS_FONT_WEIGHTS } from "./fonts";
 
 const range = (min: number, max: number) => ({ min, max }) as const;
 
@@ -40,9 +42,9 @@ export const LIMITS = {
     fontSize: range(1, 1000),
     lineHeight: range(0.5, 3),
     letterSpacing: range(-50, 200),
-    // Only the faces the editor loads (web/src/lib/canvas.ts), because Konva does not redraw when a font arrives late.
-    fonts: ["Inter", "KoHo"],
-    weights: ["400", "600"],
+    // The catalogue the editor loads on demand (web/src/lib/canvas.ts, fonts.ts). Konva redraws when a face arrives.
+    fonts: CANVAS_FONT_NAMES,
+    weights: [...CANVAS_FONT_WEIGHTS],
     aligns: ["left", "center", "right"],
   },
   fits: ["cover", "contain"],

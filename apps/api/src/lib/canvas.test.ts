@@ -140,7 +140,7 @@ describe("the schema and the editor share one set of limits", () => {
     for (const fontStyle of ENGINE.text.weights) expect(accepts(withNode("t", { fontStyle }))).toBe(true);
     for (const align of ENGINE.text.aligns) expect(accepts(withNode("t", { align }))).toBe(true);
     for (const fit of ENGINE.fits) expect(accepts(withNode("i", { fit }))).toBe(true);
-    for (const [id, change] of [["t", { fontFamily: "Comic Sans" }], ["t", { fontStyle: "700" }], ["t", { fontStyle: 600 }], ["t", { align: "justify" }], ["i", { fit: "stretch" }]] as const) {
+    for (const [id, change] of [["t", { fontFamily: "Comic Sans" }], ["t", { fontStyle: "300" }], ["t", { fontStyle: 600 }], ["t", { align: "justify" }], ["i", { fit: "stretch" }]] as const) {
       expect(accepts(withNode(id, change))).toBe(false);
     }
   });

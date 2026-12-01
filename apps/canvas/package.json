@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Konva design-editor engine for Posthive Canvas. Consumed as source by apps/web (transpilePackages); no build step.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./fonts": "./src/fonts.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

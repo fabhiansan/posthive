@@ -2,6 +2,7 @@
 
 import { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import type { CanvasDocument, CanvasStageHandle } from "posthive-canvas";
+import { documentFonts, ensureFonts } from "@/lib/canvas";
 import type { CanvasEngine } from "./useCanvasBootstrap";
 
 export type RasterHandle = {
@@ -25,6 +26,10 @@ export const SlideRasterizer = forwardRef<RasterHandle, { engine: CanvasEngine; 
 
     useImperativeHandle(ref, () => ({
       async draw(indices, format) {
+        // The stages mount only now, so their own loader starts too late for exportStage's fonts.ready.
+        const families = new Set<string>();
+        for (const i of indices) for (const family of documentFonts(docs[i])) families.add(family);
+        await ensureFonts([...families]).catch(() => {});
         stages.current = [];
         setRender([...indices]);
         await waitForStages();
@@ -58,6 +63,7 @@ export const SlideRasterizer = forwardRef<RasterHandle, { engine: CanvasEngine; 
                 selectedId={null}
                 images={images}
                 fonts={fonts}
+                loadFonts={ensureFonts}
                 onSelect={() => {}}
                 onChange={() => {}}
                 className="size-full"

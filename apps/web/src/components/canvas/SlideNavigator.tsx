@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import type { CanvasDocument } from "posthive-canvas";
 import { Button } from "@/components/ui/button";
-import { editorFonts } from "@/lib/canvas";
+import { editorFonts, ensureFonts } from "@/lib/canvas";
 import { cn } from "@/lib/cn";
 import type { CanvasEngine } from "./useCanvasBootstrap";
 
@@ -54,6 +54,7 @@ export function SlideNavigator({ engine, slides, active, images, max, onSelect, 
                 selectedId={null}
                 images={images}
                 fonts={fonts}
+                loadFonts={ensureFonts}
                 onSelect={() => {}}
                 onChange={() => {}}
                 className="pointer-events-none size-full"

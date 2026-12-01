@@ -310,8 +310,9 @@ describe("enums, colours, ids and types", () => {
     const doc = textDoc1();
     expect(field(updateNode(doc, "t", { fontFamily: "KoHo" }), "t", "fontFamily")).toBe("KoHo");
     expect(field(updateNode(doc, "t", { fontStyle: "400" }), "t", "fontStyle")).toBe("400");
+    expect(field(updateNode(doc, "t", { fontStyle: "700" }), "t", "fontStyle")).toBe("700");
     expect(field(updateNode(doc, "t", { align: "center" }), "t", "align")).toBe("center");
-    for (const [key, bad] of [["fontFamily", "Comic Sans"], ["fontStyle", "700"], ["fontStyle", 600], ["align", "justify"], ["align", null]] as const) {
+    for (const [key, bad] of [["fontFamily", "Comic Sans"], ["fontStyle", "300"], ["fontStyle", 600], ["align", "justify"], ["align", null]] as const) {
       expect(updateNode(doc, "t", patch(key, bad))).toBe(doc);
     }
     const image = imageDoc();

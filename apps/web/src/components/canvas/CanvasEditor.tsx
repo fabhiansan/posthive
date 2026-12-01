@@ -5,7 +5,7 @@ import type { CanvasDocument, CanvasNode, CanvasStageHandle, ExportOptions, Hist
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useToast } from "@/components/Toast";
 import type { Saved } from "@/lib/autosave";
-import { STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, canvasProblem, deleteSlideAt, designDeck, editorFonts, getDesign, loadAsset, moveSlideBy, saveDesign, storedArt, uploadCanvasAsset, type CanvasDeck } from "@/lib/canvas";
+import { STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, canvasProblem, deleteSlideAt, designDeck, documentFonts, editorFonts, ensureFonts, getDesign, loadAsset, moveSlideBy, saveDesign, storedArt, uploadCanvasAsset, type CanvasDeck } from "@/lib/canvas";
 import type { CanvasEngine, LoadedDesign } from "./useCanvasBootstrap";
 import { CanvasShell } from "./CanvasShell";
 import { ExportMenu } from "./ExportMenu";
@@ -238,6 +238,8 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
     if (!stage.current) return;
     setExporting(true);
     try {
+      // fonts.ready can resolve before a Google stylesheet arrives; load the faces this slide uses first.
+      await ensureFonts(documentFonts(doc)).catch(() => {});
       const blob = await stage.current.exportImage(options);
       download(blob, `${slugOf(name)}${options.multiplier === 2 ? "@2x" : ""}.${options.format === "png" ? "png" : "jpg"}`);
     } catch (err) {
@@ -363,6 +365,7 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
               selectedId={selectedId}
               images={images}
               fonts={fonts}
+              loadFonts={ensureFonts}
               onSelect={setSelection}
               onChange={(id, p) => patch(id, p)}
               onEditText={(id) => {

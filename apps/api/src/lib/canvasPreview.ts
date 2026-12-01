@@ -69,7 +69,7 @@ function slideSvg(doc: CanvasDocumentJson, assets: ReadonlyMap<string, AssetImag
         .map((line, i) => `<tspan x="${num(x)}" dy="${i === 0 ? 0 : num(lineHeight)}">${xml(line)}</tspan>`)
         .join("");
       parts.push(
-        `<text x="${num(x)}" y="${num(n.y)}" dominant-baseline="text-before-edge" text-anchor="${anchor}" fill="${n.fill ?? "#000000"}" font-family="sans-serif" font-size="${num(n.fontSize)}" font-weight="${n.fontStyle === "600" ? 600 : 400}" letter-spacing="${num(n.letterSpacing)}" ${common}>${spans}</text>`,
+        `<text x="${num(x)}" y="${num(n.y)}" dominant-baseline="text-before-edge" text-anchor="${anchor}" fill="${n.fill ?? "#000000"}" font-family="sans-serif" font-size="${num(n.fontSize)}" font-weight="${n.fontStyle}" letter-spacing="${num(n.letterSpacing)}" ${common}>${spans}</text>`,
       );
     } else if (n.type === "image") {
       const img = assets.get(n.assetId);

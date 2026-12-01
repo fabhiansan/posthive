@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ImagePlusIcon, MousePointerClickIcon, PlusIcon, RotateCcwIcon, Trash2Icon, XIcon } from "lucide-react";
 import type { CanvasDocument, CanvasNode, Limits, NodePatch, Permission, TextNode } from "posthive-canvas";
+import { fontWeights } from "posthive-canvas/fonts";
 import { Spinner } from "@/components/Spinner";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -10,6 +11,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+
+const WEIGHT_LABEL: Readonly<Record<string, string>> = { "400": "Regular", "500": "Medium", "600": "Semibold", "700": "Bold" };
 
 interface InspectorProps {
   doc: CanvasDocument;
@@ -175,6 +178,15 @@ export function Inspector({
     />
   );
   const text = n.type === "text" ? (n as TextNode) : null;
+  const weights = text ? fontWeights(text.fontFamily) : [];
+  // On a family switch, a weight it does not ship becomes the nearest one it does (400 wins a tie).
+  const closestWeight = (family: string): string | undefined => {
+    if (!text) return undefined;
+    const available = fontWeights(family);
+    if (available.includes(text.fontStyle)) return undefined;
+    const at = Number(text.fontStyle);
+    return available.reduce((best, w) => (Math.abs(Number(w) - at) < Math.abs(Number(best) - at) ? w : best), available[0] ?? "400");
+  };
   const hasFill = n.type === "rect" || n.type === "ellipse" || n.type === "text";
   const hasStroke = n.type === "rect" || n.type === "ellipse";
 
@@ -231,7 +243,17 @@ export function Inspector({
           <div className="grid grid-cols-2 gap-2">
             <div className="flex flex-col gap-1">
               <Label>Font</Label>
-              <NativeSelect size="sm" aria-label="Font" value={text.fontFamily} onChange={(e) => onPatch({ fontFamily: e.target.value }, key("font"))} onBlur={onSeal}>
+              <NativeSelect
+                size="sm"
+                aria-label="Font"
+                value={text.fontFamily}
+                onChange={(e) => {
+                  const fontFamily = e.target.value;
+                  const fontStyle = closestWeight(fontFamily);
+                  onPatch(fontStyle ? { fontFamily, fontStyle } : { fontFamily }, key("font"));
+                }}
+                onBlur={onSeal}
+              >
                 {fonts.map((f) => (
                   <NativeSelectOption key={f} value={f}>{f}</NativeSelectOption>
                 ))}
@@ -240,8 +262,9 @@ export function Inspector({
             <div className="flex flex-col gap-1">
               <Label>Weight</Label>
               <NativeSelect size="sm" aria-label="Weight" value={text.fontStyle} onChange={(e) => onPatch({ fontStyle: e.target.value }, key("weight"))} onBlur={onSeal}>
-                <NativeSelectOption value="400">Regular</NativeSelectOption>
-                <NativeSelectOption value="600">Semibold</NativeSelectOption>
+                {weights.map((w) => (
+                  <NativeSelectOption key={w} value={w}>{WEIGHT_LABEL[w] ?? w}</NativeSelectOption>
+                ))}
               </NativeSelect>
             </div>
             {num("fontSize", text.fontSize, limits.text.fontSize, { label: "Size" })}

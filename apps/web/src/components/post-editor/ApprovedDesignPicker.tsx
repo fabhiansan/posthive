@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CanvasStageHandle } from "posthive-canvas";
+import type { CanvasDocument, CanvasStageHandle } from "posthive-canvas";
 import { ArchiveIcon } from "lucide-react";
 import { ReadOnlyStage } from "@/components/canvas/ReadOnlyStage";
 import { assetIdsOf, useOpenedDesign, type DesignSource } from "@/components/canvas/useCanvasBootstrap";
@@ -11,7 +11,7 @@ import { Modal } from "@/components/Modal";
 import { Spinner } from "@/components/Spinner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { canvasProblem, formatWhen, getSubmission, listApprovedDesigns, uploadDesignImage, type ApprovedDesign, type SubmissionDetail } from "@/lib/canvas";
+import { canvasProblem, documentFonts, ensureFonts, formatWhen, getSubmission, listApprovedDesigns, uploadDesignImage, type ApprovedDesign, type SubmissionDetail } from "@/lib/canvas";
 import { cn } from "@/lib/cn";
 
 /** Said word for word wherever an approved design is offered (roadmap T-2): what the server checks, and what it cannot. */
@@ -20,7 +20,7 @@ export const DESIGN_DISCLOSURE = "This picture is created in your browser from t
 type Opened = SubmissionDetail & { id: string; version: number };
 
 /** One approved design drawn read-only, the same stage the history and the review use, so the picture is what the person sees. */
-function Preview({ design, stageRef, onReady }: { design: ApprovedDesign; stageRef: React.RefObject<CanvasStageHandle | null>; onReady: (ready: boolean) => void }) {
+function Preview({ design, stageRef, onReady }: { design: ApprovedDesign; stageRef: React.RefObject<CanvasStageHandle | null>; onReady: (ready: boolean, doc?: CanvasDocument) => void }) {
   const source = useMemo<DesignSource<Opened>>(
     () => ({
       load: async () => ({ ...(await getSubmission(design.instanceId, design.number)).submission, id: design.instanceId, version: design.number }),
@@ -31,7 +31,7 @@ function Preview({ design, stageRef, onReady }: { design: ApprovedDesign; stageR
   const { engine, design: opened, problem, failure } = useOpenedDesign<Opened>(design.instanceId, source);
   // the picture can be taken only when the engine, the document AND every image are in (a missing one would be a grey box in the PNG)
   const complete = engine !== null && opened !== null && opened.missing.length === 0;
-  useEffect(() => onReady(complete), [complete, onReady]);
+  useEffect(() => onReady(complete, opened?.document), [complete, opened, onReady]);
 
   if (problem) return <p className="type-body-r-s text-muted">This design can&apos;t be shown.</p>;
   if (failure) {
@@ -75,7 +75,11 @@ export function ApprovedDesignPicker({ open, onClose, onAttach }: { open: boolea
   const [problem, setProblem] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const stage = useRef<CanvasStageHandle | null>(null);
-  const onReady = useCallback((r: boolean) => setReady(r), []);
+  const doc = useRef<CanvasDocument | null>(null);
+  const onReady = useCallback((r: boolean, d?: CanvasDocument) => {
+    setReady(r);
+    if (d) doc.current = d;
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -119,6 +123,7 @@ export function ApprovedDesignPicker({ open, onClose, onAttach }: { open: boolea
     setAttaching(true);
     setProblem(null);
     try {
+      if (doc.current) await ensureFonts(documentFonts(doc.current)).catch(() => {});
       const png = await handle.exportImage({ format: "png", multiplier: 1 });
       const { url, bytes } = await uploadDesignImage(picked.submissionId, png);
       onAttach({ submissionId: picked.submissionId, url, bytes });
