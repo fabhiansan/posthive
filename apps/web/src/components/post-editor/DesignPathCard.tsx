@@ -16,17 +16,19 @@ type Props = {
   /** Path A is off while a request is with the designer; Path B is off while the post cannot take a request. */
   disabledA?: string | null;
   disabledB?: string | null;
+  /** The post cannot be changed (read-only page): the two paths are shown, not pickable. */
+  locked?: boolean;
   pathA: ReactNode;
   pathB: ReactNode;
 };
 
-function Option({ path, on, title, hint, icon, reason, onPick }: { path: Path; on: boolean; title: string; hint: string; icon: ReactNode; reason?: string | null; onPick: () => void }) {
+function Option({ path, on, title, hint, icon, reason, locked, onPick }: { path: Path; on: boolean; title: string; hint: string; icon: ReactNode; reason?: string | null; locked?: boolean; onPick: () => void }) {
   return (
     <button
       type="button"
       role="radio"
       aria-checked={on}
-      disabled={Boolean(reason)}
+      disabled={Boolean(reason) || locked}
       onClick={onPick}
       className={cn(
         "flex w-full cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60",
@@ -52,7 +54,7 @@ export function shownPath(picked: Path | null, initial: Path | null, disabledA?:
 }
 
 /** Card B: how the design of this post is made. A template Marketing customises (A), or a designer who makes it (B). */
-export function DesignPathCard({ picked, onPick, initial, disabledA, disabledB, pathA, pathB }: Props) {
+export function DesignPathCard({ picked, onPick, initial, disabledA, disabledB, locked, pathA, pathB }: Props) {
   const shown = shownPath(picked, initial, disabledA, disabledB);
 
   return (
@@ -62,9 +64,9 @@ export function DesignPathCard({ picked, onPick, initial, disabledA, disabledB, 
         <p className="type-body-r-xs text-muted">Choose one before sending to Admin</p>
       </div>
       <div role="radiogroup" aria-labelledby="path-heading" className="flex flex-col gap-3">
-        <Option path="A" on={shown === "A"} title="Use a template" hint="A template fits this content type. Pick one, then open it in the Studio." icon={<LayoutTemplateIcon className="size-5" />} reason={disabledA} onPick={() => onPick("A")} />
+        <Option path="A" on={shown === "A"} title="Use a template" hint="A template fits this content type. Pick one, then open it in the Studio." icon={<LayoutTemplateIcon className="size-5" />} reason={disabledA} locked={locked} onPick={() => onPick("A")} />
         {shown === "A" && pathA}
-        <Option path="B" on={shown === "B"} title="Assign to Designer" hint="No template yet? Send a design request to the design team." icon={<PenToolIcon className="size-5" />} reason={disabledB} onPick={() => onPick("B")} />
+        <Option path="B" on={shown === "B"} title="Assign to Designer" hint="No template yet? Send a design request to the design team." icon={<PenToolIcon className="size-5" />} reason={disabledB} locked={locked} onPick={() => onPick("B")} />
         {shown === "B" && pathB}
       </div>
     </Card>

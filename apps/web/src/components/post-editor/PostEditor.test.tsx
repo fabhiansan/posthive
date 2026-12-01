@@ -296,6 +296,9 @@ describe("Edit Content: who sees which buttons", () => {
     for (const name of ["Submit for Review", "Schedule Post", "Save as Draft"]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(screen.getByLabelText(/Content title/).matches(":disabled")).toBe(true);
     expect(screen.getByLabelText(/Content description/).matches(":disabled")).toBe(true);
+    // the two design paths are shown, not pickable
+    expect(screen.getByRole("radio", { name: /Path A/ }).matches(":disabled")).toBe(true);
+    expect(screen.getByRole("radio", { name: /Path B/ }).matches(":disabled")).toBe(true);
   });
 
   it("Marketing on an approved post sees the reason and no buttons that save", async () => {

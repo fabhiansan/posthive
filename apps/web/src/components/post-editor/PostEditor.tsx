@@ -98,6 +98,7 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
                   initial={pathOf(request, editor.template !== null)}
                   disabledA={disabledA}
                   disabledB={disabledB}
+                  locked={locked}
                   pathA={
                     <TemplatePicker
                       templates={editor.templates ?? []}

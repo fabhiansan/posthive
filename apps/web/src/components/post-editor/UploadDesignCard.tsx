@@ -118,7 +118,7 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
         <div className="flex flex-wrap justify-center gap-2">
           <Button variant="secondary" size="sm" disabled={disabled || working} onClick={() => input.current?.click()}>Browse files</Button>
         </div>
-        <input ref={input} type="file" accept={IMAGE_TYPES.join(",")} multiple={!single} hidden aria-label="Choose design files" onChange={(e) => void upload(Array.from(e.target.files ?? []))} />
+        <input ref={input} type="file" accept={IMAGE_TYPES.join(",")} multiple={!single} hidden disabled={disabled} aria-label="Choose design files" onChange={(e) => void upload(Array.from(e.target.files ?? []))} />
       </div>
 
       {designExport && designExport.files.length > 0 && (
