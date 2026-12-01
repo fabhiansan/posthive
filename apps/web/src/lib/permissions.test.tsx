@@ -89,6 +89,8 @@ describe("page access", () => {
   it("compose and import are for whoever makes content, not the design team", () => {
     expect(open("/compose")).toEqual(["owner", "admin", "member"]);
     expect(open("/jobs/import")).toEqual(["owner", "admin", "member"]);
+    // Plan Quartal, the imported plans, is the same people's page
+    expect(open("/jobs/plans")).toEqual(["owner", "admin", "member"]);
     expect(open("/analytics")).toEqual(["owner", "admin", "member"]);
   });
 
@@ -107,8 +109,16 @@ describe("page access", () => {
     expect(canAccessPage("/jobs/ckabc123/edit/more", "designer")).toBe(true);
   });
 
+  it("with approval on the approvers have no Plan Quartal (it is where plans are imported), Marketing still does", () => {
+    expect(canAccessPage("/jobs/plans", "admin", { approvalRequired: true })).toBe(false);
+    expect(canAccessPage("/jobs/plans", "owner", { approvalRequired: true })).toBe(false);
+    expect(canAccessPage("/jobs/plans", "admin", { approvalRequired: false })).toBe(true);
+    expect(canAccessPage("/jobs/plans", "member", { approvalRequired: true })).toBe(true);
+  });
+
   it("/jobs/import is not swallowed by /jobs (the longest prefix wins)", () => {
     expect(canAccessPage("/jobs/import", "designer")).toBe(false);
+    expect(canAccessPage("/jobs/plans", "designer")).toBe(false);
     expect(canAccessPage("/jobs", "designer")).toBe(true);
   });
 

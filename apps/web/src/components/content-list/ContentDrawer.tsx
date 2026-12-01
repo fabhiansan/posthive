@@ -28,6 +28,7 @@ import {
 import { designLine } from "@/lib/post-editor";
 import { formatPlanDate } from "@/lib/import-rows";
 import { wibDateKey } from "@/lib/datetime";
+import { isPastQuarter, pastQuarterReason } from "@/lib/quarter";
 import { platformLabel } from "@/lib/platforms";
 import { missingMessage } from "@/lib/submitReadiness";
 import { templatesByCategory, type DesignTemplate } from "@/lib/templates";
@@ -86,17 +87,24 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
   const unsent = filter === "draft" || filter === "rejected";
   const complete = post ? post.missing.length === 0 : false;
   const ownerOrAdmin = canManage && Boolean(post && (canReview || post.mine));
-  const canEditPost = canEdit && (unsent || filter === "review" || (filter === "pending" && !canSubmitOwn));
+  // A quarter that is over: the post can be read but no longer changed (the server refuses it too). Where Edit Content would
+  // have been, there is View Content: the same page, read-only. No design revision and no Submit.
+  const locked = post ? isPastQuarter(post.scheduledFor) : false;
+  const openable = canEdit && (unsent || filter === "review" || (filter === "pending" && !canSubmitOwn));
+  const canEditPost = openable && !locked;
+  const canViewPost = openable && locked;
   // In review the post has been sent: nothing to submit until an edit pulls it back to a draft
   // Sent back by the reviewer is the same: nothing to send until an edit changes the content (the server clears the
   // rejection then and the post is a plain draft again, with Submit)
   const withDesigner = post?.designRequest?.status === "sent";
-  const canSubmit = canEdit && canSubmitOwn && filter === "draft" && complete && !withDesigner;
+  const canSubmit = canEdit && canSubmitOwn && !locked && filter === "draft" && complete && !withDesigner;
   const canDelete = ownerOrAdmin && (!unsent || complete);
   const canRetry = ownerOrAdmin && filter === "failed";
   // Told only to the person who sends posts for review: why their draft has only two buttons
   const hint =
-    post && canEdit && canSubmitOwn && withDesigner && post.designRequest
+    post && canEdit && locked && post.scheduledFor
+      ? pastQuarterReason(post.scheduledFor)
+      : post && canEdit && canSubmitOwn && withDesigner && post.designRequest
       ? `${designLine(post.designRequest)}. Cancel the request in the editor to send this post on.`
       : post && canEdit && canSubmitOwn && filter === "rejected"
       ? "Revision requested. Edit the content to send it for review again."
@@ -258,6 +266,8 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
             <Button variant="secondary" className="border-neutral-500" onClick={onClose}>Close</Button>
             {/* an approved post is locked for a person who goes through review: the server refuses their edit */}
             {post && canEditPost && <Button onClick={() => onEdit(post.id)}>Edit Content</Button>}
+            {/* a quarter that is over: the same page, but it only shows the post (the editor is read-only there) */}
+            {post && canViewPost && <Button onClick={() => onEdit(post.id)}>View Content</Button>}
           </div>
         </footer>
       </SheetContent>

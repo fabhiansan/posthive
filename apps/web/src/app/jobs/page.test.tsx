@@ -33,7 +33,7 @@ const row = (n: number, patch: Partial<ListItem> = {}): ListItem => ({
   id: `p${n}`,
   status: "draft",
   approvalStatus: null,
-  scheduledFor: "2026-03-07T01:00:00.000Z",
+  scheduledFor: "2026-11-20T01:00:00.000Z",
   title: `Post ${n}`,
   caption: `Caption ${n}`,
   channels: ["linkedin"],
@@ -46,7 +46,11 @@ const row = (n: number, patch: Partial<ListItem> = {}): ListItem => ({
 
 const counts = (patch: Partial<ListCounts> = {}): ListCounts => ({ all: 60, draft: 60, review: 0, rejected: 0, pending: 0, done: 0, failed: 0, ...patch });
 
-const source = { fileName: "_2026 Plan.xlsx", importedAt: "2026-11-13T03:42:00.000Z", importedBy: "Putri Anggraini", count: 60 };
+const plan = { id: "cp1", name: "Q1 2026 Content Plan", fileName: "_2026 Plan.xlsx", importedAt: "2026-11-13T03:42:00.000Z", importedBy: { name: "Putri Anggraini", avatarUrl: null }, count: 60 };
+const pills = [
+  { key: "2026-Q4", count: 0 },
+  { key: "2026-Q1", count: 60 },
+];
 
 const answer = (patch: Partial<ListAnswer> = {}): ListAnswer => ({
   items: [row(1), row(2)],
@@ -55,7 +59,9 @@ const answer = (patch: Partial<ListAnswer> = {}): ListAnswer => ({
   pageSize: 10,
   pageCount: 6,
   counts: counts(),
-  source,
+  quarter: "2026-Q1",
+  quarters: pills,
+  plan,
   ...patch,
 });
 
@@ -133,10 +139,12 @@ describe("Content List page", () => {
     expect(await screen.findByText("Post 1")).toBeTruthy();
     expect(screen.queryByLabelText("Loading the content list")).toBeNull();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Content List");
-    expect(screen.getByText("60 posts imported from your quarterly plan. Every post starts as Draft.")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "_2026 Plan.xlsx" })).toBeTruthy();
+    expect(screen.getByText("60 posts from your Q1 2026 plan · Jan – Mar 2026")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Q1 2026 Content Plan" })).toBeTruthy();
+    expect(screen.getByText("_2026 Plan.xlsx")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Draft: 60" })).toBeTruthy();
-    expect(screen.getByText("All imported posts are in Draft")).toBeTruthy();
+    // Q1 is over (today is in Q4): no "start editing" banner over a plan that can only be read
+    expect(screen.queryByText("All imported posts are in Draft")).toBeNull();
     expect(screen.getByText("Showing 2 of 60 posts · 60 Draft")).toBeTruthy();
     // the table is the view it opens in; the other two are one click away
     expect(screen.getByRole("radio", { name: "Table view" }).getAttribute("aria-checked")).toBe("true");
@@ -144,11 +152,18 @@ describe("Content List page", () => {
     expect(screen.getByRole("radio", { name: "Calendar view" })).toBeTruthy();
   });
 
-  it("asks for the first page of All, and for the imported file once", async () => {
+  it("the plan of the quarter we are in, with all its posts still drafts, has the banner", async () => {
+    serve(() => answer({ quarter: "2026-Q4", plan: { ...plan, name: "Q4 2026 Content Plan" } }));
+    render(<ContentListPage />);
+    expect(await screen.findByText("All imported posts are in Draft")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Q4 2026 Content Plan" })).toBeTruthy();
+  });
+
+  it("asks for the first page of All, and for the pills and the plan once", async () => {
     serve();
     render(<ContentListPage />);
     await screen.findByText("Post 1");
-    expect(listCalls()).toEqual(["/jobs/list?filter=all&page=1&limit=10&source=1"]);
+    expect(listCalls()).toEqual(["/jobs/list?filter=all&page=1&limit=10&meta=1"]);
   });
 
   it("a page turn asks for that page and does not ask for the file again", async () => {
@@ -159,7 +174,7 @@ describe("Content List page", () => {
     expect(await screen.findByText("Post 20")).toBeTruthy();
     expect(listCalls().at(-1)).toBe("/jobs/list?filter=all&page=2&limit=10");
     // the file card stays while the next page loads
-    expect(screen.getByRole("heading", { name: "_2026 Plan.xlsx" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Q1 2026 Content Plan" })).toBeTruthy();
   });
 
   it("the # column counts the list from 1 and goes on over the pages, whatever row of the file a post came from", async () => {
@@ -179,10 +194,10 @@ describe("Content List page", () => {
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
     await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
-    await waitFor(() => expect(listCalls().at(-1)).toContain("source=1"));
+    await waitFor(() => expect(listCalls().at(-1)).toContain("meta=1"));
     await userEvent.click(await screen.findByRole("button", { name: "Page 2" }));
     await waitFor(() => expect(listCalls().at(-1)).toContain("page=2"));
-    expect(listCalls().at(-1)).not.toContain("source=1");
+    expect(listCalls().at(-1)).not.toContain("meta=1");
   });
 
   it("a status card or tab shows that status from page 1", async () => {
@@ -203,11 +218,11 @@ describe("Content List page", () => {
     render(<ContentListPage />);
     await screen.findByText("Post 1");
     expect(screen.queryByText("All imported posts are in Draft")).toBeNull();
-    expect(screen.getByText("60 posts in this workspace, soonest first.")).toBeTruthy();
+    expect(screen.getByText("60 posts from your Q1 2026 plan · Jan – Mar 2026")).toBeTruthy();
   });
 
   it("a workspace with posts made by hand has no file card and no banner", async () => {
-    serve(() => answer({ source: null, counts: counts({ all: 3, draft: 3 }), total: 3, pageCount: 1 }));
+    serve(() => answer({ plan: null, counts: counts({ all: 3, draft: 3 }), total: 3, pageCount: 1 }));
     render(<ContentListPage />);
     await screen.findByText("Post 1");
     expect(screen.queryByText("All imported posts are in Draft")).toBeNull();
@@ -215,7 +230,7 @@ describe("Content List page", () => {
   });
 
   it("an empty workspace is invited to import a plan or write a post", async () => {
-    serve(() => answer({ items: [], total: 0, pageCount: 1, counts: counts({ all: 0, draft: 0 }), source: null }));
+    serve(() => answer({ items: [], total: 0, pageCount: 1, counts: counts({ all: 0, draft: 0 }), quarter: "2026-Q4", quarters: [{ key: "2026-Q4", count: 0 }], plan: null }));
     render(<ContentListPage />);
     expect(await screen.findByText("No content yet")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Import plan" }).getAttribute("href")).toBe("/jobs/import");
@@ -225,7 +240,7 @@ describe("Content List page", () => {
 
   it("a role that cannot make content gets the empty state without the buttons", async () => {
     h.perms = { canEditContent: false, canManagePosts: true, canReview: true, canSubmitOwn: false };
-    serve(() => answer({ items: [], total: 0, pageCount: 1, counts: counts({ all: 0, draft: 0 }), source: null }));
+    serve(() => answer({ items: [], total: 0, pageCount: 1, counts: counts({ all: 0, draft: 0 }), quarter: "2026-Q4", quarters: [{ key: "2026-Q4", count: 0 }], plan: null }));
     render(<ContentListPage />);
     await screen.findByText("No content yet");
     expect(screen.queryByRole("link", { name: "Import plan" })).toBeNull();
@@ -250,7 +265,7 @@ describe("Content List page", () => {
 
   it("an answer for a page the person already left does not replace the page they are on", async () => {
     let releaseOld!: (a: ListAnswer) => void;
-    serve((q) => (q.get("page") === "1" && !q.has("source") ? new Promise((r) => (releaseOld = r)) : answer({ page: Number(q.get("page")), items: [row(Number(q.get("page")) * 10)] })));
+    serve((q) => (q.get("page") === "1" && !q.has("meta") ? new Promise((r) => (releaseOld = r)) : answer({ page: Number(q.get("page")), items: [row(Number(q.get("page")) * 10)] })));
     // page 1 answers at once; the slow one is a second request for page 1 (after a filter round trip)
     h.apiFetch.mockImplementationOnce(async () => answer());
     render(<ContentListPage />);
@@ -580,7 +595,7 @@ describe("Content List page", () => {
 
   it("a long title, an address with no spaces and a long file name cannot widen the page: every box above them may shrink", async () => {
     const long = "https://braga.example/posts/geospatial-technology-in-indonesia-from-maps-to-decisions-for-environmental-enforcement";
-    serve(() => answer({ items: [row(1, { title: long, caption: long })], source: { ...source, fileName: `${"quarterly-plan-".repeat(30)}.xlsx` } }));
+    serve(() => answer({ items: [row(1, { title: long, caption: long })], plan: { ...plan, name: `${"quarterly-plan-".repeat(30)}` } }));
     render(<ContentListPage />);
     await screen.findByRole("table");
     const title = screen.getAllByText(long).find((el) => el.tagName === "P" && el.className.includes("line-clamp-2"))!;
@@ -609,7 +624,7 @@ describe("Content List page: calendar view", () => {
     render(<ContentListPage />);
     await openView("Calendar view");
     // 13 Nov 2026: November's grid runs Mon 26 Oct to Sun 6 Dec
-    await waitFor(() => expect(calendarCalls()).toEqual(["/jobs/calendar?filter=all&from=2026-10-26&to=2026-12-06"]));
+    await waitFor(() => expect(calendarCalls()).toEqual(["/jobs/calendar?filter=all&from=2026-10-26&to=2026-12-06&quarter=2026-Q1"]));
     expect(await screen.findByRole("heading", { name: "November 2026" })).toBeTruthy();
     // the table and its bar are not drawn: nothing here is ticked
     expect(screen.queryByRole("table")).toBeNull();
@@ -629,7 +644,7 @@ describe("Content List page: calendar view", () => {
     render(<ContentListPage />);
     await openView("Calendar view");
     expect(await screen.findByRole("heading", { name: "March 2026" })).toBeTruthy();
-    expect(calendarCalls().at(-1)).toBe("/jobs/calendar?filter=all&from=2026-02-23&to=2026-04-05");
+    expect(calendarCalls().at(-1)).toBe("/jobs/calendar?filter=all&from=2026-02-23&to=2026-04-05&quarter=2026-Q1");
     // moving on to an empty month is the person's choice: it stays there
     await userEvent.click(screen.getByRole("button", { name: "Next month" }));
     await userEvent.click(screen.getByRole("button", { name: "Next month" }));
@@ -679,7 +694,7 @@ describe("Content List page: calendar view", () => {
     await userEvent.click(screen.getByRole("radio", { name: "Week" }));
     // 13 Nov 2026 is a Friday: the week is 9 – 15 Nov
     expect(await screen.findByRole("heading", { name: "9 – 15 Nov 2026" })).toBeTruthy();
-    expect(calendarCalls().at(-1)).toBe("/jobs/calendar?filter=all&from=2026-11-09&to=2026-11-15");
+    expect(calendarCalls().at(-1)).toBe("/jobs/calendar?filter=all&from=2026-11-09&to=2026-11-15&quarter=2026-Q1");
     expect(screen.getAllByText("No posts").length).toBe(7);
     expect(screen.getByRole("rowheader", { name: "08:00" })).toBeTruthy();
     expect(screen.getByRole("rowheader", { name: "17:00" })).toBeTruthy();
@@ -695,7 +710,8 @@ describe("Content List page: calendar view", () => {
     await userEvent.click(screen.getByRole("radio", { name: "Day" }));
     expect(await screen.findByRole("heading", { name: "Saturday, 7 Mar 2026" })).toBeTruthy();
     const step = await screen.findByRole("complementary", { name: "Next step" });
-    expect(within(step).getByText(/submit it for review/)).toBeTruthy();
+    // 7 Mar is in Q1 and today (13 Nov) is in Q4: the post can only be read now
+    expect(within(step).getByText(/from a quarter that is over/)).toBeTruthy();
     await userEvent.click(within(step).getByRole("button", { name: /^Next post: Thu 12 Mar · 10:00 · Post 3$/ }));
     expect(await screen.findByRole("heading", { name: "Thursday, 12 Mar 2026" })).toBeTruthy();
   });
@@ -740,7 +756,7 @@ describe("Content List page: calendar view", () => {
     render(<ContentListPage />);
     await openView("Calendar view");
     await userEvent.click(screen.getByRole("button", { name: "In Review: 2" }));
-    await waitFor(() => expect(calendarCalls().at(-1)).toBe("/jobs/calendar?filter=review&from=2026-10-26&to=2026-12-06"));
+    await waitFor(() => expect(calendarCalls().at(-1)).toBe("/jobs/calendar?filter=review&from=2026-10-26&to=2026-12-06&quarter=2026-Q1"));
   });
 
   it("a range that could not be loaded says so and can be asked again", async () => {
@@ -782,7 +798,7 @@ describe("Content List page: Kanban view", () => {
     render(<ContentListPage />);
     await openView("Kanban view");
     expect(await screen.findByRole("region", { name: "Revision Required" })).toBeTruthy();
-    for (const f of ["draft", "review", "rejected", "pending", "done", "failed"]) expect(listCalls()).toContain(`/jobs/list?filter=${f}&limit=4`);
+    for (const f of ["draft", "review", "rejected", "pending", "done", "failed"]) expect(listCalls()).toContain(`/jobs/list?filter=${f}&limit=4&quarter=2026-Q1`);
     for (const name of ["Draft", "In Review", "Revision Required", "Ready to Publish", "Published", "Failed"]) expect(screen.getByRole("region", { name })).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "Draft" })).getByText("Post 1")).toBeTruthy();
   });
@@ -847,7 +863,7 @@ describe("Content List page: Kanban view", () => {
     render(<ContentListPage />);
     await openView("Kanban view");
     await userEvent.click(screen.getByRole("button", { name: "In Review: 2" }));
-    await waitFor(() => expect(listCalls()).toContain("/jobs/list?filter=review&limit=12"));
+    await waitFor(() => expect(listCalls()).toContain("/jobs/list?filter=review&limit=12&quarter=2026-Q1"));
     expect(screen.queryByRole("region", { name: "Draft" })).toBeNull();
   });
 
@@ -929,5 +945,125 @@ describe("Content List page: links that open a post or a status tab", () => {
     await screen.findByText("Post 1");
     await userEvent.click(screen.getByRole("button", { name: /Failed/ }));
     await waitFor(() => expect(listCalls().some((c) => c.includes("filter=failed"))).toBe(true));
+  });
+});
+
+describe("Content List page: quarters and plans", () => {
+  const open = (search: string) => window.history.replaceState(null, "", `/jobs${search}`);
+  afterEach(() => open(""));
+
+  it("draws a pill for each quarter with its count, newest first, and lights the one on screen", async () => {
+    serve();
+    render(<ContentListPage />);
+    await screen.findByText("Post 1");
+    const group = screen.getByRole("radiogroup", { name: "Quarter" });
+    expect(within(group).getAllByRole("radio").map((r) => r.getAttribute("aria-label"))).toEqual(["Q4 2026, 0 posts", "Q1 2026, 60 posts"]);
+    expect(within(group).getByRole("radio", { name: "Q1 2026, 60 posts" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("a pill asks for that quarter from page 1, and the pills and the plan again", async () => {
+    serve((q) => answer({ quarter: q.get("quarter") ?? "2026-Q1" }));
+    render(<ContentListPage />);
+    await screen.findByText("Post 1");
+    await userEvent.click(screen.getByRole("button", { name: "Page 3" }));
+    await waitFor(() => expect(listCalls().at(-1)).toContain("page=3"));
+    await userEvent.click(screen.getByRole("radio", { name: "Q4 2026, 0 posts" }));
+    await waitFor(() => expect(listCalls().at(-1)).toBe("/jobs/list?filter=all&page=1&limit=10&quarter=2026-Q4&meta=1"));
+  });
+
+  it("opens the plan Plan Quartal chose (?plan=), and no pill is lit", async () => {
+    open("?plan=cp9");
+    serve((q) => answer({ quarter: null, plan: { ...plan, id: q.get("plan") ?? "", name: "Harbolnas 12.12 Campaign" } }));
+    render(<ContentListPage />);
+    expect(await screen.findByRole("heading", { name: "Harbolnas 12.12 Campaign" })).toBeTruthy();
+    expect(listCalls()[0]).toBe("/jobs/list?filter=all&page=1&limit=10&plan=cp9&meta=1");
+    expect(screen.getByText("60 posts from Harbolnas 12.12 Campaign.")).toBeTruthy();
+    for (const r of within(screen.getByRole("radiogroup", { name: "Quarter" })).getAllByRole("radio")) expect(r.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("Plan history goes to Plan Quartal with this plan marked as the one being viewed", async () => {
+    serve();
+    render(<ContentListPage />);
+    await screen.findByText("Post 1");
+    expect(screen.getByRole("link", { name: "Plan history" }).getAttribute("href")).toBe("/jobs/plans?viewing=cp1");
+  });
+
+  it("the calendar and the board ask with the same quarter as the list", async () => {
+    serve();
+    render(<ContentListPage />);
+    await screen.findByText("Post 1");
+    await userEvent.click(screen.getByRole("radio", { name: "Calendar view" }));
+    await waitFor(() => expect(h.apiFetch.mock.calls.map((c) => String(c[0])).some((p) => p.startsWith("/jobs/calendar") && p.endsWith("&quarter=2026-Q1"))).toBe(true));
+  });
+
+  it("an empty quarter keeps the pills so another can be picked, and says so", async () => {
+    serve(() => answer({ items: [], total: 0, pageCount: 1, counts: counts({ all: 0, draft: 0 }), quarter: "2026-Q4", plan: null, quarters: [{ key: "2026-Q4", count: 0 }, { key: "2026-Q1", count: 60 }] }));
+    render(<ContentListPage />);
+    expect(await screen.findByText("No posts in this quarter")).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "Quarter" })).toBeTruthy();
+    expect(screen.queryByText("No content yet")).toBeNull();
+  });
+});
+
+describe("Content List drawer: a quarter that is over", () => {
+  // Today is 13 Nov 2026 (Q4). The post is dated 7 Mar 2026 (Q1).
+  const detailOf = (scheduledFor: string, patch: Partial<PostDetail> = {}) => ({ ...detail("p1"), scheduledFor, ...patch });
+
+  async function openDrawer(scheduledFor: string, patch: Partial<PostDetail> = {}) {
+    serve();
+    const base = h.apiFetch.getMockImplementation()!;
+    h.apiFetch.mockImplementation(async (path: string, init?: { method?: string }) => (/^\/jobs\/[^/]+\/detail$/.test(path) ? detailOf(scheduledFor, patch) : base(path, init)));
+    render(<ContentListPage />);
+    await userEvent.click(await screen.findByRole("row", { name: "Open Post 1" }));
+    return within(await screen.findByRole("dialog"));
+  }
+
+  it("can be read: View Content in place of Edit Content, no Submit, and it says why", async () => {
+    h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
+    const drawer = await openDrawer("2026-03-07T01:00:00.000Z");
+    await drawer.findByText("A full caption");
+    expect(drawer.queryByRole("button", { name: "Edit Content" })).toBeNull();
+    expect(drawer.getByRole("button", { name: "View Content" })).toBeTruthy();
+    expect(drawer.queryByRole("button", { name: "Submit for review" })).toBeNull();
+    expect(drawer.getAllByRole("button", { name: "Close" }).length).toBeGreaterThan(0);
+    expect(drawer.getByText(/Q1 2026, a quarter that is over/)).toBeTruthy();
+  });
+
+  it("no Request design revision either, even when the designer is done", async () => {
+    const drawer = await openDrawer("2026-03-07T01:00:00.000Z", {
+      designRequest: { status: "done", assignee: "Rina S.", deadline: null, doneAt: "2026-03-03T08:00:00.000Z", brief: "b", referenceUrl: null, sentAt: null, figmaUrl: null, designerNote: null, revisionNote: null, history: [] } as never,
+    });
+    await drawer.findByText("A full caption");
+    expect(drawer.queryByRole("button", { name: /Request design revision/ })).toBeNull();
+  });
+
+  it("View Content opens the same page as Edit Content (the editor shows it read-only)", async () => {
+    const drawer = await openDrawer("2026-03-07T01:00:00.000Z");
+    await userEvent.click(await drawer.findByRole("button", { name: "View Content" }));
+    expect(h.push).toHaveBeenCalledWith("/jobs/p1/edit");
+  });
+
+  it("a person who cannot edit content (the design team) gets neither button for it", async () => {
+    h.perms = { canEditContent: false, canManagePosts: true, canReview: true, canSubmitOwn: false };
+    const drawer = await openDrawer("2026-03-07T01:00:00.000Z");
+    await drawer.findByText("A full caption");
+    expect(drawer.queryByRole("button", { name: "View Content" })).toBeNull();
+    expect(drawer.queryByRole("button", { name: "Edit Content" })).toBeNull();
+  });
+
+  it("a post of this quarter shows Edit Content, never View Content", async () => {
+    const drawer = await openDrawer("2026-11-20T01:00:00.000Z");
+    await drawer.findByRole("button", { name: "Edit Content" });
+    expect(drawer.queryByRole("button", { name: "View Content" })).toBeNull();
+  });
+
+  it("a post of this quarter keeps its Edit Content", async () => {
+    const drawer = await openDrawer("2026-11-20T01:00:00.000Z");
+    expect(await drawer.findByRole("button", { name: "Edit Content" })).toBeTruthy();
+  });
+
+  it("a post with no date is never locked", async () => {
+    const drawer = await openDrawer(null as never);
+    expect(await drawer.findByRole("button", { name: "Edit Content" })).toBeTruthy();
   });
 });

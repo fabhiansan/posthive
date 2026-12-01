@@ -102,6 +102,8 @@ const PAGE_ACCESS: Record<string, readonly AppRole[]> = {
   "/tasks": ["owner", "admin", "designer", "member"],
   "/compose": ["owner", "admin", "member"],
   "/jobs/import": ["owner", "admin", "member"],
+  // Plan Quartal, the imported plans: Marketing's page, and the admins' when they write (approval off)
+  "/jobs/plans": ["owner", "admin", "member"],
   "/analytics": ["owner", "admin", "member"],
   // Marketing opens Workspace Settings for the Platform and Account groups tabs; its Team tab is the admins' only (the page hides it)
   "/accounts": ["owner", "admin", "member"],
@@ -114,7 +116,7 @@ const PAGE_ACCESS: Record<string, readonly AppRole[]> = {
 
 // Where the approvers write nothing when the workspace needs approval: Marketing makes the posts, so they have no editor,
 // no new post and no import.
-const WRITING_PAGES = [/^\/compose\/?$/, /^\/jobs\/import\/?$/, /^\/jobs\/[^/]+\/edit\/?$/];
+const WRITING_PAGES = [/^\/compose\/?$/, /^\/jobs\/import\/?$/, /^\/jobs\/plans\/?$/, /^\/jobs\/[^/]+\/edit\/?$/];
 
 /** Pages a role can open; unmatched routes fall through to allowed (own-profile pages etc). */
 export function canAccessPage(address: string, role: string | null | undefined, { approvalRequired = false }: { approvalRequired?: boolean } = {}): boolean {

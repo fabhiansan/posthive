@@ -14,6 +14,7 @@ import { apiFetch } from "@/lib/api";
 import { canManageAccounts } from "@/lib/permissions";
 import { designExportImages, designPreviewsOf } from "@/lib/designExport";
 import { crumbLabel, pathOf, scheduledOf } from "@/lib/post-editor";
+import { isPastQuarter } from "@/lib/quarter";
 import { ActionBar } from "./ActionBar";
 import { BasicInfoCard } from "./BasicInfoCard";
 import { CanvasSubmitter } from "@/components/canvas/CanvasSubmitter";
@@ -51,9 +52,11 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
     ...(designPreview && stored.canvasTemplateId ? { [stored.canvasTemplateId]: designPreview } : {}),
   };
 
-  const crumbs = [{ label: "Content List", href: "/jobs" }, { label: editor.isNew ? "New content" : `Edit content · ${crumbLabel(stored)}` }];
-  const title = editor.isNew ? "Add Content" : "Edit Content";
-  const subtitle = "Fill in the details, choose a design path, then submit to Admin for approval.";
+  // A post of a quarter that is over is only shown here: the page says so instead of inviting an edit
+  const viewing = !editor.isNew && job !== null && isPastQuarter(job.scheduledFor);
+  const crumbs = [{ label: "Content List", href: "/jobs" }, { label: editor.isNew ? "New content" : `${viewing ? "View" : "Edit"} content · ${crumbLabel(stored)}` }];
+  const title = editor.isNew ? "Add Content" : viewing ? "View Content" : "Edit Content";
+  const subtitle = viewing ? "The details of this post. Its quarter is over, so it can be read but no longer changed." : "Fill in the details, choose a design path, then submit to Admin for approval.";
 
 
   return (

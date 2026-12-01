@@ -25,6 +25,8 @@ type Props = {
   counts: ListCounts;
   /** Changes when the list was edited: the columns ask again. */
   version: number;
+  /** The quarter or plan the list is about, as the API's query ("&quarter=2026-Q1"). */
+  scope?: string;
   /** The post whose drawer is open. */
   openId: string | null;
   onOpen: (id: string) => void;
@@ -36,10 +38,10 @@ type Props = {
  * The Kanban view: a column per status with its first cards. A card only opens the drawer; it is not dragged, because a
  * post changes status through review and approval, not by being moved. The rest of a column is in the table.
  */
-export function KanbanBoard({ filter, filters, counts, version, openId, onOpen, onMore }: Props) {
+export function KanbanBoard({ filter, filters, counts, version, scope = "", openId, onOpen, onMore }: Props) {
   const columnsShown = filter === "all" ? filters : [filter];
   const alone = columnsShown.length === 1;
-  const { columns, loading, error, retry } = useBoard(columnsShown, alone ? BOARD_CARDS_ALONE : BOARD_CARDS, version);
+  const { columns, loading, error, retry } = useBoard(columnsShown, alone ? BOARD_CARDS_ALONE : BOARD_CARDS, version, scope);
   const onBoard = columns ? columnsShown.reduce((n, f) => n + columns[f].items.length, 0) : 0;
   const total = columnsShown.reduce((n, f) => n + counts[f], 0);
 

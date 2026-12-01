@@ -6,7 +6,8 @@ import { ContentDrawer } from "./ContentDrawer";
 import { ContentListTable } from "./ContentListTable";
 import { DraftBanner } from "./DraftBanner";
 import { SelectionBar } from "./SelectionBar";
-import { SourceCard } from "./SourceCard";
+import { PlanBar } from "./PlanBar";
+import { PlanCard } from "./PlanCard";
 import { StatusCounts } from "./StatusCounts";
 import type { ListCounts, ListItem, PostDetail } from "@/lib/content-list";
 
@@ -16,7 +17,15 @@ vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
 }));
 
-afterEach(cleanup);
+// The fixtures are posts of March 2026: the clock stands in that quarter, so they can still be edited (a quarter that is over locks them)
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-03-10T04:00:00Z"));
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const item = (patch: Partial<ListItem> = {}): ListItem => ({
   id: "p1",
@@ -74,28 +83,67 @@ describe("StatusCounts", () => {
   });
 });
 
-describe("SourceCard", () => {
-  const source = { fileName: "_2026 Content Marketing Plan Braga - Caption.xlsx", importedAt: "2026-11-13T03:42:00.000Z", importedBy: "Putri Anggraini", count: 60 };
+describe("PlanCard", () => {
+  const plan = { id: "cp1", name: "Q1 2026 Content Plan", fileName: "Braga_Q1_2026_plan.csv", importedAt: "2026-01-05T04:05:00.000Z", importedBy: { name: "Putri Anggraini", avatarUrl: null }, count: 44 };
 
-  it("names the file, says when, by whom and how many came in", () => {
-    render(<SourceCard source={source} canImport />);
-    expect(screen.getByRole("heading", { name: source.fileName })).toBeTruthy();
-    expect(screen.getByText("Imported 13 Nov 2026 · 10:42 by Putri A. · 60 posts imported")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Import new plan" }).getAttribute("href")).toBe("/jobs/import");
+  it("names the plan and the file, says when, by whom and how many contents", () => {
+    render(<PlanCard plan={plan} />);
+    expect(screen.getByRole("heading", { name: "Q1 2026 Content Plan" })).toBeTruthy();
+    expect(screen.getByText("Braga_Q1_2026_plan.csv")).toBeTruthy();
+    expect(screen.getByText("05 Jan 2026 · 11:05")).toBeTruthy();
+    expect(screen.getByText("Putri A.")).toBeTruthy();
+    expect(screen.getByText("44 contents")).toBeTruthy();
   });
 
-  it("a role that cannot make content has no Import new plan", () => {
-    render(<SourceCard source={source} canImport={false} />);
-    expect(screen.queryByRole("link", { name: "Import new plan" })).toBeNull();
+  it("Plan history goes to Plan Quartal with the plan marked", () => {
+    render(<PlanCard plan={plan} />);
+    expect(screen.getByRole("link", { name: "Plan history" }).getAttribute("href")).toBe("/jobs/plans?viewing=cp1");
   });
 
-  it("a file name as long as a sentence is cut to one line, the rest in its tooltip", () => {
+  it("a plan whose importer is gone shows a dash, and one post is '1 content'", () => {
+    render(<PlanCard plan={{ ...plan, importedBy: null, count: 1 }} />);
+    expect(screen.getByText("1 content")).toBeTruthy();
+    expect(screen.getByText("—")).toBeTruthy();
+  });
+
+  it("a name and a file as long as a sentence are cut to one line, the rest in their tooltip", () => {
     const long = `${"quarterly-plan-".repeat(30)}.xlsx`;
-    render(<SourceCard source={{ ...source, fileName: long }} canImport />);
+    render(<PlanCard plan={{ ...plan, name: long, fileName: long }} />);
     const title = screen.getByRole("heading", { name: long });
     expect(title.className).toContain("truncate");
     expect(title.getAttribute("title")).toBe(long);
     expect(title.parentElement!.className).toContain("min-w-0");
+  });
+});
+
+describe("PlanBar", () => {
+  const quarters = [
+    { key: "2026-Q4", count: 60 },
+    { key: "2026-Q1", count: 44 },
+  ];
+
+  it("a pill per quarter with its count; the one on screen is on", () => {
+    render(<PlanBar quarters={quarters} active="2026-Q1" onPick={() => {}} canWrite />);
+    expect(screen.getByRole("radio", { name: "Q1 2026, 44 posts" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: "Q4 2026, 60 posts" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("picking a pill says which quarter; picking the one that is on does nothing", async () => {
+    const onPick = vi.fn();
+    render(<PlanBar quarters={quarters} active="2026-Q1" onPick={onPick} canWrite />);
+    await userEvent.click(screen.getByRole("radio", { name: "Q4 2026, 60 posts" }));
+    expect(onPick).toHaveBeenCalledWith("2026-Q4");
+    // the pill that is on is not picked again (a single-choice group keeps one on)
+    await userEvent.click(screen.getByRole("radio", { name: "Q1 2026, 44 posts" }));
+    expect(onPick).toHaveBeenCalledTimes(1);
+  });
+
+  it("Import plan and Add content are for the people who make content", () => {
+    const { rerender } = render(<PlanBar quarters={quarters} active="2026-Q1" onPick={() => {}} canWrite />);
+    expect(screen.getByRole("link", { name: "Import plan" }).getAttribute("href")).toBe("/jobs/import");
+    expect(screen.getByRole("link", { name: "Add content" }).getAttribute("href")).toBe("/compose");
+    rerender(<PlanBar quarters={quarters} active="2026-Q1" onPick={() => {}} canWrite={false} />);
+    expect(screen.queryByRole("link", { name: "Import plan" })).toBeNull();
   });
 });
 

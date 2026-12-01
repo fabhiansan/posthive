@@ -69,7 +69,7 @@ describe("AppSidebar: links by role", () => {
   it("an owner sees every page, with the design's group names", () => {
     render(<Shell />);
     for (const group of ["Overview", "Content workspace", "Assets", "Channel active", "Workspace"]) expect(screen.getByText(group)).toBeTruthy();
-    for (const label of ["Dashboard", "Import quarter plan", "Content list", "Analytics", "Templates", "Add account", "Billing", "Setting & integration"]) {
+    for (const label of ["Dashboard", "Import Plan Quartal", "Content list", "Analytics", "Templates", "Add account", "Billing", "Setting & integration"]) {
       expect(labels().some((l) => l.startsWith(label)), label).toBe(true);
     }
   });
@@ -83,7 +83,7 @@ describe("AppSidebar: links by role", () => {
     h.workspace = { id: "w1", name: "Lilt Studio", role: "member", isActive: true, allGroups: false };
     render(<Shell />);
     expect(labels().some((l) => l.startsWith("Add account"))).toBe(false);
-    expect(labels().some((l) => l.startsWith("Import quarter plan"))).toBe(true);
+    expect(labels().some((l) => l.startsWith("Import Plan Quartal"))).toBe(true);
     expect(screen.queryByText("Workspace")).toBeNull();
   });
 
@@ -154,10 +154,10 @@ describe("AppSidebar: links by role", () => {
     expect(screen.getAllByText("Soon")).toHaveLength(2);
   });
 
-  it("with approval on, an owner has no Import quarter plan link: Marketing writes the posts", () => {
+  it("with approval on, an owner has no Import Plan Quartal link: Marketing writes the posts", () => {
     h.workspace = { id: "w1", name: "Lilt Studio", role: "owner", isActive: true, approvalRequired: true };
     render(<Shell />);
-    expect(screen.queryByRole("link", { name: "Import quarter plan" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Import Plan Quartal" })).toBeNull();
     expect(screen.getByRole("link", { name: "Content list" })).toBeTruthy();
   });
 });
@@ -172,10 +172,14 @@ describe("AppSidebar: where you are", () => {
     expect(screen.getByRole("link", { name: "Analytics" }).getAttribute("aria-current")).toBeNull();
   });
 
-  it("/jobs/import lights up import only, not content list", () => {
+  it("/jobs/plans and the import wizard light up Import Plan Quartal only, not content list", () => {
+    h.pathname = "/jobs/plans";
+    render(<Shell />);
+    expect(screen.getByRole("link", { name: "Import Plan Quartal" }).getAttribute("data-active")).toBe("true");
+    cleanup();
     h.pathname = "/jobs/import";
     render(<Shell />);
-    expect(screen.getByRole("link", { name: "Import quarter plan" }).getAttribute("data-active")).toBe("true");
+    expect(screen.getByRole("link", { name: "Import Plan Quartal" }).getAttribute("data-active")).toBe("true");
     expect(screen.getByRole("link", { name: "Content list" }).getAttribute("data-active")).toBe("false");
   });
 });

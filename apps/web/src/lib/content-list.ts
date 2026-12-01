@@ -6,6 +6,7 @@ import { visibleDays, type CalendarView } from "./calendar-range";
 import type { ContentStatusKey } from "./content-status";
 import { formatPlanDate } from "./import-rows";
 import { monthTitle, shortName } from "./dashboard-format";
+import { isPastQuarter, quarterIsOver, quarterLabel, quarterSpan } from "./quarter";
 import { formatTime, wibDateKey } from "./datetime";
 import type { MissingField } from "./submitReadiness";
 
@@ -29,10 +30,19 @@ export interface ListItem {
   category: string | null;
 }
 
-export interface ImportSource {
+/** One quarter pill of the list: "2026-Q1" and the posts dated in it. */
+export interface QuarterPill {
+  key: string;
+  count: number;
+}
+
+/** The plan a list is about: the file, who imported it when, and how many of its posts the person sees. */
+export interface PlanCardData {
+  id: string;
+  name: string;
   fileName: string;
   importedAt: string;
-  importedBy: string | null;
+  importedBy: { name: string; avatarUrl: string | null } | null;
   count: number;
 }
 
@@ -43,8 +53,12 @@ export interface ListAnswer {
   pageSize: number;
   pageCount: number;
   counts: ListCounts;
-  /** Only when asked for: null = the workspace has no imported plan. */
-  source?: ImportSource | null;
+  /** The quarter the list is about ("2026-Q1"); null when it is about one plan. */
+  quarter: string | null;
+  /** Only when asked for (meta=1): the quarter pills, newest first. */
+  quarters?: QuarterPill[];
+  /** Only when asked for: the plan of the quarter (or the asked plan); null = none. */
+  plan?: PlanCardData | null;
 }
 
 export interface ActivityEntry {
@@ -183,24 +197,16 @@ export function listDate(iso: string): string {
   return `${formatPlanDate(wibDateKey(d))} · ${formatTime(d)}`;
 }
 
-/** The line under the title. */
-export function listSubtitle(counts: ListCounts, source: ImportSource | null | undefined): string {
-  if (counts.all === 0) return "Every post of the workspace, from a quarter plan or made one by one, in one list.";
-  if (source && counts.draft === counts.all) {
-    return `${plural(counts.all, "post", "posts")} imported from your quarterly plan. Every post starts as Draft.`;
-  }
-  return `${plural(counts.all, "post", "posts")} in this workspace, soonest first.`;
+/** The line under the title: the quarter the list is about ("44 posts from your Q1 2026 plan · Jan – Mar 2026"), or the plan. */
+export function listSubtitle(counts: ListCounts, quarter: string | null, plan: PlanCardData | null | undefined): string {
+  if (quarter === null) return plan ? `${plural(counts.all, "post", "posts")} from ${plan.name}.` : `${plural(counts.all, "post", "posts")} from this plan.`;
+  if (counts.all === 0) return `No posts are dated in ${quarterLabel(quarter)} yet · ${quarterSpan(quarter)}`;
+  return `${plural(counts.all, "post", "posts")} from your ${quarterLabel(quarter)} plan · ${quarterSpan(quarter)}`;
 }
 
-/** The imported file's line: when, by whom, and how many posts came in. */
-export function sourceLine(source: ImportSource): string {
-  const at = new Date(source.importedAt);
-  const when = `Imported ${formatPlanDate(wibDateKey(at))} · ${formatTime(at)}`;
-  return [when + (source.importedBy ? ` by ${shortName(source.importedBy)}` : ""), `${plural(source.count, "post", "posts")} imported`].join(" · ");
-}
-
-/** The yellow banner shows while everything the workspace holds is still a draft and a plan was imported. */
-export const showDraftBanner = (counts: ListCounts, source: ImportSource | null | undefined): boolean => Boolean(source) && counts.all > 0 && counts.draft === counts.all;
+/** The yellow banner shows while everything of the plan on screen is still a draft, and its quarter is not over (nothing can be edited after). */
+export const showDraftBanner = (counts: ListCounts, plan: PlanCardData | null | undefined, quarter: string | null, now: Date = new Date()): boolean =>
+  Boolean(plan) && counts.all > 0 && counts.draft === counts.all && !(quarter !== null && quarterIsOver(quarter, now));
 
 /** "60 Draft", "2 In Review": how the posts split over the statuses, the ones that have any. */
 const statusSplit = (counts: ListCounts): string[] =>
@@ -371,7 +377,9 @@ export const BOARD_EMPTY: Record<BoardFilter, string> = {
 };
 
 /** The Day view's "Next step" card: what the person does with the post that is on screen, by its status and their role. */
-export function nextStep(post: Pick<ListItem, "status" | "approvalStatus" | "scheduledFor">, role: RoleView): string {
+export function nextStep(post: Pick<ListItem, "status" | "approvalStatus" | "scheduledFor">, role: RoleView, now: Date = new Date()): string {
+  // a quarter that is over: nothing to do with the post but read it (the editor and the API refuse it)
+  if (isPastQuarter(post.scheduledFor, now) && ["draft", "review", "rejected"].includes(filterOf(post))) return "This post is from a quarter that is over. Open it to read it; it can no longer be changed.";
   switch (filterOf(post)) {
     case "draft":
       return role.canSubmitOwn

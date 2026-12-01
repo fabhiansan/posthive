@@ -2,13 +2,22 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "./api";
-import type { BoardFilter, ImportSource, ListAnswer, ListFilter, ListItem } from "./content-list";
+import type { BoardFilter, ListAnswer, ListFilter, ListItem, PlanCardData, QuarterPill } from "./content-list";
+
+/** What the list is about: one quarter ("2026-Q1"), or one plan (from Plan Quartal). Neither: the server opens the quarter we are in. */
+export interface ListScope {
+  quarter?: string | null;
+  plan?: string | null;
+}
+
+/** The query the API reads the scope from; the calendar and the board ask with the same one. */
+export const scopeQuery = (scope: ListScope): string => (scope.plan ? `&plan=${encodeURIComponent(scope.plan)}` : scope.quarter ? `&quarter=${encodeURIComponent(scope.quarter)}` : "");
 
 export interface ContentListState {
   /** The last answer. While the next page loads it is still the old one, so the table does not flash empty. */
   data: ListAnswer | null;
-  /** The plan the newest import came from: asked once, then kept (a page turn does not ask again). null = none. */
-  source: ImportSource | null | undefined;
+  /** The pills and the plan card: asked once per scope, then kept (a page turn does not ask again). */
+  meta: { quarters: QuarterPill[]; plan: PlanCardData | null } | null;
   loading: boolean;
   error: string | null;
   reload: () => void;
@@ -20,28 +29,29 @@ const message = (e: unknown) => (e instanceof Error ? e.message : "Something wen
 
 /**
  * One page of the Content List. An answer for a page the person already left is dropped: a slow request for
- * page 2 must not land over page 3. The imported file is part of the first answer only.
+ * page 2 must not land over page 3. The pills and the plan card are part of the first answer of a scope only.
  */
-export function useContentList(filter: ListFilter, page: number, size = 10): ContentListState {
+export function useContentList(filter: ListFilter, page: number, scope: ListScope, size = 10): ContentListState {
   const [data, setData] = useState<ListAnswer | null>(null);
-  const [source, setSource] = useState<ImportSource | null | undefined>(undefined);
+  const [meta, setMeta] = useState<ContentListState["meta"]>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const request = useRef(0);
-  const askedSource = useRef(false);
+  const askedMeta = useRef<string | null>(null);
+  const scoped = scopeQuery(scope);
 
   useEffect(() => {
     const id = ++request.current;
-    const withSource = !askedSource.current;
+    const withMeta = askedMeta.current !== scoped;
     setLoading(true);
-    apiFetch<ListAnswer>(`/jobs/list?filter=${filter}&page=${page}&limit=${size}${withSource ? "&source=1" : ""}`)
+    apiFetch<ListAnswer>(`/jobs/list?filter=${filter}&page=${page}&limit=${size}${scoped}${withMeta ? "&meta=1" : ""}`)
       .then((answer) => {
         if (request.current !== id) return;
         setData(answer);
-        if (answer.source !== undefined) {
-          setSource(answer.source);
-          askedSource.current = true;
+        if (answer.quarters) {
+          setMeta({ quarters: answer.quarters, plan: answer.plan ?? null });
+          askedMeta.current = scoped;
         }
         setError(null);
       })
@@ -54,14 +64,14 @@ export function useContentList(filter: ListFilter, page: number, size = 10): Con
     return () => {
       request.current += 1;
     };
-  }, [filter, page, size, nonce]);
+  }, [filter, page, size, scoped, nonce]);
 
   const reload = useCallback(() => {
-    // the import may have just been made: ask for the file again with the next answer, and only that one
-    askedSource.current = false;
+    // a post may have been added, deleted or sent: ask for the pills and the plan again with the next answer, and only that one
+    askedMeta.current = null;
     setNonce((n) => n + 1);
   }, []);
-  return { data, source, loading, error, reload, version: nonce };
+  return { data, meta, loading, error, reload, version: nonce };
 }
 
 // ── The calendar and the board ──────────────────────────────────────────────
@@ -123,8 +133,8 @@ export interface ListCalendarState {
 }
 
 /** The posts of the days the calendar shows, of one status (or all). */
-export function useListCalendar(filter: ListFilter, from: string, to: string, version: number): ListCalendarState {
-  const { key, state, loading, error, retry } = useAnswers<CalendarAnswer>([`/jobs/calendar?filter=${filter}&from=${from}&to=${to}`], version);
+export function useListCalendar(filter: ListFilter, from: string, to: string, version: number, scope = ""): ListCalendarState {
+  const { key, state, loading, error, retry } = useAnswers<CalendarAnswer>([`/jobs/calendar?filter=${filter}&from=${from}&to=${to}${scope}`], version);
   const answer = state?.data[0] && state.data[0].from === from && state.data[0].to === to ? state.data[0] : null;
   return { answer, ready: state?.key === key && !loading && !error, loading, error, retry };
 }
@@ -138,9 +148,9 @@ export interface BoardState {
 }
 
 /** The first cards of each Kanban column: the same rows as the table, a few per status. */
-export function useBoard(filters: BoardFilter[], size: number, version: number): BoardState {
+export function useBoard(filters: BoardFilter[], size: number, version: number, scope = ""): BoardState {
   const { key, state, loading, error, retry } = useAnswers<ListAnswer>(
-    filters.map((f) => `/jobs/list?filter=${f}&limit=${size}`),
+    filters.map((f) => `/jobs/list?filter=${f}&limit=${size}${scope}`),
     version
   );
   const columns = state?.key === key ? (Object.fromEntries(filters.map((f, i) => [f, state.data[i]])) as Record<BoardFilter, ListAnswer>) : null;

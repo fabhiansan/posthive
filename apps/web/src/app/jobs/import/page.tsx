@@ -5,7 +5,9 @@ import Link from "next/link";
 import { ArrowRightIcon } from "lucide-react";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/FormField";
 import { InlineAlert } from "@/components/InlineAlert";
+import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/Spinner";
 import { TopbarActions } from "@/components/dashboard/Topbar";
 import { FixRecordsDialog, type RowFixes } from "@/components/import/FixRecordsDialog";
@@ -44,10 +46,13 @@ interface PreviewResponse {
   summary: { totalRows: number };
   rows: ServerRow[];
   accountCount: Record<string, number>;
+  /** What the plan is called unless the person types another name: the quarter most of its posts are dated in. */
+  suggestedPlanName: string | null;
 }
 
 interface CommitResponse {
   summary: { totalRows: number; created: number };
+  plan: { id: string; name: string };
 }
 
 interface CommitRefusal {
@@ -80,6 +85,9 @@ export default function ImportPlanPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [fixing, setFixing] = useState<number[] | null>(null);
   const [importedAt, setImportedAt] = useState<Date | null>(null);
+  /** The plan's name: what the server suggested until the person types another; empty = let the server name it. */
+  const [planName, setPlanName] = useState("");
+  const [planId, setPlanId] = useState<string | null>(null);
 
   const items = useMemo(() => classify(rows, serverErrors), [rows, serverErrors]);
   const counts = tabCounts(items);
@@ -124,6 +132,7 @@ export default function ImportPlanPage() {
       setServerRows(data.rows);
       setRows(buildReviewRows(data.rows));
       setAccountCount(data.accountCount);
+      setPlanName(data.suggestedPlanName ?? "");
       setServerErrors(new Map());
       setSentMapping(mappingToUse);
       // The columns now say what they were read as, so what the user decided is the whole mapping
@@ -152,6 +161,8 @@ export default function ImportPlanPage() {
     setUploadError(null);
     setNotice(null);
     setImportedAt(null);
+    setPlanId(null);
+    setPlanName("");
     setStep("upload");
   }
 
@@ -191,8 +202,10 @@ export default function ImportPlanPage() {
     body.append("include", JSON.stringify(payload.include));
     body.append("edits", JSON.stringify(payload.edits));
     if (sentMapping) body.append("mapping", JSON.stringify(sentMapping));
+    if (planName.trim()) body.append("planName", planName.trim());
     try {
-      await apiFetch<CommitResponse>("/jobs/import/commit", { method: "POST", body });
+      const done = await apiFetch<CommitResponse>("/jobs/import/commit", { method: "POST", body });
+      setPlanId(done.plan?.id ?? null);
       setImportedAt(new Date());
       setStep("done");
     } catch (err) {
@@ -233,7 +246,7 @@ export default function ImportPlanPage() {
                 <BreadcrumbItem>Content workspace</BreadcrumbItem>
                 <BreadcrumbSeparator />
                 <BreadcrumbItem>
-                  <BreadcrumbPage>Import quarter plan</BreadcrumbPage>
+                  <BreadcrumbPage>Import plan</BreadcrumbPage>
                 </BreadcrumbItem>
               </BreadcrumbList>
             </Breadcrumb>
@@ -332,6 +345,9 @@ export default function ImportPlanPage() {
               onInclude={(n) => setRemoved(n, false)}
               onFix={openFix}
             />
+            <FormField label="Plan name" hint="This is how the plan is listed in Plan Quartal and on the Content List.">
+              {(control) => <Input {...control} value={planName} maxLength={120} disabled={committing} placeholder="Q1 2026 Content Plan" onChange={(e) => setPlanName(e.target.value)} className="max-w-md" />}
+            </FormField>
             <ImportActionBar
               status={
                 counts.attention > 0
@@ -384,7 +400,7 @@ export default function ImportPlanPage() {
                 <Link href="/dashboard">Go to dashboard</Link>
               </Button>
               <Button asChild>
-                <Link href="/jobs">View imported content</Link>
+                <Link href={planId ? `/jobs?plan=${encodeURIComponent(planId)}` : "/jobs"}>View imported content</Link>
               </Button>
             </ImportActionBar>
           </>

@@ -60,6 +60,13 @@ describe("where a row goes", () => {
     expect(rowHref(item({ id: "a/b", state: "draft" }))).toBe("/jobs/a%2Fb/edit");
   });
 
+  it("a post of a quarter that is over opens the drawer: the editor would only say it is read-only", () => {
+    const now = new Date("2026-11-13T04:00:00Z");
+    expect(rowHref(item({ state: "draft", scheduledFor: "2026-03-07T01:00:00.000Z" }), now)).toBeNull();
+    expect(rowHref(item({ state: "draft", scheduledFor: "2026-11-20T01:00:00.000Z" }), now)).toBe("/jobs/p1/edit");
+    expect(rowHref(item({ state: "draft", scheduledFor: null }), now)).toBe("/jobs/p1/edit");
+  });
+
   it("only sent back, design ready, failed and a draft are To do", () => {
     expect((["sent_back", "design_ready", "failed", "draft", "in_review", "with_designer", "scheduled", "published"] as const).filter((state) => isTodo({ state }))).toEqual(["sent_back", "design_ready", "failed", "draft"]);
   });

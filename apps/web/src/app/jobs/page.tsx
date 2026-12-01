@@ -9,7 +9,8 @@ import { DraftBanner } from "@/components/content-list/DraftBanner";
 import { KanbanBoard } from "@/components/content-list/KanbanBoard";
 import { ListCalendar, useCalendarPosition } from "@/components/content-list/ListCalendar";
 import { SelectionBar } from "@/components/content-list/SelectionBar";
-import { SourceCard } from "@/components/content-list/SourceCard";
+import { PlanBar } from "@/components/content-list/PlanBar";
+import { PlanCard } from "@/components/content-list/PlanCard";
 import { StatusCounts } from "@/components/content-list/StatusCounts";
 import { useContentActions } from "@/components/content-list/useContentActions";
 import { TopbarActions } from "@/components/dashboard/Topbar";
@@ -27,7 +28,7 @@ import { useAuth } from "@/context/AuthContext";
 import { cn } from "@/lib/cn";
 import { LIST_STATUS, filterFromQuery, footerLine, listSubtitle, showDraftBanner, visibleFilters, type ListFilter, type ListView } from "@/lib/content-list";
 import { wibDateKey } from "@/lib/datetime";
-import { useContentList } from "@/lib/useContentList";
+import { scopeQuery, useContentList } from "@/lib/useContentList";
 import { usePermissions } from "@/lib/usePermissions";
 
 /**
@@ -50,7 +51,15 @@ export default function ContentListPage() {
   const [filter, setFilter] = useState<ListFilter>(() => filterFromQuery(query.get("filter"), filters));
   const [view, setView] = useState<ListView>("table");
   const [page, setPage] = useState(1);
-  const { data, source, loading, error, reload, version } = useContentList(filter, page);
+  // What the list is about: the plan Plan Quartal opened (?plan=), a quarter pill, or (none) the quarter the server opens on
+  const [plan] = useState<string | null>(() => query.get("plan"));
+  const [quarter, setQuarter] = useState<string | null>(() => query.get("quarter"));
+  const scope = { plan: quarter ? null : plan, quarter };
+  const { data, meta, loading, error, reload, version } = useContentList(filter, page, scope);
+  // the quarter on screen: the one asked for, or the one the server chose; null while the list is about one plan
+  const shownQuarter = data?.quarter ?? null;
+  // what the calendar and the board ask with: the quarter ON SCREEN (the server's own choice too), or the plan
+  const viewScope = scopeQuery({ plan: scope.plan, quarter: shownQuarter });
 
   const counts = data?.counts;
   const items = data?.items ?? [];
@@ -76,8 +85,15 @@ export default function ContentListPage() {
     actions.clear();
   }
 
-  const empty = !loading && !error && counts?.all === 0;
-  const subtitle = counts ? listSubtitle(counts, source) : "Loading the content of your workspace…";
+  function pickQuarter(next: string) {
+    setQuarter(next);
+    setPage(1);
+    actions.clear();
+  }
+
+  // nothing in any quarter: the workspace has no content at all (an empty quarter or plan is not that: its pills stay)
+  const empty = !loading && !error && counts?.all === 0 && data?.quarter != null && Boolean(meta) && meta!.quarters.every((q) => q.count === 0);
+  const subtitle = counts && data ? listSubtitle(counts, data.quarter, meta?.plan) : "Loading the content of your workspace…";
   const shown = filter === "all" || !counts ? counts?.all : counts[filter];
 
   return (
@@ -150,11 +166,23 @@ export default function ContentListPage() {
           </Card>
         )}
 
+        {data && counts && !empty && (
+          <>
+            {meta && <PlanBar quarters={meta.quarters} active={shownQuarter} onPick={pickQuarter} canWrite={canEditContent} />}
+            {meta?.plan && <PlanCard plan={meta.plan} canOpenHistory={canEditContent} />}
+          </>
+        )}
+
+        {data && counts && counts.all === 0 && meta && !empty && (
+          <Card>
+            <EmptyState icon={<ListIcon />} title={shownQuarter ? "No posts in this quarter" : "No posts in this plan"} description="Pick another quarter above, or import a plan to fill this list with drafts." />
+          </Card>
+        )}
+
         {data && counts && counts.all > 0 && (
           <>
-            {source && <SourceCard source={source} canImport={canEditContent} />}
             <StatusCounts counts={counts} filters={filters} active={filter} onPick={pick} />
-            {showDraftBanner(counts, source) && <DraftBanner />}
+            {showDraftBanner(counts, meta?.plan, shownQuarter) && <DraftBanner />}
 
             <Card className="gap-4 p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -212,7 +240,7 @@ export default function ContentListPage() {
               )}
 
               {view === "calendar" && (
-                <ListCalendar filter={filter} counts={counts} position={calendarPosition} todayKey={todayKey} version={version} role={role} openId={actions.openId} onOpen={actions.open} />
+                <ListCalendar filter={filter} counts={counts} position={calendarPosition} todayKey={todayKey} version={version} scope={viewScope} role={role} openId={actions.openId} onOpen={actions.open} />
               )}
 
               {view === "kanban" && (
@@ -221,6 +249,7 @@ export default function ContentListPage() {
                   filters={filters}
                   counts={counts}
                   version={version}
+                  scope={viewScope}
                   openId={actions.openId}
                   onOpen={actions.open}
                   onMore={(f) => {

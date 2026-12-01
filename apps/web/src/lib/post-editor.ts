@@ -9,6 +9,7 @@ import { shortName } from "./dashboard-format";
 import { APP_TZ_LABEL, formatTime, fromWibInput, toWibInput, wibDateKey } from "./datetime";
 import type { DesignRequestView, Job } from "./jobTypes";
 import { platformLabel } from "./platforms";
+import { isPastQuarter, pastQuarterReason } from "./quarter";
 import { missingForReview, type MissingField } from "./submitReadiness";
 import { designsOf, pruneDesigns, type PostDesign } from "./designImage";
 
@@ -191,8 +192,10 @@ export function editorMissing(stored: StoredContent, form: PostForm, accounts: r
 }
 
 /** Why a person cannot edit this post at all (null: they can). The same rule as the server's canEditJob. */
-export function editBlock(post: { status: string; approvalStatus?: string | null }, who: { canEditContent: boolean; canReview: boolean }): string | null {
+export function editBlock(post: { status: string; approvalStatus?: string | null; scheduledFor?: string | null }, who: { canEditContent: boolean; canReview: boolean }, now: Date = new Date()): string | null {
   if (!who.canEditContent) return "Your role can't edit content.";
+  // a quarter that is over: the post is a record of what the plan was (the server answers 409 PAST_QUARTER)
+  if (post.scheduledFor && isPastQuarter(post.scheduledFor, now)) return pastQuarterReason(post.scheduledFor);
   if (post.status !== "draft" && post.status !== "pending") return "This post has gone out or is going out, so it can't be edited any more.";
   if (post.status === "pending" && !who.canReview) return "Approved posts are locked. Ask an admin to change them.";
   // In review (Step 5): the admin decides on the snapshot that was sent, so Marketing cannot change it, design included.

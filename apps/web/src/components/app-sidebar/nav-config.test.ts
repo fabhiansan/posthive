@@ -13,7 +13,7 @@ describe("nav config", () => {
   it("has the groups and rows of the design, in order", () => {
     expect(NAV_GROUPS.map((g) => g.label)).toEqual(["Overview", "Content workspace", "Assets"]);
     expect(NAV_GROUPS.flatMap((g) => g.items.map((i) => i.label))).toEqual([
-      "Dashboard", "Import quarter plan", "Content list", "My task", "Analytics", "Templates", "Media library",
+      "Dashboard", "Import Plan Quartal", "Content list", "My task", "Analytics", "Templates", "Media library",
     ]);
   });
 
@@ -73,7 +73,7 @@ describe("Setting & integration", () => {
 describe("navGroupsFor / footerItemsFor", () => {
   it("owner and admin see every page", () => {
     for (const r of ["owner", "admin"]) {
-      expect(hrefsOf(r)).toEqual(expect.arrayContaining(["/dashboard", "/jobs", "/jobs/import", "/analytics", "/templates", "/settings", "/billing"]));
+      expect(hrefsOf(r)).toEqual(expect.arrayContaining(["/dashboard", "/jobs", "/jobs/plans", "/analytics", "/templates", "/settings", "/billing"]));
       expect(labelsOf(r)).toHaveLength(ALL.length);
     }
   });
@@ -107,10 +107,10 @@ describe("navGroupsFor / footerItemsFor", () => {
   it("with approval on, the approvers have no page to write a post: no quarter-plan import in their sidebar", () => {
     const hrefs = (role: string, approvalRequired: boolean) => navGroupsFor(role, { approvalRequired }).flatMap((g) => g.items).map((i) => i.href);
     for (const r of ["owner", "admin"]) {
-      expect(hrefs(r, true), r).not.toContain("/jobs/import");
-      expect(hrefs(r, false), r).toContain("/jobs/import");
+      expect(hrefs(r, true), r).not.toContain("/jobs/plans");
+      expect(hrefs(r, false), r).toContain("/jobs/plans");
     }
-    expect(hrefs("member", true)).toContain("/jobs/import");
+    expect(hrefs("member", true)).toContain("/jobs/plans");
   });
 
   it("/tasks is every role's page; the approvers' editor, new post and import close when the workspace needs approval", () => {
@@ -118,7 +118,7 @@ describe("navGroupsFor / footerItemsFor", () => {
     expect(canAccessPage("/tasks/ckabc123", "designer")).toBe(true);
     expect(canAccessPage("/tasks", "member")).toBe(true);
     for (const r of ["owner", "admin"]) {
-      for (const p of ["/compose", "/jobs/import", "/jobs/ckabc123/edit"]) {
+      for (const p of ["/compose", "/jobs/import", "/jobs/plans", "/jobs/ckabc123/edit"]) {
         expect(canAccessPage(p, r, { approvalRequired: true }), `${r} ${p} (approval on)`).toBe(false);
         expect(canAccessPage(p, r, { approvalRequired: false }), `${r} ${p} (approval off)`).toBe(true);
         expect(canAccessPage(p, r), `${r} ${p} (unknown)`).toBe(true);
@@ -135,7 +135,7 @@ describe("navGroupsFor / footerItemsFor", () => {
   });
 
   it("a member also gets import, analytics and the settings, but not the admin pages", () => {
-    expect(hrefsOf("member")).toEqual(["/dashboard", "/jobs/import", "/jobs", "/tasks", "/analytics", "/templates", "/settings"]);
+    expect(hrefsOf("member")).toEqual(["/dashboard", "/jobs/plans", "/jobs", "/tasks", "/analytics", "/templates", "/settings"]);
     for (const p of ["/library", "/integrations", "/groups", "/team", "/billing"]) expect(hrefsOf("member"), p).not.toContain(p);
   });
 
@@ -173,8 +173,10 @@ describe("isActiveHref", () => {
     expect(isActiveHref("/team/invite", "/team")).toBe(true);
   });
 
-  it("/jobs/import lights up import, NOT content list as well", () => {
-    expect(isActiveHref("/jobs/import", "/jobs/import")).toBe(true);
+  it("/jobs/plans and the import wizard light up Import Plan Quartal, NOT content list as well", () => {
+    expect(isActiveHref("/jobs/plans", "/jobs/plans")).toBe(true);
+    expect(isActiveHref("/jobs/import", "/jobs/plans")).toBe(true);
+    expect(isActiveHref("/jobs/plans", "/jobs")).toBe(false);
     expect(isActiveHref("/jobs/import", "/jobs")).toBe(false);
   });
 

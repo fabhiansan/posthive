@@ -222,7 +222,7 @@ export interface CalendarPosition {
   anchor: string;
   setAnchor: (day: string) => void;
   /** The status tab the grid has already jumped for. */
-  jumpedFor: MutableRefObject<ListFilter | null>;
+  jumpedFor: MutableRefObject<string | null>;
 }
 
 /**
@@ -232,7 +232,8 @@ export interface CalendarPosition {
 export function useCalendarPosition(todayKey: string): CalendarPosition {
   const [view, setView] = useState<CalendarView>("month");
   const [anchor, setAnchor] = useState(todayKey);
-  const jumpedFor = useRef<ListFilter | null>(null);
+  // "<status>|<scope>": the tab and the quarter or plan the grid already jumped for
+  const jumpedFor = useRef<string | null>(null);
   return { view, setView, anchor, setAnchor, jumpedFor };
 }
 
@@ -245,6 +246,8 @@ type Props = Open & {
   todayKey: string;
   /** Changes when the list was edited: the grid asks again. */
   version: number;
+  /** The quarter or plan the list is about, as the API's query ("&quarter=2026-Q1"); none = the whole workspace (the dashboard). */
+  scope?: string;
   role: RoleView;
   /** Offer a filter by channel (All, Instagram, LinkedIn, ...). It only hides posts already loaded. */
   channelFilter?: boolean;
@@ -260,11 +263,11 @@ type Props = Open & {
  * hour. It opens on today's month; when that month has no post it jumps once to the closest one (before or after), so a
  * plan for another quarter is not an empty grid. A post only opens the drawer: moving a post to another day is an edit.
  */
-export function ListCalendar({ filter, counts, position, todayKey, version, role, openId, onOpen, channelFilter = false, whenEmpty }: Props) {
+export function ListCalendar({ filter, counts, position, todayKey, version, scope = "", role, openId, onOpen, channelFilter = false, whenEmpty }: Props) {
   const { view, setView, anchor, setAnchor, jumpedFor } = position;
   const [channel, setChannel] = useState("all");
   const days = visibleDays(view, anchor);
-  const { answer, ready, loading, error, retry } = useListCalendar(filter, days[0], days[days.length - 1], version);
+  const { answer, ready, loading, error, retry } = useListCalendar(filter, days[0], days[days.length - 1], version, scope);
 
   const loaded = useMemo(() => answer?.items ?? [], [answer]);
   const channels = useMemo(() => channelOptions(loaded, channel), [loaded, channel]);
@@ -274,13 +277,14 @@ export function ListCalendar({ filter, counts, position, todayKey, version, role
   const rangeIsEmpty = answer !== null && !loading && !error && loaded.length === 0;
   const jumps = whenEmpty === undefined;
 
-  // Once for each status tab: an empty grid goes to the closest post. Moving the grid afterwards is the person's.
+  // Once for each status tab and quarter: an empty grid goes to the closest post. Moving the grid afterwards is the person's.
   useEffect(() => {
-    if (!jumps || !ready || !answer || jumpedFor.current === filter) return;
-    jumpedFor.current = filter;
+    const here = `${filter}|${scope}`;
+    if (!jumps || !ready || !answer || jumpedFor.current === here) return;
+    jumpedFor.current = here;
     const target = answer.items.length === 0 ? (answer.next ?? answer.prev) : null;
     if (target?.scheduledFor) setAnchor(dayOf(target));
-  }, [jumps, ready, answer, filter, jumpedFor, setAnchor]);
+  }, [jumps, ready, answer, filter, scope, jumpedFor, setAnchor]);
 
   const goToDay = (day: string) => {
     setView("day");

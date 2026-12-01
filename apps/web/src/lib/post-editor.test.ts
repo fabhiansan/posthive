@@ -194,6 +194,17 @@ describe("editBlock", () => {
     expect(editBlock({ status: "pending" }, admin)).toBeNull();
   });
 
+  it("a draft of a quarter that is over is read-only for everyone, with the quarter in the reason; no date is never locked", () => {
+    const now = new Date("2026-11-13T04:00:00Z");
+    const old = { status: "draft", scheduledFor: "2026-03-07T01:00:00.000Z" };
+    expect(editBlock(old, marketing, now)).toContain("Q1 2026, a quarter that is over");
+    expect(editBlock(old, admin, now)).toContain("Q1 2026");
+    expect(editBlock({ status: "draft", scheduledFor: "2026-11-20T01:00:00.000Z" }, marketing, now)).toBeNull();
+    expect(editBlock({ status: "draft", scheduledFor: null }, marketing, now)).toBeNull();
+    // a role that cannot edit is told that, not about the quarter
+    expect(editBlock(old, { canEditContent: false, canReview: false }, now)).toBe("Your role can't edit content.");
+  });
+
   it("a published, failed or running post is closed to everyone, and the design team cannot edit at all", () => {
     for (const status of ["done", "failed", "running"]) expect(editBlock({ status }, admin)).not.toBeNull();
     expect(editBlock({ status: "draft" }, { canEditContent: false, canReview: true })).toBe("Your role can't edit content.");

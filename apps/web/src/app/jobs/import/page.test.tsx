@@ -46,6 +46,7 @@ const previewOf = (rows: ServerRow[], extra: Record<string, unknown> = {}) => ({
   summary: { totalRows: rows.length },
   rows,
   accountCount: { linkedin: 1, instagram: 1 },
+  suggestedPlanName: "Q1 2026 Content Plan",
   ...extra,
 });
 
@@ -75,7 +76,7 @@ describe("import plan: upload", () => {
     expect(screen.getByText("No file selected yet")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByRole("link", { name: "Back to dashboard" }).getAttribute("href")).toBe("/dashboard");
-    expect(screen.getByRole("navigation", { name: "breadcrumb" }).textContent).toContain("Import quarter plan");
+    expect(screen.getByRole("navigation", { name: "breadcrumb" }).textContent).toContain("Import plan");
     expect(screen.getByRole("listitem", { current: "step" }).textContent).toContain("Upload file");
   });
 
@@ -240,18 +241,41 @@ describe("import plan: review, fix and confirm", () => {
 
   it("confirming sends the rows kept and only what was changed, then shows the result", async () => {
     await toReview();
-    h.apiFetch.mockResolvedValueOnce({ summary: { totalRows: 3, created: 2 }, jobs: [] });
+    h.apiFetch.mockResolvedValueOnce({ summary: { totalRows: 3, created: 2 }, plan: { id: "cp1", name: "Q1 2026 Content Plan" }, jobs: [] });
     await fixAndConfirm();
     expect(await screen.findByRole("heading", { level: 1, name: "Import complete" })).toBeTruthy();
     const commit = calls("/jobs/import/commit")[0];
     const body = bodyOf(commit);
+    // the name the server suggested goes along, and the new plan is where "View imported content" goes
+    expect(body.get("planName")).toBe("Q1 2026 Content Plan");
     expect(JSON.parse(body.get("include") as string)).toEqual([2, 3]);
     expect(JSON.parse(body.get("edits") as string)).toEqual({ 3: { postDate: "2026-11-30" } });
     expect(body.get("mapping")).toBeNull();
     expect(screen.getByRole("heading", { name: "Your marketing plan has been imported" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "View imported content" }).getAttribute("href")).toBe("/jobs");
+    expect(screen.getByRole("link", { name: "View imported content" }).getAttribute("href")).toBe("/jobs?plan=cp1");
     expect(screen.getByRole("link", { name: "Go to dashboard" }).getAttribute("href")).toBe("/dashboard");
     expect(screen.getByText(/Imported .* by Putri Anggraini/)).toBeTruthy();
+  });
+
+  it("the plan name starts as the server's suggestion; a name typed over it is the one sent", async () => {
+    await toReview([row(2, {}, { title: "Fine post" })]);
+    const name = screen.getByLabelText("Plan name") as HTMLInputElement;
+    expect(name.value).toBe("Q1 2026 Content Plan");
+    await userEvent.clear(name);
+    await userEvent.type(name, "Harbolnas 12.12 Campaign");
+    h.apiFetch.mockResolvedValueOnce({ summary: { totalRows: 1, created: 1 }, plan: { id: "cp2", name: "Harbolnas 12.12 Campaign" }, jobs: [] });
+    await userEvent.click(screen.getByRole("button", { name: /^Confirm import/ }));
+    await screen.findByRole("heading", { level: 1, name: "Import complete" });
+    expect(bodyOf(calls("/jobs/import/commit")[0]).get("planName")).toBe("Harbolnas 12.12 Campaign");
+  });
+
+  it("with the name emptied no planName is sent (the server names the plan after its quarter)", async () => {
+    await toReview([row(2, {}, { title: "Fine post" })]);
+    await userEvent.clear(screen.getByLabelText("Plan name"));
+    h.apiFetch.mockResolvedValueOnce({ summary: { totalRows: 1, created: 1 }, plan: { id: "cp3", name: "Q1 2026 Content Plan" }, jobs: [] });
+    await userEvent.click(screen.getByRole("button", { name: /^Confirm import/ }));
+    await screen.findByRole("heading", { level: 1, name: "Import complete" });
+    expect(bodyOf(calls("/jobs/import/commit")[0]).get("planName")).toBeNull();
   });
 
   it("commits with the mapping the rows were read with", async () => {

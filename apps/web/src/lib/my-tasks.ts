@@ -7,6 +7,7 @@ import { formatPlanDate } from "./import-rows";
 import { shortName } from "./dashboard-format";
 import type { ContentStatusKey } from "./content-status";
 import { platformLabel } from "./platforms";
+import { isPastQuarter } from "./quarter";
 
 export type MyTaskState = "sent_back" | "design_ready" | "failed" | "draft" | "in_review" | "with_designer" | "scheduled" | "published";
 export type MyTaskTab = "todo" | "waiting" | "done" | "all";
@@ -93,9 +94,11 @@ export const pathLabel = (path: MyTaskItem["path"]): string => (path === "A" ? "
 
 /**
  * Where a row goes. A post the person must fix, send or finish opens the editor, which is where that is done. A failed post
- * opens the drawer (its Retry button is there), and a post that waits or is finished opens the drawer to read it.
+ * opens the drawer (its Retry button is there), and a post that waits or is finished opens the drawer to read it. So does a post
+ * of a quarter that is over: the editor would only say it is read-only.
  */
-export const rowHref = (item: Pick<MyTaskItem, "id" | "state">): string | null => (isTodo(item) && item.state !== "failed" ? `/jobs/${encodeURIComponent(item.id)}/edit` : null);
+export const rowHref = (item: Pick<MyTaskItem, "id" | "state" | "scheduledFor">, now: Date = new Date()): string | null =>
+  isTodo(item) && item.state !== "failed" && !isPastQuarter(item.scheduledFor, now) ? `/jobs/${encodeURIComponent(item.id)}/edit` : null;
 
 /** A draft that goes live within a day, or whose time has passed: the date is red, like the approver's urgent rows. */
 export function isUrgent(item: Pick<MyTaskItem, "state" | "scheduledFor">, now: Date): boolean {

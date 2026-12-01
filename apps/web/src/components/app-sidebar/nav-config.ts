@@ -37,7 +37,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "Content workspace",
     items: [
-      { label: "Import quarter plan", href: "/jobs/import", icon: Download },
+      { label: "Import Plan Quartal", href: "/jobs/plans", icon: Download },
       { label: "Content list", href: "/jobs", icon: List },
       { label: "My task", href: "/tasks", icon: ListChecks },
       { label: "Analytics", href: "/analytics", icon: ChartColumn },
@@ -112,19 +112,23 @@ export function footerItemsFor(role: string | null | undefined): NavItem[] {
   return FOOTER_ITEMS.map((i) => (i.href !== null && !canAccessPage(i.href, role) ? { ...i, href: PROFILE_HREF } : i));
 }
 
+// Pages with no link of their own that belong to one: the import wizard is reached from Plan Quartal and lights its row
+const ALIASES: Record<string, readonly string[]> = { "/jobs/plans": ["/jobs/import"] };
+
 const ALL_HREFS = [...NAV_GROUPS.flatMap((g) => g.items), ...DESIGN_GROUPS.flatMap((g) => g.items), ...MANAGE_GROUP.items, ...FOOTER_ITEMS, ADD_ACCOUNT]
   .map((i) => i.href)
-  .concat(PROFILE_HREF)
+  .concat(PROFILE_HREF, Object.values(ALIASES).flat())
   .filter((h): h is string => h !== null);
 
 /**
  * Which link is "you are here". An exact match wins; otherwise the longest link the path sits
- * under, so /jobs/import lights up "Import quarter plan" and not also "Content list" (/jobs),
+ * under, so /jobs/import lights up "Import Plan Quartal" and not also "Content list" (/jobs),
  * while /jobs/123 still lights up "Content list".
  */
 export function isActiveHref(pathname: string, href: string | null, hrefs: readonly string[] = ALL_HREFS): boolean {
   if (href === null) return false;
   if (pathname === href) return true;
+  if (ALIASES[href]?.some((a) => pathname === a || pathname.startsWith(a + "/"))) return true;
   if (!pathname.startsWith(href + "/")) return false;
   return !hrefs.some((other) => other !== href && other.length > href.length && (pathname === other || pathname.startsWith(other + "/")));
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONTENT_STATUS } from "./content-status";
 import {
   LIST_STATUS,
@@ -31,18 +31,16 @@ import {
   shortDayLabel,
   shortLink,
   showDraftBanner,
-  sourceLine,
   statusOfPost,
   timeRows,
   timeWib,
   visibleFilters,
-  type ImportSource,
+  type PlanCardData,
   type ListCounts,
   type ListItem,
 } from "./content-list";
 
 const counts = (patch: Partial<ListCounts> = {}): ListCounts => ({ all: 0, draft: 0, review: 0, rejected: 0, pending: 0, done: 0, failed: 0, ...patch });
-const source: ImportSource = { fileName: "plan.xlsx", importedAt: "2026-11-13T03:42:00.000Z", importedBy: "Putri Anggraini", count: 60 };
 
 describe("the six statuses", () => {
   it("a draft is Draft, In Review or Revision Required by its approval", () => {
@@ -205,38 +203,39 @@ describe("listDate", () => {
   });
 });
 
-describe("listSubtitle and the banner", () => {
-  it("an imported plan nobody has touched is said as in the design", () => {
-    expect(listSubtitle(counts({ all: 60, draft: 60 }), source)).toBe("60 posts imported from your quarterly plan. Every post starts as Draft.");
-    expect(showDraftBanner(counts({ all: 60, draft: 60 }), source)).toBe(true);
+const plan: PlanCardData = { id: "cp1", name: "Q1 2026 Content Plan", fileName: "plan.xlsx", importedAt: "2026-11-13T03:42:00.000Z", importedBy: { name: "Putri Anggraini", avatarUrl: null }, count: 60 };
+const TODAY = new Date("2026-11-13T04:00:00Z"); // Q4 2026
+
+describe("listSubtitle", () => {
+  it("names the quarter and its months, as in the design", () => {
+    expect(listSubtitle(counts({ all: 44, draft: 0, done: 44 }), "2026-Q1", plan)).toBe("44 posts from your Q1 2026 plan · Jan – Mar 2026");
   });
 
-  it("once one post has moved on, the banner and the 'every post starts as Draft' line are gone", () => {
-    const c = counts({ all: 60, draft: 58, review: 2 });
-    expect(listSubtitle(c, source)).toBe("60 posts in this workspace, soonest first.");
-    expect(showDraftBanner(c, source)).toBe(false);
+  it("one post is '1 post'; a quarter with none says so", () => {
+    expect(listSubtitle(counts({ all: 1, pending: 1 }), "2026-Q4", null)).toBe("1 post from your Q4 2026 plan · Oct – Dec 2026");
+    expect(listSubtitle(counts({ all: 0, draft: 0 }), "2026-Q2", null)).toBe("No posts are dated in Q2 2026 yet · Apr – Jun 2026");
   });
 
-  it("drafts made here are not an import: no banner, no 'imported' line", () => {
-    expect(showDraftBanner(counts({ all: 3, draft: 3 }), null)).toBe(false);
-    expect(showDraftBanner(counts({ all: 3, draft: 3 }), undefined)).toBe(false);
-    expect(listSubtitle(counts({ all: 3, draft: 3 }), null)).toBe("3 posts in this workspace, soonest first.");
-  });
-
-  it("one post is '1 post', and an empty workspace is told what the list is for", () => {
-    expect(listSubtitle(counts({ all: 1, pending: 1 }), null)).toBe("1 post in this workspace, soonest first.");
-    expect(listSubtitle(counts(), null)).toContain("Every post of the workspace");
-    expect(showDraftBanner(counts(), source)).toBe(false);
+  it("a list about one plan names the plan, not a quarter", () => {
+    expect(listSubtitle(counts({ all: 24, draft: 24 }), null, { ...plan, name: "Harbolnas 12.12 Campaign" })).toBe("24 posts from Harbolnas 12.12 Campaign.");
+    expect(listSubtitle(counts({ all: 24, draft: 24 }), null, null)).toBe("24 posts from this plan.");
   });
 });
 
-describe("sourceLine", () => {
-  it("says when, by whom (shortened) and how many; the # column no longer counts the file's rows, so it says nothing about them", () => {
-    expect(sourceLine(source)).toBe("Imported 13 Nov 2026 · 10:42 by Putri A. · 60 posts imported");
+describe("showDraftBanner", () => {
+  it("shows while every post of the plan is still a draft and its quarter is not over", () => {
+    expect(showDraftBanner(counts({ all: 60, draft: 60 }), plan, "2026-Q4", TODAY)).toBe(true);
+    expect(showDraftBanner(counts({ all: 60, draft: 60 }), plan, null, TODAY)).toBe(true);
   });
 
-  it("without a name it does not say 'by'", () => {
-    expect(sourceLine({ ...source, importedBy: null, count: 1 })).toBe("Imported 13 Nov 2026 · 10:42 · 1 post imported");
+  it("is gone over a quarter that is over: nothing there can be edited any more", () => {
+    expect(showDraftBanner(counts({ all: 60, draft: 60 }), plan, "2026-Q1", TODAY)).toBe(false);
+  });
+
+  it("is gone once one post has moved on, with no plan, or with no post", () => {
+    expect(showDraftBanner(counts({ all: 60, draft: 58, review: 2 }), plan, "2026-Q4", TODAY)).toBe(false);
+    expect(showDraftBanner(counts({ all: 3, draft: 3 }), null, "2026-Q4", TODAY)).toBe(false);
+    expect(showDraftBanner(counts(), plan, "2026-Q4", TODAY)).toBe(false);
   });
 });
 
@@ -422,6 +421,20 @@ describe("the footers of the calendar and the board", () => {
 });
 
 describe("the Day view's next step", () => {
+  // the fixtures are posts of March 2026: the clock stands in that quarter unless a test says otherwise
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-03-10T04:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("a post of a quarter that is over can only be read", () => {
+    const old = { status: "draft", approvalStatus: null, scheduledFor: "2026-03-07T01:00:00.000Z" };
+    expect(nextStep(old, { canEditContent: true, canReview: false, canSubmitOwn: true }, TODAY)).toMatch(/from a quarter that is over/);
+    // published posts say what they said before
+    expect(nextStep({ ...old, status: "done" }, { canEditContent: true, canReview: false, canSubmitOwn: true }, TODAY)).toMatch(/Published/);
+  });
+
   const maker = { canEditContent: true, canReview: false, canSubmitOwn: true };
   const reviewer = { canEditContent: false, canReview: true, canSubmitOwn: false };
 

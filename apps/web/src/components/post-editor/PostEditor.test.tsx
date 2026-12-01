@@ -287,6 +287,17 @@ describe("Edit Content: who sees which buttons", () => {
     window.removeEventListener("ph:post-scheduled", heard);
   });
 
+  it("a post of a quarter that is over is a View Content page: the title says so, nothing can be changed or sent", async () => {
+    current = job({ scheduledFor: "2020-03-07T01:00:00.000Z" });
+    render(<PostEditor jobId="p1" />);
+    expect(await screen.findByRole("heading", { name: "View Content" })).toBeTruthy();
+    expect(screen.getAllByText(/can be read but no longer changed/).length).toBeGreaterThan(0);
+    expect(button("Read-only").disabled).toBe(true);
+    for (const name of ["Submit for Review", "Schedule Post", "Save as Draft"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.getByLabelText(/Content title/).matches(":disabled")).toBe(true);
+    expect(screen.getByLabelText(/Content description/).matches(":disabled")).toBe(true);
+  });
+
   it("Marketing on an approved post sees the reason and no buttons that save", async () => {
     current = job({ status: "pending", approvalStatus: "approved" });
     render(<PostEditor jobId="p1" />);
