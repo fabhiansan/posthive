@@ -275,7 +275,7 @@ async function main() {
 
     try {
       // safeFetch checks every address the name resolves to and every redirect hop (a link to a public name that points at a private one)
-      const res = await safeFetch(url, { headers: { "User-Agent": "Posthive/1.0" }, totalTimeoutMs: 5000, maxBytes: 2 * 1024 * 1024 });
+      const res = await safeFetch(url, { headers: { "User-Agent": "Lilt/1.0" }, totalTimeoutMs: 5000, maxBytes: 2 * 1024 * 1024 });
       if (!res.ok) return reply.status(200).send({});
       const html = await res.text();
       const getTag = (prop: string) => {

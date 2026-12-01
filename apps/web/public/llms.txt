@@ -1,10 +1,10 @@
-# Posthive
+# Lilt
 
 > Open-source social media scheduling SaaS. Schedule posts to Bluesky, Threads, Instagram, LinkedIn, Mastodon, YouTube, Facebook Pages, Pinterest, and Telegram from a single UI. Self-hostable, AGPL-3.0.
 
 ## Product
 
-Posthive lets individuals and teams write once and publish everywhere. Key capabilities:
+Lilt lets individuals and teams write once and publish everywhere. Key capabilities:
 
 - Multi-platform posting across multiple networks simultaneously
 - First comment scheduling (auto-reply immediately after the post goes live)
@@ -20,7 +20,7 @@ Posthive lets individuals and teams write once and publish everywhere. Key capab
 
 ## MCP Integration (AI Agents)
 
-Posthive has a native MCP (Model Context Protocol) server. AI agents can connect and manage posts without opening the app.
+Lilt has a native MCP (Model Context Protocol) server. AI agents can connect and manage posts without opening the app.
 
 **Requires:** Pro or Team plan
 

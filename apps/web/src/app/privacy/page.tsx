@@ -3,8 +3,8 @@ import Link from "next/link";
 import { SiteNav } from "../../components/SiteNav";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy - Posthive",
-  description: "Read Posthive's Privacy Policy. Learn how we collect, use, and protect your data — including OAuth tokens, post content, and account information.",
+  title: "Privacy Policy - Lilt",
+  description: "Read Lilt's Privacy Policy. Learn how we collect, use, and protect your data — including OAuth tokens, post content, and account information.",
 };
 
 const LAST_UPDATED = "July 23, 2026";
@@ -23,7 +23,7 @@ export default function PrivacyPage() {
           </div>
           <h1 className="mb-4 type-head-sb-2">Privacy Policy</h1>
           <p className="type-body-r-m text-muted">
-            Posthive is built with privacy in mind. This policy explains what we collect, why we collect it, and how you can control it. We keep it plain English no legalese walls.
+            Lilt is built with privacy in mind. This policy explains what we collect, why we collect it, and how you can control it. We keep it plain English no legalese walls.
           </p>
         </div>
 
@@ -32,7 +32,7 @@ export default function PrivacyPage() {
         <div className="article-body">
           <h2>1. Who we are</h2>
           <p>
-            Posthive is an open-source social media scheduling tool licensed under AGPL-3.0. When you use the hosted version at posthive.co, the data controller is the Posthive team. If you self-host Posthive, you are the data controller for your own instance.
+            Lilt is an open-source social media scheduling tool licensed under AGPL-3.0. When you use the hosted version at posthive.co, the data controller is the Lilt team. If you self-host Lilt, you are the data controller for your own instance.
           </p>
 
           <h2>2. What we collect</h2>
@@ -75,7 +75,7 @@ export default function PrivacyPage() {
           </p>
 
           <h2>6. Third-party services</h2>
-          <p>The hosted version of Posthive uses the following sub-processors:</p>
+          <p>The hosted version of Lilt uses the following sub-processors:</p>
           <ul>
             <li><strong>Supabase</strong> - database and file storage (EU/US regions)</li>
             <li><strong>Upstash / Railway Redis</strong> - job queue</li>
@@ -109,7 +109,7 @@ export default function PrivacyPage() {
 
           <h2>10. Google API Services — User Data Policy</h2>
           <p>
-            Posthive's use of information received from Google APIs adheres to the{" "}
+            Lilt's use of information received from Google APIs adheres to the{" "}
             <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noreferrer">
               Google API Services User Data Policy
             </a>
@@ -118,7 +118,7 @@ export default function PrivacyPage() {
 
           <h3>What Google data we access</h3>
           <p>
-            When you connect a YouTube account, Posthive requests OAuth access to your YouTube channel in order to upload and publish videos on your behalf. Specifically, we access:
+            When you connect a YouTube account, Lilt requests OAuth access to your YouTube channel in order to upload and publish videos on your behalf. Specifically, we access:
           </p>
           <ul>
             <li>Your YouTube channel identity (channel ID and display name) — to identify which channel to post to</li>
@@ -143,12 +143,12 @@ export default function PrivacyPage() {
 
           <h3>Data retention and deletion — Google data</h3>
           <p>
-            Google OAuth tokens are retained for as long as your YouTube account is connected in Posthive. You can disconnect your YouTube account at any time from the Accounts page — this immediately deletes the stored token from our database. When you delete your Posthive account, all Google OAuth tokens are permanently deleted within 30 days.
+            Google OAuth tokens are retained for as long as your YouTube account is connected in Lilt. You can disconnect your YouTube account at any time from the Accounts page — this immediately deletes the stored token from our database. When you delete your Lilt account, all Google OAuth tokens are permanently deleted within 30 days.
           </p>
 
           <h3>AI and machine learning restrictions</h3>
           <p>
-            Posthive does <strong>not</strong> use any Google user data — including YouTube channel data or video content — to train, develop, or improve any AI or machine learning model. Google user data is not transferred to any third-party AI or ML service.
+            Lilt does <strong>not</strong> use any Google user data — including YouTube channel data or video content — to train, develop, or improve any AI or machine learning model. Google user data is not transferred to any third-party AI or ML service.
           </p>
 
           <h3>Limited Use compliance statement</h3>
@@ -162,14 +162,14 @@ export default function PrivacyPage() {
 
           <h2>11. Reddit API Data</h2>
           <p>
-            Posthive integrates with the Reddit API to allow users to schedule and publish posts to Reddit on their behalf. Our use of the Reddit API complies with the{" "}
+            Lilt integrates with the Reddit API to allow users to schedule and publish posts to Reddit on their behalf. Our use of the Reddit API complies with the{" "}
             <a href="https://www.redditinc.com/policies/data-api-terms" target="_blank" rel="noreferrer">Reddit Data API Terms</a>{" "}
             and the{" "}
             <a href="https://support.reddithelp.com/hc/en-us/articles/16160319875092" target="_blank" rel="noreferrer">Responsible Builder Policy</a>.
           </p>
 
           <h3>What Reddit data we access</h3>
-          <p>When you connect a Reddit account, Posthive requests the following OAuth scopes:</p>
+          <p>When you connect a Reddit account, Lilt requests the following OAuth scopes:</p>
           <ul>
             <li><strong>identity</strong> — to verify your Reddit username and confirm successful authentication</li>
             <li><strong>submit</strong> — to publish text and link posts to subreddits you explicitly select</li>
@@ -178,7 +178,7 @@ export default function PrivacyPage() {
 
           <h3>How we use Reddit data</h3>
           <p>
-            Reddit user data is used <strong>exclusively</strong> to publish posts you have written and scheduled inside Posthive. Every post is user-initiated — you write the content, choose the subreddit, and set the publish time. Posthive never posts to Reddit automatically without your explicit instruction.
+            Reddit user data is used <strong>exclusively</strong> to publish posts you have written and scheduled inside Lilt. Every post is user-initiated — you write the content, choose the subreddit, and set the publish time. Lilt never posts to Reddit automatically without your explicit instruction.
           </p>
           <ul>
             <li>We do not scrape Reddit content, posts, comments, or user data.</li>
@@ -197,12 +197,12 @@ export default function PrivacyPage() {
 
           <h3>Data retention and deletion — Reddit data</h3>
           <p>
-            Your Reddit OAuth tokens are retained only while your Reddit account is connected in Posthive. Scheduled post content (title, text, subreddit) is stored until the post is published, after which it remains in your post history for your reference but is never re-used or re-posted automatically. You can disconnect your Reddit account at any time from the Accounts page — this immediately and permanently deletes your stored Reddit token. When you delete your Posthive account, all Reddit tokens and associated data are permanently deleted within 30 days.
+            Your Reddit OAuth tokens are retained only while your Reddit account is connected in Lilt. Scheduled post content (title, text, subreddit) is stored until the post is published, after which it remains in your post history for your reference but is never re-used or re-posted automatically. You can disconnect your Reddit account at any time from the Accounts page — this immediately and permanently deletes your stored Reddit token. When you delete your Lilt account, all Reddit tokens and associated data are permanently deleted within 30 days.
           </p>
 
           <h2>12. Self-hosted instances</h2>
           <p>
-            If you run Posthive on your own infrastructure, this policy does not apply to your instance. You are the data controller and are responsible for your users' data under applicable law.
+            If you run Lilt on your own infrastructure, this policy does not apply to your instance. You are the data controller and are responsible for your users' data under applicable law.
           </p>
 
           <h2>13. Changes to this policy</h2>
@@ -219,7 +219,7 @@ export default function PrivacyPage() {
 
       {/* Footer */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border px-5 py-6 type-body-r-s text-muted md:px-10">
-        <span>© 2026 Posthive. Open source under AGPL-3.0.</span>
+        <span>© 2026 Lilt. Open source under AGPL-3.0.</span>
         <div className="flex gap-6">
           <Link href="/privacy" className="text-brand-800">Privacy</Link>
           <Link href="/terms" className="transition-colors hover:text-fg">Terms</Link>

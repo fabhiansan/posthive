@@ -3,17 +3,17 @@ import type { Metadata } from "next";
 const docsSchema = {
   "@context": "https://schema.org",
   "@type": "TechArticle",
-  name: "Posthive Documentation",
+  name: "Lilt Documentation",
   description:
-    "Complete documentation for Posthive — the open-source social media scheduler. Learn how to self-host, connect platforms, use the REST API, and integrate with Claude via MCP.",
+    "Complete documentation for Lilt — the open-source social media scheduler. Learn how to self-host, connect platforms, use the REST API, and integrate with Claude via MCP.",
   url: "https://posthive.co/docs",
   publisher: {
     "@type": "Organization",
-    name: "Posthive",
+    name: "Lilt",
     url: "https://posthive.co",
   },
   about: [
-    { "@type": "SoftwareApplication", name: "Posthive" },
+    { "@type": "SoftwareApplication", name: "Lilt" },
     { "@type": "Thing", name: "Social media scheduling" },
     { "@type": "Thing", name: "MCP server" },
     { "@type": "Thing", name: "Self-hosted social scheduler" },
@@ -21,29 +21,29 @@ const docsSchema = {
 };
 
 export const metadata: Metadata = {
-  title: "Posthive Docs — Self-Host, API & MCP Setup Guide",
+  title: "Lilt Docs — Self-Host, API & MCP Setup Guide",
   description:
-    "Complete docs for Posthive — self-host with Docker, connect 14 platforms, use the REST API, and integrate Claude or ChatGPT via MCP server.",
+    "Complete docs for Lilt — self-host with Docker, connect 14 platforms, use the REST API, and integrate Claude or ChatGPT via MCP server.",
   openGraph: {
-    title: "Posthive Docs — Setup, Platforms & API Reference",
+    title: "Lilt Docs — Setup, Platforms & API Reference",
     description:
-      "Self-host guide, platform setup, REST API, and MCP server reference for Posthive.",
+      "Self-host guide, platform setup, REST API, and MCP server reference for Lilt.",
     url: "https://posthive.co/docs",
     images: [
       {
-        url: "/og/docsogimage.jpg",
+        url: "/api/og?layout=docs&title=Lilt%20Docs&desc=API%2C%20MCP%20and%20platform%20guides.",
         width: 1200,
         height: 630,
-        alt: "Posthive Docs — Setup, Platforms & API Reference",
+        alt: "Lilt Docs — Setup, Platforms & API Reference",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Posthive Docs — Setup, Platforms & API Reference",
+    title: "Lilt Docs — Setup, Platforms & API Reference",
     description:
-      "Self-host guide, platform setup, REST API, and MCP server reference for Posthive.",
-    images: ["/og/docsogimage.jpg"],
+      "Self-host guide, platform setup, REST API, and MCP server reference for Lilt.",
+    images: ["/api/og?layout=docs&title=Lilt%20Docs&desc=API%2C%20MCP%20and%20platform%20guides."],
   },
 };
 

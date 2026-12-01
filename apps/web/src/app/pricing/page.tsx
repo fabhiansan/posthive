@@ -120,12 +120,12 @@ const FAQ = [
     a: "Bluesky, Threads, Instagram (Posts, Reels, Stories), LinkedIn, Mastodon, YouTube (Shorts & video), and Facebook Pages and more. All plans include all platforms.",
   },
   {
-    q: "Can I self-host Posthive?",
-    a: "Yes. Posthive is open-source (AGPL-3.0). You can run your own instance billing is disabled by default for self-hosted deployments.",
+    q: "Can I self-host Lilt?",
+    a: "Yes. Lilt is open-source (AGPL-3.0). You can run your own instance billing is disabled by default for self-hosted deployments.",
   },
   {
     q: "What is the API & MCP used for?",
-    a: "The Posthive REST API and MCP server let you schedule posts programmatically from AI agents (Claude, Cursor), automation scripts, or custom integrations. Connect Claude.ai directly as a custom connector — no install needed. Available on Pro and Team plans.",
+    a: "The Lilt REST API and MCP server let you schedule posts programmatically from AI agents (Claude, Cursor), automation scripts, or custom integrations. Connect Claude.ai directly as a custom connector — no install needed. Available on Pro and Team plans.",
   },
   {
     q: "What payment methods are accepted?",

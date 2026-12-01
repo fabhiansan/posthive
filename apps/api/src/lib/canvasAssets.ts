@@ -1,5 +1,5 @@
 /**
- * Posthive Canvas image assets: what may be imported, and how it is delivered.
+ * Lilt Canvas image assets: what may be imported, and how it is delivered.
  *
  * PNG and SVG only. The type is read from the bytes, never from the file name or mimetype.
  *   - PNG: checked, then re-encoded losslessly (drops metadata and polyglot tails).

@@ -15,7 +15,7 @@ describe("cn", () => {
     expect(cn("rounded-xl", "rounded-lg")).toBe("rounded-lg");
   });
 
-  it("merges the Postly colour tokens", () => {
+  it("merges the Lilt colour tokens", () => {
     expect(cn("text-fg", "text-muted")).toBe("text-muted");
     expect(cn("bg-surface", "bg-bg")).toBe("bg-bg");
     expect(cn("border-border", "border-red-300")).toBe("border-red-300");

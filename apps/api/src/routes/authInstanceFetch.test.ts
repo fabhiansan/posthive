@@ -106,7 +106,7 @@ describe("Pixelfed registration (GET /auth/pixelfed)", () => {
     expect(res.statusCode).toBe(302);
     expect(where(res)).toContain("/oauth/authorize");
     expect(seen[0]).toMatchObject({ method: "POST", url: "/api/v1/apps" });
-    expect(JSON.parse(seen[0].body)).toMatchObject({ client_name: "Posthive" });
+    expect(JSON.parse(seen[0].body)).toMatchObject({ client_name: "Lilt" });
   });
 
   it("a public NAME that resolves to a private address is refused (what the hostname check on the typed address cannot see)", async () => {

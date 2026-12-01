@@ -74,8 +74,8 @@ describe("CustomizeButton", () => {
   });
 
   it.each([
-    [500, "Posthive had a problem on its side. Try again in a moment."],
-    [503, "Posthive is busy right now. Try again in a moment."],
+    [500, "Lilt had a problem on its side. Try again in a moment."],
+    [503, "Lilt is busy right now. Try again in a moment."],
     [429, "You are doing that too fast. Wait a moment and try again."],
   ])("a %i is told in a plain sentence, not as the server's class name or status text", async (status, shown) => {
     h.apiFetch.mockRejectedValue(Object.assign(new Error("PrismaClientInitializationError"), { status }));

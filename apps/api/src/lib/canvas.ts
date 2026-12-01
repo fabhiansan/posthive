@@ -38,6 +38,7 @@ export const LIMITS = {
     fonts: [
       "Anton",
       "Archivo",
+      "Barlow",
       "Bebas Neue",
       "Bitter",
       "Comfortaa",

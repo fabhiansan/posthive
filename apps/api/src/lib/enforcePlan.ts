@@ -45,7 +45,7 @@ export async function enforcePlan(
 
   if (workspace.planStatus === "cancelled" || workspace.plan === "cancelled") {
     return {
-      error: "Your subscription has been cancelled. Resubscribe to continue using Posthive.",
+      error: "Your subscription has been cancelled. Resubscribe to continue using Lilt.",
       code: "CANCELLED",
       upgradeRequired: true,
     };
@@ -53,7 +53,7 @@ export async function enforcePlan(
 
   if (workspace.planStatus === "on_hold") {
     return {
-      error: "Your subscription is on hold due to a payment issue. Update your payment method to continue using Posthive.",
+      error: "Your subscription is on hold due to a payment issue. Update your payment method to continue using Lilt.",
       code: "ON_HOLD",
       upgradeRequired: true,
     };

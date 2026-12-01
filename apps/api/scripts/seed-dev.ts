@@ -5,7 +5,7 @@
  *   pnpm db:seed-dev <password>
  *
  * Makes admin@gmail.com (owner), marketing@gmail.com (Marketing) and designer@gmail.com (designer) in the
- * workspace "Posthive Dev", with approval on. Refuses a database that is not on this machine, and stops
+ * workspace "Lilt Dev", with approval on. Refuses a database that is not on this machine, and stops
  * without writing anything if one of the emails already exists.
  */
 
@@ -43,7 +43,7 @@ async function main() {
 
   await prisma.$transaction(async (tx) => {
     const workspace = await tx.workspace.create({
-      data: { name: "Posthive Dev", plan: "team", planStatus: "active", approvalRequired: true, allowTrial: false },
+      data: { name: "Lilt Dev", plan: "team", planStatus: "active", approvalRequired: true, allowTrial: false },
     });
     for (const p of PEOPLE) {
       const user = await tx.user.create({
@@ -53,7 +53,7 @@ async function main() {
     }
   });
 
-  console.log(`Seeded workspace "Posthive Dev" with:\n${PEOPLE.map((p) => `  ${p.email} (${p.role})`).join("\n")}`);
+  console.log(`Seeded workspace "Lilt Dev" with:\n${PEOPLE.map((p) => `  ${p.email} (${p.role})`).join("\n")}`);
 }
 
 main()

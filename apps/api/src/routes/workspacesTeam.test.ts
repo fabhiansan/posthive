@@ -30,8 +30,8 @@ vi.mock("../lib/prisma.js", () => {
     },
     accountGroup: { count: vi.fn(async (a: { where: { id: { in: string[] } } }) => h.validGroups ?? a.where.id.in.length) },
     workspace: {
-      findUnique: vi.fn(async () => ({ id: "ws-1", name: "Posthive Dev", plan: "team" })),
-      update: vi.fn(async (a: { data: Record<string, unknown> }) => { h.wsUpdates.push(a.data); return { id: "ws-1", name: "Posthive Dev", approvalRequired: a.data.approvalRequired ?? true }; }),
+      findUnique: vi.fn(async () => ({ id: "ws-1", name: "Lilt Dev", plan: "team" })),
+      update: vi.fn(async (a: { data: Record<string, unknown> }) => { h.wsUpdates.push(a.data); return { id: "ws-1", name: "Lilt Dev", approvalRequired: a.data.approvalRequired ?? true }; }),
     },
     user: { findUnique: vi.fn(async () => null) },
     workspaceInvite: {
@@ -177,12 +177,12 @@ describe("POST /workspaces/:id/invites/:inviteId/resend", () => {
   const resend = () => app.inject({ method: "POST", url: "/workspaces/ws-1/invites/i1/resend" });
 
   it("a new link, valid for a week again, is sent to the same address", async () => {
-    h.invites = [{ id: "i1", email: "rani@x.com", role: "designer", createdAt: new Date("2026-11-12"), workspace: { name: "Posthive Dev" } }];
+    h.invites = [{ id: "i1", email: "rani@x.com", role: "designer", createdAt: new Date("2026-11-12"), workspace: { name: "Lilt Dev" } }];
     const res = await resend();
     expect(res.statusCode).toBe(200);
     expect(h.ops).toEqual(["invite.update"]);
     expect(h.mails).toHaveLength(1);
-    expect(h.mails[0]).toMatchObject(["rani@x.com", "Dian P.", "Posthive Dev", "designer", expect.stringMatching(/\/invite\?token=[0-9a-f]{64}$/)]);
+    expect(h.mails[0]).toMatchObject(["rani@x.com", "Dian P.", "Lilt Dev", "designer", expect.stringMatching(/\/invite\?token=[0-9a-f]{64}$/)]);
   });
 
   it("an invite that does not exist, or was accepted, is 404 and nothing is sent", async () => {

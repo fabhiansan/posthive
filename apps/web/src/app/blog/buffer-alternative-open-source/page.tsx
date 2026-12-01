@@ -11,12 +11,12 @@ const articleSchema = {
   "@context": "https://schema.org",
   "@type": "Article",
   headline: "The Best Open-Source Buffer Alternative in 2026",
-  description: "Looking for a Buffer alternative that's open source, self-hostable, and supports more platforms? Posthive does everything Buffer does — and more — for less.",
+  description: "Looking for a Buffer alternative that's open source, self-hostable, and supports more platforms? Lilt does everything Buffer does — and more — for less.",
   datePublished: "2026-07-07",
   dateModified: "2026-08-28",
-  image: `${WEB_URL}/og/landingogimage.jpg`,
+  image: `${WEB_URL}/api/og?layout=home&title=Lilt%20-%20Social%20Media%20Scheduler&desc=Write%20once%2C%20publish%20everywhere.`,
   author: { "@type": "Person", name: "Guna", url: "https://x.com/gunaa_dev" },
-  publisher: { "@type": "Organization", name: "Posthive", url: WEB_URL },
+  publisher: { "@type": "Organization", name: "Lilt", url: WEB_URL },
   url: `${WEB_URL}/blog/buffer-alternative-open-source`,
 };
 
@@ -27,46 +27,46 @@ const faqSchema = {
     {
       "@type": "Question",
       name: "Is there a free open-source alternative to Buffer?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. Posthive is a free, open-source Buffer alternative licensed under AGPL-3.0. You can self-host it at zero cost — you only pay for your own hosting infrastructure." },
+      acceptedAnswer: { "@type": "Answer", text: "Yes. Lilt is a free, open-source Buffer alternative licensed under AGPL-3.0. You can self-host it at zero cost — you only pay for your own hosting infrastructure." },
     },
     {
       "@type": "Question",
-      name: "What platforms does Posthive support compared to Buffer?",
-      acceptedAnswer: { "@type": "Answer", text: "Posthive supports 15 platforms: Bluesky, Threads, Instagram, LinkedIn, Mastodon, YouTube, Facebook Pages, Pinterest, Telegram, Nostr, X (Twitter), Discord, Tumblr, TikTok, and Lemmy. Buffer supports Instagram, Facebook, X, LinkedIn, Pinterest, TikTok, and YouTube — and does not support Bluesky, Mastodon, Threads, Telegram, Discord, Tumblr, Nostr, or Lemmy." },
+      name: "What platforms does Lilt support compared to Buffer?",
+      acceptedAnswer: { "@type": "Answer", text: "Lilt supports 15 platforms: Bluesky, Threads, Instagram, LinkedIn, Mastodon, YouTube, Facebook Pages, Pinterest, Telegram, Nostr, X (Twitter), Discord, Tumblr, TikTok, and Lemmy. Buffer supports Instagram, Facebook, X, LinkedIn, Pinterest, TikTok, and YouTube — and does not support Bluesky, Mastodon, Threads, Telegram, Discord, Tumblr, Nostr, or Lemmy." },
     },
     {
       "@type": "Question",
-      name: "Can I use AI agents like Claude or ChatGPT to schedule posts with Posthive?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. Posthive has a built-in MCP server that lets Claude, ChatGPT, and Grok Bot schedule posts directly — no UI required. Connect once via OAuth and your AI agent can create, schedule, and manage posts across all your connected accounts. Buffer has no equivalent." },
+      name: "Can I use AI agents like Claude or ChatGPT to schedule posts with Lilt?",
+      acceptedAnswer: { "@type": "Answer", text: "Yes. Lilt has a built-in MCP server that lets Claude, ChatGPT, and Grok Bot schedule posts directly — no UI required. Connect once via OAuth and your AI agent can create, schedule, and manage posts across all your connected accounts. Buffer has no equivalent." },
     },
     {
       "@type": "Question",
-      name: "Can I self-host Posthive?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. Posthive is fully self-hostable. Clone the repo, fill in your .env, run pnpm db:migrate, and deploy. It runs on Railway, Fly.io, Render, or any VPS." },
+      name: "Can I self-host Lilt?",
+      acceptedAnswer: { "@type": "Answer", text: "Yes. Lilt is fully self-hostable. Clone the repo, fill in your .env, run pnpm db:migrate, and deploy. It runs on Railway, Fly.io, Render, or any VPS." },
     },
     {
       "@type": "Question",
-      name: "How much does Posthive cost compared to Buffer?",
-      acceptedAnswer: { "@type": "Answer", text: "Posthive's hosted plans start at $9/month. Buffer's Essentials plan starts at $6/month per channel — costs scale quickly with multiple accounts. Self-hosted Posthive is free." },
+      name: "How much does Lilt cost compared to Buffer?",
+      acceptedAnswer: { "@type": "Answer", text: "Lilt's hosted plans start at $9/month. Buffer's Essentials plan starts at $6/month per channel — costs scale quickly with multiple accounts. Self-hosted Lilt is free." },
     },
   ],
 };
 
 export const metadata: Metadata = {
-  title: "The Best Open-Source Buffer Alternative in 2026 | Posthive",
-  description: "Looking for a Buffer alternative that's open source, self-hostable, and supports more platforms? Posthive does everything Buffer does — and more — for less.",
-  keywords: ["Buffer alternative", "open source Buffer alternative", "self-hosted social media scheduler", "free Buffer alternative", "Buffer vs Posthive"],
+  title: "The Best Open-Source Buffer Alternative in 2026 | Lilt",
+  description: "Looking for a Buffer alternative that's open source, self-hostable, and supports more platforms? Lilt does everything Buffer does — and more — for less.",
+  keywords: ["Buffer alternative", "open source Buffer alternative", "self-hosted social media scheduler", "free Buffer alternative", "Buffer vs Lilt"],
   alternates: { canonical: `${WEB_URL}/blog/buffer-alternative-open-source` },
   openGraph: {
-    title: "The Best Open-Source Buffer Alternative in 2026 | Posthive",
-    description: "Open source, self-hostable, Multi platforms. Posthive is the Buffer alternative built for developers and indie hackers.",
+    title: "The Best Open-Source Buffer Alternative in 2026 | Lilt",
+    description: "Open source, self-hostable, Multi platforms. Lilt is the Buffer alternative built for developers and indie hackers.",
     url: `${WEB_URL}/blog/buffer-alternative-open-source`,
     images: [{ url: "/api/og?layout=post&title=The+Best+Open-Source+Buffer+Alternative&desc=Self-hostable+%C2%B7+multiple+platforms+%C2%B7+AGPL-3.0&badge=Comparison&date=July+7%2C+2026", width: 1200, height: 630 }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "The Best Open-Source Buffer Alternative in 2026 | Posthive",
-    description: "Open source, self-hostable, Multi platforms. Posthive is the Buffer alternative built for developers and indie hackers.",
+    title: "The Best Open-Source Buffer Alternative in 2026 | Lilt",
+    description: "Open source, self-hostable, Multi platforms. Lilt is the Buffer alternative built for developers and indie hackers.",
   },
 };
 
@@ -95,11 +95,11 @@ export default function BufferAlternativePage() {
           </p>
 
           <p>
-            That&apos;s why we built <strong>Posthive</strong> — an open-source, self-hostable social media scheduler that covers more platforms, costs less, and gives you full control over your data.
+            That&apos;s why we built <strong>Lilt</strong> — an open-source, self-hostable social media scheduler that covers more platforms, costs less, and gives you full control over your data.
           </p>
 
           <h2>
-            Buffer vs Posthive: platform coverage
+            Buffer vs Lilt: platform coverage
           </h2>
 
           <p>
@@ -113,7 +113,7 @@ export default function BufferAlternativePage() {
                 <tr>
                   <th>Platform</th>
                   <th className="text-center">Buffer</th>
-                  <th className="text-center text-brand-800">Posthive</th>
+                  <th className="text-center text-brand-800">Lilt</th>
                 </tr>
               </thead>
               <tbody>
@@ -153,7 +153,7 @@ export default function BufferAlternativePage() {
           </p>
 
           <p>
-            Posthive&apos;s hosted plan starts at $9/month with no per-channel pricing. Or self-host it for free — your only cost is the VPS or cloud instance, which can be near-zero on Railway&apos;s or Fly.io&apos;s hobby tier.
+            Lilt&apos;s hosted plan starts at $9/month with no per-channel pricing. Or self-host it for free — your only cost is the VPS or cloud instance, which can be near-zero on Railway&apos;s or Fly.io&apos;s hobby tier.
           </p>
 
           {/* Pricing comparison table */}
@@ -163,7 +163,7 @@ export default function BufferAlternativePage() {
                 <tr>
                   <th>Scenario</th>
                   <th className="text-center">Buffer/mo</th>
-                  <th className="text-center text-brand-800">Posthive/mo</th>
+                  <th className="text-center text-brand-800">Lilt/mo</th>
                 </tr>
               </thead>
               <tbody>
@@ -185,7 +185,7 @@ export default function BufferAlternativePage() {
           </div>
 
           <p>
-            Buffer&apos;s per-channel model makes sense if you manage one or two accounts. The moment you scale — multiple brands, client accounts, or a team — Posthive&apos;s flat pricing wins decisively.
+            Buffer&apos;s per-channel model makes sense if you manage one or two accounts. The moment you scale — multiple brands, client accounts, or a team — Lilt&apos;s flat pricing wins decisively.
           </p>
 
           <h2>
@@ -197,7 +197,7 @@ export default function BufferAlternativePage() {
           </p>
 
           <p>
-            Posthive is <strong>AGPL-3.0</strong>. The entire codebase is on GitHub. OAuth credentials are AES-256-GCM encrypted at rest. If you self-host, they never leave your server. You can audit every line of code that touches your tokens.
+            Lilt is <strong>AGPL-3.0</strong>. The entire codebase is on GitHub. OAuth credentials are AES-256-GCM encrypted at rest. If you self-host, they never leave your server. You can audit every line of code that touches your tokens.
           </p>
 
           <h2>
@@ -206,7 +206,7 @@ export default function BufferAlternativePage() {
 
           <div className="mb-8 flex flex-col gap-3">
             {[
-              { title: "MCP / AI agent scheduling", desc: "Claude, ChatGPT, and Grok Bot can schedule posts directly through Posthive via MCP — no UI required. Buffer has no AI agent integration." },
+              { title: "MCP / AI agent scheduling", desc: "Claude, ChatGPT, and Grok Bot can schedule posts directly through Lilt via MCP — no UI required. Buffer has no AI agent integration." },
               { title: "Bulk CSV scheduling", desc: "Upload a spreadsheet and schedule hundreds of posts at once. Specify different platforms per row with pipe-separated account names." },
               { title: "First comment automation", desc: "Post a first comment — hashtags, a link, a CTA — automatically the moment your content goes live. Supported on Instagram, YouTube, Bluesky, and more." },
               { title: "Per-platform overrides", desc: "Write one base post and customise the text independently per platform. LinkedIn gets the long version, Bluesky gets the 300-char summary." },
@@ -229,7 +229,7 @@ export default function BufferAlternativePage() {
           </p>
 
           <p>
-            But if you post to Bluesky, Threads, Mastodon, Telegram, Discord, or Tumblr — or if you care about open source, data ownership, or AI agent scheduling — Posthive is the better fit.
+            But if you post to Bluesky, Threads, Mastodon, Telegram, Discord, or Tumblr — or if you care about open source, data ownership, or AI agent scheduling — Lilt is the better fit.
           </p>
 
           <h2>
@@ -247,7 +247,7 @@ export default function BufferAlternativePage() {
 
           {/* CTA */}
           <div className="card mt-12 p-8 text-center">
-            <p className="mb-2 type-head-sb-5 text-fg">Try Posthive free for 14 days</p>
+            <p className="mb-2 type-head-sb-5 text-fg">Try Lilt free for 14 days</p>
             <p className="mb-6 type-body-r-s text-muted">No credit card required. Connect your first account in under a minute.</p>
             <div className="flex flex-wrap justify-center gap-3">
               <Link href="/register" className="btn-primary px-6 py-3">
@@ -269,7 +269,7 @@ export default function BufferAlternativePage() {
                 { href: "/blog/hootsuite-alternative", label: "Hootsuite alternatives: cheaper, open source, more platforms" },
                 { href: "/blog/best-social-media-scheduler", label: "The best social media schedulers in 2026 compared" },
                 { href: "/platforms/bluesky", label: "Schedule Bluesky posts — a platform Buffer doesn't support" },
-                { href: "/platforms/mastodon", label: "Schedule to any Mastodon instance with Posthive" },
+                { href: "/platforms/mastodon", label: "Schedule to any Mastodon instance with Lilt" },
                 { href: "/platforms/threads", label: "Post to Threads on schedule, not on impulse" },
               ].map(({ href, label }) => (
                 <Link key={href} href={href} className="flex items-center gap-2 type-body-r-s text-brand-800 transition-colors hover:text-brand-900">
@@ -288,7 +288,7 @@ export default function BufferAlternativePage() {
             <Link key={label} href={href} className="type-body-r-s text-muted transition-colors hover:text-fg">{label}</Link>
           ))}
         </div>
-        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Posthive · AGPL-3.0</p>
+        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Lilt · AGPL-3.0</p>
       </footer>
     </div>
   );

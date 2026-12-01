@@ -40,7 +40,7 @@ export function BlogPostHeader({ category, date, readTime, title }: {
         <Image src="/founder.jpg" alt="Founder" width={36} height={36} className="size-9 rounded-full object-cover" />
         <div>
           <div className="type-body-sb-s text-fg">Guna</div>
-          <div className="type-body-r-xs text-muted">Founder, Posthive</div>
+          <div className="type-body-r-xs text-muted">Founder, Lilt</div>
         </div>
       </div>
     </header>

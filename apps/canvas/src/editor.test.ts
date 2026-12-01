@@ -308,7 +308,7 @@ describe("every numeric field stays inside its limit", () => {
 describe("enums, colours, ids and types", () => {
   it("accepts a known font, weight, alignment and fit, and ignores anything else", () => {
     const doc = textDoc1();
-    expect(field(updateNode(doc, "t", { fontFamily: "KoHo" }), "t", "fontFamily")).toBe("KoHo");
+    expect(field(updateNode(doc, "t", { fontFamily: "Barlow" }), "t", "fontFamily")).toBe("Barlow");
     expect(field(updateNode(doc, "t", { fontStyle: "400" }), "t", "fontStyle")).toBe("400");
     expect(field(updateNode(doc, "t", { fontStyle: "700" }), "t", "fontStyle")).toBe("700");
     expect(field(updateNode(doc, "t", { align: "center" }), "t", "align")).toBe("center");

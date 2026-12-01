@@ -89,7 +89,7 @@ function InviteContent() {
               onClick={() => router.push("/")}
               className="btn-primary px-6 py-2.5"
             >
-              Go to Posthive
+              Go to Lilt
             </button>
           </>
         ) : !invite ? (
@@ -108,7 +108,7 @@ function InviteContent() {
               You&apos;re invited
             </h1>
             <p className="mb-6 type-body-r-s text-muted">
-              Join <strong className="text-fg">{invite.workspaceName}</strong> on Posthive as a{" "}
+              Join <strong className="text-fg">{invite.workspaceName}</strong> on Lilt as a{" "}
               <strong className="text-fg">{invite.role}</strong>.
             </p>
 
@@ -135,7 +135,7 @@ function InviteContent() {
             {!user ? (
               <>
                 <p className="mb-4 type-body-r-s text-muted">
-                  Sign in to your Posthive account to accept this invite.
+                  Sign in to your Lilt account to accept this invite.
                 </p>
                 <button
                   onClick={handleLoginRedirect}

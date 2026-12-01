@@ -1,15 +1,15 @@
 /**
- * Posthive MCP — HTTP/SSE connector endpoint
+ * Lilt MCP — HTTP/SSE connector endpoint
  *
  * Implements the MCP Streamable HTTP transport so Claude.ai custom connectors,
- * Cursor, and any HTTP-capable MCP client can drive Posthive without a local
+ * Cursor, and any HTTP-capable MCP client can drive Lilt without a local
  * binary.
  *
  * Endpoint: POST /mcp
  * Auth:     Authorization: Bearer ph_...  (same API key as REST API)
  *
  * All agent-created posts default to draft=true. Nothing publishes without
- * the user's explicit approval in the Posthive review queue.
+ * the user's explicit approval in the Lilt review queue.
  */
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
@@ -48,7 +48,7 @@ const TOOLS = [
   {
     name: "list_accounts",
     description:
-      "List all connected social media accounts for this Posthive workspace. " +
+      "List all connected social media accounts for this Lilt workspace. " +
       "Returns account IDs, platforms, and display names. Use these IDs when creating posts.",
     inputSchema: { type: "object" as const, properties: {}, required: [] },
     outputSchema: {
@@ -74,8 +74,8 @@ const TOOLS = [
   {
     name: "create_post",
     description:
-      "Create a post in Posthive. " +
-      "BY DEFAULT posts are saved as DRAFTS and require manual approval in the Posthive review queue before anything is published. " +
+      "Create a post in Lilt. " +
+      "BY DEFAULT posts are saved as DRAFTS and require manual approval in the Lilt review queue before anything is published. " +
       "Nothing is published automatically unless schedule_directly is explicitly set to true with a future scheduled_time. " +
       "Use list_accounts to get valid account IDs before calling this tool.",
     inputSchema: {
@@ -321,7 +321,7 @@ const TOOLS = [
   {
     name: "list_templates",
     description:
-      "List the published design templates in this Posthive workspace — one reference design per content category " +
+      "List the published design templates in this Lilt workspace — one reference design per content category " +
       "(pillar + category), with a Figma file and/or link. Templates carry no caption or post media.",
     inputSchema: { type: "object" as const, properties: {}, required: [] },
     outputSchema: {
@@ -504,7 +504,7 @@ export async function handleTool(
         _note: isDraft
           ? forcedDraft
             ? "Post saved as DRAFT awaiting review. Workspace approval is required — a designer must promote it before it publishes."
-            : "Post saved as DRAFT. Open Posthive → Posts to review and schedule, or use approve_draft to schedule it now."
+            : "Post saved as DRAFT. Open Lilt → Posts to review and schedule, or use approve_draft to schedule it now."
           : "Post scheduled — will publish at scheduled_time.",
       });
     }
@@ -979,7 +979,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/mcp", async (_req, reply) => {
     return reply.send({
-      name: "Posthive MCP",
+      name: "Lilt MCP",
       transport: "streamable-http",
       endpoints: {
         bearer: "POST /mcp  (Authorization: Bearer ph_...)",
@@ -991,7 +991,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/mcp/:apiKey", async (_req, reply) => {
     return reply.send({
-      name: "Posthive MCP",
+      name: "Lilt MCP",
       transport: "streamable-http",
       endpoint: "POST /mcp/:apiKey",
       docs: "https://posthive.co/docs#mcp-overview",

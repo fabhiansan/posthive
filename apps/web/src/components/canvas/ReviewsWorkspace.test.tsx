@@ -321,7 +321,7 @@ describe("answering", () => {
     render(<ReviewsWorkspace />);
     await screen.findByTestId("stage");
     await userEvent.click(screen.getByRole("button", { name: /Approve/ }));
-    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("Posthive had a problem on its side. Try again in a moment."));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("Lilt had a problem on its side. Try again in a moment."));
     await waitFor(() => expect((screen.getByRole("button", { name: /Approve/ }) as HTMLButtonElement).disabled).toBe(false));
     expect(asks().filter((p) => p === "/canvas/reviews/r1").length).toBe(1); // not reloaded: nothing changed
   });

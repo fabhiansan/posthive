@@ -8,7 +8,7 @@ const WEB_URL = process.env.NEXT_PUBLIC_WEB_URL ?? "https://posthive.co";
 const softwareSchema = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
-  name: "Posthive",
+  name: "Lilt",
   applicationCategory: "DeveloperApplication",
   operatingSystem: "Any",
   offers: { "@type": "Offer", price: "0", priceCurrency: "USD", description: "Self-hosted, free" },
@@ -22,18 +22,18 @@ const faqSchema = {
   mainEntity: [
     {
       "@type": "Question",
-      name: "What is the Posthive REST API?",
-      acceptedAnswer: { "@type": "Answer", text: "Posthive exposes a public REST API at /api/v1 that lets you create posts, manage accounts, upload media, and work with templates programmatically using an API key." },
+      name: "What is the Lilt REST API?",
+      acceptedAnswer: { "@type": "Answer", text: "Lilt exposes a public REST API at /api/v1 that lets you create posts, manage accounts, upload media, and work with templates programmatically using an API key." },
     },
     {
       "@type": "Question",
-      name: "What is MCP and how does Posthive use it?",
-      acceptedAnswer: { "@type": "Answer", text: "MCP (Model Context Protocol) is a standard for connecting AI agents to external tools. Posthive has a built-in MCP server that lets AI agents like Claude Code or Cursor create and schedule posts via tool calls." },
+      name: "What is MCP and how does Lilt use it?",
+      acceptedAnswer: { "@type": "Answer", text: "MCP (Model Context Protocol) is a standard for connecting AI agents to external tools. Lilt has a built-in MCP server that lets AI agents like Claude Code or Cursor create and schedule posts via tool calls." },
     },
     {
       "@type": "Question",
-      name: "Can I self-host Posthive on my own server?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. Posthive is fully self-hostable under AGPL-3.0. Clone the repo, configure your .env, run database migrations, and deploy to Railway, Fly.io, Render, or any VPS." },
+      name: "Can I self-host Lilt on my own server?",
+      acceptedAnswer: { "@type": "Answer", text: "Yes. Lilt is fully self-hostable under AGPL-3.0. Clone the repo, configure your .env, run database migrations, and deploy to Railway, Fly.io, Render, or any VPS." },
     },
     {
       "@type": "Question",
@@ -44,21 +44,21 @@ const faqSchema = {
 };
 
 export const metadata: Metadata = {
-  title: "Posthive for Developers — API & MCP",
+  title: "Lilt for Developers — API & MCP",
   description: "Open-source and API-first. Schedule posts via REST API, connect AI agents via MCP, or self-host under AGPL-3.0. Full control, no lock-in.",
   keywords: ["social media scheduler API", "open source social media API", "self-hosted social scheduler", "MCP social media", "social scheduling REST API"],
   alternates: { canonical: `${WEB_URL}/for-developers` },
   openGraph: {
-    title: "Posthive for Developers — REST API, MCP & Self-Hosting",
+    title: "Lilt for Developers — REST API, MCP & Self-Hosting",
     description: "Schedule social media posts via REST API or MCP. Self-host everything under AGPL-3.0. Full control, no lock-in.",
     url: `${WEB_URL}/for-developers`,
-    images: [{ url: "/og/fordeveloperogimage.jpg", width: 1200, height: 630, alt: "Posthive for Developers — REST API, MCP & Self-Hosting" }],
+    images: [{ url: "/api/og?layout=docs&title=Lilt%20for%20Developers&desc=REST%20API%2C%20MCP%20and%20self-hosting.", width: 1200, height: 630, alt: "Lilt for Developers — REST API, MCP & Self-Hosting" }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Posthive for Developers — REST API, MCP & Self-Hosting",
+    title: "Lilt for Developers — REST API, MCP & Self-Hosting",
     description: "Schedule social media posts via REST API or MCP. Self-host everything under AGPL-3.0.",
-    images: ["/og/fordeveloperogimage.jpg"],
+    images: ["/api/og?layout=docs&title=Lilt%20for%20Developers&desc=REST%20API%2C%20MCP%20and%20self-hosting."],
   },
 };
 
@@ -185,7 +185,7 @@ export default function ForDevelopersPage() {
                 Schedule posts programmatically
               </h2>
               <p className="mb-6 type-body-r-m text-muted">
-                The Posthive REST API lets you create, list, update, and delete scheduled posts from any language or tool. Authenticate with an API key prefixed <code className={INLINE_CODE}>ph_</code> and you&apos;re posting.
+                The Lilt REST API lets you create, list, update, and delete scheduled posts from any language or tool. Authenticate with an API key prefixed <code className={INLINE_CODE}>ph_</code> and you&apos;re posting.
               </p>
               <div className="flex flex-col gap-2.5">
                 {[
@@ -223,7 +223,7 @@ export default function ForDevelopersPage() {
                 Let your AI agent post for you
               </h2>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive ships with a full MCP server. Drop your API key into your Claude Code or Cursor config and your AI agent can list accounts, create posts, approve drafts, and manage your queue — all via natural language.
+                Lilt ships with a full MCP server. Drop your API key into your Claude Code or Cursor config and your AI agent can list accounts, create posts, approve drafts, and manage your queue — all via natural language.
               </p>
               <div className="mb-6 inline-flex items-center gap-2 rounded-lg border border-brand-400 bg-brand-100 px-3.5 py-2">
                 <span className="type-body-r-s text-brand-800">MCP access requires a <Link href="/pricing" className="type-body-sb-s underline">Pro or Team plan</Link>.</span>
@@ -258,7 +258,7 @@ export default function ForDevelopersPage() {
                 Your server. Your data. Your rules.
               </h2>
               <p className="mb-7 type-body-r-m text-muted">
-                Posthive is fully self-hostable under AGPL-3.0. OAuth credentials are AES-256-GCM encrypted at rest and never leave your infrastructure. Set <code className={INLINE_CODE}>ENABLE_BILLING=false</code> to unlock every feature for all users — no trial, no limits.
+                Lilt is fully self-hostable under AGPL-3.0. OAuth credentials are AES-256-GCM encrypted at rest and never leave your infrastructure. Set <code className={INLINE_CODE}>ENABLE_BILLING=false</code> to unlock every feature for all users — no trial, no limits.
               </p>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 {[
@@ -336,7 +336,7 @@ export default function ForDevelopersPage() {
       <section className="px-6 pb-25">
         <div className="mx-auto max-w-xl text-center">
           <h2 className="mb-4 type-head-sb-6 tracking-tight text-fg md:type-head-sb-2">
-            Start building with Posthive
+            Start building with Lilt
           </h2>
           <p className="mb-9 type-body-r-m text-muted">
             14-day free trial on hosted. Or self-host for free today — the repo is public and the docs will get you running in under 10 minutes.
@@ -358,7 +358,7 @@ export default function ForDevelopersPage() {
             <Link key={label} href={href} className="type-body-r-s text-muted transition-colors hover:text-fg">{label}</Link>
           ))}
         </div>
-        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Posthive · AGPL-3.0</p>
+        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Lilt · AGPL-3.0</p>
       </footer>
     </div>
   );

@@ -1,7 +1,7 @@
 {
   "name": "posthive-mcp",
   "version": "0.1.3",
-  "description": "MCP server for Posthive — schedule posts to 11 social platforms from Claude, Cursor, Windsurf, or any MCP-compatible AI agent",
+  "description": "MCP server for Lilt — schedule posts to 11 social platforms from Claude, Cursor, Windsurf, or any MCP-compatible AI agent",
   "type": "module",
   "bin": {
     "posthive-mcp": "dist/index.js"
@@ -30,7 +30,7 @@
     "cursor",
     "ai-agent"
   ],
-  "author": "Posthive",
+  "author": "Lilt",
   "license": "AGPL-3.0",
   "homepage": "https://posthive.co/for-developers",
   "repository": {

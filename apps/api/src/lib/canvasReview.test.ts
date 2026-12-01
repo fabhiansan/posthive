@@ -132,9 +132,9 @@ describe("composeDocument: the snapshot is the pinned revision plus the permitte
 
   it("takes a whole layer with its properties changed, and still refuses a layer it may not touch", () => {
     const whole = (id: string, patch: Record<string, unknown>): OverrideEntry => ({ nodeId: id, node: clone(updateNode(doc, id, patch).nodes.find((n) => n.id === id)!) });
-    const stored = norm([whole("head", { fontFamily: "KoHo", fontSize: 84, fill: "#112233", align: "right" }), whole("photo", { fit: "contain", rotation: 15 })], rev);
+    const stored = norm([whole("head", { fontFamily: "Barlow", fontSize: 84, fill: "#112233", align: "right" }), whole("photo", { fit: "contain", rotation: 15 })], rev);
     const out = composeDocument(rev, stored);
-    expect(layer(out, "head")).toMatchObject({ id: "head", text: "Original headline", fontFamily: "KoHo", fontSize: 84, fill: "#112233", align: "right" });
+    expect(layer(out, "head")).toMatchObject({ id: "head", text: "Original headline", fontFamily: "Barlow", fontSize: 84, fill: "#112233", align: "right" });
     expect(layer(out, "photo")).toMatchObject({ id: "photo", assetId: "asset-1", fit: "contain", rotation: 15 });
     for (const id of ["legal", "box", "logo", "sub"]) expect(layer(out, id), id).toEqual(layer(rev.document, id));
     expect((out.nodes as Layer[]).map((n) => n.id)).toEqual((rev.document as { nodes: Layer[] }).nodes.map((n) => n.id));

@@ -1089,7 +1089,7 @@ function DiscordPreview({ account, text, commentText, images, video }: {
         )}
         <div className="flex-1 min-w-0">
           <div className="flex items-baseline gap-2 mb-1">
-            <span className="text-sm font-semibold text-[#0089c7]">Posthive Bot</span>
+            <span className="text-sm font-semibold text-[#0089c7]">Lilt Bot</span>
             <span className="text-[10px] text-[#5c5e66]">Today at {formatTime(new Date())}</span>
           </div>
           {text ? (
@@ -1112,7 +1112,7 @@ function DiscordPreview({ account, text, commentText, images, video }: {
           )}
           {commentText && (
             <div className="mt-3 pl-3 py-2 border-l-2 border-l-[#5865F2]">
-              <span className="text-xs font-semibold text-[#0089c7]">Posthive Bot </span>
+              <span className="text-xs font-semibold text-[#0089c7]">Lilt Bot </span>
               <span className="text-xs text-[#313338]">{commentText}</span>
             </div>
           )}

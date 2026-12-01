@@ -4,17 +4,17 @@ import { CODE_TTL_MIN } from "./auth/emailCode.js";
 import { platformName } from "./publishError.js";
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
-const FROM = process.env.EMAIL_FROM ?? "Posthive <noreply@posthive.co>";
+const FROM = process.env.EMAIL_FROM ?? "Lilt <noreply@posthive.co>";
 const APP_URL = process.env.WEB_URL ?? "https://posthive.co";
 
-const LOGO = `https://posthive.co/posthivemain.png`;
+const LOGO = `https://posthive.co/lilt-icon.png`;
 
 function emailShell(topbarColor: string, body: string, footerText: string): string {
   return `
 <div style="font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;max-width:500px;margin:0 auto;background:#0a0a0a;border-radius:10px;overflow:hidden;border:1px solid #1e1e1e;">
   <div style="height:3px;background:${topbarColor};"></div>
   <div style="padding:20px 28px 18px;border-bottom:1px solid #242424;">
-    <img src="${LOGO}" alt="Posthive" style="height:28px;width:auto;display:block;">
+    <img src="${LOGO}" alt="Lilt" style="height:28px;width:auto;display:block;">
   </div>
   <div style="padding:28px 28px 24px;">
     ${body}
@@ -26,7 +26,7 @@ function emailShell(topbarColor: string, body: string, footerText: string): stri
   `.trim();
 }
 
-function eyebrow(text: string, color = "#5b63d3"): string {
+function eyebrow(text: string, color = "#FFD43B"): string {
   return `<p style="font-size:10.5px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:${color};margin:0 0 8px;">${text}</p>`;
 }
 
@@ -59,8 +59,8 @@ export async function sendVerificationEmail(to: string, verifyUrl: string, code?
     ${eyebrow("One step left")}
     ${heading("Verify your email address.")}
     ${bodyText(code
-      ? "Thanks for signing up for Posthive. Enter this code on the sign-up screen to activate your account and unlock your 14-day free trial."
-      : "Thanks for signing up for Posthive. Confirm your email to activate your account and unlock your 14-day free trial.")}
+      ? "Thanks for signing up for Lilt. Enter this code on the sign-up screen to activate your account and unlock your 14-day free trial."
+      : "Thanks for signing up for Lilt. Confirm your email to activate your account and unlock your 14-day free trial.")}
     ${codeBlock}
     ${bodyText(code ? "Or verify in one click. This link works for 24 hours." : "", "margin-bottom:6px;")}
     ${ctaButton(verifyUrl, "Verify email address")}
@@ -68,29 +68,29 @@ export async function sendVerificationEmail(to: string, verifyUrl: string, code?
     ${bodyText(`If the button does not work, copy this URL into your browser:<br><span style="color:#555;font-size:12px;word-break:break-all;">${verifyUrl}</span>`, "font-size:12.5px;")}
   `;
   const html = emailShell(
-    "linear-gradient(90deg,#5b63d3,#7c84e8)",
+    "linear-gradient(90deg,#FFD43B,#E6B800)",
     body,
-    `If you did not create a Posthive account, ignore this email.<br><a href="https://posthive.co" style="color:#555;">posthive.co</a>`,
+    `If you did not create a Lilt account, ignore this email.<br><a href="https://posthive.co" style="color:#555;">posthive.co</a>`,
   );
 
   if (!resend) {
     console.log(`[mailer] Email verification for ${to}:${code ? `\ncode: ${code}` : ""}\nlink: ${verifyUrl}`);
     return;
   }
-  await resend.emails.send({ from: FROM, to, subject: code ? `${code} is your Posthive verification code` : "Verify your Posthive email", html });
+  await resend.emails.send({ from: FROM, to, subject: code ? `${code} is your Lilt verification code` : "Verify your Lilt email", html });
 }
 
 export async function sendPasswordResetEmail(to: string, resetUrl: string): Promise<void> {
   const body = `
     ${eyebrow("Security")}
     ${heading("Reset your password.")}
-    ${bodyText(`We received a request to reset the password on your Posthive account. Use the button below. This link is valid for <strong style="color:#ededed;">${RESET_LINK_TTL_MIN} minutes</strong>.`)}
+    ${bodyText(`We received a request to reset the password on your Lilt account. Use the button below. This link is valid for <strong style="color:#ededed;">${RESET_LINK_TTL_MIN} minutes</strong>.`)}
     ${ctaButton(resetUrl, "Set new password")}
     ${divider()}
     ${bodyText("Did not request this? Your account is safe. Someone may have typed your email by mistake. No action is needed.", "font-size:12.5px;")}
   `;
   const html = emailShell(
-    "linear-gradient(90deg,#5b63d3,#7c84e8)",
+    "linear-gradient(90deg,#FFD43B,#E6B800)",
     body,
     `This link expires after ${RESET_LINK_TTL_MIN} minutes and can only be used once.<br><a href="https://posthive.co" style="color:#555;">posthive.co</a>`,
   );
@@ -99,7 +99,7 @@ export async function sendPasswordResetEmail(to: string, resetUrl: string): Prom
     console.log(`[mailer] Password reset link for ${to}:\n${resetUrl}`);
     return;
   }
-  await resend.emails.send({ from: FROM, to, subject: "Reset your Posthive password", html });
+  await resend.emails.send({ from: FROM, to, subject: "Reset your Lilt password", html });
 }
 
 export async function sendAccountExpiryEmail(
@@ -123,10 +123,10 @@ export async function sendAccountExpiryEmail(
       <span style="font-size:48px;font-weight:800;color:#f59e0b;letter-spacing:-0.04em;line-height:1;">${daysLeft}</span>
       <span style="font-size:14px;color:#7a7a7a;">day${plural} left</span>
     </div>
-    ${bodyText(`Your <strong style="color:#ededed;">${platformLabel}</strong> account <strong style="color:#ededed;">${displayName}</strong> is connected to Posthive, but its access token expires in ${daysLeft} day${plural}. ${platformLabel} does not support automatic renewal. Reconnect now to keep your scheduled posts working.`)}
+    ${bodyText(`Your <strong style="color:#ededed;">${platformLabel}</strong> account <strong style="color:#ededed;">${displayName}</strong> is connected to Lilt, but its access token expires in ${daysLeft} day${plural}. ${platformLabel} does not support automatic renewal. Reconnect now to keep your scheduled posts working.`)}
     ${ctaButton(reconnectUrl, `Reconnect ${platformLabel}`, "#f59e0b", "#0a0a0a")}
     ${divider()}
-    ${bodyText(`Go to <strong style="color:#ededed;">Accounts</strong> in Posthive, disconnect ${platformLabel}, then reconnect to generate a fresh token.`, "font-size:12.5px;")}
+    ${bodyText(`Go to <strong style="color:#ededed;">Accounts</strong> in Lilt, disconnect ${platformLabel}, then reconnect to generate a fresh token.`, "font-size:12.5px;")}
   `;
   const html = emailShell(
     "#f59e0b",
@@ -157,16 +157,16 @@ export async function sendWelcomeEmail(to: string, name: string): Promise<void> 
     ${bodyText("Questions? Reply to this email. We read every one.", "font-size:12.5px;")}
   `;
   const html = emailShell(
-    "linear-gradient(90deg,#5b63d3,#7c84e8)",
+    "linear-gradient(90deg,#FFD43B,#E6B800)",
     body,
-    `You received this because you created a Posthive account.<br><a href="https://posthive.co" style="color:#555;">posthive.co</a>`,
+    `You received this because you created a Lilt account.<br><a href="https://posthive.co" style="color:#555;">posthive.co</a>`,
   );
 
   if (!resend) {
     console.log(`[mailer] Welcome email for ${to}`);
     return;
   }
-  await resend.emails.send({ from: FROM, to, subject: "Welcome to Posthive", html });
+  await resend.emails.send({ from: FROM, to, subject: "Welcome to Lilt", html });
 }
 
 export async function sendCleanupSummaryEmail(
@@ -213,7 +213,7 @@ export async function sendCleanupSummaryEmail(
     console.log(`[mailer] Cleanup summary: ${JSON.stringify(stats)}`);
     return;
   }
-  await resend.emails.send({ from: FROM, to, subject: "Posthive DB cleanup ran", html });
+  await resend.emails.send({ from: FROM, to, subject: "Lilt DB cleanup ran", html });
 }
 
 export async function sendDay3NudgeEmail(to: string, name: string): Promise<void> {
@@ -221,15 +221,15 @@ export async function sendDay3NudgeEmail(to: string, name: string): Promise<void
     ${eyebrow("Still here")}
     ${heading(`${name}, your accounts are not connected yet.`)}
     ${bodyText("You signed up 3 days ago but have not connected a social account. It takes under 2 minutes — connect one now and schedule your first post.")}
-    ${bodyText("Posthive supports <strong style=\"color:#ededed;\">14 platforms</strong> including YouTube, LinkedIn, Instagram, Bluesky, Threads, TikTok and more.")}
+    ${bodyText("Lilt supports <strong style=\"color:#ededed;\">14 platforms</strong> including YouTube, LinkedIn, Instagram, Bluesky, Threads, TikTok and more.")}
     ${ctaButton(`${APP_URL}/accounts`, "Connect an account")}
     ${divider()}
     ${bodyText("Hit a snag? Reply to this email and I will help you get set up.", "font-size:12.5px;")}
   `;
   const html = emailShell(
-    "linear-gradient(90deg,#5b63d3,#7c84e8)",
+    "linear-gradient(90deg,#FFD43B,#E6B800)",
     body,
-    `You received this because you signed up for Posthive.<br><a href="https://posthive.co" style="color:#555;">posthive.co</a>`,
+    `You received this because you signed up for Lilt.<br><a href="https://posthive.co" style="color:#555;">posthive.co</a>`,
   );
   if (!resend) { console.log(`[mailer] Day-3 nudge for ${to}`); return; }
   await resend.emails.send({ from: FROM, to, subject: "You have not connected an account yet", html });
@@ -269,10 +269,10 @@ export async function sendTrialExpiryEmail(to: string, name: string): Promise<vo
   const html = emailShell(
     "#f59e0b",
     body,
-    `You received this because your Posthive trial is ending.<br><a href="https://posthive.co" style="color:#555;">posthive.co</a>`,
+    `You received this because your Lilt trial is ending.<br><a href="https://posthive.co" style="color:#555;">posthive.co</a>`,
   );
   if (!resend) { console.log(`[mailer] Trial expiry nudge for ${to}`); return; }
-  await resend.emails.send({ from: FROM, to, subject: "Your Posthive trial ends in 2 days", html });
+  await resend.emails.send({ from: FROM, to, subject: "Your Lilt trial ends in 2 days", html });
 }
 
 export async function sendDay7NudgeEmail(to: string, name: string): Promise<void> {
@@ -286,9 +286,9 @@ export async function sendDay7NudgeEmail(to: string, name: string): Promise<void
     ${bodyText("Need help? Reply here and I will walk you through it.", "font-size:12.5px;")}
   `;
   const html = emailShell(
-    "linear-gradient(90deg,#5b63d3,#7c84e8)",
+    "linear-gradient(90deg,#FFD43B,#E6B800)",
     body,
-    `You received this because you signed up for Posthive.<br><a href="https://posthive.co" style="color:#555;">posthive.co</a>`,
+    `You received this because you signed up for Lilt.<br><a href="https://posthive.co" style="color:#555;">posthive.co</a>`,
   );
   if (!resend) { console.log(`[mailer] Day-7 nudge for ${to}`); return; }
   await resend.emails.send({ from: FROM, to, subject: "You have not scheduled a post yet", html });
@@ -297,7 +297,7 @@ export async function sendDay7NudgeEmail(to: string, name: string): Promise<void
 export async function sendDay14WinbackEmail(to: string, name: string): Promise<void> {
   const body = `
     ${eyebrow("Your trial has ended", "#ef4444")}
-    ${heading(`${name}, your Posthive trial expired.`)}
+    ${heading(`${name}, your Lilt trial expired.`)}
     ${bodyText("Your 14-day trial is over. Scheduled posts are paused until you upgrade. Pick a plan and everything resumes — no setup needed.")}
     ${infoBox(`
       <table style="width:100%;border-collapse:collapse;">
@@ -328,10 +328,10 @@ export async function sendDay14WinbackEmail(to: string, name: string): Promise<v
   const html = emailShell(
     "#ef4444",
     body,
-    `You received this because your Posthive trial expired.<br><a href="https://posthive.co" style="color:#555;">posthive.co</a>`,
+    `You received this because your Lilt trial expired.<br><a href="https://posthive.co" style="color:#555;">posthive.co</a>`,
   );
   if (!resend) { console.log(`[mailer] Day-14 winback for ${to}`); return; }
-  await resend.emails.send({ from: FROM, to, subject: "Your Posthive trial has ended", html });
+  await resend.emails.send({ from: FROM, to, subject: "Your Lilt trial has ended", html });
 }
 
 
@@ -344,9 +344,9 @@ export async function sendWorkspaceInviteEmail(
 ): Promise<void> {
   const initial = inviterName.charAt(0).toUpperCase();
   const body = `
-    <div style="width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#5b63d3,#8c94f0);display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#fff;margin-bottom:14px;">${initial}</div>
+    <div style="width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#FFD43B,#FFD43B);display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#181401;margin-bottom:14px;">${initial}</div>
     ${eyebrow("Team invite")}
-    ${heading(`${inviterName} invited you to join <span style="color:#8c94f0;">${workspaceName}</span> on Posthive.`)}
+    ${heading(`${inviterName} invited you to join <span style="color:#FFD43B;">${workspaceName}</span> on Lilt.`)}
     ${bodyText(`You have been added as <strong style="color:#ededed;">${role}</strong> to the <strong style="color:#ededed;">${workspaceName}</strong> workspace. Accept to collaborate on scheduled posts and manage connected social accounts together.`)}
     ${infoBox(`
       <table style="width:100%;border-collapse:collapse;">
@@ -362,12 +362,12 @@ export async function sendWorkspaceInviteEmail(
         </tr>
       </table>
     `)}
-    ${ctaButton(acceptUrl, "Accept invite", "#5b63d3", "#ffffff")}
+    ${ctaButton(acceptUrl, "Accept invite", "#FFD43B", "#181401")}
     ${divider()}
-    ${bodyText(`This invite expires in <strong style="color:#ededed;">7 days</strong>. If you do not have a Posthive account yet, you will be prompted to create one first.`, "font-size:12.5px;")}
+    ${bodyText(`This invite expires in <strong style="color:#ededed;">7 days</strong>. If you do not have a Lilt account yet, you will be prompted to create one first.`, "font-size:12.5px;")}
   `;
   const html = emailShell(
-    "linear-gradient(90deg,#5b63d3,#7c84e8)",
+    "linear-gradient(90deg,#FFD43B,#E6B800)",
     body,
     `If you were not expecting this invite, ignore this email.<br><a href="https://posthive.co" style="color:#555;">posthive.co</a>`,
   );
@@ -379,7 +379,7 @@ export async function sendWorkspaceInviteEmail(
   await resend.emails.send({
     from: FROM,
     to,
-    subject: `${inviterName} invited you to ${workspaceName} on Posthive`,
+    subject: `${inviterName} invited you to ${workspaceName} on Lilt`,
     html,
   });
 }
@@ -443,7 +443,7 @@ export async function sendPostFailedEmail(
   await resend.emails.send({
     from: FROM,
     to,
-    subject: `Post failed to publish on ${platformList} — Posthive`,
+    subject: `Post failed to publish on ${platformList} — Lilt`,
     html,
   });
 }
@@ -469,5 +469,5 @@ export async function sendDesignDoneEmail(to: string, a: { postTitle: string; de
     console.log(`[mailer] Design done email for ${to}: post ${a.postId} by ${a.designerName}`);
     return;
   }
-  await resend.emails.send({ from: FROM, to, subject: `${a.designerName} sent the design for “${a.postTitle}” — Posthive`, html });
+  await resend.emails.send({ from: FROM, to, subject: `${a.designerName} sent the design for “${a.postTitle}” — Lilt`, html });
 }

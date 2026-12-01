@@ -228,15 +228,15 @@ describe("ChannelRow", () => {
   });
 
   it("never shows a made-up handle for a channel that is not connected", () => {
-    render(<ChannelRow channel={{ platform: "linkedin", handle: "@postly.studio", connected: false, posts: 0 }} />);
-    expect(screen.queryByText("@postly.studio")).toBeNull();
+    render(<ChannelRow channel={{ platform: "linkedin", handle: "@lilt.studio", connected: false, posts: 0 }} />);
+    expect(screen.queryByText("@lilt.studio")).toBeNull();
     expect(screen.getByText("No account linked")).toBeTruthy();
   });
 
   it("a connected channel shows its handle, no badge, its posts and a bar against the target", () => {
-    render(<ChannelRow channel={{ platform: "linkedin", handle: "@postly.studio", connected: true, posts: 5, target: 20 }} />);
+    render(<ChannelRow channel={{ platform: "linkedin", handle: "@lilt.studio", connected: true, posts: 5, target: 20 }} />);
     expect(screen.getByText("LinkedIn")).toBeTruthy();
-    expect(screen.getByText("@postly.studio")).toBeTruthy();
+    expect(screen.getByText("@lilt.studio")).toBeTruthy();
     expect(screen.queryByText("Not connected")).toBeNull();
     expect(screen.getByText("5 posts")).toBeTruthy();
     expect(screen.getByRole("progressbar", { name: "LinkedIn this month: 5 of 20 posts" }).getAttribute("aria-valuenow")).toBe("25");

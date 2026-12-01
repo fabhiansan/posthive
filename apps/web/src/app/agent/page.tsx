@@ -10,30 +10,30 @@ const WEB_URL = process.env.NEXT_PUBLIC_WEB_URL ?? "https://posthive.co";
 
 export const metadata: Metadata = {
   title: "Schedule Social Media with AI — Claude, Cursor & ChatGPT Integration",
-  description: "Connect Claude, Cursor, or any AI agent to Posthive and schedule posts across 14 platforms. Draft-first workflow — nothing goes live without your approval.",
+  description: "Connect Claude, Cursor, or any AI agent to Lilt and schedule posts across 14 platforms. Draft-first workflow — nothing goes live without your approval.",
   keywords: ["MCP social media", "Claude MCP social scheduler", "AI agent social media posting", "posthive-mcp", "social media API agent", "Claude tool social media"],
   alternates: { canonical: `${WEB_URL}/agent` },
   openGraph: {
     title: "Schedule Social Media with AI — Claude, Cursor & ChatGPT Integration",
     description: "Give Claude, Cursor, or any AI agent the ability to schedule posts across 14 platforms. Draft-first — nothing goes live without your approval.",
     url: `${WEB_URL}/agent`,
-    images: [{ url: "/og/fordeveloperogimage.jpg", width: 1200, height: 630, alt: "Posthive Agent — MCP + CLI for social media" }],
+    images: [{ url: "/api/og?layout=docs&title=Lilt%20for%20Developers&desc=REST%20API%2C%20MCP%20and%20self-hosting.", width: 1200, height: 630, alt: "Lilt Agent — MCP + CLI for social media" }],
   },
   twitter: {
     card: "summary_large_image",
     title: "Schedule Social Media with AI — Claude, Cursor & ChatGPT Integration",
     description: "MCP server + CLI for Claude, Cursor, VS Code, ChatGPT and more. Draft-first, revocable API keys.",
-    images: ["/og/fordeveloperogimage.jpg"],
+    images: ["/api/og?layout=docs&title=Lilt%20for%20Developers&desc=REST%20API%2C%20MCP%20and%20self-hosting."],
   },
 };
 
 const softwareSchema = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
-  name: "Posthive Agent",
+  name: "Lilt Agent",
   applicationCategory: "DeveloperApplication",
   operatingSystem: "Any",
-  offers: { "@type": "Offer", price: "0", priceCurrency: "USD", description: "Free to install, requires Posthive Pro/Team for MCP or a valid API key for CLI" },
+  offers: { "@type": "Offer", price: "0", priceCurrency: "USD", description: "Free to install, requires Lilt Pro/Team for MCP or a valid API key for CLI" },
   url: `${WEB_URL}/agent`,
   description: "Give any AI agent — Claude, Cursor, OpenClaw, or custom pipelines — the ability to schedule social media posts across multiple platforms via MCP or CLI.",
 };
@@ -42,9 +42,9 @@ const faqSchema = {
   "@context": "https://schema.org",
   "@type": "FAQPage",
   mainEntity: [
-    { "@type": "Question", name: "What is posthive-mcp?", acceptedAnswer: { "@type": "Answer", text: "posthive-mcp is an MCP (Model Context Protocol) server you run with npx. It gives Claude Desktop, Cursor, Windsurf, and any MCP-compatible client tools to list accounts, create posts, and manage your Posthive queue." } },
+    { "@type": "Question", name: "What is posthive-mcp?", acceptedAnswer: { "@type": "Answer", text: "posthive-mcp is an MCP (Model Context Protocol) server you run with npx. It gives Claude Desktop, Cursor, Windsurf, and any MCP-compatible client tools to list accounts, create posts, and manage your Lilt queue." } },
     { "@type": "Question", name: "What is posthive-cli and how is it different from the MCP server?", acceptedAnswer: { "@type": "Answer", text: "posthive-cli is a shell command (`posthive`) that mirrors the same API. It's built for agents that run shell commands rather than speak MCP directly OpenClaw, Claude Code skills, and custom automation pipelines. Every command outputs structured JSON." } },
-    { "@type": "Question", name: "Will an AI agent publish posts without my approval?", acceptedAnswer: { "@type": "Answer", text: "No. Every post created by an agent is saved as a draft by default and appears in Posthive's review queue. Nothing publishes unless a human approves it, or the agent is explicitly told to schedule directly with a future timestamp." } },
+    { "@type": "Question", name: "Will an AI agent publish posts without my approval?", acceptedAnswer: { "@type": "Answer", text: "No. Every post created by an agent is saved as a draft by default and appears in Lilt's review queue. Nothing publishes unless a human approves it, or the agent is explicitly told to schedule directly with a future timestamp." } },
     { "@type": "Question", name: "Do I need a paid plan to use the agent tools?", acceptedAnswer: { "@type": "Answer", text: "The MCP server requires a Pro or Team plan. The CLI works with any valid API key, which is also available on Pro and Team." } },
   ],
 };
@@ -71,7 +71,7 @@ $ npx posthive-cli posts:create \\
     --accounts acc_bluesky,acc_threads \\
     --first-comment "Full changelog: example.com"
 
-# → saved as a DRAFT - review it in Posthive → Posts
+# → saved as a DRAFT - review it in Lilt → Posts
 $ npx posthive-cli posts:list --status draft`;
 
 const SKILL_EXAMPLE = `---
@@ -152,7 +152,7 @@ export default function AgentPage() {
       <section className="mx-auto max-w-6xl px-5 py-16 md:px-12 md:py-24">
         <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-2 lg:gap-20">
           <div>
-            <Kicker>Posthive Agent · MCP + CLI</Kicker>
+            <Kicker>Lilt Agent · MCP + CLI</Kicker>
             <h1 className="type-display-m-6 tracking-tight md:type-display-m-4 xl:type-display-m-3">
               Let your AI&nbsp;agent<br />run your&nbsp;socials.
             </h1>
@@ -161,7 +161,7 @@ export default function AgentPage() {
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Link href="#setup" className="btn-primary px-5 py-3">
-                Set up Posthive MCP
+                Set up Lilt MCP
               </Link>
               <Link href="/docs#api-authentication" className="btn-secondary px-5 py-3">
                 Use the API

@@ -14,9 +14,9 @@ const articleSchema = {
   description: "Canva has a built-in scheduler but it is limited to 8 platforms and locked behind the Pro plan. Here is a better alternative for scheduling social media posts across multiple platforms.",
   datePublished: "2026-07-07",
   dateModified: "2026-08-01",
-  image: `${WEB_URL}/og/landingogimage.jpg`,
+  image: `${WEB_URL}/api/og?layout=home&title=Lilt%20-%20Social%20Media%20Scheduler&desc=Write%20once%2C%20publish%20everywhere.`,
   author: { "@type": "Person", name: "Guna", url: "https://x.com/gunaa_dev" },
-  publisher: { "@type": "Organization", name: "Posthive", url: WEB_URL },
+  publisher: { "@type": "Organization", name: "Lilt", url: WEB_URL },
   url: `${WEB_URL}/blog/canva-social-media-scheduler-alternative`,
 };
 
@@ -37,36 +37,36 @@ const faqSchema = {
     {
       "@type": "Question",
       name: "What is the best alternative to Canva scheduler?",
-      acceptedAnswer: { "@type": "Answer", text: "Posthive is a dedicated social media scheduler that supports multi platforms including Bluesky, Threads, Mastodon, and Telegram. It starts at $9/month and includes bulk CSV scheduling, first comment automation, a drag-to-reschedule calendar, and Instagram Reels support." },
+      acceptedAnswer: { "@type": "Answer", text: "Lilt is a dedicated social media scheduler that supports multi platforms including Bluesky, Threads, Mastodon, and Telegram. It starts at $9/month and includes bulk CSV scheduling, first comment automation, a drag-to-reschedule calendar, and Instagram Reels support." },
     },
     {
       "@type": "Question",
-      name: "Can I use Canva and Posthive together?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. The best workflow is to design your visuals in Canva, export them, then upload and schedule them in Posthive. This gives you Canva's design power with Posthive's scheduling breadth across multiple platforms." },
+      name: "Can I use Canva and Lilt together?",
+      acceptedAnswer: { "@type": "Answer", text: "Yes. The best workflow is to design your visuals in Canva, export them, then upload and schedule them in Lilt. This gives you Canva's design power with Lilt's scheduling breadth across multiple platforms." },
     },
     {
       "@type": "Question",
       name: "Which scheduler works with Canva designs?",
-      acceptedAnswer: { "@type": "Answer", text: "Any scheduler that accepts image uploads works with Canva designs. Export your Canva design as JPG or PNG, then upload it to Posthive when composing your post. Posthive accepts images for multiple supported platforms." },
+      acceptedAnswer: { "@type": "Answer", text: "Any scheduler that accepts image uploads works with Canva designs. Export your Canva design as JPG or PNG, then upload it to Lilt when composing your post. Lilt accepts images for multiple supported platforms." },
     },
   ],
 };
 
 export const metadata: Metadata = {
-  title: "Best Canva Scheduler Alternative in 2026 | Posthive",
-  description: "Canva scheduler is limited to 8 platforms and locked behind Pro. Posthive schedules across multiple platforms including Bluesky, Threads and Mastodon from $9/month.",
+  title: "Best Canva Scheduler Alternative in 2026 | Lilt",
+  description: "Canva scheduler is limited to 8 platforms and locked behind Pro. Lilt schedules across multiple platforms including Bluesky, Threads and Mastodon from $9/month.",
   keywords: ["canva social media scheduler", "canva scheduler alternative", "canva social media scheduler alternative", "canva vs posthive", "canva pro scheduler"],
   alternates: { canonical: `${WEB_URL}/blog/canva-social-media-scheduler-alternative` },
   openGraph: {
-    title: "Best Canva Social Media Scheduler Alternative | Posthive",
-    description: "Canva scheduler is limited to 8 platforms and locked behind Pro. Posthive covers multiple platforms for less.",
+    title: "Best Canva Social Media Scheduler Alternative | Lilt",
+    description: "Canva scheduler is limited to 8 platforms and locked behind Pro. Lilt covers multiple platforms for less.",
     url: `${WEB_URL}/blog/canva-social-media-scheduler-alternative`,
     images: [{ url: "/api/og?layout=post&title=Canva+Scheduler+Alternative&desc=multiple+platforms+%C2%B7+%249%2Fmo+%C2%B7+Open+source&badge=Comparison&date=July+7%2C+2026", width: 1200, height: 630 }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Best Canva Social Media Scheduler Alternative | Posthive",
-    description: "Canva scheduler is limited to 8 platforms and locked behind Pro. Posthive covers multiple platforms for less.",
+    title: "Best Canva Social Media Scheduler Alternative | Lilt",
+    description: "Canva scheduler is limited to 8 platforms and locked behind Pro. Lilt covers multiple platforms for less.",
   },
 };
 
@@ -95,7 +95,7 @@ export default function CanvaSchedulerAlternativePage() {
           </p>
 
           <p>
-            This guide breaks down exactly what the Canva scheduler can and cannot do, and where a dedicated scheduler like Posthive fills the gaps.
+            This guide breaks down exactly what the Canva scheduler can and cannot do, and where a dedicated scheduler like Lilt fills the gaps.
           </p>
 
           <h2>
@@ -161,7 +161,7 @@ export default function CanvaSchedulerAlternativePage() {
           </div>
 
           <h2>
-            Canva vs Posthive: full comparison
+            Canva vs Lilt: full comparison
           </h2>
 
           <div className="mb-8 overflow-x-auto">
@@ -170,7 +170,7 @@ export default function CanvaSchedulerAlternativePage() {
                 <tr>
                   <th>Feature</th>
                   <th className="text-center">Canva Pro</th>
-                  <th className="text-center text-brand-800">Posthive</th>
+                  <th className="text-center text-brand-800">Lilt</th>
                 </tr>
               </thead>
               <tbody>
@@ -200,19 +200,19 @@ export default function CanvaSchedulerAlternativePage() {
           </div>
 
           <h2>
-            The best workflow: Canva plus Posthive
+            The best workflow: Canva plus Lilt
           </h2>
 
           <p>
-            You do not have to choose one or the other. The most effective workflow for visual creators is to use Canva for design and Posthive for scheduling. Here is how it works in practice:
+            You do not have to choose one or the other. The most effective workflow for visual creators is to use Canva for design and Lilt for scheduling. Here is how it works in practice:
           </p>
 
           <div className="mb-8 flex flex-col gap-3">
             {[
               { n: 1, title: "Design in Canva", desc: "Create your post graphics, Reel covers, or carousel slides in Canva. Use their templates, brand kit, and design tools." },
               { n: 2, title: "Export your assets", desc: "Download your designs as JPG, PNG, or MP4 depending on the content type." },
-              { n: 3, title: "Open Posthive Compose", desc: "Start a new post in Posthive. Select all the platforms you want to publish to in one go." },
-              { n: 4, title: "Upload your Canva exports", desc: "Attach your downloaded assets. Posthive accepts images and videos for multiple supported platforms." },
+              { n: 3, title: "Open Lilt Compose", desc: "Start a new post in Lilt. Select all the platforms you want to publish to in one go." },
+              { n: 4, title: "Upload your Canva exports", desc: "Attach your downloaded assets. Lilt accepts images and videos for multiple supported platforms." },
               { n: 5, title: "Write your caption and schedule", desc: "Write your copy, add a first comment for hashtags if needed, pick your publish time, and schedule. Done." },
             ].map((step) => (
               <div key={step.n} className="card flex gap-4 p-5">
@@ -228,7 +228,7 @@ export default function CanvaSchedulerAlternativePage() {
           </div>
 
           <p>
-            This workflow gives you the best of both tools. Canva handles design better than any scheduler will. Posthive handles scheduling and distribution better than Canva ever will. Using them together costs $9/month for Posthive plus whatever you pay for Canva, and you get a much more capable setup than either tool alone.
+            This workflow gives you the best of both tools. Canva handles design better than any scheduler will. Lilt handles scheduling and distribution better than Canva ever will. Using them together costs $9/month for Lilt plus whatever you pay for Canva, and you get a much more capable setup than either tool alone.
           </p>
 
           <h2>
@@ -278,7 +278,7 @@ export default function CanvaSchedulerAlternativePage() {
                 { href: "/blog/buffer-alternative-open-source", label: "The best open-source Buffer alternative in 2026" },
                 { href: "/blog/best-social-media-scheduler", label: "The best social media schedulers in 2026 compared" },
                 { href: "/platforms/bluesky", label: "Schedule Bluesky posts — not supported by Canva" },
-                { href: "/platforms/mastodon", label: "Schedule to any Mastodon instance with Posthive" },
+                { href: "/platforms/mastodon", label: "Schedule to any Mastodon instance with Lilt" },
                 { href: "/platforms/threads", label: "Post to Threads on schedule, not on impulse" },
               ].map(({ href, label }) => (
                 <Link key={href} href={href} className="flex items-center gap-2 type-body-r-s text-brand-800 transition-colors hover:text-brand-900">
@@ -297,7 +297,7 @@ export default function CanvaSchedulerAlternativePage() {
             <Link key={label} href={href} className="type-body-r-s text-muted transition-colors hover:text-fg">{label}</Link>
           ))}
         </div>
-        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Posthive · AGPL-3.0</p>
+        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Lilt · AGPL-3.0</p>
       </footer>
     </div>
   );

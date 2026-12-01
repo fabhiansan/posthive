@@ -6,9 +6,9 @@ import userEvent from "@testing-library/user-event";
 const h = vi.hoisted(() => ({
   pathname: "/jobs",
   user: { name: "Puteri Anggraini", email: "puteri@example.com", avatarUrl: null as string | null, emailVerified: true, role: "owner" } as Record<string, unknown> | null,
-  workspace: { id: "w1", name: "Postly Studio", role: "owner", isActive: true, approvalRequired: false } as Record<string, unknown> | null,
+  workspace: { id: "w1", name: "Lilt Studio", role: "owner", isActive: true, approvalRequired: false } as Record<string, unknown> | null,
   workspaces: [
-    { id: "w1", name: "Postly Studio", role: "owner", isActive: true },
+    { id: "w1", name: "Lilt Studio", role: "owner", isActive: true },
     { id: "w2", name: "Side Project", role: "admin", isActive: false },
   ],
   logout: vi.fn(async () => {}),
@@ -52,7 +52,7 @@ beforeEach(() => {
   window.innerWidth = 1280;
   h.pathname = "/jobs";
   h.user = { name: "Puteri Anggraini", email: "puteri@example.com", avatarUrl: null, emailVerified: true, role: "owner" };
-  h.workspace = { id: "w1", name: "Postly Studio", role: "owner", isActive: true, approvalRequired: false };
+  h.workspace = { id: "w1", name: "Lilt Studio", role: "owner", isActive: true, approvalRequired: false };
   h.apiFetch.mockReset();
   h.apiFetch.mockImplementation(async (url: string) => (url === "/feedback/unread" ? { unread: 0 } : url === "/feedback/mine" ? [] : {}));
   h.logout.mockClear();
@@ -75,12 +75,12 @@ describe("AppSidebar: links by role", () => {
   });
 
   it("a member gets no billing; Add account only with access to all groups", () => {
-    h.workspace = { id: "w1", name: "Postly Studio", role: "member", isActive: true };
+    h.workspace = { id: "w1", name: "Lilt Studio", role: "member", isActive: true };
     const { unmount } = render(<Shell />);
     expect(labels().some((l) => l.startsWith("Billing"))).toBe(false);
     expect(labels().some((l) => l.startsWith("Add account"))).toBe(true);
     unmount();
-    h.workspace = { id: "w1", name: "Postly Studio", role: "member", isActive: true, allGroups: false };
+    h.workspace = { id: "w1", name: "Lilt Studio", role: "member", isActive: true, allGroups: false };
     render(<Shell />);
     expect(labels().some((l) => l.startsWith("Add account"))).toBe(false);
     expect(labels().some((l) => l.startsWith("Import quarter plan"))).toBe(true);
@@ -89,17 +89,17 @@ describe("AppSidebar: links by role", () => {
 
   it("Setting & integration opens /settings for an admin and My profile for a designer", () => {
     const hrefOfSetting = () => screen.getByRole("link", { name: /Setting & integration/ }).getAttribute("href");
-    h.workspace = { id: "w1", name: "Postly Studio", role: "admin", isActive: true };
+    h.workspace = { id: "w1", name: "Lilt Studio", role: "admin", isActive: true };
     const { unmount } = render(<Shell />);
     expect(hrefOfSetting()).toBe("/settings");
     unmount();
-    h.workspace = { id: "w1", name: "Postly Studio", role: "designer", isActive: true };
+    h.workspace = { id: "w1", name: "Lilt Studio", role: "designer", isActive: true };
     render(<Shell />);
     expect(hrefOfSetting()).toBe("/profile");
   });
 
   it("the row is the one that lights up on /profile", () => {
-    h.workspace = { id: "w1", name: "Postly Studio", role: "designer", isActive: true };
+    h.workspace = { id: "w1", name: "Lilt Studio", role: "designer", isActive: true };
     h.pathname = "/profile";
     render(<Shell />);
     expect(screen.getByRole("link", { name: /Setting & integration/ }).getAttribute("aria-current")).toBe("page");
@@ -107,7 +107,7 @@ describe("AppSidebar: links by role", () => {
 
   it("no role has a New post button: the design has none, and Add content on the dashboard opens the composer", () => {
     for (const role of ["owner", "member", "designer"]) {
-      h.workspace = { id: "w1", name: "Postly Studio", role, isActive: true };
+      h.workspace = { id: "w1", name: "Lilt Studio", role, isActive: true };
       const { unmount } = render(<Shell />);
       expect(screen.queryByRole("link", { name: "New post" }), role).toBeNull();
       expect(labels().some((l) => l.startsWith("New post")), role).toBe(false);
@@ -116,7 +116,7 @@ describe("AppSidebar: links by role", () => {
   });
 
   it("a designer sees the design team's sidebar: Overview and Design workspace, no Content list, no Assets", () => {
-    h.workspace = { id: "w1", name: "Postly Studio", role: "designer", isActive: true };
+    h.workspace = { id: "w1", name: "Lilt Studio", role: "designer", isActive: true };
     render(<Shell />);
     for (const group of ["Overview", "Design workspace"]) expect(screen.getByText(group)).toBeTruthy();
     for (const gone of ["Content workspace", "Assets", "Channel", "Workspace"]) expect(screen.queryByText(gone), gone).toBeNull();
@@ -128,7 +128,7 @@ describe("AppSidebar: links by role", () => {
   });
 
   it("a designer's My task is a link to /tasks; only Help & support is a dimmed 'Soon' row", () => {
-    h.workspace = { id: "w1", name: "Postly Studio", role: "designer", isActive: true };
+    h.workspace = { id: "w1", name: "Lilt Studio", role: "designer", isActive: true };
     render(<Shell />);
     expect(screen.getByRole("link", { name: "My task" }).getAttribute("href")).toBe("/tasks");
     const help = screen.getByText("Help & support").closest("[data-sidebar=menu-button]") as HTMLElement;
@@ -148,14 +148,14 @@ describe("AppSidebar: links by role", () => {
   });
 
   it("Marketing's My task is a link to /tasks: its to-do list", () => {
-    h.workspace = { id: "w1", name: "Postly Studio", role: "member", isActive: true };
+    h.workspace = { id: "w1", name: "Lilt Studio", role: "member", isActive: true };
     render(<Shell />);
     expect(screen.getByRole("link", { name: "My task" }).getAttribute("href")).toBe("/tasks");
     expect(screen.getAllByText("Soon")).toHaveLength(2);
   });
 
   it("with approval on, an owner has no Import quarter plan link: Marketing writes the posts", () => {
-    h.workspace = { id: "w1", name: "Postly Studio", role: "owner", isActive: true, approvalRequired: true };
+    h.workspace = { id: "w1", name: "Lilt Studio", role: "owner", isActive: true, approvalRequired: true };
     render(<Shell />);
     expect(screen.queryByRole("link", { name: "Import quarter plan" })).toBeNull();
     expect(screen.getByRole("link", { name: "Content list" })).toBeTruthy();
@@ -225,7 +225,7 @@ describe("AppSidebar: notices", () => {
 describe("AppSidebar: workspace switcher", () => {
   it("shows the active workspace and lists the others", async () => {
     render(<Shell />);
-    const trigger = screen.getByRole("button", { name: /Postly Studio/ });
+    const trigger = screen.getByRole("button", { name: /Lilt Studio/ });
     await userEvent.click(trigger);
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByText("Side Project")).toBeTruthy();
@@ -235,10 +235,10 @@ describe("AppSidebar: workspace switcher", () => {
 
   it("choosing another workspace switches to it, choosing the current one does nothing", async () => {
     render(<Shell />);
-    await userEvent.click(screen.getByRole("button", { name: /Postly Studio/ }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /Postly Studio/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Lilt Studio/ }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Lilt Studio/ }));
     expect(h.switchWorkspace).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: /Postly Studio/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Lilt Studio/ }));
     await userEvent.click(await screen.findByRole("menuitem", { name: /Side Project/ }));
     expect(h.switchWorkspace).toHaveBeenCalledWith("w2");
   });
@@ -246,14 +246,14 @@ describe("AppSidebar: workspace switcher", () => {
   it("a failed switch is reported", async () => {
     h.switchWorkspace.mockRejectedValueOnce(new Error("nope"));
     render(<Shell />);
-    await userEvent.click(screen.getByRole("button", { name: /Postly Studio/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Lilt Studio/ }));
     await userEvent.click(await screen.findByRole("menuitem", { name: /Side Project/ }));
     await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("Failed to switch workspace"));
   });
 
   it("New workspace opens its dialog", async () => {
     render(<Shell />);
-    await userEvent.click(screen.getByRole("button", { name: /Postly Studio/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Lilt Studio/ }));
     await userEvent.click(await screen.findByRole("menuitem", { name: /New workspace/ }));
     expect(await screen.findByRole("dialog", { name: "New workspace" })).toBeTruthy();
   });

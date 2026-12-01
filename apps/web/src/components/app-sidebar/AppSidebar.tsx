@@ -134,7 +134,7 @@ export function AppSidebar() {
         <SidebarHeader>
           <div className="flex h-10 items-center justify-between gap-2 px-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
             <Link href="/dashboard" aria-label="Home" className="text-sidebar-primary group-data-[collapsible=icon]:hidden">
-              <Wordmark size="md" />
+              <Wordmark size="md" surface="dark" />
             </Link>
             <SidebarTrigger aria-label="Toggle sidebar" className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground" />
           </div>

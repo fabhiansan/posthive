@@ -135,7 +135,7 @@ export function createSafeFetch(deps: SafeFetchDeps = {}) {
     };
     const signal = AbortSignal.timeout(o.totalTimeoutMs);
     // identity: this layer does not decompress, so a gzip answer would hand the caller compressed bytes
-    const headers: Record<string, string> = { "accept-encoding": "identity", "user-agent": "Posthive/1.0", ...Object.fromEntries(Object.entries(options.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v])) };
+    const headers: Record<string, string> = { "accept-encoding": "identity", "user-agent": "Lilt/1.0", ...Object.fromEntries(Object.entries(options.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v])) };
     let payload: Buffer | undefined;
     if (o.method === "POST" && options.body !== undefined) {
       if (typeof options.body === "string") payload = Buffer.from(options.body);

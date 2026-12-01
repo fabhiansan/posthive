@@ -68,7 +68,7 @@ const TIMEZONES = ["Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura", "Europe/Par
 
 const DEMO_ACCOUNTS: PickerAccount[] = [
   { id: "1", platform: "instagram", displayName: "@posthive" },
-  { id: "2", platform: "linkedin", displayName: "Posthive Inc" },
+  { id: "2", platform: "linkedin", displayName: "Lilt Inc" },
   { id: "3", platform: "bluesky", displayName: "posthive.bsky.social" },
   { id: "4", platform: "twitter", displayName: "@posthive_co" },
 ];
@@ -109,7 +109,7 @@ export function UiShowcase() {
     <div className="mt-14">
       <h1 className="type-head-sb-4 text-fg">Components</h1>
       <p className="mt-1 type-body-r-s text-muted">
-        shadcn/ui on the Postly tokens, in <code className="type-mono-r-s text-fg">src/components/ui</code>. Dev only.
+        shadcn/ui on the Lilt tokens, in <code className="type-mono-r-s text-fg">src/components/ui</code>. Dev only.
       </p>
 
       <Section title="Button" note="Variants copy the old btn-* classes. Heights: 38px, 40px with a border.">
@@ -160,7 +160,7 @@ export function UiShowcase() {
         </div>
       </Section>
 
-      <Section title="Feedback" note="Postly components on top of ui/: toast (sonner, bottom right), InlineAlert, ConfirmDialog, Spinner, EmptyState.">
+      <Section title="Feedback" note="Lilt components on top of ui/: toast (sonner, bottom right), InlineAlert, ConfirmDialog, Spinner, EmptyState.">
         <Row label="toast">
           <Button variant="secondary" size="sm" onClick={() => toast.success("Post deleted.")}>Success</Button>
           <Button variant="secondary" size="sm" onClick={() => toast.error("Could not publish: the token has expired.")}>Error (6s)</Button>

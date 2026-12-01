@@ -168,7 +168,7 @@ export default function IntegrationsPage() {
       <div className="page-header">
         <div className="min-w-0">
           <h1 className="type-body-sb-l text-fg">Integrations</h1>
-          <p className="type-body-r-xs mt-0.5 hidden sm:block text-muted">Connect Posthive to your tools and workflows</p>
+          <p className="type-body-r-xs mt-0.5 hidden sm:block text-muted">Connect Lilt to your tools and workflows</p>
         </div>
       </div>
 
@@ -342,7 +342,7 @@ export default function IntegrationsPage() {
           <div className="card w-full max-w-sm border-red-200 p-6 modal-panel">
             <h2 className="mb-1.5 type-body-sb-m text-red-600">Remove webhook?</h2>
             <p className="mb-5 type-body-r-s text-muted">
-              Posthive will stop sending publish events. You can re-add it at any time.
+              Lilt will stop sending publish events. You can re-add it at any time.
             </p>
             <div className="flex gap-3">
               <button onClick={() => setConfirmDeleteWebhook(false)}

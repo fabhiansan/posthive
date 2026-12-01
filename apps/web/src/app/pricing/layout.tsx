@@ -5,25 +5,25 @@ export const metadata: Metadata = {
   description:
     "Simple, transparent pricing. Start free with a 14-day trial. Creator from $9/mo, Pro from $29/mo, Team from $49/mo. No hidden fees.",
   openGraph: {
-    title: "Posthive Pricing — Simple & Transparent",
+    title: "Lilt Pricing — Simple & Transparent",
     description:
       "Start free. Upgrade when you're ready. Creator $9, Pro $29, Team $49. All plans including multiple platforms.",
     url: "https://posthive.co/pricing",
     images: [
       {
-        url: "/og/pricingogimage.jpg",
+        url: "/api/og?layout=pricing&title=Lilt%20Pricing&desc=Simple%20plans%20for%20every%20team.",
         width: 1200,
         height: 630,
-        alt: "Posthive Pricing — Simple & Transparent",
+        alt: "Lilt Pricing — Simple & Transparent",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Posthive Pricing — Simple & Transparent",
+    title: "Lilt Pricing — Simple & Transparent",
     description:
       "Start free. Upgrade when you're ready. Creator $9, Pro $29, Team $49. All plans including multiple platforms.",
-    images: ["/og/pricingogimage.jpg"],
+    images: ["/api/og?layout=pricing&title=Lilt%20Pricing&desc=Simple%20plans%20for%20every%20team."],
   },
 };
 

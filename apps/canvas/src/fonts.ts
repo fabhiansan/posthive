@@ -3,7 +3,7 @@
  * loads Google faces on demand; the API repeats the NAMES in its own strict schema (apps/api/src/lib/canvas.ts)
  * because it cannot import this package. Keep both lists identical.
  *
- * Built-ins (Inter, KoHo) are served by next/font in the web app; everything else comes from Google Fonts,
+ * Built-ins (Inter, Barlow) are served by next/font in the web app; everything else comes from Google Fonts,
  * one stylesheet per family, only when a document actually uses it.
  */
 
@@ -19,6 +19,7 @@ export const CANVAS_FONT_WEIGHTS = ["400", "500", "600", "700"] as const;
 export const CANVAS_FONTS: readonly CanvasFont[] = [
   { name: "Anton", weights: ["400"], google: true },
   { name: "Archivo", weights: ["400", "500", "600", "700"], google: true },
+  { name: "Barlow", weights: ["400", "500", "600"], google: false },
   { name: "Bebas Neue", weights: ["400"], google: true },
   { name: "Bitter", weights: ["400", "500", "600", "700"], google: true },
   { name: "Comfortaa", weights: ["400", "500", "600", "700"], google: true },
@@ -30,7 +31,8 @@ export const CANVAS_FONTS: readonly CanvasFont[] = [
   { name: "IBM Plex Mono", weights: ["400", "500", "600", "700"], google: true },
   { name: "Inter", weights: ["400", "500", "600", "700"], google: false },
   { name: "JetBrains Mono", weights: ["400", "500", "600", "700"], google: true },
-  { name: "KoHo", weights: ["400", "500", "600"], google: false },
+  // the old brand face: no longer built in, still offered, and loaded on demand like any Google family
+  { name: "KoHo", weights: ["400", "500", "600"], google: true },
   { name: "Libre Baskerville", weights: ["400", "700"], google: true },
   { name: "Lora", weights: ["400", "500", "600", "700"], google: true },
   { name: "Manrope", weights: ["400", "500", "600", "700"], google: true },

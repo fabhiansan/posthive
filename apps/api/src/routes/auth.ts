@@ -733,7 +733,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        client_name: "Posthive",
+        client_name: "Lilt",
         redirect_uris: PF_REDIRECT_URI,
         scopes: PIXELFED_SCOPES,
         website: process.env.WEB_URL ?? "https://posthive.co",
@@ -1330,7 +1330,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
             Authorization: `Bearer ${accessToken}`,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ name: "Posthive Test Board", privacy: "PUBLIC" }),
+          body: JSON.stringify({ name: "Lilt Test Board", privacy: "PUBLIC" }),
         });
         const created = await createRes.json() as { id?: string };
         defaultBoardId = created.id ?? "";
@@ -1808,7 +1808,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       const whRes = await fetch(`https://discord.com/api/v10/channels/${channelId}/webhooks`, {
         method: "POST",
         headers: { Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "Posthive" }),
+        body: JSON.stringify({ name: "Lilt" }),
       });
       if (whRes.ok) {
         const wh = await whRes.json() as { id: string; token: string };

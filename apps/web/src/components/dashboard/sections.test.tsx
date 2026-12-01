@@ -39,7 +39,7 @@ const NOTHING: ApiDashboard = {
   channels: [],
   setup: { imported: false, created: false, accounts: 0, members: 1, invites: 0 },
 };
-const empty = toDashboardData({ api: NOTHING, userName: "Puteri Anggraini", brand: "Postly" });
+const empty = toDashboardData({ api: NOTHING, userName: "Puteri Anggraini", brand: "Lilt" });
 
 describe("fixture: a brand-new account", () => {
   it("has nothing in it", () => {
@@ -55,7 +55,7 @@ describe("fixture: a brand-new account", () => {
 
   it("the quick-start copy names the quarter and the product", () => {
     expect(empty.quickStart[0].description).toContain("Q4 2026");
-    expect(empty.quickStart[2].description).toContain("Postly");
+    expect(empty.quickStart[2].description).toContain("Lilt");
     expect(JSON.stringify(empty.quickStart)).not.toMatch(/\{quarter\}|\{brand\}/);
   });
 
@@ -65,11 +65,11 @@ describe("fixture: a brand-new account", () => {
 });
 
 describe("Topbar", () => {
-  const props = { firstName: "Puteri", brand: "Postly", fullName: "Puteri Anggraini", subtitle: "Your workspace is ready.", today: TODAY };
+  const props = { firstName: "Puteri", brand: "Lilt", fullName: "Puteri Anggraini", subtitle: "Your workspace is ready.", today: TODAY };
 
   it("greets by product and first name", () => {
     render(<Topbar {...props} />);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Welcome to Postly, Puteri");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Welcome to Lilt, Puteri");
   });
 
   it("a workspace with content is greeted by the time of day instead", () => {
@@ -79,7 +79,7 @@ describe("Topbar", () => {
 
   it("drops the comma and name when there is no name", () => {
     render(<Topbar {...props} firstName="" />);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Welcome to Postly");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Welcome to Lilt");
   });
 
   it("shows today's date from the clock it is given, in the Fri, 6 Nov 2026 form", () => {
@@ -121,7 +121,7 @@ describe("QuickStartBanner", () => {
 
   it("with one step done and the rest not, all four stay: the done one says Done and the others still link", () => {
     const steps = empty.quickStart.map((s) => (s.step === 4 ? { ...s, done: true } : s));
-    render(<QuickStartBanner steps={steps} title="Finish setting up Postly" />);
+    render(<QuickStartBanner steps={steps} title="Finish setting up Lilt" />);
     expect(within(screen.getByRole("list")).getAllByRole("listitem")).toHaveLength(4);
     expect(screen.getByText("Done")).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Invite team/ })).toBeNull();
@@ -243,7 +243,7 @@ describe("SideColumn", () => {
     expect(screen.getByText("LinkedIn")).toBeTruthy(); // not "Linkedin"
     expect(screen.getAllByText("Not connected")).toHaveLength(2);
     expect(screen.getAllByText("No account linked")).toHaveLength(2);
-    expect(screen.queryByText(/@postly/)).toBeNull();
+    expect(screen.queryByText(/@lilt/)).toBeNull();
     expect(screen.getByText("Connect a channel to start scheduling and publishing.")).toBeTruthy();
   });
 

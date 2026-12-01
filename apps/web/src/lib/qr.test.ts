@@ -29,7 +29,7 @@ describe("qrPath", () => {
   });
 
   it("covers exactly the dark squares of a real code, no more and no less", () => {
-    const qr = QRCode.create("otpauth://totp/Postly:a%40b.co?secret=JBSWY3DPEHPK3PXP&issuer=Postly", { errorCorrectionLevel: "M" });
+    const qr = QRCode.create("otpauth://totp/Lilt:a%40b.co?secret=JBSWY3DPEHPK3PXP&issuer=Lilt", { errorCorrectionLevel: "M" });
     const { data, size } = qr.modules;
     const expected = new Set<string>();
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (data[y * size + x]) expected.add(`${x},${y}`);

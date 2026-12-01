@@ -1,4 +1,4 @@
-# Posthive — CLAUDE.md
+# Lilt — CLAUDE.md
 
 Social media scheduling SaaS. Schedule posts to Bluesky, Threads, Instagram, LinkedIn, Mastodon, YouTube, Facebook Pages, Pinterest, Telegram, Nostr, X (Twitter), Discord, Tumblr, and Lemmy from a single UI. Self-hostable, open-source (AGPL-3.0).
 
@@ -12,7 +12,7 @@ social-scheduler/
 │   ├── api/          Fastify v4 backend (Node.js, TypeScript, ESM)
 │   ├── web/          Next.js 16 frontend (App Router, TypeScript)
 │   ├── mcp/          MCP stdio server (Claude Code / Cursor / local agents)
-│   ├── canvas/       Posthive Canvas engine (Konva, document model, undo history; consumed as source by web)
+│   ├── canvas/       Lilt Canvas engine (Konva, document model, undo history; consumed as source by web)
 │   └── cli/          Command-line client (login / logout, stored credentials)
 ├── .claude/
 │   └── TASKS.md      Feature backlog and completed work
@@ -69,7 +69,7 @@ pnpm db:seed-dev <password>   # Local dev only: workspace with admin@/marketing@
 | `routes/mcp.ts` | `/mcp` | MCP Streamable HTTP server (Bearer + key-in-URL) |
 | `routes/oauth.ts` | `/oauth`, `/.well-known` | OAuth 2.0 + PKCE server for Claude.ai MCP connector |
 | `routes/templates.ts` | `/templates` | Design templates: one per content category (Figma link, optional preview, format, platforms); write = designer only; a new one is a Draft, `PATCH /templates/:id/status` publishes it, and only the designer's `GET /templates` lists drafts (the public API and MCP list published only). A carousel template keeps one image per slide with an optional short name (`slideUrls`/`slideLabels`, two same-length columns read as one `slideImages` list by `lib/templates.ts`; they are claimed, owned and protected like the preview, and `withoutTemplateMedia` checks them) and a `captionGuideline` for Marketing (shown on the detail page and in `DesignReferenceCard`; never copied into a post, not in the public API or MCP: those use `TEMPLATE_SELECT`, which must not grow). `GET /templates/:id/usage` (designer only) counts the posts of the template's category and those in review, for the Unpublish and Delete dialogs; a post has no link to a template, so "of this category" is a text match on the post's JSON, and only the app's own category names count (the same rule as `normalizeCategory`; an import's unknown category is "uncategorized" everywhere). An edit that sends no `slideImages` / `captionGuideline` (an editor from before them, open across a deploy) keeps both: a missing field is "keep", an empty one is "clear". Never copied into posts |
-| `routes/canvas.ts`, `routes/canvasReview.ts` | `/canvas/*` | Posthive Canvas. Designer only: designs, immutable published revisions (with a server-derived manifest of what Marketing may change), the link to a template, the review queue and decision. Owner/admin/member: personal design instances of a published template (only the text and image fields its manifest allows), submit for design review (an immutable snapshot composed on the server), read-only submission history, archive instead of delete once submitted. Every route has a per-person rate limit and authenticates through `lib/canvasAuthGate.ts`, which bounds the authentication work failed or revoked credentials can cause (it is not a flood protection; its address-based budgets are per visitor only where `req.ip` is the visitor, see the header of that file). Image assets are private (`GET /canvas/assets/:id/content`) and work only with `STORAGE_PROVIDER=local`: on R2 or Supabase they answer 501 `CANVAS_STORAGE_UNSUPPORTED` and everything else (shapes, text, save, publish, review, export) still works. A PNG or SVG import becomes one raster image layer: an SVG is parsed against an allowlist and rasterized (3072px long edge), so its shapes and text are not editable and SVGs that use `<style>` or `style=""` are rejected. Design review is separate from the PostJob approval flow |
+| `routes/canvas.ts`, `routes/canvasReview.ts` | `/canvas/*` | Lilt Canvas. Designer only: designs, immutable published revisions (with a server-derived manifest of what Marketing may change), the link to a template, the review queue and decision. Owner/admin/member: personal design instances of a published template (only the text and image fields its manifest allows), submit for design review (an immutable snapshot composed on the server), read-only submission history, archive instead of delete once submitted. Every route has a per-person rate limit and authenticates through `lib/canvasAuthGate.ts`, which bounds the authentication work failed or revoked credentials can cause (it is not a flood protection; its address-based budgets are per visitor only where `req.ip` is the visitor, see the header of that file). Image assets are private (`GET /canvas/assets/:id/content`) and work only with `STORAGE_PROVIDER=local`: on R2 or Supabase they answer 501 `CANVAS_STORAGE_UNSUPPORTED` and everything else (shapes, text, save, publish, review, export) still works. A PNG or SVG import becomes one raster image layer: an SVG is parsed against an allowlist and rasterized (3072px long edge), so its shapes and text are not editable and SVGs that use `<style>` or `style=""` are rejected. Design review is separate from the PostJob approval flow |
 
 ### Content review: submission and admin decisions
 
@@ -116,7 +116,7 @@ pending → running → post_done → comment_done (= done on PostJob)
 
 **Stack:** TypeScript ESM · `@modelcontextprotocol/sdk` stdio transport
 
-Standalone stdio MCP server for local agents (Claude Code, Cursor). Calls the Posthive REST API using env vars. Run with:
+Standalone stdio MCP server for local agents (Claude Code, Cursor). Calls the Lilt REST API using env vars. Run with:
 
 ```bash
 cd apps/mcp
@@ -146,7 +146,7 @@ All 10 tools mirror the HTTP MCP server: `list_accounts`, `create_post`, `get_po
 | `/mcp-connect` | `app/mcp-connect/page.tsx` | OAuth approve page for Claude.ai connector (no sidebar) |
 | `/login` | `app/login/page.tsx` | Login |
 | `/register` | `app/register/page.tsx` | Register |
-| `/canvas` | `app/canvas/page.tsx` | Posthive Canvas home (standalone layout, no sidebar): the designer's designs, or for Marketing the templates it can customize and its own designs |
+| `/canvas` | `app/canvas/page.tsx` | Lilt Canvas home (standalone layout, no sidebar): the designer's designs, or for Marketing the templates it can customize and its own designs |
 | `/canvas/[designId]` | `app/canvas/[designId]/page.tsx` | The editor: the designer's full editor for a template design, Marketing's editor (text and image fields only) for its own design; `?view=history` shows what Marketing submitted. Opened from a template card, the template page or the Canvas home; there is no sidebar link |
 | `/canvas/reviews` | `app/canvas/reviews/page.tsx` | The design team's review queue and detail (read-only render of the exact submitted snapshot, changed fields, Approve / Request changes). Designer only: owner and admin see an explanation |
 
@@ -218,7 +218,7 @@ Templates are design references (docs/content-types.md): `create_from_template` 
 
 ## Design System
 
-Tailwind CSS v4, tokens in `apps/web/src/app/globals.css`. **Light theme only** (`.dark` tokens exist but the class is never applied). Fonts: KoHo (headings) + Inter (body) via `next/font` in `app/layout.tsx`.
+Tailwind CSS v4, tokens in `apps/web/src/app/globals.css`. **Light theme only** (`.dark` tokens exist but the class is never applied). Fonts: Barlow (headings) + Inter (body) via `next/font` in `app/layout.tsx`.
 
 **No inline `style={{}}`.** Style with utilities from the tokens below. Allowed exceptions only:
 - `app/api/og/route.tsx` (Satori requires inline styles)
@@ -239,7 +239,7 @@ Scales: `brand-*` (yellow), `neutral-*` (olive), `red-*`, `blue-*`, `green-*`. S
 
 **Never use `text-accent` for text or icons** — yellow on cream is unreadable. Use `text-brand-800` (active nav: `bg-brand-100 text-brand-800`).
 
-**Typography:** use `type-{display|head|body|mono}-{weight}-{size}` utilities (e.g. `type-body-sb-s` = Inter 600 14px, `type-head-sb-5` = KoHo 600 24px). They set the `font` shorthand, so don't combine them with `text-[size]`, `font-{weight}` or `leading-*`.
+**Typography:** use `type-{display|head|body|mono}-{weight}-{size}` utilities (e.g. `type-body-sb-s` = Inter 600 14px, `type-head-sb-5` = Barlow 600 24px). They set the `font` shorthand, so don't combine them with `text-[size]`, `font-{weight}` or `leading-*`.
 
 **Component classes** (in `globals.css`, override with utilities):
 - `btn-primary` (yellow), `btn-secondary` (surface + border), `btn-danger` (red)

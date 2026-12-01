@@ -6,7 +6,11 @@ describe("the font catalogue", () => {
     expect(new Set(CANVAS_FONT_NAMES).size).toBe(CANVAS_FONTS.length);
     expect([...CANVAS_FONT_NAMES]).toEqual([...CANVAS_FONT_NAMES].sort((a, b) => a.localeCompare(b)));
     expect(CANVAS_FONT_NAMES).toContain("Inter");
+    expect(CANVAS_FONT_NAMES).toContain("Barlow");
+    // KoHo was the old brand face: a saved design that uses it stays valid, and it loads like any Google family
     expect(CANVAS_FONT_NAMES).toContain("KoHo");
+    expect(CANVAS_FONTS.find((f) => f.name === "KoHo")?.google).toBe(true);
+    expect(CANVAS_FONTS.find((f) => f.name === "Barlow")?.google).toBe(false);
   });
 
   it("has a curated collection of Google families", () => {

@@ -162,7 +162,7 @@ function BootScreen({ rows, leaving, workspaceName }: { rows: Row[]; leaving: bo
       >
         <div className="flex items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/posthivemain.png" alt="" className="size-10 rounded-xl" />
+          <img src="/icon.svg" alt="" className="size-10 rounded-xl" />
           <div className="min-w-0">
             <p className="type-head-sb-6 text-fg">Opening Canvas</p>
             <p className="truncate type-body-r-xs text-muted">{workspaceName ? `Getting ${workspaceName} ready` : "Getting your workspace ready"}</p>

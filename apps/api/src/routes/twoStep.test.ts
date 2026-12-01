@@ -114,7 +114,7 @@ beforeEach(async () => {
 const post = (url: string, payload: unknown) => app.inject({ method: "POST", url, payload: payload as object });
 
 async function turnedOn() {
-  const setup = (await beginSetup("u1", "puteri@example.com", "Postly"))!;
+  const setup = (await beginSetup("u1", "puteri@example.com", "Lilt"))!;
   const done = await finishSetup("u1", codeAt(setup.setupKey, stepOf(NOW)), NOW);
   if (done.result !== "ok") throw new Error("setup failed");
   return { secret: setup.setupKey, recoveryCodes: done.recoveryCodes };
@@ -146,7 +146,7 @@ describe("turning it on", () => {
   it("start gives the key to type and the address to scan; enable with the right code switches it on and signs the other devices out", async () => {
     const start = (await post("/user/two-step/start", {})).json();
     expect(start.setupKey).toMatch(/^[A-Z2-7]{32}$/);
-    expect(start.otpauthUrl).toMatch(/^otpauth:\/\/totp\/Posthive:puteri%40example\.com\?secret=/);
+    expect(start.otpauthUrl).toMatch(/^otpauth:\/\/totp\/Lilt:puteri%40example\.com\?secret=/);
 
     const res = await post("/user/two-step/enable", { password: PASSWORD, code: codeAt(start.setupKey, stepOf(NOW)) });
     expect(res.statusCode).toBe(200);

@@ -78,7 +78,7 @@ async function buildLinkCard(
   try {
     const res = await safeFetch(url, {
       allowHttp: true,
-      headers: { "User-Agent": "Posthive/1.0 (+https://posthive.co)" },
+      headers: { "User-Agent": "Lilt/1.0 (+https://posthive.co)" },
       totalTimeoutMs: 5000,
       maxBytes: 2 * 1024 * 1024,
     });

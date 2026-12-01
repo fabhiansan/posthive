@@ -251,7 +251,7 @@ function CancelModal({ onConfirm, onClose, loading }: {
               value={feedback}
               onChange={e => setFeedback(e.target.value)}
               rows={3}
-              placeholder="Help us improve Posthive…"
+              placeholder="Help us improve Lilt…"
               className="field px-4 py-3 resize-none"
             />
           </div>

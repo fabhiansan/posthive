@@ -11,12 +11,12 @@ const articleSchema = {
   "@context": "https://schema.org",
   "@type": "Article",
   headline: "How to Schedule Instagram Reels in 2026 (Step-by-Step Guide)",
-  description: "Learn how to schedule Instagram Reels in advance using Posthive. Save hours every week by batching your Reels content and publishing automatically at peak times.",
+  description: "Learn how to schedule Instagram Reels in advance using Lilt. Save hours every week by batching your Reels content and publishing automatically at peak times.",
   datePublished: "2026-07-07",
   dateModified: "2026-07-30",
-  image: `${WEB_URL}/og/landingogimage.jpg`,
+  image: `${WEB_URL}/api/og?layout=home&title=Lilt%20-%20Social%20Media%20Scheduler&desc=Write%20once%2C%20publish%20everywhere.`,
   author: { "@type": "Person", name: "Guna", url: "https://x.com/gunaa_dev" },
-  publisher: { "@type": "Organization", name: "Posthive", url: WEB_URL },
+  publisher: { "@type": "Organization", name: "Lilt", url: WEB_URL },
   url: `${WEB_URL}/blog/how-to-schedule-instagram-reels`,
 };
 
@@ -27,17 +27,17 @@ const faqSchema = {
     {
       "@type": "Question",
       name: "Can you schedule Instagram Reels in advance?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. You can schedule Instagram Reels using a third-party tool like Posthive. Connect your Instagram Business or Creator account, upload your Reel video, write your caption, and set a publish time. Posthive handles the rest automatically." },
+      acceptedAnswer: { "@type": "Answer", text: "Yes. You can schedule Instagram Reels using a third-party tool like Lilt. Connect your Instagram Business or Creator account, upload your Reel video, write your caption, and set a publish time. Lilt handles the rest automatically." },
     },
     {
       "@type": "Question",
       name: "How to schedule Instagram Reels for free?",
-      acceptedAnswer: { "@type": "Answer", text: "Posthive offers a 14-day free trial with full Instagram Reels scheduling support. You can also use Meta Business Suite to schedule Reels directly, though it has fewer automation features than dedicated schedulers." },
+      acceptedAnswer: { "@type": "Answer", text: "Lilt offers a 14-day free trial with full Instagram Reels scheduling support. You can also use Meta Business Suite to schedule Reels directly, though it has fewer automation features than dedicated schedulers." },
     },
     {
       "@type": "Question",
       name: "Can I schedule Instagram Reels with Meta Business Suite?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. Meta Business Suite lets you schedule Reels natively, but only for Instagram. If you post to multiple platforms, a tool like Posthive lets you schedule Reels alongside posts to Bluesky, Threads, LinkedIn, and more in one workflow." },
+      acceptedAnswer: { "@type": "Answer", text: "Yes. Meta Business Suite lets you schedule Reels natively, but only for Instagram. If you post to multiple platforms, a tool like Lilt lets you schedule Reels alongside posts to Bluesky, Threads, LinkedIn, and more in one workflow." },
     },
     {
       "@type": "Question",
@@ -62,12 +62,12 @@ const faqSchema = {
     {
       "@type": "Question",
       name: "Can I see my scheduled Reels on Instagram?",
-      acceptedAnswer: { "@type": "Answer", text: "Not directly in the Instagram app. Scheduled Reels are visible in the tool you used to schedule them (such as Posthive's content calendar or Meta Business Suite's planner). Once published, they appear in your profile like any other Reel." },
+      acceptedAnswer: { "@type": "Answer", text: "Not directly in the Instagram app. Scheduled Reels are visible in the tool you used to schedule them (such as Lilt's content calendar or Meta Business Suite's planner). Once published, they appear in your profile like any other Reel." },
     },
     {
       "@type": "Question",
       name: "How do I find my scheduled Reels on Instagram?",
-      acceptedAnswer: { "@type": "Answer", text: "Instagram does not show scheduled Reels inside the app itself. To find your scheduled Reels, open the tool you used to schedule them — in Posthive, go to the Posts page or calendar view to see all upcoming scheduled content. In Meta Business Suite, go to the Planner tab." },
+      acceptedAnswer: { "@type": "Answer", text: "Instagram does not show scheduled Reels inside the app itself. To find your scheduled Reels, open the tool you used to schedule them — in Lilt, go to the Posts page or calendar view to see all upcoming scheduled content. In Meta Business Suite, go to the Planner tab." },
     },
     {
       "@type": "Question",
@@ -77,7 +77,7 @@ const faqSchema = {
     {
       "@type": "Question",
       name: "Can I schedule Instagram Reels and Facebook posts at the same time?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. With Posthive, you can schedule a Reel to Instagram and a post to your Facebook Page simultaneously from one composer. Select both accounts in the platform picker, upload your video, write your caption, and schedule once. Both publish at the same time." },
+      acceptedAnswer: { "@type": "Answer", text: "Yes. With Lilt, you can schedule a Reel to Instagram and a post to your Facebook Page simultaneously from one composer. Select both accounts in the platform picker, upload your video, write your caption, and schedule once. Both publish at the same time." },
     },
   ],
 };
@@ -86,30 +86,30 @@ const howToSchema = {
   "@context": "https://schema.org",
   "@type": "HowTo",
   name: "How to Schedule Instagram Reels",
-  description: "A step-by-step guide to scheduling Instagram Reels using Posthive.",
+  description: "A step-by-step guide to scheduling Instagram Reels using Lilt.",
   step: [
-    { "@type": "HowToStep", position: 1, name: "Connect your Instagram account", text: "Sign up for Posthive and connect your Instagram Business or Creator account via Meta OAuth." },
-    { "@type": "HowToStep", position: 2, name: "Open the Compose page", text: "Click Compose in the Posthive sidebar. Select your Instagram account from the platform list." },
+    { "@type": "HowToStep", position: 1, name: "Connect your Instagram account", text: "Sign up for Lilt and connect your Instagram Business or Creator account via Meta OAuth." },
+    { "@type": "HowToStep", position: 2, name: "Open the Compose page", text: "Click Compose in the Lilt sidebar. Select your Instagram account from the platform list." },
     { "@type": "HowToStep", position: 3, name: "Choose Reel as the content type", text: "Select Reel from the Instagram content type selector. Upload your MP4 video file." },
     { "@type": "HowToStep", position: 4, name: "Write your caption", text: "Write your Reel caption. Optionally add hashtags to the first comment field to keep the caption clean." },
-    { "@type": "HowToStep", position: 5, name: "Set your publish time", text: "Pick a date and time. Posthive will publish your Reel automatically at that exact moment." },
+    { "@type": "HowToStep", position: 5, name: "Set your publish time", text: "Pick a date and time. Lilt will publish your Reel automatically at that exact moment." },
   ],
 };
 
 export const metadata: Metadata = {
-  title: "How to Schedule Instagram Reels in 2026 | Posthive",
+  title: "How to Schedule Instagram Reels in 2026 | Lilt",
   description: "Learn how to schedule Instagram Reels in advance. Save hours every week by batching your content and publishing automatically at peak times.",
   keywords: ["schedule instagram reels", "how to schedule instagram reels", "can you schedule instagram reels", "instagram reels scheduler", "schedule reels in advance"],
   alternates: { canonical: `${WEB_URL}/blog/how-to-schedule-instagram-reels` },
   openGraph: {
-    title: "How to Schedule Instagram Reels in 2026 | Posthive",
+    title: "How to Schedule Instagram Reels in 2026 | Lilt",
     description: "Learn how to schedule Instagram Reels in advance and publish automatically at peak times.",
     url: `${WEB_URL}/blog/how-to-schedule-instagram-reels`,
     images: [{ url: "/api/og?layout=post&title=How+to+Schedule+Instagram+Reels&desc=Step-by-step+guide+for+2026&badge=Guide&date=July+7%2C+2026", width: 1200, height: 630 }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "How to Schedule Instagram Reels in 2026 | Posthive",
+    title: "How to Schedule Instagram Reels in 2026 | Lilt",
     description: "Learn how to schedule Instagram Reels in advance and publish automatically at peak times.",
   },
 };
@@ -167,7 +167,7 @@ export default function HowToScheduleInstagramReelsPage() {
           <div className="my-8 rounded-xl border border-brand-300 bg-brand-100 px-5 py-4">
             <p className="section-label mb-2 text-brand-800">Quick answer</p>
             <p className="type-body-r-m text-fg">
-              <strong>Yes, you can schedule Instagram Reels.</strong> Use a third-party tool like Posthive or Meta Business Suite. You need an Instagram Business or Creator account (personal accounts are not supported). Upload your MP4, write your caption, pick a time — the tool publishes automatically.
+              <strong>Yes, you can schedule Instagram Reels.</strong> Use a third-party tool like Lilt or Meta Business Suite. You need an Instagram Business or Creator account (personal accounts are not supported). Upload your MP4, write your caption, pick a time — the tool publishes automatically.
             </p>
           </div>
 
@@ -176,7 +176,7 @@ export default function HowToScheduleInstagramReelsPage() {
           </p>
 
           <p>
-            This guide covers everything you need to know: whether scheduling Reels is possible, which tools support it, the exact steps to do it in Posthive, and the best times to post for maximum reach.
+            This guide covers everything you need to know: whether scheduling Reels is possible, which tools support it, the exact steps to do it in Lilt, and the best times to post for maximum reach.
           </p>
 
           <h2>
@@ -184,7 +184,7 @@ export default function HowToScheduleInstagramReelsPage() {
           </h2>
 
           <p>
-            Yes. Instagram supports Reel scheduling through its official Content Publishing API. Third-party tools like Posthive use this API to schedule Reels on your behalf. You upload your video, write your caption, pick a time, and the tool publishes it automatically at that exact moment.
+            Yes. Instagram supports Reel scheduling through its official Content Publishing API. Third-party tools like Lilt use this API to schedule Reels on your behalf. You upload your video, write your caption, pick a time, and the tool publishes it automatically at that exact moment.
           </p>
 
           <h3>
@@ -219,7 +219,7 @@ export default function HowToScheduleInstagramReelsPage() {
               { title: "Post at peak hours", desc: "Schedule during 9am-11am and 6pm-9pm when your audience is most active, without being online yourself." },
               { title: "Batch your content", desc: "Film and edit a week of Reels in one session, then schedule them to publish daily. One hour of work, seven days of content." },
               { title: "Stay consistent", desc: "The algorithm rewards creators who post regularly. Scheduling makes consistency automatic instead of a daily decision." },
-              { title: "Cross-post alongside", desc: "Posthive lets you schedule your Reel on Instagram while simultaneously posting to Bluesky, LinkedIn, and Threads." },
+              { title: "Cross-post alongside", desc: "Lilt lets you schedule your Reel on Instagram while simultaneously posting to Bluesky, LinkedIn, and Threads." },
             ].map((item) => (
               <div key={item.title} className="card p-5">
                 <p className="mb-2 type-body-sb-m text-fg">{item.title}</p>
@@ -229,35 +229,35 @@ export default function HowToScheduleInstagramReelsPage() {
           </div>
 
           <h2>
-            How to schedule Instagram Reels with Posthive
+            How to schedule Instagram Reels with Lilt
           </h2>
 
           <p>
-            Posthive supports Instagram Reels, Stories, carousels, and feed posts all from the same composer. Here is the exact process:
+            Lilt supports Instagram Reels, Stories, carousels, and feed posts all from the same composer. Here is the exact process:
           </p>
 
           <div className="mb-8 flex flex-col gap-3">
-            <StepCard n={1} title="Create your Posthive account" desc="Sign up at posthive.co. The 14-day free trial includes full Instagram scheduling support. No credit card required." />
-            <StepCard n={2} title="Connect your Instagram account" desc="Go to Accounts in the sidebar. Click Connect Instagram and follow the Meta OAuth flow. Posthive will ask for publishing permissions. This takes about 60 seconds." />
+            <StepCard n={1} title="Create your Lilt account" desc="Sign up at posthive.co. The 14-day free trial includes full Instagram scheduling support. No credit card required." />
+            <StepCard n={2} title="Connect your Instagram account" desc="Go to Accounts in the sidebar. Click Connect Instagram and follow the Meta OAuth flow. Lilt will ask for publishing permissions. This takes about 60 seconds." />
             <StepCard n={3} title="Open the Compose page" desc="Click Compose in the sidebar. Select your Instagram account from the platform picker at the top of the composer." />
             <StepCard n={4} title="Select Reel as the content type" desc="Below the platform selector, you will see content type options: Feed Post, Reel, Story, Carousel. Select Reel. An upload area will appear for your video file." />
             <StepCard n={5} title="Upload your Reel video" desc="Drag and drop your MP4 file or click to browse. Instagram requires MP4 format, between 3 seconds and 15 minutes, with 9:16 aspect ratio recommended for best presentation." />
-            <StepCard n={6} title="Write your caption" desc="Write your caption in the text area. If you want to use hashtags without cluttering your caption, add them in the First Comment field below. Posthive posts the comment automatically right after the Reel goes live." />
-            <StepCard n={7} title="Set your publish time" desc="Click the date and time picker and choose when you want the Reel to go live. Posthive handles the rest." />
-            <StepCard n={8} title="Schedule" desc="Click Schedule. Your Reel appears on the content calendar. At the exact time you chose, Posthive publishes it through the Instagram API automatically." />
+            <StepCard n={6} title="Write your caption" desc="Write your caption in the text area. If you want to use hashtags without cluttering your caption, add them in the First Comment field below. Lilt posts the comment automatically right after the Reel goes live." />
+            <StepCard n={7} title="Set your publish time" desc="Click the date and time picker and choose when you want the Reel to go live. Lilt handles the rest." />
+            <StepCard n={8} title="Schedule" desc="Click Schedule. Your Reel appears on the content calendar. At the exact time you chose, Lilt publishes it through the Instagram API automatically." />
           </div>
 
           <Callout tone="brand">
             <p className="mb-1.5 type-body-sb-s text-brand-800">Pro tip: First comment for hashtags</p>
             <p className="type-body-r-s text-fg">
-              Putting hashtags in the first comment instead of the caption keeps your caption clean and readable. Research suggests this can improve save rates because the caption looks less cluttered. Posthive posts the first comment automatically within seconds of the Reel going live.
+              Putting hashtags in the first comment instead of the caption keeps your caption clean and readable. Research suggests this can improve save rates because the caption looks less cluttered. Lilt posts the first comment automatically within seconds of the Reel going live.
             </p>
           </Callout>
 
           <Callout tone="neutral">
             <p className="mb-1.5 type-body-sb-s text-fg">Scheduling carousels too?</p>
             <p className="type-body-r-s text-muted">
-              If you're also scheduling Instagram carousels, you'll need to design your <a href="https://carouselpost.io/">multi-slide posts</a> before uploading them to Posthive. CarouselPost has a free browser-based generator that turns a prompt into a finished set of slides — useful if you don't have a design tool in your workflow.
+              If you're also scheduling Instagram carousels, you'll need to design your <a href="https://carouselpost.io/">multi-slide posts</a> before uploading them to Lilt. CarouselPost has a free browser-based generator that turns a prompt into a finished set of slides — useful if you don't have a design tool in your workflow.
             </p>
           </Callout>
 
@@ -284,7 +284,7 @@ export default function HowToScheduleInstagramReelsPage() {
           </ol>
 
           <p>
-            The limitation with Meta Business Suite is that it only covers Instagram and Facebook. If you post on Bluesky, LinkedIn, Threads, or any other platform, you will need a separate workflow for those. Posthive covers multiple platforms from one composer.
+            The limitation with Meta Business Suite is that it only covers Instagram and Facebook. If you post on Bluesky, LinkedIn, Threads, or any other platform, you will need a separate workflow for those. Lilt covers multiple platforms from one composer.
           </p>
 
           <h2>
@@ -297,9 +297,9 @@ export default function HowToScheduleInstagramReelsPage() {
 
           <div className="mb-8 flex flex-col gap-3">
             <div className="card p-5">
-              <p className="mb-2 type-body-sb-m text-fg">Option 1 — Posthive free trial</p>
+              <p className="mb-2 type-body-sb-m text-fg">Option 1 — Lilt free trial</p>
               <p className="type-body-r-s text-muted">
-                Posthive includes a 14-day free trial with full Instagram Reels scheduling support, no credit card required. You get access to Reels, Stories, carousels, and feed posts, plus cross-posting to Bluesky, Threads, and LinkedIn from the same composer.
+                Lilt includes a 14-day free trial with full Instagram Reels scheduling support, no credit card required. You get access to Reels, Stories, carousels, and feed posts, plus cross-posting to Bluesky, Threads, and LinkedIn from the same composer.
               </p>
             </div>
             <div className="card p-5">
@@ -322,8 +322,8 @@ export default function HowToScheduleInstagramReelsPage() {
             <table>
               <thead>
                 <tr>
-                  {["Feature", "Posthive", "Meta Business Suite", "Buffer", "Later"].map((h) => (
-                    <th key={h} className={cn("whitespace-nowrap", h === "Posthive" && "text-brand-800")}>{h}</th>
+                  {["Feature", "Lilt", "Meta Business Suite", "Buffer", "Later"].map((h) => (
+                    <th key={h} className={cn("whitespace-nowrap", h === "Lilt" && "text-brand-800")}>{h}</th>
                   ))}
                 </tr>
               </thead>
@@ -421,7 +421,7 @@ export default function HowToScheduleInstagramReelsPage() {
           </p>
 
           <p>
-            The myth that scheduling reduces reach comes from the early days of third-party tools that used unofficial workarounds. Modern schedulers like Posthive use the official API, which Meta explicitly supports for business accounts.
+            The myth that scheduling reduces reach comes from the early days of third-party tools that used unofficial workarounds. Modern schedulers like Lilt use the official API, which Meta explicitly supports for business accounts.
           </p>
 
           <h2>
@@ -441,7 +441,7 @@ export default function HowToScheduleInstagramReelsPage() {
           </p>
 
           <p>
-            Meta Business Suite lets you schedule Reels natively for free. The trade-off: it only covers Instagram and Facebook. For scheduling Reels alongside posts on Bluesky, LinkedIn, Threads, or other platforms, you need a third-party tool like Posthive.
+            Meta Business Suite lets you schedule Reels natively for free. The trade-off: it only covers Instagram and Facebook. For scheduling Reels alongside posts on Bluesky, LinkedIn, Threads, or other platforms, you need a third-party tool like Lilt.
           </p>
 
           <h2>
@@ -454,7 +454,7 @@ export default function HowToScheduleInstagramReelsPage() {
 
           <div className="mb-8 flex flex-col gap-3">
             {([
-              { tool: "Posthive", where: "Go to Posts in the sidebar, or switch the Jobs page to calendar view. All scheduled Reels appear with their publish time. Drag them to reschedule." },
+              { tool: "Lilt", where: "Go to Posts in the sidebar, or switch the Jobs page to calendar view. All scheduled Reels appear with their publish time. Drag them to reschedule." },
               { tool: "Meta Business Suite", where: "Go to business.facebook.com → Planner tab. Scheduled Reels appear on the content calendar under your Instagram account." },
               { tool: "Buffer", where: "Open the Queue tab for your Instagram channel. Scheduled Reels appear in chronological order." },
               { tool: "Later", where: "Go to the Calendar view in Later. Scheduled Reels appear as tiles on the publish date." },
@@ -523,7 +523,7 @@ export default function HowToScheduleInstagramReelsPage() {
             <Link key={label} href={href} className="type-body-r-s text-muted transition-colors hover:text-fg">{label}</Link>
           ))}
         </div>
-        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Posthive · AGPL-3.0</p>
+        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Lilt · AGPL-3.0</p>
       </footer>
     </div>
   );

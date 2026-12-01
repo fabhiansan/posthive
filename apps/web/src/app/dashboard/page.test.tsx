@@ -51,7 +51,7 @@ const dashboard = (patch: Partial<ApiDashboard> = {}): ApiDashboard => ({
     risk: { count: 0, posts: [] },
     activity: { count: 9, posts: [post({ id: "x1", title: "Recent change" })] },
   },
-  channels: [{ platform: "instagram", accounts: 1, handle: "@postly.studio", posts: 4 }],
+  channels: [{ platform: "instagram", accounts: 1, handle: "@lilt.studio", posts: 4 }],
   setup: { imported: true, created: true, accounts: 1, members: 2, invites: 0 },
   ...patch,
 });
@@ -121,7 +121,7 @@ describe("dashboard page: real data", () => {
     expect(screen.getByText("Launch teaser")).toBeTruthy();
     expect(screen.getByText("Today post")).toBeTruthy();
     expect(screen.getByText("A draft of the day")).toBeTruthy();
-    expect(screen.getByText("@postly.studio")).toBeTruthy();
+    expect(screen.getByText("@lilt.studio")).toBeTruthy();
     expect(screen.getByText("Showing 1 of 31 posts")).toBeTruthy();
     // the fixture's one post for today is scheduled for 09:00 WIB
     expect(screen.getByText("12 posts planned in Q4 2026 · 1 post goes live today at 09:00.")).toBeTruthy();
@@ -137,7 +137,7 @@ describe("dashboard page: real data", () => {
     serve(dashboard({ quarter: { label: "Q4 2026", planned: 0, published: 0, milestones: [], uncategorized: 0 }, setup: { imported: false, created: false, accounts: 0, members: 1, invites: 0 }, todayPosts: { count: 0, posts: [] }, tasks: { count: 0, posts: [] } }));
     render(<DashboardPage />);
     await screen.findByText("Plan Marketing");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Welcome to Postly, Putri");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Welcome to Lilt, Putri");
     expect(screen.getByText("Your workspace is ready — plan your first posts and they'll show up here.")).toBeTruthy();
   });
 

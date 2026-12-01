@@ -2861,7 +2861,7 @@ describe("PUT /canvas/instances/:id: the complete override set, checked against 
   });
 
   it("saves the properties Marketing changed on a design-team layer, reads them back, and leaves the revision and its template untouched", async () => {
-    const head = { ...textLayer("head", { permission: "text", text: "Headline one" }), fontFamily: "KoHo", fontSize: 84, fontStyle: "600", align: "right", lineHeight: 1.5, letterSpacing: 2, fill: "#112233" };
+    const head = { ...textLayer("head", { permission: "text", text: "Headline one" }), fontFamily: "Barlow", fontSize: 84, fontStyle: "600", align: "right", lineHeight: 1.5, letterSpacing: 2, fill: "#112233" };
     const photo = { ...photoLayer(), assetId: "asset-2", fit: "contain", rotation: 15, opacity: 0.8 };
     const untouched = JSON.stringify({ document: h.revisions[0].document, manifest: h.revisions[0].manifest, template: h.templates[0] });
     const res = await putInstance(id, { version: 1, overrides: [{ nodeId: "head", node: head }, { nodeId: "photo", node: photo }] });

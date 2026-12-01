@@ -850,7 +850,7 @@ export default function RootPage() {
               </div>
               <Image
                 src="/app-screenshot.png"
-                alt="Posthive composer — schedule posts across all platforms"
+                alt="Lilt composer — schedule posts across all platforms"
                 width={1120}
                 height={630}
                 className="block h-auto w-full"
@@ -966,7 +966,7 @@ export default function RootPage() {
                 icon: <McpIcon />,
                 title: "Give your agents hands",
                 href: "/docs#mcp-overview",
-                body: "Drive Posthive from Claude Code or Cursor via MCP. Your agent drafts and schedules nothing publishes without your approval.",
+                body: "Drive Lilt from Claude Code or Cursor via MCP. Your agent drafts and schedules nothing publishes without your approval.",
               },
               {
                 icon: <RepeatIcon />,
@@ -1138,7 +1138,7 @@ export default function RootPage() {
               </h2>
               <p className="mb-6 type-body-r-m text-muted">
                 Buffer and Hootsuite do first comments on Instagram. That&apos;s
-                it. Posthive fires a reply the second your post goes live on
+                it. Lilt fires a reply the second your post goes live on
                 Bluesky, Threads, Mastodon, and LinkedIn too. Hashtag stacks,
                 affiliate links, thread continuations without cluttering your
                 main copy.
@@ -1217,7 +1217,7 @@ export default function RootPage() {
                 of posts from a CSV
               </h2>
               <p className="mb-6 type-body-r-m text-muted">
-                Upload a spreadsheet and Posthive schedules every row
+                Upload a spreadsheet and Lilt schedules every row
                 automatically. Mix platforms per row, attach images, exclude
                 specific networks all from a single file.
               </p>
@@ -1257,7 +1257,7 @@ export default function RootPage() {
                   Cursor, or any AI agent.
                 </h2>
                 <p className="scroll-hidden d3 mb-8 type-body-r-l text-muted">
-                  Posthive speaks MCP the Model Context Protocol. Connect your
+                  Lilt speaks MCP the Model Context Protocol. Connect your
                   AI agent once and let it draft, schedule, and manage posts
                   across all your accounts without leaving the chat.
                 </p>
@@ -1440,7 +1440,7 @@ export default function RootPage() {
               {
                 n: "03",
                 title: "Set it and forget it",
-                desc: "Pick a date and time. Posthive fires on the second. Drag to reschedule from the calendar.",
+                desc: "Pick a date and time. Lilt fires on the second. Drag to reschedule from the calendar.",
               },
             ].map(({ n, title, desc }) => (
               <div key={n} className="card p-8">
@@ -1464,7 +1464,7 @@ export default function RootPage() {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/founder.jpg"
-              alt="Guna, founder of Posthive"
+              alt="Guna, founder of Lilt"
               width={72}
               height={72}
               className="mx-auto mb-4 block rounded-full border-3 border-border"
@@ -1487,7 +1487,7 @@ export default function RootPage() {
                 felt like they were built for indie builders.
               </p>
               <p className="type-body-r-s text-muted">
-                So I built Posthive focused on the platforms that matter to
+                So I built Lilt focused on the platforms that matter to
                 creators. Schedule once, post everywhere.
               </p>
               <p className="type-body-m-s text-fg">
@@ -1560,7 +1560,7 @@ export default function RootPage() {
                   </span>
                 </span>
                 <span className="border-y border-border bg-brand-100 px-5 py-2.5 type-body-sb-s text-brand-800 sm:border-x sm:border-y-0">
-                  Posthive: $9/mo
+                  Lilt: $9/mo
                 </span>
                 <span className="bg-surface px-5 py-2.5 text-muted">
                   Same channels.
@@ -1636,7 +1636,7 @@ export default function RootPage() {
             </div>
             <p className="mt-7 text-center type-body-r-xs text-muted">
               * The 100/mo cap and no-link restriction are X API limitations,
-              not Posthive limitations.
+              not Lilt limitations.
             </p>
           </div>
         </section>
@@ -1661,7 +1661,7 @@ export default function RootPage() {
               </div>
               {/* Quote */}
               <p className="mb-7 type-body-r-l italic text-fg">
-                &ldquo;Honestly, PostHive has been really helpful for me! ❤️ I usually post on Instagram, YouTube and LinkedIn, and managing everything separately takes time. With PostHive, I can schedule all my videos in one place and it&apos;s so much easier to manage. Makes my work a little less hectic! 😅✨&rdquo;
+                &ldquo;Honestly, Lilt has been really helpful for me! ❤️ I usually post on Instagram, YouTube and LinkedIn, and managing everything separately takes time. With Lilt, I can schedule all my videos in one place and it&apos;s so much easier to manage. Makes my work a little less hectic! 😅✨&rdquo;
               </p>
               {/* Author */}
               <div className="flex items-center gap-3.5">
@@ -1891,7 +1891,7 @@ function PerPlatformMockup() {
     {
       domain: "linkedin.com",
       label: "LinkedIn",
-      text: "3 lessons learned from automating our content pipeline with Posthive 🚀",
+      text: "3 lessons learned from automating our content pipeline with Lilt 🚀",
       iconUrl: undefined as string | undefined,
     },
   ];
@@ -2042,7 +2042,7 @@ function FirstCommentMockup() {
             )}
           </div>
           <div className="type-body-r-s text-fg">
-            Shipping features faster than ever with Posthive. The async workflow
+            Shipping features faster than ever with Lilt. The async workflow
             is a game-changer.
           </div>
           <div className="mt-2.5 flex gap-4">

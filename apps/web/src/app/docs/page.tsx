@@ -419,7 +419,7 @@ export default function DocsPage() {
 
               {/* Hero */}
               <SectionLabel>Getting Started</SectionLabel>
-              <h1 className="mb-2.5 type-head-sb-4 tracking-tight text-fg md:type-head-sb-3">Posthive Documentation</h1>
+              <h1 className="mb-2.5 type-head-sb-4 tracking-tight text-fg md:type-head-sb-3">Lilt Documentation</h1>
               <p className="mb-10 type-body-r-m text-muted">
                 Schedule posts to multiple platforms from one interface with built-in MCP support for AI agents.
               </p>
@@ -460,7 +460,7 @@ export default function DocsPage() {
 
               {/* ── Quick start ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="quick-start">Quick start</h3>
-              <p className="mb-4 type-body-r-m text-muted">Get Posthive running locally in under five minutes.</p>
+              <p className="mb-4 type-body-r-m text-muted">Get Lilt running locally in under five minutes.</p>
 
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">1. Clone the repository</h4>
               <CopyCode>{`git clone https://github.com/AstaBlackClove/posthive.git
@@ -543,7 +543,7 @@ pnpm install`}</CopyCode>
               {/* ── Google Sign-In ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="google-signin">Google Sign-In</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Adds a <strong>Continue with Google</strong> button to the login and register pages. When a user signs in with Google using an email that already has a password-based account, Posthive merges them automatically — no duplicate account is created.
+                Adds a <strong>Continue with Google</strong> button to the login and register pages. When a user signs in with Google using an email that already has a password-based account, Lilt merges them automatically — no duplicate account is created.
               </p>
               <Callout type="info">
                 Google Sign-In is optional. If you skip this, users can only register and log in with email + password.
@@ -570,7 +570,7 @@ GOOGLE_REDIRECT_URI="https://your-domain.com/auth/google/callback"`}</CopyCode>
 
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">How account merging works</h4>
               <p className="mb-4 type-body-r-m text-muted">
-                When a user clicks <strong>Continue with Google</strong>, Posthive looks up the Google account&apos;s email in the database:
+                When a user clicks <strong>Continue with Google</strong>, Lilt looks up the Google account&apos;s email in the database:
               </p>
               <ul className="mb-4 list-disc space-y-1.5 pl-5 type-body-r-m text-muted">
                 <li><strong>Email not found</strong> — new account created, 14-day trial started, user lands on onboarding.</li>
@@ -587,11 +587,11 @@ GOOGLE_REDIRECT_URI="https://your-domain.com/auth/google/callback"`}</CopyCode>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted">
                 <li>Go to <a className="text-brand-800 underline underline-offset-3 hover:text-brand-900" href="https://bsky.app" target="_blank" rel="noreferrer">bsky.app</a> → Settings → Privacy and Security → App Passwords.</li>
                 <li>Create a new app password and copy it.</li>
-                <li>Open the Accounts page in Posthive, click <strong>Connect Bluesky</strong>.</li>
+                <li>Open the Accounts page in Lilt, click <strong>Connect Bluesky</strong>.</li>
                 <li>Enter your Bluesky handle (e.g. <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">yourname.bsky.social</span>) and the app password.</li>
               </ol>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive stores the app password encrypted with AES-256-GCM. Your main account password is never used or stored.
+                Lilt stores the app password encrypted with AES-256-GCM. Your main account password is never used or stored.
               </p>
 
               {/* ── Threads ── */}
@@ -608,7 +608,7 @@ GOOGLE_REDIRECT_URI="https://your-domain.com/auth/google/callback"`}</CopyCode>
                 <li>Click <strong>Connect Threads</strong> on the Accounts page and complete the OAuth flow.</li>
               </ol>
               <p className="mb-4 type-body-r-m text-muted">
-                Threads tokens expire every 60 days. Posthive automatically refreshes them before each scheduled post.
+                Threads tokens expire every 60 days. Lilt automatically refreshes them before each scheduled post.
               </p>
 
               {/* ── Instagram ── */}
@@ -635,7 +635,7 @@ GOOGLE_REDIRECT_URI="https://your-domain.com/auth/google/callback"`}</CopyCode>
 
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Token lifetimes</h4>
               <p className="mb-4 type-body-r-m text-muted">
-                On a successful connection, Posthive exchanges your short-lived token (1 hour) for a <strong>long-lived token (60 days)</strong> that is automatically refreshed in the background — you should never need to reconnect.
+                On a successful connection, Lilt exchanges your short-lived token (1 hour) for a <strong>long-lived token (60 days)</strong> that is automatically refreshed in the background — you should never need to reconnect.
               </p>
 
               {/* ── LinkedIn ── */}
@@ -644,7 +644,7 @@ GOOGLE_REDIRECT_URI="https://your-domain.com/auth/google/callback"`}</CopyCode>
                 LinkedIn uses OAuth 2.0 via the LinkedIn Developer platform.
               </p>
               <Callout type="warn">
-                <strong>Note:</strong> Image and video uploads require <strong>elevated API access</strong> (Marketing Developer Platform approval). Without it, Posthive will publish text-only posts to LinkedIn.
+                <strong>Note:</strong> Image and video uploads require <strong>elevated API access</strong> (Marketing Developer Platform approval). Without it, Lilt will publish text-only posts to LinkedIn.
               </Callout>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Setup</h4>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted">
@@ -658,26 +658,26 @@ GOOGLE_REDIRECT_URI="https://your-domain.com/auth/google/callback"`}</CopyCode>
               {/* ── Mastodon ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="mastodon">Mastodon</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive works with any Mastodon instance. You register an application within your own instance and paste the credentials into Posthive.
+                Lilt works with any Mastodon instance. You register an application within your own instance and paste the credentials into Lilt.
               </p>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">How to connect</h4>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted">
                 <li>Log in to your Mastodon instance (e.g. <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">mastodon.social</span>).</li>
                 <li>Go to <strong>Settings → Development → New application</strong>.</li>
-                <li>Give it a name, set the redirect URI to your Posthive callback URL, and enable the <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">write:statuses</span> and <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">write:media</span> scopes.</li>
+                <li>Give it a name, set the redirect URI to your Lilt callback URL, and enable the <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">write:statuses</span> and <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">write:media</span> scopes.</li>
                 <li>Copy the <strong>Client key</strong> and <strong>Client secret</strong>.</li>
-                <li>Click <strong>Connect Mastodon</strong> in Posthive, enter your instance URL and the credentials.</li>
+                <li>Click <strong>Connect Mastodon</strong> in Lilt, enter your instance URL and the credentials.</li>
               </ol>
 
               {/* ── Pixelfed ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="pixelfed">Pixelfed</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Pixelfed is a federated, open-source photo-sharing platform built on ActivityPub — an Instagram alternative for the fediverse. Posthive connects via OAuth 2.0 and works with <strong>any Pixelfed instance</strong> (pixelfed.social, pixelfed.uno, gram.social, or your own self-hosted server).
+                Pixelfed is a federated, open-source photo-sharing platform built on ActivityPub — an Instagram alternative for the fediverse. Lilt connects via OAuth 2.0 and works with <strong>any Pixelfed instance</strong> (pixelfed.social, pixelfed.uno, gram.social, or your own self-hosted server).
               </p>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">How to connect</h4>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted">
                 <li>Create a free account on any Pixelfed instance (e.g. <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">pixelfed.social</span> or <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">pixelfed.uno</span>).</li>
-                <li>Set <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">PIXELFED_REDIRECT_URI</span> in your env to <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">https://your-domain.com/auth/pixelfed/callback</span>. No client ID/secret needed — Posthive registers an OAuth app dynamically on each instance.</li>
+                <li>Set <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">PIXELFED_REDIRECT_URI</span> in your env to <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">https://your-domain.com/auth/pixelfed/callback</span>. No client ID/secret needed — Lilt registers an OAuth app dynamically on each instance.</li>
                 <li>Go to <strong>Accounts</strong>, click <strong>Connect Pixelfed</strong>, enter your instance URL (e.g. <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">pixelfed.social</span>), and approve access.</li>
               </ol>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Notes</h4>
@@ -693,7 +693,7 @@ GOOGLE_REDIRECT_URI="https://your-domain.com/auth/google/callback"`}</CopyCode>
               {/* ── YouTube ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="youtube">YouTube</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive publishes to YouTube as <strong>Shorts</strong> (or regular videos your choice per post) using Google OAuth 2.0 and the YouTube Data API v3. Every post requires a video attached.
+                Lilt publishes to YouTube as <strong>Shorts</strong> (or regular videos your choice per post) using Google OAuth 2.0 and the YouTube Data API v3. Every post requires a video attached.
               </p>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">How to connect</h4>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted">
@@ -703,11 +703,11 @@ GOOGLE_REDIRECT_URI="https://your-domain.com/auth/google/callback"`}</CopyCode>
                 <li>Click <strong>Connect YouTube</strong> on the Accounts page and authorize.</li>
               </ol>
               <Callout type="warn">
-                <strong>Important:</strong> Google requires OAuth redirect domains to be owned and verified shared tunnel domains (devtunnels.ms, ngrok, etc.) are rejected outright with <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">Error 403: access_denied</span>. Use <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">http://localhost:&lt;API_PORT&gt;/auth/youtube/callback</span> for <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">YOUTUBE_REDIRECT_URI</span> instead Google exempts localhost from domain verification. This means connecting YouTube only works from a browser on the same machine as your API server (everything else in Posthive works fine over a tunnel).
+                <strong>Important:</strong> Google requires OAuth redirect domains to be owned and verified shared tunnel domains (devtunnels.ms, ngrok, etc.) are rejected outright with <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">Error 403: access_denied</span>. Use <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">http://localhost:&lt;API_PORT&gt;/auth/youtube/callback</span> for <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">YOUTUBE_REDIRECT_URI</span> instead Google exempts localhost from domain verification. This means connecting YouTube only works from a browser on the same machine as your API server (everything else in Lilt works fine over a tunnel).
               </Callout>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Shorts vs. regular video</h4>
               <p className="mb-4 type-body-r-m text-muted">
-                In Compose, the YouTube section has a <strong>Short / Video</strong> toggle. YouTube classifies Shorts by the video file itself vertical (9:16) and 60 seconds or under is the reliable threshold. Posthive auto-appends <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">#Shorts</span> to the description when "Short" is selected, but that tag alone does nothing if the video doesn't already qualify by aspect ratio and duration. Posthive checks the attached video's dimensions and warns you in the UI if it won't actually classify as a Short.
+                In Compose, the YouTube section has a <strong>Short / Video</strong> toggle. YouTube classifies Shorts by the video file itself vertical (9:16) and 60 seconds or under is the reliable threshold. Lilt auto-appends <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">#Shorts</span> to the description when "Short" is selected, but that tag alone does nothing if the video doesn't already qualify by aspect ratio and duration. Lilt checks the attached video's dimensions and warns you in the UI if it won't actually classify as a Short.
               </p>
               <p className="mb-4 type-body-r-m text-muted">
                 Title and description are separate dedicated fields (not the shared Post box other platforms use) title is capped at 100 characters, description at 5,000. Selecting only YouTube accounts hides the shared Post box entirely since it isn't used.
@@ -719,7 +719,7 @@ GOOGLE_REDIRECT_URI="https://your-domain.com/auth/google/callback"`}</CopyCode>
               {/* ── Facebook Pages ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="facebook">Facebook Pages</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive publishes to <strong>Facebook Pages</strong> you manage via the Graph API v21.0. Text, single photo, multi-photo carousel, and video posts are all supported. The Facebook API does not allow posting to personal profiles a Page is required.
+                Lilt publishes to <strong>Facebook Pages</strong> you manage via the Graph API v21.0. Text, single photo, multi-photo carousel, and video posts are all supported. The Facebook API does not allow posting to personal profiles a Page is required.
               </p>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">How to connect</h4>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted">
@@ -736,7 +736,7 @@ GOOGLE_REDIRECT_URI="https://your-domain.com/auth/google/callback"`}</CopyCode>
               {/* ── Pinterest ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="pinterest">Pinterest</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive publishes <strong>Pins</strong> to Pinterest using the Pinterest API v5. Every Pinterest post requires an image — Pinterest is a visual platform and rejects posts without one.
+                Lilt publishes <strong>Pins</strong> to Pinterest using the Pinterest API v5. Every Pinterest post requires an image — Pinterest is a visual platform and rejects posts without one.
               </p>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">How it works</h4>
               <ul className="mb-4 list-disc space-y-1.5 pl-5 type-body-r-m text-muted">
@@ -769,14 +769,14 @@ GOOGLE_REDIRECT_URI="https://your-domain.com/auth/google/callback"`}</CopyCode>
               {/* ── Telegram ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="telegram">Telegram</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive publishes to <strong>Telegram channels</strong> via the Telegram Bot API. No OAuth flow is required — connection uses a bot token you generate yourself. Text, images (up to 10), and video posts are supported. First comments are not available on Telegram channels.
+                Lilt publishes to <strong>Telegram channels</strong> via the Telegram Bot API. No OAuth flow is required — connection uses a bot token you generate yourself. Text, images (up to 10), and video posts are supported. First comments are not available on Telegram channels.
               </p>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">How to connect</h4>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted">
                 <li>Open Telegram and message <strong>@BotFather</strong> → send <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">/newbot</span> → follow the prompts. BotFather gives you a <strong>bot token</strong> (looks like <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">123456789:ABCdef...</span>).</li>
                 <li>Create a Telegram channel — public or private.</li>
                 <li>Add your bot to the channel as an <strong>Administrator</strong>: open the channel → Administrators → Add Administrator → search your bot → enable <strong>Post Messages</strong> → Done.</li>
-                <li>Go to <strong>Accounts</strong> in Posthive and click <strong>Connect Telegram Channel</strong>.</li>
+                <li>Go to <strong>Accounts</strong> in Lilt and click <strong>Connect Telegram Channel</strong>.</li>
                 <li>Paste the bot token and your channel identifier, then click Connect.</li>
               </ol>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Channel identifier</h4>
@@ -798,11 +798,11 @@ GOOGLE_REDIRECT_URI="https://your-domain.com/auth/google/callback"`}</CopyCode>
               {/* ── Nostr ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="nostr">Nostr</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive publishes <strong>Kind 1 notes</strong> to Nostr relays using your keypair. No OAuth, no app approval — just paste your <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">nsec</span> private key. Text and images are supported. Images are appended as URLs in the note content and use NIP-92 imeta tags for clients that support inline rendering.
+                Lilt publishes <strong>Kind 1 notes</strong> to Nostr relays using your keypair. No OAuth, no app approval — just paste your <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">nsec</span> private key. Text and images are supported. Images are appended as URLs in the note content and use NIP-92 imeta tags for clients that support inline rendering.
               </p>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Setup</h4>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted">
-                <li>Go to <strong>Accounts</strong> in Posthive and click <strong>Connect Nostr</strong>.</li>
+                <li>Go to <strong>Accounts</strong> in Lilt and click <strong>Connect Nostr</strong>.</li>
                 <li>Paste your <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">nsec1...</span> private key — or click <strong>Generate a new keypair</strong> to create a fresh one.</li>
                 <li>Your public key (<span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">npub</span>) and profile photo are fetched automatically from relays.</li>
               </ol>
@@ -825,11 +825,11 @@ GOOGLE_REDIRECT_URI="https://your-domain.com/auth/google/callback"`}</CopyCode>
               {/* ── Discord ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="discord">Discord</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive posts to <strong>Discord channels</strong> via a webhook created automatically when you connect a channel. Text, images (up to 10), and video are supported. First comments post as replies to the original message.
+                Lilt posts to <strong>Discord channels</strong> via a webhook created automatically when you connect a channel. Text, images (up to 10), and video are supported. First comments post as replies to the original message.
               </p>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Setup</h4>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted">
-                <li>Go to <a href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer" className="text-brand-800 underline underline-offset-3 hover:text-brand-900">discord.com/developers</a> → <strong>New Application</strong> → name it Posthive.</li>
+                <li>Go to <a href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer" className="text-brand-800 underline underline-offset-3 hover:text-brand-900">discord.com/developers</a> → <strong>New Application</strong> → name it Lilt.</li>
                 <li>Go to the <strong>Bot</strong> tab → click <strong>Add Bot</strong> → copy the <strong>bot token</strong>.</li>
                 <li>Go to <strong>OAuth2 → General</strong> → copy <strong>Client ID</strong> and <strong>Client Secret</strong>. Add your redirect URI.</li>
                 <li>Add the following to your <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">.env</span>:</li>
@@ -839,11 +839,11 @@ DISCORD_CLIENT_SECRET="your-client-secret"
 DISCORD_BOT_TOKEN="your-bot-token"
 DISCORD_REDIRECT_URI="https://your-domain.com/auth/discord/callback"`}</pre>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted" start={5}>
-                <li>Go to <strong>Accounts</strong> in Posthive → click <strong>Connect Discord</strong>.</li>
-                <li>Authorise the bot on your Discord server, then pick a channel in the Posthive channel picker.</li>
+                <li>Go to <strong>Accounts</strong> in Lilt → click <strong>Connect Discord</strong>.</li>
+                <li>Authorise the bot on your Discord server, then pick a channel in the Lilt channel picker.</li>
               </ol>
               <Callout type="info">
-                Posthive auto-creates a webhook for the selected channel. Messages post under the <strong>Posthive</strong> name. Discord shows an <strong>APP</strong> label on all programmatic posts — this is a Discord platform requirement that applies to all scheduling tools.
+                Lilt auto-creates a webhook for the selected channel. Messages post under the <strong>Lilt</strong> name. Discord shows an <strong>APP</strong> label on all programmatic posts — this is a Discord platform requirement that applies to all scheduling tools.
               </Callout>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Bot permissions required</h4>
               <ul className="mb-4 list-disc space-y-1.5 pl-5 type-body-r-m text-muted">
@@ -857,7 +857,7 @@ DISCORD_REDIRECT_URI="https://your-domain.com/auth/discord/callback"`}</pre>
               {/* ── Tumblr ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="tumblr">Tumblr</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive posts to your <strong>primary Tumblr blog</strong> using the NPF (Neue Post Format) API. Text and images are supported. Tumblr uses <strong>OAuth 1.0a</strong> — tokens never expire so you only connect once.
+                Lilt posts to your <strong>primary Tumblr blog</strong> using the NPF (Neue Post Format) API. Text and images are supported. Tumblr uses <strong>OAuth 1.0a</strong> — tokens never expire so you only connect once.
               </p>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted">
                 <li>Go to <a href="https://www.tumblr.com/oauth/apps" target="_blank" rel="noopener noreferrer" className="text-brand-800 underline underline-offset-3 hover:text-brand-900">tumblr.com/oauth/apps</a> → <strong>Register application</strong>. No review required.</li>
@@ -868,7 +868,7 @@ DISCORD_REDIRECT_URI="https://your-domain.com/auth/discord/callback"`}</pre>
 TUMBLR_CONSUMER_SECRET="your-consumer-secret"
 TUMBLR_REDIRECT_URI="https://your-domain.com/auth/tumblr/callback"`}</pre>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted" start={4}>
-                <li>Go to <strong>Accounts</strong> in Posthive → click <strong>Connect Tumblr</strong> → approve the OAuth prompt.</li>
+                <li>Go to <strong>Accounts</strong> in Lilt → click <strong>Connect Tumblr</strong> → approve the OAuth prompt.</li>
               </ol>
               <Callout type="info">
                 Tumblr app registration is instant — no business verification, no waitlist. Your consumer key is available immediately after registering.
@@ -877,16 +877,16 @@ TUMBLR_REDIRECT_URI="https://your-domain.com/auth/tumblr/callback"`}</pre>
               {/* ── Lemmy ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="lemmy">Lemmy</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive posts to a <strong>Lemmy community</strong> on any public instance. Lemmy uses username/password authentication — a fresh JWT is obtained per post so no token expiry issues exist.
+                Lilt posts to a <strong>Lemmy community</strong> on any public instance. Lemmy uses username/password authentication — a fresh JWT is obtained per post so no token expiry issues exist.
               </p>
               <Callout type="info">
                 No app registration required. You just need a Lemmy account on any instance and a community to post to.
               </Callout>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Connect</h4>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted">
-                <li>Go to <strong>Accounts</strong> in Posthive → click <strong>Connect Lemmy</strong>.</li>
+                <li>Go to <strong>Accounts</strong> in Lilt → click <strong>Connect Lemmy</strong>.</li>
                 <li>Enter your <strong>instance URL</strong> (e.g. <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">https://lemmy.world</span>), <strong>username</strong>, <strong>password</strong>, and the <strong>community name</strong> (e.g. <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">technology</span> — no <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">!</span> prefix needed).</li>
-                <li>Click Connect. Posthive verifies credentials immediately.</li>
+                <li>Click Connect. Lilt verifies credentials immediately.</li>
               </ol>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Supported content</h4>
               <ul className="mb-4 list-disc space-y-1.5 pl-5 type-body-r-m text-muted">
@@ -895,13 +895,13 @@ TUMBLR_REDIRECT_URI="https://your-domain.com/auth/tumblr/callback"`}</pre>
                 <li>First comment automation is not supported on Lemmy.</li>
               </ul>
               <Callout type="warn">
-                Lemmy credentials are stored encrypted. If you change your Lemmy password, reconnect the account in Posthive.
+                Lemmy credentials are stored encrypted. If you change your Lemmy password, reconnect the account in Lilt.
               </Callout>
 
               {/* ── TikTok ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="tiktok">TikTok</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive posts <strong>videos</strong> to TikTok via the Content Posting API v2. Text-only and image posts are not supported by TikTok's API — a video file (mp4 or mov) is required.
+                Lilt posts <strong>videos</strong> to TikTok via the Content Posting API v2. Text-only and image posts are not supported by TikTok's API — a video file (mp4 or mov) is required.
               </p>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted">
                 <li>Go to <a href="https://developers.tiktok.com" target="_blank" rel="noopener noreferrer" className="text-brand-800 underline underline-offset-3 hover:text-brand-900">developers.tiktok.com</a> → create an app.</li>
@@ -913,7 +913,7 @@ TUMBLR_REDIRECT_URI="https://your-domain.com/auth/tumblr/callback"`}</pre>
 TIKTOK_CLIENT_SECRET="your-client-secret"
 TIKTOK_REDIRECT_URI="https://your-domain.com/auth/tiktok/callback"`}</pre>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted" start={5}>
-                <li>Go to <strong>Accounts</strong> in Posthive → click <strong>Connect TikTok</strong>.</li>
+                <li>Go to <strong>Accounts</strong> in Lilt → click <strong>Connect TikTok</strong>.</li>
               </ol>
               <Callout type="warn">
                 TikTok requires app review before posts can be made to public accounts. During review, your TikTok account must be set to <strong>Private</strong> and posts will be visible only to you. Once TikTok approves the app, posts go public and the account can be set back to public.
@@ -998,7 +998,7 @@ TIKTOK_REDIRECT_URI="https://your-domain.com/auth/tiktok/callback"`}</pre>
               {/* ── Import Plan ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="import-plan">Import Plan</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Import Plan turns a content planning spreadsheet into planned posts in Posthive. Open it from the <strong>Posts page</strong> (Import Plan button in the top bar).
+                Import Plan turns a content planning spreadsheet into planned posts in Lilt. Open it from the <strong>Posts page</strong> (Import Plan button in the top bar).
               </p>
               <Callout type="warn">
                 Import Plan creates <strong>drafts</strong>, not scheduled posts. Every row lands in the Posts page as a draft with a title and date
@@ -1089,7 +1089,7 @@ Website Refresh Announcement,12-11-2026,Website`}</CopyCode>
               {/* ── Media uploads ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="media-uploads">Media uploads</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive supports image and video attachments. Images can be attached by clicking the media button, dragging files into the compose area, or pasting from the clipboard.
+                Lilt supports image and video attachments. Images can be attached by clicking the media button, dragging files into the compose area, or pasting from the clipboard.
               </p>
               <ul className="mb-4 list-disc space-y-1.5 pl-5 type-body-r-m text-muted">
                 <li><strong>Creator plan:</strong> up to 4 images per post (carousel).</li>
@@ -1102,7 +1102,7 @@ Website Refresh Announcement,12-11-2026,Website`}</CopyCode>
               <SectionLabel>Self-hosting</SectionLabel>
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="docker-setup">Docker setup</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Self-host Posthive on any Linux VPS, Raspberry Pi, or cloud VM — no Node.js or pnpm needed. Docker Compose starts Postgres, Redis, the API, and the web app with one command. All configuration lives in a single <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">.env</span> file at the project root.
+                Self-host Lilt on any Linux VPS, Raspberry Pi, or cloud VM — no Node.js or pnpm needed. Docker Compose starts Postgres, Redis, the API, and the web app with one command. All configuration lives in a single <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">.env</span> file at the project root.
               </p>
 
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Prerequisites</h4>
@@ -1251,7 +1251,7 @@ cd apps/api && node_modules/.bin/prisma migrate deploy && node dist/index.js`}</
               {/* ── Database ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="database">Database</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive uses <strong>Prisma 5</strong> with SQLite in development and Postgres in production. Switching is a one-line change in the schema.
+                Lilt uses <strong>Prisma 5</strong> with SQLite in development and Postgres in production. Switching is a one-line change in the schema.
               </p>
               <CopyCode>{`// apps/api/prisma/schema.prisma
 datasource db {
@@ -1388,7 +1388,7 @@ SUPABASE_SERVICE_KEY="eyJ..."`}</CopyCode>
               <SectionLabel>Billing</SectionLabel>
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="plans-pricing">Plans &amp; pricing</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive has four tiers. The trial is available immediately after sign-up.
+                Lilt has four tiers. The trial is available immediately after sign-up.
               </p>
               <DocTable>
                 <thead>
@@ -1448,7 +1448,7 @@ SUPABASE_SERVICE_KEY="eyJ..."`}</CopyCode>
               {/* ── Webhooks ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="webhooks">Webhooks</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive listens for Dodo Payments webhook events to update subscription status in real time. Configure the webhook endpoint in your Dodo dashboard.
+                Lilt listens for Dodo Payments webhook events to update subscription status in real time. Configure the webhook endpoint in your Dodo dashboard.
               </p>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Webhook URL</h4>
               <CopyCode>{`POST https://your-api-url/billing/webhook`}</CopyCode>
@@ -1485,11 +1485,11 @@ DODO_WEBHOOK_SECRET="abc123..."`}</CopyCode>
               <SectionLabel>Outbound Webhooks</SectionLabel>
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="outbound-webhooks">Outbound Webhooks (Zapier / n8n / Make)</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive fires a <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">POST</span> request to your configured URL every time a post finishes publishing (Pro &amp; Team plans). Use this to trigger automations in Zapier, n8n, Make, or any HTTP-capable tool.
+                Lilt fires a <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">POST</span> request to your configured URL every time a post finishes publishing (Pro &amp; Team plans). Use this to trigger automations in Zapier, n8n, Make, or any HTTP-capable tool.
               </p>
 
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Setup</h4>
-              <p className="mb-4 type-body-r-m text-muted">Go to <strong>Settings → Webhook</strong> and paste your endpoint URL. Posthive will send a JSON payload to that URL after every successful (or failed) publish.</p>
+              <p className="mb-4 type-body-r-m text-muted">Go to <strong>Settings → Webhook</strong> and paste your endpoint URL. Lilt will send a JSON payload to that URL after every successful (or failed) publish.</p>
 
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Payload</h4>
               <CopyCode>{`{
@@ -1507,7 +1507,7 @@ DODO_WEBHOOK_SECRET="abc123..."`}</CopyCode>
                 </thead>
                 <tbody>
                   <tr><td><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">event</span></td><td>string</td><td>Always <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">post.published</span></td></tr>
-                  <tr><td><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">postId</span></td><td>string</td><td>The Posthive job ID</td></tr>
+                  <tr><td><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">postId</span></td><td>string</td><td>The Lilt job ID</td></tr>
                   <tr><td><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">status</span></td><td>string</td><td><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">done</span> (all platforms succeeded) or <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">failed</span> (one or more failed)</td></tr>
                   <tr><td><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">scheduledFor</span></td><td>ISO 8601</td><td>The originally scheduled publish time</td></tr>
                   <tr><td><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">platforms</span></td><td>string[]</td><td>Platforms targeted (e.g. <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">["bluesky", "mastodon"]</span>)</td></tr>
@@ -1516,34 +1516,34 @@ DODO_WEBHOOK_SECRET="abc123..."`}</CopyCode>
               </DocTable>
 
               <Callout type="warn">
-                Delivery is best-effort with a 10-second timeout. Posthive does not retry failed webhook deliveries — if your endpoint is down, the event is lost. Build your handler to be idempotent.
+                Delivery is best-effort with a 10-second timeout. Lilt does not retry failed webhook deliveries — if your endpoint is down, the event is lost. Build your handler to be idempotent.
               </Callout>
 
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg" id="outbound-webhook-n8n">n8n — Webhook trigger</h4>
-              <p className="mb-4 type-body-r-m text-muted">1. Add a <strong>Webhook</strong> node in n8n and copy the URL. 2. Paste it into Posthive Settings → Webhook. 3. Connect downstream nodes — e.g. send a Slack message, log to a Google Sheet, or notify a Notion database.</p>
+              <p className="mb-4 type-body-r-m text-muted">1. Add a <strong>Webhook</strong> node in n8n and copy the URL. 2. Paste it into Lilt Settings → Webhook. 3. Connect downstream nodes — e.g. send a Slack message, log to a Google Sheet, or notify a Notion database.</p>
               <CopyCode>{`// Example: filter for only successful posts in n8n Function node
 if ($json.status !== "done") return [];
 return [{ json: { text: $json.text, platforms: $json.platforms } }];`}</CopyCode>
 
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg" id="outbound-webhook-zapier">Zapier — Catch Hook</h4>
-              <p className="mb-4 type-body-r-m text-muted">1. Create a new Zap → Trigger: <strong>Webhooks by Zapier → Catch Hook</strong>. 2. Copy the Zapier webhook URL and paste it into Posthive Settings → Webhook. 3. Schedule a test post in Posthive to send a sample payload. 4. Use the fields (<span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">postId</span>, <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">platforms</span>, <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">text</span>) in your Zap actions.</p>
+              <p className="mb-4 type-body-r-m text-muted">1. Create a new Zap → Trigger: <strong>Webhooks by Zapier → Catch Hook</strong>. 2. Copy the Zapier webhook URL and paste it into Lilt Settings → Webhook. 3. Schedule a test post in Lilt to send a sample payload. 4. Use the fields (<span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">postId</span>, <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">platforms</span>, <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">text</span>) in your Zap actions.</p>
 
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg" id="outbound-webhook-make">Make (Integromat) — Custom Webhook</h4>
-              <p className="mb-4 type-body-r-m text-muted">1. Add a <strong>Webhooks → Custom webhook</strong> module as the trigger. 2. Copy the URL and paste it into Posthive Settings → Webhook. 3. Run a test post — Make will auto-detect the payload structure. 4. Connect downstream modules.</p>
+              <p className="mb-4 type-body-r-m text-muted">1. Add a <strong>Webhooks → Custom webhook</strong> module as the trigger. 2. Copy the URL and paste it into Lilt Settings → Webhook. 3. Run a test post — Make will auto-detect the payload structure. 4. Connect downstream modules.</p>
 
               {/* ── MAKE.COM INTEGRATION ── */}
               <SectionLabel>Make.com Integration</SectionLabel>
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="make-overview">Make.com Integration</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive has a native Make.com app. Schedule and manage social media posts directly from your Make scenarios with no webhooks or custom HTTP modules needed. Connect once with your API key and use ready-made modules for every action.
+                Lilt has a native Make.com app. Schedule and manage social media posts directly from your Make scenarios with no webhooks or custom HTTP modules needed. Connect once with your API key and use ready-made modules for every action.
               </p>
 
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg" id="make-connect">Connect your account</h4>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted">
                 <li>Open <strong>Make.com</strong> and create a new scenario.</li>
-                <li>Search for <strong>Posthive</strong> in the app search.</li>
+                <li>Search for <strong>Lilt</strong> in the app search.</li>
                 <li>Select any module and click <strong>Create a connection</strong>.</li>
-                <li>In Posthive, go to <strong>Settings / API Keys</strong> and create a new API key.</li>
+                <li>In Lilt, go to <strong>Settings / API Keys</strong> and create a new API key.</li>
                 <li>Paste the key (starts with <code className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">ph_</code>) into Make and click Save.</li>
               </ol>
               <p className="mb-4 type-body-r-m text-muted">API keys require a <strong>Pro or Team plan</strong>.</p>
@@ -1575,7 +1575,7 @@ return [{ json: { text: $json.text, platforms: $json.platforms } }];`}</CopyCode
                   { title: "Content calendar", desc: "Trigger from Google Sheets or Notion and use Create Post to publish each row on a schedule." },
                   { title: "Repurpose content", desc: "Use Duplicate Post to clone top-performing content and reschedule it for a new audience." },
                   { title: "Draft approval workflow", desc: "Create Post as a draft, send a Slack notification, then Approve Draft after team review." },
-                  { title: "Content-type drafts", desc: "Run Create Post from Template with a caption to open a draft per content category, then attach the finished design in Posthive." },
+                  { title: "Content-type drafts", desc: "Run Create Post from Template with a caption to open a draft per content category, then attach the finished design in Lilt." },
                 ].map(s => (
                   <div key={s.title} className="rounded-xl border border-border bg-surface px-4 py-3.5">
                     <p className="mb-1 type-body-sb-s text-fg">{s.title}</p>
@@ -1588,7 +1588,7 @@ return [{ json: { text: $json.text, platforms: $json.platforms } }];`}</CopyCode
               <SectionLabel>MCP Server</SectionLabel>
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="mcp-overview">MCP Server</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                Posthive ships a built-in MCP (Model Context Protocol) server that exposes your scheduling queue as tools any AI agent can call — Claude, ChatGPT, Cursor, VS Code, Claude Code, Codex, OpenClaw, Hermes Agent, or your own pipeline. No API key copy-pasting required — every client uses the same bare URL and signs in via your browser. Two ways to connect:
+                Lilt ships a built-in MCP (Model Context Protocol) server that exposes your scheduling queue as tools any AI agent can call — Claude, ChatGPT, Cursor, VS Code, Claude Code, Codex, OpenClaw, Hermes Agent, or your own pipeline. No API key copy-pasting required — every client uses the same bare URL and signs in via your browser. Two ways to connect:
               </p>
               <div className="mt-4 mb-6 grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
                 {[
@@ -1606,7 +1606,7 @@ return [{ json: { text: $json.text, platforms: $json.platforms } }];`}</CopyCode
                 ))}
               </div>
               <Callout type="warn">
-                <strong>Human-in-the-loop by default.</strong> Agent-created posts are saved as <strong>drafts</strong> and require your review before anything publishes. Open Posthive → Posts to approve, edit, or schedule them. Use <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">schedule_directly: true</span> only when you explicitly want to skip the review step.
+                <strong>Human-in-the-loop by default.</strong> Agent-created posts are saved as <strong>drafts</strong> and require your review before anything publishes. Open Lilt → Posts to approve, edit, or schedule them. Use <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">schedule_directly: true</span> only when you explicitly want to skip the review step.
               </Callout>
 
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg" id="mcp-plans">Plan requirements</h4>
@@ -1667,7 +1667,7 @@ return [{ json: { text: $json.text, platforms: $json.platforms } }];`}</CopyCode
               <p className="mb-4 type-body-r-m text-muted">
                 This opens your browser, and once you approve, saves your credentials to <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">~/.posthive/config.json</span>. Any client running <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">posthive-mcp</span> locally — Cursor, VS Code, Claude Code, Codex, OpenClaw, Hermes Agent — picks this up automatically. Use <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">npx posthive-cli whoami</span> to confirm who's logged in, or <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">npx posthive-cli logout</span> to sign out.
               </p>
-              <p className="mb-4 type-body-r-m text-muted">Self-hosted Posthive: <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">npx posthive-cli login --api-url http://localhost:3001</span></p>
+              <p className="mb-4 type-body-r-m text-muted">Self-hosted Lilt: <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">npx posthive-cli login --api-url http://localhost:3001</span></p>
               <Callout type="warn">
                 Prefer a manually generated API key instead (CI, scripts, or without installing the CLI)? Set <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">POSTHIVE_API_KEY</span> as an env var — it always overrides the stored login when present.
               </Callout>
@@ -1678,7 +1678,7 @@ POSTHIVE_API_URL=https://api.posthive.co`}</CopyCode>
               <p className="mb-4 type-body-r-m text-muted"><strong>Recommended — one command, no API key:</strong></p>
               <CopyCode>{`claude mcp add --transport http posthive https://api.posthive.co/mcp`}</CopyCode>
               <p className="mb-4 type-body-r-m text-muted">
-                The first time Claude Code calls a Posthive tool, it opens your browser to sign in. Approve once and you&apos;re connected — same OAuth flow as the Claude and ChatGPT connectors below.
+                The first time Claude Code calls a Lilt tool, it opens your browser to sign in. Approve once and you&apos;re connected — same OAuth flow as the Claude and ChatGPT connectors below.
               </p>
               <p className="mb-4 type-body-r-m text-muted"><strong>Alternative — sign in via the CLI, then run locally:</strong></p>
               <CopyCode>{`npx posthive-cli login
@@ -1687,7 +1687,7 @@ claude mcp add posthive -- npx posthive-mcp`}</CopyCode>
                 Useful if you&apos;d rather sign in from the terminal up front, or already ran <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">posthive-cli login</span> for other tools.
               </p>
               <Callout type="warn">
-                <strong>How to check it&apos;s connected:</strong> run <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">/mcp</span> inside the Claude Code terminal. You should see <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">posthive</span> listed with a connected status — select it to see all 10 available tools. Then try a prompt like <em>&quot;list my Posthive accounts&quot;</em> to confirm it actually calls the tool and returns real data.
+                <strong>How to check it&apos;s connected:</strong> run <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">/mcp</span> inside the Claude Code terminal. You should see <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">posthive</span> listed with a connected status — select it to see all 10 available tools. Then try a prompt like <em>&quot;list my Lilt accounts&quot;</em> to confirm it actually calls the tool and returns real data.
               </Callout>
 
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg" id="mcp-cursor">Cursor, VS Code, Codex, OpenClaw, Hermes Agent</h4>
@@ -1717,7 +1717,7 @@ claude mcp add posthive -- npx posthive-mcp`}</CopyCode>
 url = "https://api.posthive.co/mcp"`}</CopyCode>
               <p className="mb-4 type-body-r-m text-muted"><strong>OpenClaw</strong> — connect via MCP URL:</p>
               <CopyCode>{`openclaw mcp set posthive '{"url":"https://api.posthive.co/mcp","transport":"streamable-http"}'`}</CopyCode>
-              <p className="mb-4 type-body-r-m text-muted">Or install the Posthive skill directly from ClawHub (teaches OpenClaw the full CLI command set automatically):</p>
+              <p className="mb-4 type-body-r-m text-muted">Or install the Lilt skill directly from ClawHub (teaches OpenClaw the full CLI command set automatically):</p>
               <CopyCode>{`openclaw skills install @astablackclove/posthive-mcp`}</CopyCode>
               <p className="mb-4 type-body-r-m text-muted"><strong>Hermes Agent</strong> — add to <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">~/.hermes/config.yaml</span>:</p>
               <CopyCode>{`mcp_servers:
@@ -1844,7 +1844,7 @@ npx posthive-cli posts:list --status draft`}</CopyCode>
                 {[
                   {
                     label: "Draft from scratch",
-                    prompt: `List my accounts, then save a draft for Bluesky, Threads, and LinkedIn with platform-native copy — punchy hook for Threads (under 280 chars), thread format for Bluesky, long-form for LinkedIn. I'll review and schedule them myself.\n\nPost topic: "We just shipped Posthive MCP — your AI agent can now manage your entire content queue."`,
+                    prompt: `List my accounts, then save a draft for Bluesky, Threads, and LinkedIn with platform-native copy — punchy hook for Threads (under 280 chars), thread format for Bluesky, long-form for LinkedIn. I'll review and schedule them myself.\n\nPost topic: "We just shipped Lilt MCP — your AI agent can now manage your entire content queue."`,
                   },
                   {
                     label: "Review & approve",
@@ -1873,7 +1873,7 @@ npx posthive-cli posts:list --status draft`}</CopyCode>
               <SectionLabel>API Reference</SectionLabel>
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="api-authentication">Authentication</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                The Posthive REST API lets you schedule posts and manage accounts programmatically — useful for AI agents, automation scripts, and custom integrations. API access is available on <strong>Pro</strong> and <strong>Team</strong> plans. When self-hosting with <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">ENABLE_BILLING</span> unset, all users have access.
+                The Lilt REST API lets you schedule posts and manage accounts programmatically — useful for AI agents, automation scripts, and custom integrations. API access is available on <strong>Pro</strong> and <strong>Team</strong> plans. When self-hosting with <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">ENABLE_BILLING</span> unset, all users have access.
               </p>
 
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Base URL</h4>
@@ -1901,7 +1901,7 @@ npx posthive-cli posts:list --status draft`}</CopyCode>
 
               {/* ── GET /accounts ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="api-accounts">GET /accounts</h3>
-              <p className="mb-4 type-body-r-m text-muted">Returns all social accounts connected to your Posthive account. Use the returned <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">id</span> values as <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">accountIds</span> when creating posts.</p>
+              <p className="mb-4 type-body-r-m text-muted">Returns all social accounts connected to your Lilt account. Use the returned <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">id</span> values as <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">accountIds</span> when creating posts.</p>
 
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Request</h4>
               <CopyCode>{`GET /api/v1/accounts
@@ -2025,7 +2025,7 @@ Authorization: Bearer ph_<key>`}</CopyCode>
       "id": "cmr39jppf0003iiwnt643zr91",
       "scheduledFor": "2026-07-03T10:00:00.000Z",
       "status": "done",
-      "content": "Hello from the Posthive API! 🚀",
+      "content": "Hello from the Lilt API! 🚀",
       "targets": [
         { "id": "...", "accountId": "...", "status": "done", "error": null }
       ]
@@ -2050,7 +2050,7 @@ GET /api/v1/posts?limit=20&cursor=cmr39jppf0003iiwnt643zr91`}</CopyCode>
   "id": "cmr39jppf0003iiwnt643zr91",
   "scheduledFor": "2026-07-03T10:00:00.000Z",
   "status": "done",
-  "content": "Hello from the Posthive API! 🚀",
+  "content": "Hello from the Lilt API! 🚀",
   "commentText": null,
   "targets": [
     {

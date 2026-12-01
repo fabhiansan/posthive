@@ -7,7 +7,7 @@ const h = vi.hoisted(() => ({
   pathname: "/canvas",
   user: { id: "u1", role: "designer" } as Record<string, unknown> | null,
   authLoading: false,
-  workspace: { id: "w1", name: "Postly Studio", role: "designer" } as Record<string, unknown> | null,
+  workspace: { id: "w1", name: "Lilt Studio", role: "designer" } as Record<string, unknown> | null,
   refresh: vi.fn(),
   canAccess: true,
   replace: vi.fn(),
@@ -47,7 +47,7 @@ beforeEach(() => {
   h.pathname = "/canvas";
   h.user = { id: "u1", role: "designer" };
   h.authLoading = false;
-  h.workspace = { id: "w1", name: "Postly Studio", role: "designer" };
+  h.workspace = { id: "w1", name: "Lilt Studio", role: "designer" };
   h.canAccess = true;
   vi.clearAllMocks();
 });

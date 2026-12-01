@@ -57,12 +57,12 @@ const APPS: AppSetup[] = [
       {
         n: "02",
         title: "Paste the MCP URL",
-        desc: "Enter the Posthive MCP URL and click Add.",
+        desc: "Enter the Lilt MCP URL and click Add.",
         code: "https://api.posthive.co/mcp",
       },
       {
         n: "03",
-        title: "Sign in with Posthive",
+        title: "Sign in with Lilt",
         desc: "Claude opens a browser window. Sign in and click Approve & connect.",
       },
     ],
@@ -79,13 +79,13 @@ const APPS: AppSetup[] = [
       {
         n: "02",
         title: "Add via Plugins sidebar",
-        desc: "Open the Plugins section in the sidebar → click the + icon → paste the Posthive MCP URL.",
+        desc: "Open the Plugins section in the sidebar → click the + icon → paste the Lilt MCP URL.",
         code: "https://api.posthive.co/mcp",
       },
       {
         n: "03",
-        title: "Sign in with Posthive",
-        desc: "ChatGPT opens a browser window. Sign in and click Approve & connect. (Posthive is also submitted to the official plugin directory — pending review.)",
+        title: "Sign in with Lilt",
+        desc: "ChatGPT opens a browser window. Sign in and click Approve & connect. (Lilt is also submitted to the official plugin directory — pending review.)",
       },
     ],
   },
@@ -96,18 +96,18 @@ const APPS: AppSetup[] = [
       {
         n: "01",
         title: "Run one command",
-        desc: "In your terminal, add Posthive as an MCP server:",
+        desc: "In your terminal, add Lilt as an MCP server:",
         code: "claude mcp add --transport http posthive https://api.posthive.co/mcp",
       },
       {
         n: "02",
-        title: "Sign in with Posthive",
-        desc: "Claude Code opens a browser window. Sign in to your Posthive account and click Approve & connect.",
+        title: "Sign in with Lilt",
+        desc: "Claude Code opens a browser window. Sign in to your Lilt account and click Approve & connect.",
       },
       {
         n: "03",
         title: "Done",
-        desc: 'Start a new Claude Code session. Type "list my Posthive accounts" to verify it\'s connected.',
+        desc: 'Start a new Claude Code session. Type "list my Lilt accounts" to verify it\'s connected.',
       },
     ],
   },
@@ -129,13 +129,13 @@ const APPS: AppSetup[] = [
       },
       {
         n: "02",
-        title: "Sign in with Posthive",
-        desc: "Cursor opens a browser window. Sign in to your Posthive account and click Approve & connect.",
+        title: "Sign in with Lilt",
+        desc: "Cursor opens a browser window. Sign in to your Lilt account and click Approve & connect.",
       },
       {
         n: "03",
         title: "Done",
-        desc: "Restart Cursor. The Posthive tools appear in the MCP panel automatically.",
+        desc: "Restart Cursor. The Lilt tools appear in the MCP panel automatically.",
       },
     ],
   },
@@ -158,13 +158,13 @@ const APPS: AppSetup[] = [
       },
       {
         n: "02",
-        title: "Sign in with Posthive",
-        desc: "VS Code opens a browser window. Sign in to your Posthive account and click Approve & connect.",
+        title: "Sign in with Lilt",
+        desc: "VS Code opens a browser window. Sign in to your Lilt account and click Approve & connect.",
       },
       {
         n: "03",
         title: "Enable in Copilot Chat",
-        desc: "Open Copilot Chat → Agent mode → click the tools icon → enable Posthive.",
+        desc: "Open Copilot Chat → Agent mode → click the tools icon → enable Lilt.",
       },
     ],
   },
@@ -181,13 +181,13 @@ const APPS: AppSetup[] = [
       {
         n: "02",
         title: "Add the MCP server",
-        desc: "Paste the Posthive MCP block into your config:",
+        desc: "Paste the Lilt MCP block into your config:",
         code: `[mcp_servers.posthive]
 url = "https://api.posthive.co/mcp"`,
       },
       {
         n: "03",
-        title: "Sign in with Posthive",
+        title: "Sign in with Lilt",
         desc: "Restart Codex. It opens a browser window — sign in and click Approve & connect.",
       },
     ],
@@ -199,18 +199,18 @@ url = "https://api.posthive.co/mcp"`,
       {
         n: "01",
         title: "Register the MCP server",
-        desc: "In your terminal, run one command to add Posthive:",
+        desc: "In your terminal, run one command to add Lilt:",
         code: `openclaw mcp set posthive '{"url":"https://api.posthive.co/mcp","transport":"streamable-http"}'`,
       },
       {
         n: "02",
-        title: "Sign in with Posthive",
-        desc: "OpenClaw opens a browser window. Sign in to your Posthive account and click Approve & connect.",
+        title: "Sign in with Lilt",
+        desc: "OpenClaw opens a browser window. Sign in to your Lilt account and click Approve & connect.",
       },
       {
         n: "03",
         title: "Done",
-        desc: "OpenClaw imports all 10 Posthive tools automatically.",
+        desc: "OpenClaw imports all 10 Lilt tools automatically.",
       },
     ],
   },
@@ -226,12 +226,12 @@ url = "https://api.posthive.co/mcp"`,
       {
         n: "02",
         title: "Paste the MCP URL",
-        desc: "Enter the Posthive MCP URL and click Add.",
+        desc: "Enter the Lilt MCP URL and click Add.",
         code: "https://api.posthive.co/mcp",
       },
       {
         n: "03",
-        title: "Sign in with Posthive",
+        title: "Sign in with Lilt",
         desc: "Grok Bot opens a browser window. Sign in and click Approve & connect.",
       },
     ],
@@ -249,14 +249,14 @@ url = "https://api.posthive.co/mcp"`,
       {
         n: "02",
         title: "Add the MCP server",
-        desc: "Paste the Posthive MCP block:",
+        desc: "Paste the Lilt MCP block:",
         code: `mcp_servers:
   posthive:
     url: "https://api.posthive.co/mcp"`,
       },
       {
         n: "03",
-        title: "Sign in with Posthive",
+        title: "Sign in with Lilt",
         desc: "Restart Hermes. It opens a browser window — sign in and click Approve & connect.",
       },
     ],
@@ -325,10 +325,10 @@ export function AgentSetupSection() {
             />
           </div>
           <div className="mb-1.5 type-body-m-m text-fg">
-            Connect Posthive to {app.label}
+            Connect Lilt to {app.label}
           </div>
           <div className="mb-4 type-body-r-xs text-muted">
-            Grants read + write access to your Posthive posts, accounts, and
+            Grants read + write access to your Lilt posts, accounts, and
             templates. Revoke anytime.
           </div>
           <button

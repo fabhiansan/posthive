@@ -15,7 +15,7 @@ import { canvasProblem, documentFonts, ensureFonts, formatWhen, getSubmission, l
 import { cn } from "@/lib/cn";
 
 /** Said word for word wherever an approved design is offered (roadmap T-2): what the server checks, and what it cannot. */
-export const DESIGN_DISCLOSURE = "This picture is created in your browser from the approved version. Posthive checks that the design was approved and that the picture has the design's size. It cannot check the picture itself.";
+export const DESIGN_DISCLOSURE = "This picture is created in your browser from the approved version. Lilt checks that the design was approved and that the picture has the design's size. It cannot check the picture itself.";
 
 type Opened = SubmissionDetail & { id: string; version: number };
 

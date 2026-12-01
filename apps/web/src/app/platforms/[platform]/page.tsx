@@ -14,7 +14,7 @@ function buildSchemas(platform: string, data: PlatformData) {
   const softwareApp = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
-    name: "Posthive",
+    name: "Lilt",
     applicationCategory: "BusinessApplication",
     operatingSystem: "Web",
     description: `Schedule ${data.name} posts automatically. ${data.subheadline}`,
@@ -93,7 +93,7 @@ const PLATFORMS: Record<string, PlatformData> = {
     domain: "bsky.app",
     color: "#0085ff",
     headline: "Schedule Bluesky posts without the tab-switching",
-    subheadline: "Stay consistent on the open social web. Write your Bluesky posts in Posthive, set a time, and let it publish while you focus on everything else.",
+    subheadline: "Stay consistent on the open social web. Write your Bluesky posts in Lilt, set a time, and let it publish while you focus on everything else.",
     supports: [
       { label: "Text posts up to 300 chars", icon: "text" as IconKey },
       { label: "Up to 4 images per post", icon: "image" as IconKey },
@@ -103,22 +103,22 @@ const PLATFORMS: Record<string, PlatformData> = {
       { label: "Per-account text override", icon: "override" as IconKey },
     ],
     steps: [
-      { n: "01", title: "Connect with an app password", desc: "Generate an app password in Bluesky settings and paste it into Posthive. No OAuth redirect needed." },
-      { n: "02", title: "Write your post", desc: "Compose in Posthive's editor. The 300-character counter updates in real time so you never go over." },
-      { n: "03", title: "Pick a time and schedule", desc: "Choose your publish time. Posthive fires the post at the exact second, then auto-posts your first comment if you added one." },
+      { n: "01", title: "Connect with an app password", desc: "Generate an app password in Bluesky settings and paste it into Lilt. No OAuth redirect needed." },
+      { n: "02", title: "Write your post", desc: "Compose in Lilt's editor. The 300-character counter updates in real time so you never go over." },
+      { n: "03", title: "Pick a time and schedule", desc: "Choose your publish time. Lilt fires the post at the exact second, then auto-posts your first comment if you added one." },
     ],
     image: "/screenshots/platform-bluesky.png",
-    imageAlt: "Posthive composer Bluesky post with image and character count",
+    imageAlt: "Lilt composer Bluesky post with image and character count",
     why: [
-      { title: "Bluesky is growing fast — consistency wins", desc: "Bluesky crossed 30 million users and is still accelerating. The accounts that grow fastest are the ones that show up every day. Posthive makes that effortless — batch a week of content in one session, schedule it, and let it run." },
-      { title: "No other scheduler does Bluesky this well", desc: "Buffer and Hootsuite still don't support Bluesky. Posthive was built for the new social web from day one — AT Protocol, app passwords, link cards, and first comment are all handled natively." },
+      { title: "Bluesky is growing fast — consistency wins", desc: "Bluesky crossed 30 million users and is still accelerating. The accounts that grow fastest are the ones that show up every day. Lilt makes that effortless — batch a week of content in one session, schedule it, and let it run." },
+      { title: "No other scheduler does Bluesky this well", desc: "Buffer and Hootsuite still don't support Bluesky. Lilt was built for the new social web from day one — AT Protocol, app passwords, link cards, and first comment are all handled natively." },
       { title: "First comment automation is a Bluesky superpower", desc: "Schedule a reply to your own post that fires the moment it goes live. Use it for a link you couldn't fit in 300 chars, a thread continuation, or a CTA. No other tool does this on Bluesky." },
     ],
     faq: [
-      { q: "Does Posthive support Bluesky threads?", a: "Posthive supports first comment automation on Bluesky — you can schedule a reply that posts immediately after your main post. Full thread scheduling (multiple replies in sequence) is on the roadmap." },
+      { q: "Does Lilt support Bluesky threads?", a: "Lilt supports first comment automation on Bluesky — you can schedule a reply that posts immediately after your main post. Full thread scheduling (multiple replies in sequence) is on the roadmap." },
       { q: "Do I need to share my Bluesky password?", a: "No. You generate an app password inside Bluesky settings (Settings → Privacy and Security → App Passwords). This is a separate, revocable credential — your main password is never shared." },
-      { q: "What happens if my post fails to publish?", a: "Posthive retries automatically. If the post still fails, the job is marked as failed and you get a visible error in your Posts dashboard so you can re-schedule." },
-      { q: "Can I schedule images on Bluesky?", a: "Yes up to 4 images per post. You can also add alt text to each image directly in the Posthive composer." },
+      { q: "What happens if my post fails to publish?", a: "Lilt retries automatically. If the post still fails, the job is marked as failed and you get a visible error in your Posts dashboard so you can re-schedule." },
+      { q: "Can I schedule images on Bluesky?", a: "Yes up to 4 images per post. You can also add alt text to each image directly in the Lilt composer." },
     ],
   },
   threads: {
@@ -126,7 +126,7 @@ const PLATFORMS: Record<string, PlatformData> = {
     domain: "threads.net",
     color: "#000000",
     headline: "Post to Threads on schedule, not on impulse",
-    subheadline: "Build a consistent presence on Threads without being glued to your phone. Write ahead, schedule smart, and let Posthive handle the publishing.",
+    subheadline: "Build a consistent presence on Threads without being glued to your phone. Write ahead, schedule smart, and let Lilt handle the publishing.",
     supports: [
       { label: "Text posts up to 500 chars", icon: "text" as IconKey },
       { label: "Images and video", icon: "image" as IconKey },
@@ -136,21 +136,21 @@ const PLATFORMS: Record<string, PlatformData> = {
       { label: "Calendar drag-to-reschedule", icon: "calendar" as IconKey },
     ],
     steps: [
-      { n: "01", title: "Connect with Meta OAuth", desc: "Click Connect Threads. Posthive redirects to Meta's OAuth, you approve in one click, and your account is linked." },
-      { n: "02", title: "Compose your post", desc: "Write your Threads post in Posthive. Attach images or video, add a first comment, and see a live native preview." },
-      { n: "03", title: "Schedule it", desc: "Set a date and time. Posthive queues the job and publishes at the exact moment you chose." },
+      { n: "01", title: "Connect with Meta OAuth", desc: "Click Connect Threads. Lilt redirects to Meta's OAuth, you approve in one click, and your account is linked." },
+      { n: "02", title: "Compose your post", desc: "Write your Threads post in Lilt. Attach images or video, add a first comment, and see a live native preview." },
+      { n: "03", title: "Schedule it", desc: "Set a date and time. Lilt queues the job and publishes at the exact moment you chose." },
     ],
     image: "/screenshots/platform-threads.png",
-    imageAlt: "Posthive composer Threads post preview with image",
+    imageAlt: "Lilt composer Threads post preview with image",
     why: [
-      { title: "Threads punishes inconsistency", desc: "The Threads algorithm heavily favours accounts that post regularly. Missing a day tanks your reach. Posthive lets you batch a week of content in one sitting and schedule it so you never go dark." },
-      { title: "60-day OAuth tokens handled automatically", desc: "Threads access tokens expire every 60 days. Posthive refreshes them silently in the background — you never get an unexpected 'account disconnected' failure mid-schedule." },
-      { title: "Write once, post everywhere", desc: "Posthive lets you write one post and push it to Threads and nine other platforms simultaneously. Tweak the copy per-platform with overrides if you need to — no copy-pasting required." },
+      { title: "Threads punishes inconsistency", desc: "The Threads algorithm heavily favours accounts that post regularly. Missing a day tanks your reach. Lilt lets you batch a week of content in one sitting and schedule it so you never go dark." },
+      { title: "60-day OAuth tokens handled automatically", desc: "Threads access tokens expire every 60 days. Lilt refreshes them silently in the background — you never get an unexpected 'account disconnected' failure mid-schedule." },
+      { title: "Write once, post everywhere", desc: "Lilt lets you write one post and push it to Threads and nine other platforms simultaneously. Tweak the copy per-platform with overrides if you need to — no copy-pasting required." },
     ],
     faq: [
-      { q: "Does Posthive support Threads carousels?", a: "Threads carousels are not yet supported via the API. Posthive supports text posts and single image/video posts on Threads." },
-      { q: "How does Threads OAuth work?", a: "Posthive redirects you to Meta's OAuth page where you approve access. The token is encrypted and stored securely. Posthive refreshes it automatically before it expires." },
-      { q: "Can I schedule Threads posts with images?", a: "Yes — attach an image or video in the Posthive composer and it will be included in your Threads post at the scheduled time." },
+      { q: "Does Lilt support Threads carousels?", a: "Threads carousels are not yet supported via the API. Lilt supports text posts and single image/video posts on Threads." },
+      { q: "How does Threads OAuth work?", a: "Lilt redirects you to Meta's OAuth page where you approve access. The token is encrypted and stored securely. Lilt refreshes it automatically before it expires." },
+      { q: "Can I schedule Threads posts with images?", a: "Yes — attach an image or video in the Lilt composer and it will be included in your Threads post at the scheduled time." },
     ],
   },
   instagram: {
@@ -158,9 +158,9 @@ const PLATFORMS: Record<string, PlatformData> = {
     domain: "instagram.com",
     color: "#e1306c",
     headline: "Reels, Stories, and feed posts all scheduled",
-    subheadline: "Posthive is one of the few schedulers that supports the full range of Instagram content types. Stop opening the app to post. Set it and forget it.",
-    metaTitle: "Schedule Instagram Posts, Reels & Stories Free | Posthive",
-    metaDescription: "Schedule Instagram feed posts, Reels, Stories, and carousels from one place. Posthive supports the full Instagram content mix — free 14-day trial.",
+    subheadline: "Lilt is one of the few schedulers that supports the full range of Instagram content types. Stop opening the app to post. Set it and forget it.",
+    metaTitle: "Schedule Instagram Posts, Reels & Stories Free | Lilt",
+    metaDescription: "Schedule Instagram feed posts, Reels, Stories, and carousels from one place. Lilt supports the full Instagram content mix — free 14-day trial.",
     supports: [
       { label: "Feed posts (single + carousel)", icon: "image" as IconKey },
       { label: "Instagram Reels", icon: "reel" as IconKey },
@@ -172,20 +172,20 @@ const PLATFORMS: Record<string, PlatformData> = {
     steps: [
       { n: "01", title: "Connect your Professional account", desc: "Link your Instagram Business or Creator account via Meta OAuth. Requires a Professional (not personal) account." },
       { n: "02", title: "Choose your content type", desc: "Select feed post, Reel, or Story in the Compose page. Attach your media and write your caption." },
-      { n: "03", title: "Schedule and publish", desc: "Posthive handles the Instagram media container API uploads, processes, and publishes at your chosen time." },
+      { n: "03", title: "Schedule and publish", desc: "Lilt handles the Instagram media container API uploads, processes, and publishes at your chosen time." },
     ],
     image: "/screenshots/platform-instagram.png",
-    imageAlt: "Posthive composer Instagram Reel scheduling with preview",
+    imageAlt: "Lilt composer Instagram Reel scheduling with preview",
     why: [
-      { title: "Reels, Stories, and feed posts — all from one place", desc: "Most schedulers support Instagram feed posts and stop there. Posthive handles the full content mix: feed posts, carousels up to 10 images, Reels, and Stories. You don't need a separate app for each content type." },
-      { title: "Consistency is what the Instagram algorithm rewards", desc: "Instagram's algorithm heavily favours accounts that post at regular intervals. Going dark for a few days tanks your reach. Posthive lets you batch a week of content in one session and schedule it so your profile stays active even when you're not." },
-      { title: "Stop posting manually at peak hours", desc: "You know 7pm Tuesday gets the best engagement — but you're not always free at 7pm Tuesday. Posthive fires the post at the exact second you schedule it, so you capture peak-hour reach without being glued to your phone." },
+      { title: "Reels, Stories, and feed posts — all from one place", desc: "Most schedulers support Instagram feed posts and stop there. Lilt handles the full content mix: feed posts, carousels up to 10 images, Reels, and Stories. You don't need a separate app for each content type." },
+      { title: "Consistency is what the Instagram algorithm rewards", desc: "Instagram's algorithm heavily favours accounts that post at regular intervals. Going dark for a few days tanks your reach. Lilt lets you batch a week of content in one session and schedule it so your profile stays active even when you're not." },
+      { title: "Stop posting manually at peak hours", desc: "You know 7pm Tuesday gets the best engagement — but you're not always free at 7pm Tuesday. Lilt fires the post at the exact second you schedule it, so you capture peak-hour reach without being glued to your phone." },
     ],
     faq: [
-      { q: "Does Posthive support Instagram Reels scheduling?", a: "Yes. Posthive supports scheduling Instagram Reels via the Instagram Graph API. Attach your video in the composer, write your caption, and set a publish time. Posthive handles the media container upload and publish automatically." },
-      { q: "Can I schedule Instagram carousels?", a: "Yes. Posthive supports carousels of up to 10 images. Attach multiple images in the composer and Posthive will publish them as a single carousel post." },
+      { q: "Does Lilt support Instagram Reels scheduling?", a: "Yes. Lilt supports scheduling Instagram Reels via the Instagram Graph API. Attach your video in the composer, write your caption, and set a publish time. Lilt handles the media container upload and publish automatically." },
+      { q: "Can I schedule Instagram carousels?", a: "Yes. Lilt supports carousels of up to 10 images. Attach multiple images in the composer and Lilt will publish them as a single carousel post." },
       { q: "What type of Instagram account do I need?", a: "You need an Instagram Professional account — either Business or Creator. Personal accounts are not supported by the Instagram Graph API. Switching to a Professional account is free and takes about 30 seconds in the Instagram app." },
-      { q: "Can I schedule Instagram Stories?", a: "Yes. Posthive supports Instagram Stories scheduling via the Graph API. Attach your Story image or video and select Story as the content type in the composer." },
+      { q: "Can I schedule Instagram Stories?", a: "Yes. Lilt supports Instagram Stories scheduling via the Graph API. Attach your Story image or video and select Story as the content type in the composer." },
     ],
   },
   linkedin: {
@@ -193,7 +193,7 @@ const PLATFORMS: Record<string, PlatformData> = {
     domain: "linkedin.com",
     color: "#0077b5",
     headline: "Stay consistent on LinkedIn without logging in every day",
-    subheadline: "LinkedIn rewards consistency. Posthive lets you batch your content in one session, spread it across the week, and grow your professional presence on autopilot.",
+    subheadline: "LinkedIn rewards consistency. Lilt lets you batch your content in one session, spread it across the week, and grow your professional presence on autopilot.",
     supports: [
       { label: "Text posts up to 3,000 chars", icon: "text" as IconKey },
       { label: "Single image and multi-image", icon: "image" as IconKey },
@@ -205,20 +205,20 @@ const PLATFORMS: Record<string, PlatformData> = {
     steps: [
       { n: "01", title: "Connect via LinkedIn OAuth", desc: "Click Connect LinkedIn. You're redirected to LinkedIn to approve access, and credentials are encrypted and stored securely." },
       { n: "02", title: "Write your post", desc: "Compose your LinkedIn post long-form thoughts, announcements, or updates. Attach images if needed." },
-      { n: "03", title: "Schedule for peak hours", desc: "Pick a publish time that matches your audience. Posthive posts it and fires your first comment automatically." },
+      { n: "03", title: "Schedule for peak hours", desc: "Pick a publish time that matches your audience. Lilt posts it and fires your first comment automatically." },
     ],
     image: "/screenshots/platform-linkedin.png",
-    imageAlt: "Posthive composer LinkedIn post with image preview",
+    imageAlt: "Lilt composer LinkedIn post with image preview",
     why: [
-      { title: "LinkedIn reach is highest in the first hour", desc: "The LinkedIn algorithm judges a post's reach by its early engagement. If you're posting at 2am when nobody's online, you're wasting it. Posthive lets you schedule for 8am Tuesday when your audience is actually active." },
-      { title: "First comment is a LinkedIn growth hack", desc: "LinkedIn's algorithm counts comments heavily. Many creators post their main content, then immediately add a first comment with hashtags or a question to drive replies. Posthive automates this — the comment fires the second the post goes live." },
-      { title: "3,000 characters — use them", desc: "LinkedIn posts that tell a full story consistently outperform short ones. Posthive's composer gives you the full 3,000 character limit with a live counter, so you can write thoughtful long-form content without being cut off." },
+      { title: "LinkedIn reach is highest in the first hour", desc: "The LinkedIn algorithm judges a post's reach by its early engagement. If you're posting at 2am when nobody's online, you're wasting it. Lilt lets you schedule for 8am Tuesday when your audience is actually active." },
+      { title: "First comment is a LinkedIn growth hack", desc: "LinkedIn's algorithm counts comments heavily. Many creators post their main content, then immediately add a first comment with hashtags or a question to drive replies. Lilt automates this — the comment fires the second the post goes live." },
+      { title: "3,000 characters — use them", desc: "LinkedIn posts that tell a full story consistently outperform short ones. Lilt's composer gives you the full 3,000 character limit with a live counter, so you can write thoughtful long-form content without being cut off." },
     ],
     faq: [
-      { q: "Can I schedule LinkedIn articles with Posthive?", a: "Posthive schedules LinkedIn posts (feed updates) via the UGC API. Full LinkedIn articles (long-form content) are not supported via the LinkedIn API at this time." },
-      { q: "How does first comment work on LinkedIn?", a: "Write your first comment in the dedicated field in the Posthive composer. When your post goes live, Posthive immediately posts the comment as a reply from the same account." },
-      { q: "Does Posthive support LinkedIn company pages?", a: "Posthive connects to LinkedIn personal profiles via OAuth. Company page scheduling requires LinkedIn's Marketing Developer Platform access, which is on the roadmap." },
-      { q: "What happens to my LinkedIn token after 60 days?", a: "Posthive stores your LinkedIn OAuth token and refreshes it automatically before it expires. You won't get disconnected mid-campaign." },
+      { q: "Can I schedule LinkedIn articles with Lilt?", a: "Lilt schedules LinkedIn posts (feed updates) via the UGC API. Full LinkedIn articles (long-form content) are not supported via the LinkedIn API at this time." },
+      { q: "How does first comment work on LinkedIn?", a: "Write your first comment in the dedicated field in the Lilt composer. When your post goes live, Lilt immediately posts the comment as a reply from the same account." },
+      { q: "Does Lilt support LinkedIn company pages?", a: "Lilt connects to LinkedIn personal profiles via OAuth. Company page scheduling requires LinkedIn's Marketing Developer Platform access, which is on the roadmap." },
+      { q: "What happens to my LinkedIn token after 60 days?", a: "Lilt stores your LinkedIn OAuth token and refreshes it automatically before it expires. You won't get disconnected mid-campaign." },
     ],
   },
   mastodon: {
@@ -226,7 +226,7 @@ const PLATFORMS: Record<string, PlatformData> = {
     domain: "mastodon.social",
     color: "#6364ff",
     headline: "Schedule to any Mastodon instance, yours or anyone's",
-    subheadline: "Mastodon.social, Fosstodon, Hachyderm. It doesn't matter which instance you're on. Posthive works with any Mastodon-compatible server.",
+    subheadline: "Mastodon.social, Fosstodon, Hachyderm. It doesn't matter which instance you're on. Lilt works with any Mastodon-compatible server.",
     supports: [
       { label: "Any Mastodon instance", icon: "globe" as IconKey },
       { label: "Text posts up to 500 chars", icon: "text" as IconKey },
@@ -236,22 +236,22 @@ const PLATFORMS: Record<string, PlatformData> = {
       { label: "Per-account text override", icon: "override" as IconKey },
     ],
     steps: [
-      { n: "01", title: "Enter your instance URL", desc: "Type your Mastodon instance (e.g. mastodon.social). Posthive registers an OAuth app on your instance automatically." },
+      { n: "01", title: "Enter your instance URL", desc: "Type your Mastodon instance (e.g. mastodon.social). Lilt registers an OAuth app on your instance automatically." },
       { n: "02", title: "Authorize in one click", desc: "You're redirected to your instance's OAuth page. Approve access, and you're connected." },
-      { n: "03", title: "Compose and schedule", desc: "Write your toot, attach media, and schedule it. Posthive publishes to your instance at the exact time you set." },
+      { n: "03", title: "Compose and schedule", desc: "Write your toot, attach media, and schedule it. Lilt publishes to your instance at the exact time you set." },
     ],
     image: "/screenshots/platform-mastodon.png",
-    imageAlt: "Posthive composer Mastodon post with instance selector",
+    imageAlt: "Lilt composer Mastodon post with instance selector",
     why: [
-      { title: "Any instance, no configuration headaches", desc: "Posthive works with any Mastodon-compatible server. Enter your instance URL, approve OAuth, and you're posting. Whether you're on mastodon.social, fosstodon.org, hachyderm.io, or a private instance — it just works." },
-      { title: "The only scheduler that also does Bluesky and Nostr", desc: "If you're building a presence across the fediverse and the open social web, Posthive is the only tool that handles Mastodon, Bluesky, and Nostr from one composer. Cross-post to all three in a single click." },
+      { title: "Any instance, no configuration headaches", desc: "Lilt works with any Mastodon-compatible server. Enter your instance URL, approve OAuth, and you're posting. Whether you're on mastodon.social, fosstodon.org, hachyderm.io, or a private instance — it just works." },
+      { title: "The only scheduler that also does Bluesky and Nostr", desc: "If you're building a presence across the fediverse and the open social web, Lilt is the only tool that handles Mastodon, Bluesky, and Nostr from one composer. Cross-post to all three in a single click." },
       { title: "First comment on Mastodon", desc: "Schedule a reply to your own toot that fires immediately after the main post. Use it for content warnings, links, or a thread continuation — exactly the way power users do it manually, but automated." },
     ],
     faq: [
-      { q: "Which Mastodon instances does Posthive support?", a: "Any instance running Mastodon 3.0 or later. This includes mastodon.social, fosstodon.org, hachyderm.io, infosec.exchange, and thousands of others. Posthive registers an OAuth app on your instance automatically." },
-      { q: "Is my Mastodon account safe?", a: "Yes. Posthive uses standard OAuth — no password is ever shared. You approve access directly on your instance's login page. You can revoke access anytime from your Mastodon settings." },
-      { q: "Can I connect multiple Mastodon accounts from different instances?", a: "Yes. Each account is connected separately. You can have accounts on mastodon.social, fosstodon.org, and any other instance all active in Posthive at the same time." },
-      { q: "What character limit does Posthive use for Mastodon?", a: "Posthive respects your instance's character limit, which is 500 characters on most instances. The composer shows a live counter so you never go over." },
+      { q: "Which Mastodon instances does Lilt support?", a: "Any instance running Mastodon 3.0 or later. This includes mastodon.social, fosstodon.org, hachyderm.io, infosec.exchange, and thousands of others. Lilt registers an OAuth app on your instance automatically." },
+      { q: "Is my Mastodon account safe?", a: "Yes. Lilt uses standard OAuth — no password is ever shared. You approve access directly on your instance's login page. You can revoke access anytime from your Mastodon settings." },
+      { q: "Can I connect multiple Mastodon accounts from different instances?", a: "Yes. Each account is connected separately. You can have accounts on mastodon.social, fosstodon.org, and any other instance all active in Lilt at the same time." },
+      { q: "What character limit does Lilt use for Mastodon?", a: "Lilt respects your instance's character limit, which is 500 characters on most instances. The composer shows a live counter so you never go over." },
     ],
   },
   pixelfed: {
@@ -269,22 +269,22 @@ const PLATFORMS: Record<string, PlatformData> = {
       { label: "ActivityPub · federated", icon: "globe" as IconKey },
     ],
     steps: [
-      { n: "01", title: "Enter your instance URL", desc: "Type your Pixelfed instance (e.g. pixelfed.social, pixelfed.uno). Posthive registers an OAuth app on your instance automatically." },
+      { n: "01", title: "Enter your instance URL", desc: "Type your Pixelfed instance (e.g. pixelfed.social, pixelfed.uno). Lilt registers an OAuth app on your instance automatically." },
       { n: "02", title: "Compose your post", desc: "Write your caption, attach at least one photo (required), and add alt text for accessibility. Choose audience and toggle NSFW if needed." },
-      { n: "03", title: "Schedule and publish", desc: "Pick a time and Posthive posts to your Pixelfed instance automatically." },
+      { n: "03", title: "Schedule and publish", desc: "Pick a time and Lilt posts to your Pixelfed instance automatically." },
     ],
     image: "/screenshots/platform-pixelfed.png",
-    imageAlt: "Posthive composer with Pixelfed post preview",
+    imageAlt: "Lilt composer with Pixelfed post preview",
     why: [
       { title: "Instagram alternative, federated", desc: "Pixelfed is what Instagram would look like if it were open-source and user-owned. Posts live on the fediverse — they can be seen from Mastodon and any ActivityPub client. No algorithm, no ads." },
-      { title: "Schedule to the open social web", desc: "Posthive is the only social scheduler that covers both the Mastodon and Pixelfed sides of ActivityPub. Post to both from one composer in a single click." },
+      { title: "Schedule to the open social web", desc: "Lilt is the only social scheduler that covers both the Mastodon and Pixelfed sides of ActivityPub. Post to both from one composer in a single click." },
       { title: "First comment support", desc: "Schedule a reply to your own Pixelfed post that fires immediately after it goes live — great for links, credits, or hashtag lists you don't want cluttering the main caption." },
     ],
     faq: [
-      { q: "Which Pixelfed instances does Posthive support?", a: "Any Pixelfed instance — pixelfed.social, pixelfed.uno, or your own self-hosted server. Enter the instance URL on the Accounts page and Posthive registers an OAuth app automatically." },
+      { q: "Which Pixelfed instances does Lilt support?", a: "Any Pixelfed instance — pixelfed.social, pixelfed.uno, or your own self-hosted server. Enter the instance URL on the Accounts page and Lilt registers an OAuth app automatically." },
       { q: "Do I need a Pixelfed account to use this?", a: "Yes — you need an account on any Pixelfed instance. Registration is free on public instances like pixelfed.social and pixelfed.uno." },
-      { q: "Can I post text-only to Pixelfed?", a: "No — Pixelfed requires at least one image per post. The Posthive composer will warn you if you try to schedule without an image attached." },
-      { q: "Can I post videos to Pixelfed?", a: "Video support varies by instance. Posthive will attempt to upload the video; if the instance rejects it, you'll see an error on that target." },
+      { q: "Can I post text-only to Pixelfed?", a: "No — Pixelfed requires at least one image per post. The Lilt composer will warn you if you try to schedule without an image attached." },
+      { q: "Can I post videos to Pixelfed?", a: "Video support varies by instance. Lilt will attempt to upload the video; if the instance rejects it, you'll see an error on that target." },
     ],
   },
   youtube: {
@@ -292,7 +292,7 @@ const PLATFORMS: Record<string, PlatformData> = {
     domain: "youtube.com",
     color: "#ff0000",
     headline: "Schedule YouTube Shorts without opening YouTube Studio",
-    subheadline: "Upload your video, write your description, and let Posthive post it at the right moment. No more rushing to hit publish during peak hours.",
+    subheadline: "Upload your video, write your description, and let Lilt post it at the right moment. No more rushing to hit publish during peak hours.",
     supports: [
       { label: "YouTube Shorts", icon: "reel" as IconKey },
       { label: "Regular video uploads", icon: "video" as IconKey },
@@ -302,22 +302,22 @@ const PLATFORMS: Record<string, PlatformData> = {
       { label: "Google OAuth 2.0", icon: "lock" as IconKey },
     ],
     steps: [
-      { n: "01", title: "Connect your YouTube channel", desc: "Authorize Posthive via Google OAuth. Your channel is linked securely in seconds." },
+      { n: "01", title: "Connect your YouTube channel", desc: "Authorize Lilt via Google OAuth. Your channel is linked securely in seconds." },
       { n: "02", title: "Upload your video and fill in details", desc: "Attach your video file, write the title and description in the dedicated YouTube fields, and toggle Short vs. Video." },
-      { n: "03", title: "Schedule the upload", desc: "Posthive uses YouTube's resumable upload API to push your video and publish it at the exact scheduled time." },
+      { n: "03", title: "Schedule the upload", desc: "Lilt uses YouTube's resumable upload API to push your video and publish it at the exact scheduled time." },
     ],
     image: "/screenshots/platform-youtube.png",
-    imageAlt: "Posthive composer YouTube Shorts scheduling with title and description fields",
+    imageAlt: "Lilt composer YouTube Shorts scheduling with title and description fields",
     why: [
-      { title: "Schedule Shorts at peak hours without staying up late", desc: "YouTube Shorts get the most traction when published during peak viewing windows — typically evenings and weekends. Posthive lets you upload your video and set an exact publish time so you hit those windows every time without being at your desk." },
-      { title: "Dedicated title and description fields", desc: "YouTube is different from every other platform — it needs a title, a description, and a video file. Posthive has dedicated fields for all three, separate from your main post content, so nothing gets mixed up between platforms." },
-      { title: "Resumable upload API — no dropped uploads", desc: "Posthive uses YouTube's resumable upload API to push video files. If the connection hiccups mid-upload, it resumes from where it left off. Large video files don't fail silently." },
+      { title: "Schedule Shorts at peak hours without staying up late", desc: "YouTube Shorts get the most traction when published during peak viewing windows — typically evenings and weekends. Lilt lets you upload your video and set an exact publish time so you hit those windows every time without being at your desk." },
+      { title: "Dedicated title and description fields", desc: "YouTube is different from every other platform — it needs a title, a description, and a video file. Lilt has dedicated fields for all three, separate from your main post content, so nothing gets mixed up between platforms." },
+      { title: "Resumable upload API — no dropped uploads", desc: "Lilt uses YouTube's resumable upload API to push video files. If the connection hiccups mid-upload, it resumes from where it left off. Large video files don't fail silently." },
     ],
     faq: [
-      { q: "Can I schedule YouTube Shorts with Posthive?", a: "Yes. Posthive supports YouTube Shorts scheduling. Toggle the Short option in the composer and Posthive automatically adds the #Shorts tag and sets the correct video parameters for the Shorts feed." },
-      { q: "What video formats does Posthive support for YouTube?", a: "Posthive uploads video files to YouTube using the resumable upload API. Standard formats like MP4, MOV, and AVI are supported. YouTube processes the video after upload, which may take a few minutes." },
+      { q: "Can I schedule YouTube Shorts with Lilt?", a: "Yes. Lilt supports YouTube Shorts scheduling. Toggle the Short option in the composer and Lilt automatically adds the #Shorts tag and sets the correct video parameters for the Shorts feed." },
+      { q: "What video formats does Lilt support for YouTube?", a: "Lilt uploads video files to YouTube using the resumable upload API. Standard formats like MP4, MOV, and AVI are supported. YouTube processes the video after upload, which may take a few minutes." },
       { q: "How do I connect my YouTube channel?", a: "Click Connect YouTube in the Accounts page. You're redirected to Google's OAuth page where you approve access to your YouTube channel. The token is stored encrypted and refreshed automatically." },
-      { q: "Can I schedule regular YouTube videos (not just Shorts)?", a: "Yes. Posthive supports both YouTube Shorts and regular video uploads. Toggle between Short and Video in the composer. Regular videos include a full title and description field." },
+      { q: "Can I schedule regular YouTube videos (not just Shorts)?", a: "Yes. Lilt supports both YouTube Shorts and regular video uploads. Toggle between Short and Video in the composer. Regular videos include a full title and description field." },
     ],
   },
   facebook: {
@@ -325,7 +325,7 @@ const PLATFORMS: Record<string, PlatformData> = {
     domain: "facebook.com",
     color: "#1877f2",
     headline: "Keep your Facebook Page active on autopilot",
-    subheadline: "Batch your Facebook content in one session and spread it across the week. Posthive posts to your Page while you focus on building.",
+    subheadline: "Batch your Facebook content in one session and spread it across the week. Lilt posts to your Page while you focus on building.",
     supports: [
       { label: "Text posts up to 63,206 chars", icon: "text" as IconKey },
       { label: "Single photo posts", icon: "image" as IconKey },
@@ -335,22 +335,22 @@ const PLATFORMS: Record<string, PlatformData> = {
       { label: "Calendar drag-to-reschedule", icon: "calendar" as IconKey },
     ],
     steps: [
-      { n: "01", title: "Connect via Facebook OAuth", desc: "Click Connect Facebook Page. Posthive lists all Pages you admin and connects them in one flow." },
+      { n: "01", title: "Connect via Facebook OAuth", desc: "Click Connect Facebook Page. Lilt lists all Pages you admin and connects them in one flow." },
       { n: "02", title: "Compose your post", desc: "Write your post, attach photos or a video. Preview exactly how it will look on your Page." },
-      { n: "03", title: "Schedule and publish", desc: "Pick your publish time. Posthive posts to your Page via the Graph API at the exact moment you chose." },
+      { n: "03", title: "Schedule and publish", desc: "Pick your publish time. Lilt posts to your Page via the Graph API at the exact moment you chose." },
     ],
     image: "/screenshots/platform-facebook.png",
-    imageAlt: "Posthive composer Facebook Page post with image",
+    imageAlt: "Lilt composer Facebook Page post with image",
     why: [
-      { title: "Facebook Pages die without consistency", desc: "Organic reach on Facebook Pages is already low — posting irregularly makes it worse. The algorithm deprioritises Pages that go quiet. Posthive keeps your Page active on autopilot so you maintain whatever reach you've built." },
-      { title: "All your Pages in one place", desc: "If you manage multiple Facebook Pages — for different brands, clients, or projects — Posthive connects all of them in one account. Switch between Pages in the composer without logging in and out of Business Manager." },
-      { title: "Text, photo, video, and carousel all supported", desc: "Facebook Pages support a wider range of post types than most platforms. Posthive handles text posts, single photos, multi-photo carousels, and video posts via the Graph API — so you're not limited to just text." },
+      { title: "Facebook Pages die without consistency", desc: "Organic reach on Facebook Pages is already low — posting irregularly makes it worse. The algorithm deprioritises Pages that go quiet. Lilt keeps your Page active on autopilot so you maintain whatever reach you've built." },
+      { title: "All your Pages in one place", desc: "If you manage multiple Facebook Pages — for different brands, clients, or projects — Lilt connects all of them in one account. Switch between Pages in the composer without logging in and out of Business Manager." },
+      { title: "Text, photo, video, and carousel all supported", desc: "Facebook Pages support a wider range of post types than most platforms. Lilt handles text posts, single photos, multi-photo carousels, and video posts via the Graph API — so you're not limited to just text." },
     ],
     faq: [
-      { q: "Does Posthive support Facebook personal profiles?", a: "No. Facebook's API only allows posting to Pages, not personal profiles. You need a Facebook Page to use Posthive. Creating a Page is free and takes about two minutes." },
-      { q: "Can I manage multiple Facebook Pages with Posthive?", a: "Yes. When you connect via Facebook OAuth, Posthive lists all Pages you administer. Connect each Page as a separate account and post to them independently or simultaneously." },
-      { q: "Does Posthive support Facebook video posts?", a: "Yes. Posthive supports video posts to Facebook Pages via the Graph API. Attach your video file in the composer and schedule it like any other post." },
-      { q: "What is the character limit for Facebook posts?", a: "Facebook Pages support up to 63,206 characters per post. Posthive's composer shows a live counter so you always know how much space you have left." },
+      { q: "Does Lilt support Facebook personal profiles?", a: "No. Facebook's API only allows posting to Pages, not personal profiles. You need a Facebook Page to use Lilt. Creating a Page is free and takes about two minutes." },
+      { q: "Can I manage multiple Facebook Pages with Lilt?", a: "Yes. When you connect via Facebook OAuth, Lilt lists all Pages you administer. Connect each Page as a separate account and post to them independently or simultaneously." },
+      { q: "Does Lilt support Facebook video posts?", a: "Yes. Lilt supports video posts to Facebook Pages via the Graph API. Attach your video file in the composer and schedule it like any other post." },
+      { q: "What is the character limit for Facebook posts?", a: "Facebook Pages support up to 63,206 characters per post. Lilt's composer shows a live counter so you always know how much space you have left." },
     ],
   },
   pinterest: {
@@ -358,7 +358,7 @@ const PLATFORMS: Record<string, PlatformData> = {
     domain: "pinterest.com",
     color: "#e60023",
     headline: "Schedule Pinterest Pins without losing momentum",
-    subheadline: "Pinterest rewards consistency. Write your Pin descriptions in Posthive, attach your image, set a time, and let it publish — so your boards stay active without you staying online.",
+    subheadline: "Pinterest rewards consistency. Write your Pin descriptions in Lilt, attach your image, set a time, and let it publish — so your boards stay active without you staying online.",
     metaDescription: "Schedule Pinterest Pins automatically. Attach images, write descriptions, pick a time, and publish to your boards — all without staying online.",
     supports: [
       { label: "Pin with image (required)", icon: "image" as IconKey },
@@ -369,23 +369,23 @@ const PLATFORMS: Record<string, PlatformData> = {
       { label: "Calendar drag-to-reschedule", icon: "calendar" as IconKey },
     ],
     steps: [
-      { n: "01", title: "Connect with Pinterest OAuth", desc: "Click Connect Pinterest in Posthive's Accounts page. Approve the OAuth prompt and your Pinterest account is linked with publish access." },
+      { n: "01", title: "Connect with Pinterest OAuth", desc: "Click Connect Pinterest in Lilt's Accounts page. Approve the OAuth prompt and your Pinterest account is linked with publish access." },
       { n: "02", title: "Compose your Pin", desc: "Write your Pin title and description, attach an image, and add a destination URL. Select the board you want to post to." },
-      { n: "03", title: "Schedule and publish", desc: "Pick your publish time. Posthive creates the Pin via the Pinterest API v5 at the exact moment you chose." },
+      { n: "03", title: "Schedule and publish", desc: "Pick your publish time. Lilt creates the Pin via the Pinterest API v5 at the exact moment you chose." },
     ],
     note: "Pinterest requires an image for every Pin — text-only posts are not supported. Sandbox mode is available for testing without publishing to live boards.",
     image: "/screenshots/platform-pinterest.png",
-    imageAlt: "Posthive composer Pinterest Pin scheduling with image",
+    imageAlt: "Lilt composer Pinterest Pin scheduling with image",
     why: [
-      { title: "Pinterest rewards volume — scheduling makes it sustainable", desc: "Pinterest's algorithm favours accounts that Pin consistently over time. Most creators burn out trying to post daily manually. Posthive lets you batch 30 Pins in one session and drip them out over a month automatically." },
-      { title: "Every Pin is a link back to your site", desc: "Unlike other platforms, Pinterest Pins have a destination URL built in. Every scheduled Pin is also a scheduled backlink. Posthive makes it easy to attach your URL to every post without extra steps." },
-      { title: "Flat price, no per-seat nonsense", desc: "Pinterest schedulers like Tailwind charge per seat and lock features behind higher tiers. Posthive is a flat monthly price — Creator, Pro, or Team — with all platforms included on every plan." },
+      { title: "Pinterest rewards volume — scheduling makes it sustainable", desc: "Pinterest's algorithm favours accounts that Pin consistently over time. Most creators burn out trying to post daily manually. Lilt lets you batch 30 Pins in one session and drip them out over a month automatically." },
+      { title: "Every Pin is a link back to your site", desc: "Unlike other platforms, Pinterest Pins have a destination URL built in. Every scheduled Pin is also a scheduled backlink. Lilt makes it easy to attach your URL to every post without extra steps." },
+      { title: "Flat price, no per-seat nonsense", desc: "Pinterest schedulers like Tailwind charge per seat and lock features behind higher tiers. Lilt is a flat monthly price — Creator, Pro, or Team — with all platforms included on every plan." },
     ],
     faq: [
-      { q: "Does Pinterest scheduling require an image?", a: "Yes. Pinterest requires an image for every Pin — text-only posts are not supported by the Pinterest API. Attach an image in the Posthive composer before scheduling." },
-      { q: "Which Pinterest boards can I post to?", a: "Posthive can post to any board on your connected Pinterest account. Select the target board in the compose screen before scheduling." },
+      { q: "Does Pinterest scheduling require an image?", a: "Yes. Pinterest requires an image for every Pin — text-only posts are not supported by the Pinterest API. Attach an image in the Lilt composer before scheduling." },
+      { q: "Which Pinterest boards can I post to?", a: "Lilt can post to any board on your connected Pinterest account. Select the target board in the compose screen before scheduling." },
       { q: "What is Pinterest sandbox mode?", a: "Pinterest sandbox mode lets you test the full scheduling flow — connecting your account, composing Pins, and triggering publish — without creating real Pins on your live boards. Useful for testing integrations." },
-      { q: "How do I connect my Pinterest account?", a: "Click Connect Pinterest in the Accounts page. You're redirected to Pinterest's OAuth page where you approve Posthive's access. The token is encrypted and stored securely." },
+      { q: "How do I connect my Pinterest account?", a: "Click Connect Pinterest in the Accounts page. You're redirected to Pinterest's OAuth page where you approve Lilt's access. The token is encrypted and stored securely." },
     ],
   },
   telegram: {
@@ -393,7 +393,7 @@ const PLATFORMS: Record<string, PlatformData> = {
     domain: "telegram.org",
     color: "#229ED9",
     headline: "Schedule Telegram channel posts without staying online",
-    subheadline: "Broadcast to your Telegram channel on a consistent schedule. Write your messages in Posthive, set a time, and let it publish — no OAuth, no complexity.",
+    subheadline: "Broadcast to your Telegram channel on a consistent schedule. Write your messages in Lilt, set a time, and let it publish — no OAuth, no complexity.",
     supports: [
       { label: "Text posts up to 4,096 chars", icon: "text" as IconKey },
       { label: "Single image with caption", icon: "image" as IconKey },
@@ -405,21 +405,21 @@ const PLATFORMS: Record<string, PlatformData> = {
     steps: [
       { n: "01", title: "Create a bot via @BotFather", desc: "Message @BotFather on Telegram, send /newbot, and follow the prompts. You get a bot token — copy it." },
       { n: "02", title: "Add the bot to your channel", desc: "Open your channel → Administrators → Add Administrator → search your bot → enable Post Messages → Done." },
-      { n: "03", title: "Connect in Posthive and schedule", desc: "Paste the bot token and your channel username (or numeric ID for private channels) into Posthive. Start scheduling immediately." },
+      { n: "03", title: "Connect in Lilt and schedule", desc: "Paste the bot token and your channel username (or numeric ID for private channels) into Lilt. Start scheduling immediately." },
     ],
     note: "No OAuth redirect or server-side app credentials needed. Each user brings their own bot token, stored encrypted. One bot can serve multiple channels.",
     image: "/screenshots/platform-telegram.png",
-    imageAlt: "Posthive composer Telegram channel post scheduling",
+    imageAlt: "Lilt composer Telegram channel post scheduling",
     why: [
-      { title: "No OAuth, no waiting, no approval process", desc: "Telegram scheduling via Posthive requires no Meta app review, no OAuth redirect, and no API key approval. Create a bot via @BotFather in two minutes, add it to your channel, and start scheduling immediately." },
-      { title: "4,096 characters — more room than any other platform", desc: "Telegram channels are where people share long-form updates, deep dives, and newsletters. Posthive gives you the full 4,096 character limit with media support so nothing gets cut off." },
-      { title: "Media groups — 10 images in one post", desc: "Send up to 10 images as a single media group post. Perfect for product showcases, step-by-step guides, or photo essays. Posthive handles the Telegram media group API automatically." },
+      { title: "No OAuth, no waiting, no approval process", desc: "Telegram scheduling via Lilt requires no Meta app review, no OAuth redirect, and no API key approval. Create a bot via @BotFather in two minutes, add it to your channel, and start scheduling immediately." },
+      { title: "4,096 characters — more room than any other platform", desc: "Telegram channels are where people share long-form updates, deep dives, and newsletters. Lilt gives you the full 4,096 character limit with media support so nothing gets cut off." },
+      { title: "Media groups — 10 images in one post", desc: "Send up to 10 images as a single media group post. Perfect for product showcases, step-by-step guides, or photo essays. Lilt handles the Telegram media group API automatically." },
     ],
     faq: [
-      { q: "Do I need a Telegram account to use this?", a: "Yes. You need a Telegram account to create a bot via @BotFather. The bot is what Posthive uses to post to your channel — no OAuth or Meta approval required." },
-      { q: "Can I post to private Telegram channels?", a: "Yes. Private channels work with their numeric ID (e.g. -1001234567890) instead of a username. Posthive accepts both formats." },
-      { q: "What media types does Posthive support on Telegram?", a: "Single images with captions, multi-image media groups (up to 10), and video posts with captions. Text-only posts are also supported up to 4,096 characters." },
-      { q: "Can one bot post to multiple channels?", a: "Yes. A single Telegram bot can be added as an admin to multiple channels. In Posthive, connect each channel as a separate account using the same bot token with different channel usernames." },
+      { q: "Do I need a Telegram account to use this?", a: "Yes. You need a Telegram account to create a bot via @BotFather. The bot is what Lilt uses to post to your channel — no OAuth or Meta approval required." },
+      { q: "Can I post to private Telegram channels?", a: "Yes. Private channels work with their numeric ID (e.g. -1001234567890) instead of a username. Lilt accepts both formats." },
+      { q: "What media types does Lilt support on Telegram?", a: "Single images with captions, multi-image media groups (up to 10), and video posts with captions. Text-only posts are also supported up to 4,096 characters." },
+      { q: "Can one bot post to multiple channels?", a: "Yes. A single Telegram bot can be added as an admin to multiple channels. In Lilt, connect each channel as a separate account using the same bot token with different channel usernames." },
     ],
   },
   discord: {
@@ -427,8 +427,8 @@ const PLATFORMS: Record<string, PlatformData> = {
     domain: "discord.com",
     color: "#5865F2",
     headline: "Schedule Discord announcements without staying online",
-    subheadline: "Post to your Discord server channels on a consistent schedule. Write your message in Posthive, pick a time, and let it publish via webhook — no manual posting needed.",
-    metaDescription: "Schedule messages to Discord channels via webhook. Write in Posthive, pick a time, and let it publish automatically — no manual posting.",
+    subheadline: "Post to your Discord server channels on a consistent schedule. Write your message in Lilt, pick a time, and let it publish via webhook — no manual posting needed.",
+    metaDescription: "Schedule messages to Discord channels via webhook. Write in Lilt, pick a time, and let it publish automatically — no manual posting.",
     supports: [
       { label: "Text posts up to 2,000 chars", icon: "text" as IconKey },
       { label: "Single image with message", icon: "image" as IconKey },
@@ -438,23 +438,23 @@ const PLATFORMS: Record<string, PlatformData> = {
       { label: "Per-account text override", icon: "override" as IconKey },
     ],
     steps: [
-      { n: "01", title: "Create a Discord app and bot", desc: "Go to discord.com/developers, create a new application named Posthive, add a bot, and copy the bot token." },
+      { n: "01", title: "Create a Discord app and bot", desc: "Go to discord.com/developers, create a new application named Lilt, add a bot, and copy the bot token." },
       { n: "02", title: "Add env vars and connect", desc: "Add DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, DISCORD_BOT_TOKEN, and DISCORD_REDIRECT_URI to your .env. Then click Connect Discord on the Accounts page." },
-      { n: "03", title: "Authorise and pick a channel", desc: "Discord's OAuth page lets you choose which server to add the bot to. Back in Posthive, pick the channel to post to. A webhook is created automatically." },
+      { n: "03", title: "Authorise and pick a channel", desc: "Discord's OAuth page lets you choose which server to add the bot to. Back in Lilt, pick the channel to post to. A webhook is created automatically." },
     ],
     note: "Posts are sent via a webhook created automatically when you connect a channel. This avoids the bot badge on messages and gives cleaner attribution in Discord.",
     image: "/screenshots/platform-discord.png",
-    imageAlt: "Posthive composer Discord channel post scheduling",
+    imageAlt: "Lilt composer Discord channel post scheduling",
     why: [
-      { title: "Keep your community updated without manual effort", desc: "Product updates, blog posts, weekly digests — schedule them ahead of time and let Posthive post to your Discord server at the right moment. No need to be online." },
-      { title: "Webhook-based posting for clean messages", desc: "Posthive auto-creates a channel webhook when you connect. Messages post under the Posthive name without a heavy bot badge, keeping your announcement channel looking clean." },
-      { title: "Images and video in every post", desc: "Attach up to 10 images or a video to your Discord post. Posthive uploads them directly to the channel so they render inline — no external links needed." },
+      { title: "Keep your community updated without manual effort", desc: "Product updates, blog posts, weekly digests — schedule them ahead of time and let Lilt post to your Discord server at the right moment. No need to be online." },
+      { title: "Webhook-based posting for clean messages", desc: "Lilt auto-creates a channel webhook when you connect. Messages post under the Lilt name without a heavy bot badge, keeping your announcement channel looking clean." },
+      { title: "Images and video in every post", desc: "Attach up to 10 images or a video to your Discord post. Lilt uploads them directly to the channel so they render inline — no external links needed." },
     ],
     faq: [
-      { q: "Do I need a Discord bot to use Posthive with Discord?", a: "Yes. You create a free Discord application and bot at discord.com/developers. The bot token goes in your Posthive .env file. The OAuth flow then lets users add the bot to their server and pick a channel." },
+      { q: "Do I need a Discord bot to use Lilt with Discord?", a: "Yes. You create a free Discord application and bot at discord.com/developers. The bot token goes in your Lilt .env file. The OAuth flow then lets users add the bot to their server and pick a channel." },
       { q: "Why does the post show an APP label in Discord?", a: "Discord shows an APP label on all programmatic posts — whether via bot or webhook. This is a Discord platform-level requirement that cannot be removed. All Discord scheduling tools work the same way." },
-      { q: "Can I post to multiple Discord channels?", a: "Yes. Each channel you connect in Posthive becomes a separate account. You can select multiple channels in the compose window and post to all of them at once." },
-      { q: "What happens if webhook creation fails?", a: "Posthive automatically falls back to direct bot token posting so your post still goes through. The webhook is a best-effort optimisation, not a hard requirement." },
+      { q: "Can I post to multiple Discord channels?", a: "Yes. Each channel you connect in Lilt becomes a separate account. You can select multiple channels in the compose window and post to all of them at once." },
+      { q: "What happens if webhook creation fails?", a: "Lilt automatically falls back to direct bot token posting so your post still goes through. The webhook is a best-effort optimisation, not a hard requirement." },
     ],
   },
   nostr: {
@@ -462,8 +462,8 @@ const PLATFORMS: Record<string, PlatformData> = {
     domain: "nostr.com",
     color: "#8B5CF6",
     headline: "Schedule Nostr notes without staying online",
-    subheadline: "Publish to the decentralized social web on a consistent schedule. Write your notes in Posthive, set a time, and let it broadcast to Nostr relays — no OAuth, no approval needed.",
-    metaDescription: "Schedule Nostr notes to broadcast across public relays. No OAuth needed — just your nsec key. Write ahead, set a time, let Posthive publish.",
+    subheadline: "Publish to the decentralized social web on a consistent schedule. Write your notes in Lilt, set a time, and let it broadcast to Nostr relays — no OAuth, no approval needed.",
+    metaDescription: "Schedule Nostr notes to broadcast across public relays. No OAuth needed — just your nsec key. Write ahead, set a time, let Lilt publish.",
     supports: [
       { label: "Text notes up to 10,000 chars", icon: "text" as IconKey },
       { label: "Images appended as URLs (NIP-92 imeta)", icon: "image" as IconKey },
@@ -473,23 +473,23 @@ const PLATFORMS: Record<string, PlatformData> = {
       { label: "Per-account text override", icon: "override" as IconKey },
     ],
     steps: [
-      { n: "01", title: "Get your nsec private key", desc: "Open any Nostr client (Primal, Damus, Amethyst) and export your nsec private key. Or generate a brand-new keypair directly in Posthive." },
-      { n: "02", title: "Connect in Posthive", desc: "Paste your nsec1... key into the Connect Nostr dialog. Your profile name and photo are fetched automatically from relays." },
-      { n: "03", title: "Write and schedule your note", desc: "Compose in Posthive's editor. Pick a publish time and Posthive broadcasts your Kind 1 note to Damus, Nostr.band, nos.lol, and Snort relays." },
+      { n: "01", title: "Get your nsec private key", desc: "Open any Nostr client (Primal, Damus, Amethyst) and export your nsec private key. Or generate a brand-new keypair directly in Lilt." },
+      { n: "02", title: "Connect in Lilt", desc: "Paste your nsec1... key into the Connect Nostr dialog. Your profile name and photo are fetched automatically from relays." },
+      { n: "03", title: "Write and schedule your note", desc: "Compose in Lilt's editor. Pick a publish time and Lilt broadcasts your Kind 1 note to Damus, Nostr.band, nos.lol, and Snort relays." },
     ],
     note: "No OAuth redirect or server-side app credentials needed. Your nsec is stored AES-256-GCM encrypted per-user and never logged or exposed.",
     image: "/screenshots/platform-nostr.png",
-    imageAlt: "Posthive composer Nostr note scheduling",
+    imageAlt: "Lilt composer Nostr note scheduling",
     why: [
-      { title: "No approval, no OAuth, no gatekeeping", desc: "Nostr is a keypair-based protocol. There's no company to approve your app, no OAuth scopes to request, no API key waiting list. Paste your nsec, and you're posting. Posthive is one of the only schedulers in the world that supports Nostr." },
-      { title: "Publish to multiple relays simultaneously", desc: "A Nostr note is only as visible as the relays it reaches. Posthive broadcasts to Damus, Nostr.band, nos.lol, and Snort relay simultaneously — maximising reach without any extra effort on your part." },
-      { title: "Your keys stay yours", desc: "Posthive stores your nsec encrypted with AES-256-GCM — the same standard used in banking. It is never logged, never exposed in API responses, and never visible to anyone but you. You can also self-host Posthive if you want complete control." },
+      { title: "No approval, no OAuth, no gatekeeping", desc: "Nostr is a keypair-based protocol. There's no company to approve your app, no OAuth scopes to request, no API key waiting list. Paste your nsec, and you're posting. Lilt is one of the only schedulers in the world that supports Nostr." },
+      { title: "Publish to multiple relays simultaneously", desc: "A Nostr note is only as visible as the relays it reaches. Lilt broadcasts to Damus, Nostr.band, nos.lol, and Snort relay simultaneously — maximising reach without any extra effort on your part." },
+      { title: "Your keys stay yours", desc: "Lilt stores your nsec encrypted with AES-256-GCM — the same standard used in banking. It is never logged, never exposed in API responses, and never visible to anyone but you. You can also self-host Lilt if you want complete control." },
     ],
     faq: [
-      { q: "What is a Nostr scheduler?", a: "A Nostr scheduler is a tool that lets you write Nostr notes (Kind 1 events) in advance and publish them to relays at a scheduled time. Posthive is one of the only social media schedulers that supports Nostr." },
-      { q: "Is it safe to paste my nsec into Posthive?", a: "Your nsec is encrypted with AES-256-GCM before being stored. It is never logged or returned in API responses. If you prefer zero trust, you can self-host Posthive on your own server — the source code is fully open on GitHub." },
-      { q: "Can I generate a new Nostr keypair in Posthive?", a: "Yes. If you don't have a Nostr keypair yet, Posthive can generate one for you. Your new npub and nsec are shown once — save them in a password manager before closing the dialog." },
-      { q: "Which relays does Posthive publish to?", a: "Posthive publishes to relay.damus.io, relay.nostr.band, nos.lol, and relay.snort.social by default. These are among the highest-uptime public relays on the network." },
+      { q: "What is a Nostr scheduler?", a: "A Nostr scheduler is a tool that lets you write Nostr notes (Kind 1 events) in advance and publish them to relays at a scheduled time. Lilt is one of the only social media schedulers that supports Nostr." },
+      { q: "Is it safe to paste my nsec into Lilt?", a: "Your nsec is encrypted with AES-256-GCM before being stored. It is never logged or returned in API responses. If you prefer zero trust, you can self-host Lilt on your own server — the source code is fully open on GitHub." },
+      { q: "Can I generate a new Nostr keypair in Lilt?", a: "Yes. If you don't have a Nostr keypair yet, Lilt can generate one for you. Your new npub and nsec are shown once — save them in a password manager before closing the dialog." },
+      { q: "Which relays does Lilt publish to?", a: "Lilt publishes to relay.damus.io, relay.nostr.band, nos.lol, and relay.snort.social by default. These are among the highest-uptime public relays on the network." },
     ],
   },
   tumblr: {
@@ -497,7 +497,7 @@ const PLATFORMS: Record<string, PlatformData> = {
     domain: "tumblr.com",
     color: "#35465c",
     headline: "Schedule Tumblr posts without staying logged in",
-    subheadline: "Write your blog posts in Posthive, pick a publish time, and let Posthive push them to your Tumblr blog automatically text, images, and all.",
+    subheadline: "Write your blog posts in Lilt, pick a publish time, and let Lilt push them to your Tumblr blog automatically text, images, and all.",
     supports: [
       { label: "Text posts up to 4,096 chars", icon: "text" as IconKey },
       { label: "Images in NPF format", icon: "image" as IconKey },
@@ -506,23 +506,23 @@ const PLATFORMS: Record<string, PlatformData> = {
       { label: "Per-account text override", icon: "override" as IconKey },
     ],
     steps: [
-      { n: "01", title: "Register a Tumblr app", desc: "Go to tumblr.com/oauth/apps and register a new application. Set the callback URL to your Posthive API domain + /auth/tumblr/callback." },
+      { n: "01", title: "Register a Tumblr app", desc: "Go to tumblr.com/oauth/apps and register a new application. Set the callback URL to your Lilt API domain + /auth/tumblr/callback." },
       { n: "02", title: "Add env vars", desc: "Add TUMBLR_CONSUMER_KEY, TUMBLR_CONSUMER_SECRET, and TUMBLR_REDIRECT_URI to your .env file." },
-      { n: "03", title: "Connect your blog", desc: "Click Connect Tumblr on the Accounts page. Approve the OAuth prompt and Posthive links to your primary Tumblr blog." },
+      { n: "03", title: "Connect your blog", desc: "Click Connect Tumblr on the Accounts page. Approve the OAuth prompt and Lilt links to your primary Tumblr blog." },
     ],
     note: "Tumblr uses OAuth 1.0a with HMAC-SHA1 — the same auth method as X/Twitter. Tokens do not expire, so you only need to connect once.",
     image: "/screenshots/platform-tumblr.png",
-    imageAlt: "Posthive composer Tumblr post scheduling",
+    imageAlt: "Lilt composer Tumblr post scheduling",
     why: [
-      { title: "A platform Postiz and most schedulers skip", desc: "Tumblr has a large, active creative community that most social schedulers ignore. Posthive is one of the only open-source schedulers that supports Tumblr — giving you access to an audience your competitors aren't reaching." },
-      { title: "No expiring tokens, no re-auth needed", desc: "Tumblr's OAuth 1.0a access tokens never expire. Connect once and Posthive will keep posting without ever asking you to re-authenticate." },
-      { title: "Text and images in every post", desc: "Posthive posts using Tumblr's NPF (Neue Post Format) — supporting rich text blocks and inline images. Your posts render beautifully in Tumblr's native UI." },
+      { title: "A platform Postiz and most schedulers skip", desc: "Tumblr has a large, active creative community that most social schedulers ignore. Lilt is one of the only open-source schedulers that supports Tumblr — giving you access to an audience your competitors aren't reaching." },
+      { title: "No expiring tokens, no re-auth needed", desc: "Tumblr's OAuth 1.0a access tokens never expire. Connect once and Lilt will keep posting without ever asking you to re-authenticate." },
+      { title: "Text and images in every post", desc: "Lilt posts using Tumblr's NPF (Neue Post Format) — supporting rich text blocks and inline images. Your posts render beautifully in Tumblr's native UI." },
     ],
     faq: [
-      { q: "Does Posthive post to my primary blog or all blogs?", a: "Posthive posts to your primary Tumblr blog by default. You can connect additional blogs as separate accounts by going through the OAuth flow again." },
+      { q: "Does Lilt post to my primary blog or all blogs?", a: "Lilt posts to your primary Tumblr blog by default. You can connect additional blogs as separate accounts by going through the OAuth flow again." },
       { q: "Does Tumblr require API approval?", a: "No. Registering a Tumblr app at tumblr.com/oauth/apps is instant — no review process, no waitlist, no business verification. You get your consumer key immediately." },
-      { q: "Can I schedule reblogs?", a: "Not currently. Posthive creates new original posts on your blog. Reblog scheduling is not supported by the Tumblr API for third-party apps." },
-      { q: "What post format does Posthive use?", a: "Posthive uses Tumblr's NPF (Neue Post Format) for all posts. Text is posted as a text block, images are posted as image blocks — all in a single post, rendered natively in Tumblr." },
+      { q: "Can I schedule reblogs?", a: "Not currently. Lilt creates new original posts on your blog. Reblog scheduling is not supported by the Tumblr API for third-party apps." },
+      { q: "What post format does Lilt use?", a: "Lilt uses Tumblr's NPF (Neue Post Format) for all posts. Text is posted as a text block, images are posted as image blocks — all in a single post, rendered natively in Tumblr." },
     ],
   },
   lemmy: {
@@ -530,8 +530,8 @@ const PLATFORMS: Record<string, PlatformData> = {
     domain: "join-lemmy.org",
     color: "#ff6314",
     headline: "Schedule posts to any Lemmy community automatically",
-    subheadline: "Post to federated Lemmy communities on a schedule. Write once in Posthive, pick a time, and let it publish to any instance — lemmy.world, lemmy.ml, beehaw.org, or your own.",
-    metaDescription: "Schedule posts to Lemmy communities on any instance. Write once in Posthive, pick a time, and publish to lemmy.world, beehaw.org, or your own.",
+    subheadline: "Post to federated Lemmy communities on a schedule. Write once in Lilt, pick a time, and let it publish to any instance — lemmy.world, lemmy.ml, beehaw.org, or your own.",
+    metaDescription: "Schedule posts to Lemmy communities on any instance. Write once in Lilt, pick a time, and publish to lemmy.world, beehaw.org, or your own.",
     supports: [
       { label: "Text posts with Markdown body", icon: "text" as IconKey },
       { label: "Image upload via pictrs", icon: "image" as IconKey },
@@ -541,22 +541,22 @@ const PLATFORMS: Record<string, PlatformData> = {
     ],
     steps: [
       { n: "01", title: "Create a Lemmy account", desc: "Sign up on any Lemmy instance — lemmy.world, lemmy.ml, beehaw.org, or any other. No API key or app registration needed." },
-      { n: "02", title: "Connect in Posthive", desc: "Go to Accounts → Connect Lemmy. Enter your instance URL, username, password, and the community to post to (e.g. selfhosted@lemmy.world)." },
-      { n: "03", title: "Compose and schedule", desc: "Write your post in Posthive. The first line becomes the post title, the rest becomes the body. Pick a time and schedule." },
+      { n: "02", title: "Connect in Lilt", desc: "Go to Accounts → Connect Lemmy. Enter your instance URL, username, password, and the community to post to (e.g. selfhosted@lemmy.world)." },
+      { n: "03", title: "Compose and schedule", desc: "Write your post in Lilt. The first line becomes the post title, the rest becomes the body. Pick a time and schedule." },
     ],
-    note: "Lemmy uses username and password authentication — no OAuth flow, no app registration required. Your credentials are stored AES-256-GCM encrypted. Posthive re-authenticates on each post since Lemmy JWTs expire.",
+    note: "Lemmy uses username and password authentication — no OAuth flow, no app registration required. Your credentials are stored AES-256-GCM encrypted. Lilt re-authenticates on each post since Lemmy JWTs expire.",
     image: "/screenshots/platform-lemmy.png",
-    imageAlt: "Posthive composer Lemmy community post scheduling",
+    imageAlt: "Lilt composer Lemmy community post scheduling",
     why: [
       { title: "Reach the federated open-source community", desc: "Lemmy's selfhosted, opensource, and programming communities are highly engaged. Schedule your project updates, releases, and announcements to reach developers who actually care about open-source software." },
       { title: "No app registration or API keys", desc: "Unlike most platforms, Lemmy requires no developer account, no OAuth app, no approval process. Just a username and password — connect in seconds." },
       { title: "Any instance, any community", desc: "Connect to multiple Lemmy instances and communities as separate accounts. Post the same content to selfhosted@lemmy.world and opensource@lemmy.ml simultaneously." },
     ],
     faq: [
-      { q: "Does Posthive work with any Lemmy instance?", a: "Yes. Enter any public Lemmy instance URL (e.g. https://lemmy.world, https://lemmy.ml). The instance must be running Lemmy v0.19+ with a public API." },
-      { q: "How does the post title work?", a: "Lemmy requires a title for every post. Posthive uses the first line of your text as the title (up to 200 characters) and the remaining lines as the post body." },
-      { q: "Can I post to multiple communities?", a: "Yes. Each community you connect becomes a separate account in Posthive. Connect selfhosted@lemmy.world and opensource@beehaw.org as two separate accounts and select both in the composer." },
-      { q: "Is my password stored securely?", a: "Yes. Your Lemmy password is stored AES-256-GCM encrypted in Posthive's database — the same encryption used for all OAuth tokens. It is never logged or transmitted in plain text." },
+      { q: "Does Lilt work with any Lemmy instance?", a: "Yes. Enter any public Lemmy instance URL (e.g. https://lemmy.world, https://lemmy.ml). The instance must be running Lemmy v0.19+ with a public API." },
+      { q: "How does the post title work?", a: "Lemmy requires a title for every post. Lilt uses the first line of your text as the title (up to 200 characters) and the remaining lines as the post body." },
+      { q: "Can I post to multiple communities?", a: "Yes. Each community you connect becomes a separate account in Lilt. Connect selfhosted@lemmy.world and opensource@beehaw.org as two separate accounts and select both in the composer." },
+      { q: "Is my password stored securely?", a: "Yes. Your Lemmy password is stored AES-256-GCM encrypted in Lilt's database — the same encryption used for all OAuth tokens. It is never logged or transmitted in plain text." },
       { q: "Does Lemmy require API approval?", a: "No. Lemmy has a fully open API — no developer account, no app registration, no review process. You only need a regular Lemmy user account on any instance." },
     ],
   },
@@ -565,7 +565,7 @@ const PLATFORMS: Record<string, PlatformData> = {
     domain: "x.com",
     color: "#0f1419",
     headline: "Schedule tweets without watching the clock",
-    subheadline: "Stop posting in real time. Write your tweets ahead of time, schedule them for peak hours, and let Posthive publish while you focus on everything else.",
+    subheadline: "Stop posting in real time. Write your tweets ahead of time, schedule them for peak hours, and let Lilt publish while you focus on everything else.",
     supports: [
       { label: "Text tweets up to 280 chars", icon: "text" as IconKey },
       { label: "Up to 4 images per tweet", icon: "image" as IconKey },
@@ -575,21 +575,21 @@ const PLATFORMS: Record<string, PlatformData> = {
       { label: "OAuth 1.0a secure connection", icon: "lock" as IconKey },
     ],
     steps: [
-      { n: "01", title: "Connect your X account", desc: "Click Connect X in Posthive's Accounts page. Approve the OAuth prompt and your account is linked instantly." },
-      { n: "02", title: "Write your tweet", desc: "Compose in Posthive's editor. The 280-character counter updates live. Attach up to 4 images if needed." },
-      { n: "03", title: "Schedule and publish", desc: "Pick your publish time. Posthive posts via the X API at the exact second. No links allowed — X charges $0.20 per tweet with a URL." },
+      { n: "01", title: "Connect your X account", desc: "Click Connect X in Lilt's Accounts page. Approve the OAuth prompt and your account is linked instantly." },
+      { n: "02", title: "Write your tweet", desc: "Compose in Lilt's editor. The 280-character counter updates live. Attach up to 4 images if needed." },
+      { n: "03", title: "Schedule and publish", desc: "Pick your publish time. Lilt posts via the X API at the exact second. No links allowed — X charges $0.20 per tweet with a URL." },
     ],
     image: "/screenshots/platform-twitter.png",
-    imageAlt: "Posthive composer X Twitter post scheduling",
+    imageAlt: "Lilt composer X Twitter post scheduling",
     why: [
-      { title: "Post at peak hours without watching the clock", desc: "X engagement spikes at specific windows — early morning, lunch, and early evening in your audience's timezone. Posthive lets you write your tweets whenever inspiration hits and schedule them to go live exactly when your audience is most active." },
-      { title: "100 tweets/month included on Pro and Team", desc: "X's API pricing is steep. Posthive absorbs the API cost and includes 100 tweets per month on Pro and Team plans — no extra billing, no per-tweet charges. Links are not supported due to X's API restrictions on the Basic tier." },
-      { title: "Cross-post to 10 other platforms simultaneously", desc: "If you're on X, you're probably also on Bluesky, LinkedIn, or Threads. Posthive lets you write once and post to all of them in one click. Use per-platform overrides to tweak the copy for each network without creating separate posts." },
+      { title: "Post at peak hours without watching the clock", desc: "X engagement spikes at specific windows — early morning, lunch, and early evening in your audience's timezone. Lilt lets you write your tweets whenever inspiration hits and schedule them to go live exactly when your audience is most active." },
+      { title: "100 tweets/month included on Pro and Team", desc: "X's API pricing is steep. Lilt absorbs the API cost and includes 100 tweets per month on Pro and Team plans — no extra billing, no per-tweet charges. Links are not supported due to X's API restrictions on the Basic tier." },
+      { title: "Cross-post to 10 other platforms simultaneously", desc: "If you're on X, you're probably also on Bluesky, LinkedIn, or Threads. Lilt lets you write once and post to all of them in one click. Use per-platform overrides to tweak the copy for each network without creating separate posts." },
     ],
     faq: [
-      { q: "Why can't I include links in X posts via Posthive?", a: "X charges significantly more for API access that allows link posting. Posthive uses the Basic API tier, which does not support tweets containing URLs. This is an X API restriction, not a Posthive limitation." },
+      { q: "Why can't I include links in X posts via Lilt?", a: "X charges significantly more for API access that allows link posting. Lilt uses the Basic API tier, which does not support tweets containing URLs. This is an X API restriction, not a Lilt limitation." },
       { q: "How many tweets can I schedule per month?", a: "Pro and Team plans include 100 tweets per month. This resets on your billing cycle. The limit is shared across all connected X accounts on your plan." },
-      { q: "Can I schedule X threads with Posthive?", a: "Posthive currently supports individual tweets and first comment (reply) automation. Full thread scheduling — multiple sequential replies — is on the roadmap." },
+      { q: "Can I schedule X threads with Lilt?", a: "Lilt currently supports individual tweets and first comment (reply) automation. Full thread scheduling — multiple sequential replies — is on the roadmap." },
       { q: "How do I connect my X account?", a: "Click Connect X in the Accounts page. You're redirected to X's OAuth page to approve access. The connection uses OAuth 1.0a, which is what X requires for posting via the API." },
     ],
   },
@@ -598,7 +598,7 @@ const PLATFORMS: Record<string, PlatformData> = {
     domain: "tiktok.com",
     color: "#010101",
     headline: "Schedule TikTok videos without opening the app",
-    subheadline: "Batch your TikTok content in one sitting, schedule it for peak hours, and let Posthive handle the upload. No phone required — just your video file and a caption.",
+    subheadline: "Batch your TikTok content in one sitting, schedule it for peak hours, and let Lilt handle the upload. No phone required — just your video file and a caption.",
     supports: [
       { label: "Video upload via Content Posting API", icon: "video" as IconKey },
       { label: "Caption up to 2,200 chars", icon: "text" as IconKey },
@@ -608,22 +608,22 @@ const PLATFORMS: Record<string, PlatformData> = {
       { label: "Calendar drag-to-reschedule", icon: "calendar" as IconKey },
     ],
     steps: [
-      { n: "01", title: "Connect your TikTok account", desc: "Click Connect TikTok in Posthive's Accounts page. You're redirected to TikTok's OAuth page to approve access in one click." },
-      { n: "02", title: "Upload your video and write a caption", desc: "Attach an mp4 or mov file in the Posthive composer and write your caption. Up to 2,200 characters supported." },
-      { n: "03", title: "Schedule and publish", desc: "Pick a date and time. Posthive uploads the video to TikTok at the exact scheduled moment via the Content Posting API." },
+      { n: "01", title: "Connect your TikTok account", desc: "Click Connect TikTok in Lilt's Accounts page. You're redirected to TikTok's OAuth page to approve access in one click." },
+      { n: "02", title: "Upload your video and write a caption", desc: "Attach an mp4 or mov file in the Lilt composer and write your caption. Up to 2,200 characters supported." },
+      { n: "03", title: "Schedule and publish", desc: "Pick a date and time. Lilt uploads the video to TikTok at the exact scheduled moment via the Content Posting API." },
     ],
     image: "/screenshots/platform-tiktok.png",
-    imageAlt: "Posthive composer TikTok video scheduling",
+    imageAlt: "Lilt composer TikTok video scheduling",
     why: [
-      { title: "TikTok rewards consistency — schedule in batches", desc: "The TikTok algorithm favours accounts that post regularly and at optimal times. Batch record a week of content, schedule it in Posthive, and let it publish while you focus elsewhere." },
-      { title: "No phone needed to post", desc: "Posthive uploads your video directly via TikTok's Content Posting API. Record once, schedule from your desktop, and the video goes live at your chosen time — no app, no manual upload." },
-      { title: "Cross-post to 15+ other platforms simultaneously", desc: "Post the same video to YouTube Shorts, Instagram Reels, and TikTok in one click from Posthive's composer. Use per-platform overrides to customise captions for each network." },
+      { title: "TikTok rewards consistency — schedule in batches", desc: "The TikTok algorithm favours accounts that post regularly and at optimal times. Batch record a week of content, schedule it in Lilt, and let it publish while you focus elsewhere." },
+      { title: "No phone needed to post", desc: "Lilt uploads your video directly via TikTok's Content Posting API. Record once, schedule from your desktop, and the video goes live at your chosen time — no app, no manual upload." },
+      { title: "Cross-post to 15+ other platforms simultaneously", desc: "Post the same video to YouTube Shorts, Instagram Reels, and TikTok in one click from Lilt's composer. Use per-platform overrides to customise captions for each network." },
     ],
     faq: [
-      { q: "Does Posthive support TikTok image posts?", a: "No. TikTok's Content Posting API only supports video uploads. Image carousels and text-only posts are not available via the API." },
+      { q: "Does Lilt support TikTok image posts?", a: "No. TikTok's Content Posting API only supports video uploads. Image carousels and text-only posts are not available via the API." },
       { q: "What video formats are supported?", a: "mp4 and mov files up to 100MB. For best results use 9:16 aspect ratio (1080×1920) and a duration between 5 seconds and 10 minutes." },
-      { q: "Can I schedule TikTok duets or stitches?", a: "Posthive posts videos with duet and stitch enabled by default. Disabling them on a per-post basis is on the roadmap." },
-      { q: "Why does my post show as self-only after publishing?", a: "TikTok's sandbox environment overrides all posts to self-only visibility. Once the Posthive TikTok app is approved for production, all posts will be published publicly." },
+      { q: "Can I schedule TikTok duets or stitches?", a: "Lilt posts videos with duet and stitch enabled by default. Disabling them on a per-post basis is on the roadmap." },
+      { q: "Why does my post show as self-only after publishing?", a: "TikTok's sandbox environment overrides all posts to self-only visibility. Once the Lilt TikTok app is approved for production, all posts will be published publicly." },
     ],
   },
 };
@@ -642,17 +642,17 @@ function PageImage({ src, alt }: { src: string; alt: string; aspectRatio?: strin
 // ── Platform mockup samples ─────────────────────────────────────────────────
 
 const PLATFORM_SAMPLES: Record<string, { text: string; count: number; limit: number | string; showImages: boolean; authLabel: string; mediaLabel: string }> = {
-  bluesky:   { text: "Shipping features faster than ever with Posthive. The async workflow is a game-changer.", count: 88, limit: 300, showImages: true, authLabel: "App password", mediaLabel: "4 images" },
+  bluesky:   { text: "Shipping features faster than ever with Lilt. The async workflow is a game-changer.", count: 88, limit: 300, showImages: true, authLabel: "App password", mediaLabel: "4 images" },
   threads:   { text: "Sunday reset thread. Six things I'm carrying into the week 👇", count: 63, limit: 500, showImages: true, authLabel: "Meta OAuth", mediaLabel: "10 images" },
   instagram: { text: "New collection drop 🎨 Every piece is one-of-a-kind. Tap to see the full series.", count: 80, limit: 2200, showImages: true, authLabel: "Meta OAuth", mediaLabel: "Reels + Stories" },
-  linkedin:  { text: "3 lessons learned from automating our content pipeline with Posthive. We used to spend 90 minutes a day cross-posting. Now it's 10.", count: 135, limit: 3000, showImages: true, authLabel: "LinkedIn OAuth", mediaLabel: "9 images" },
+  linkedin:  { text: "3 lessons learned from automating our content pipeline with Lilt. We used to spend 90 minutes a day cross-posting. Now it's 10.", count: 135, limit: 3000, showImages: true, authLabel: "LinkedIn OAuth", mediaLabel: "9 images" },
   mastodon:  { text: "Open source, open web. Shipped a new feature today — all the details in the thread below 🧵", count: 91, limit: 500, showImages: true, authLabel: "OAuth 2.0", mediaLabel: "Image + Video" },
   youtube:   { text: "How I Automated My Entire Social Media Strategy (in 1 hour)", count: 57, limit: 100, showImages: false, authLabel: "Google OAuth", mediaLabel: "Video upload" },
-  facebook:  { text: "Big update on our content strategy. We've been using Posthive for 3 months now — here's what changed:", count: 93, limit: "63k", showImages: true, authLabel: "Meta OAuth", mediaLabel: "Photo + Video" },
+  facebook:  { text: "Big update on our content strategy. We've been using Lilt for 3 months now — here's what changed:", count: 93, limit: "63k", showImages: true, authLabel: "Meta OAuth", mediaLabel: "Photo + Video" },
   pinterest: { text: "10 desk setups that actually boost productivity → link in bio", count: 58, limit: 500, showImages: true, authLabel: "Pinterest OAuth", mediaLabel: "Image required" },
   telegram:  { text: "📡 Weekly digest is live. New MCP integrations, scheduling tips, and community highlights.", count: 89, limit: 4096, showImages: true, authLabel: "Bot token", mediaLabel: "10 images" },
-  discord:   { text: "📣 New release! Posthive now supports Discord scheduling via webhook. No more manual announcements.", count: 93, limit: 2000, showImages: true, authLabel: "Bot + webhook", mediaLabel: "10 images" },
-  nostr:     { text: "The open social web is growing. Shipped Nostr support in Posthive — schedule Kind 1 notes across 4 relays.", count: 107, limit: "10k", showImages: false, authLabel: "Keypair (nsec)", mediaLabel: "NIP-92 images" },
+  discord:   { text: "📣 New release! Lilt now supports Discord scheduling via webhook. No more manual announcements.", count: 93, limit: 2000, showImages: true, authLabel: "Bot + webhook", mediaLabel: "10 images" },
+  nostr:     { text: "The open social web is growing. Shipped Nostr support in Lilt — schedule Kind 1 notes across 4 relays.", count: 107, limit: "10k", showImages: false, authLabel: "Keypair (nsec)", mediaLabel: "NIP-92 images" },
   tumblr:    { text: "new post: why I switched from Buffer to a self-hosted scheduler (and what I learned)", count: 82, limit: 4096, showImages: true, authLabel: "OAuth 1.0a", mediaLabel: "NPF images" },
   twitter:   { text: "shipped: drag-to-reschedule calendar is live. move posts around with one drag — no more manual edits", count: 97, limit: 280, showImages: true, authLabel: "OAuth 1.0a", mediaLabel: "4 images" },
   tiktok:    { text: "New tutorial just dropped — 60 seconds to understand why async content beats live posting every time 🎬", count: 107, limit: 2200, showImages: false, authLabel: "TikTok OAuth", mediaLabel: "Video required" },
@@ -670,7 +670,7 @@ function PlatformMockup({ platform, name, color }: { platform: string; name: str
       <div className="flex items-center justify-between border-b border-border px-4.5 py-3.5">
         <div className="flex items-center gap-2.5">
           <PlatformIcon platform={platform} size={16} />
-          <span className="type-body-m-s text-fg">Posthive · {name}</span>
+          <span className="type-body-m-s text-fg">Lilt · {name}</span>
         </div>
         <div className="rounded-sm border border-brand-400 bg-brand-100 px-2 py-0.5 type-body-sb-xxs tracking-widest text-brand-800">DRAFT</div>
       </div>
@@ -729,11 +729,11 @@ export async function generateMetadata({ params }: { params: Promise<{ platform:
   const data = PLATFORMS[platform];
   if (!data) return {};
   return {
-    title: data.metaTitle ?? `${data.name} Scheduler | Posthive`,
+    title: data.metaTitle ?? `${data.name} Scheduler | Lilt`,
     description: data.metaDescription ?? data.subheadline,
     alternates: { canonical: `${WEB_URL}/platforms/${platform}` },
     openGraph: {
-      title: data.metaTitle ?? `${data.name} Scheduler | Posthive`,
+      title: data.metaTitle ?? `${data.name} Scheduler | Lilt`,
       description: data.metaDescription ?? data.subheadline,
       url: `${WEB_URL}/platforms/${platform}`,
       images: [
@@ -741,13 +741,13 @@ export async function generateMetadata({ params }: { params: Promise<{ platform:
           url: `/api/og?title=${encodeURIComponent(data.name + " Scheduler")}&desc=${encodeURIComponent(data.subheadline)}`,
           width: 1200,
           height: 630,
-          alt: `${data.name} Scheduler — Posthive`,
+          alt: `${data.name} Scheduler — Lilt`,
         },
       ],
     },
     twitter: {
       card: "summary_large_image" as const,
-      title: `${data.name} Scheduler | Posthive`,
+      title: `${data.name} Scheduler | Lilt`,
       description: data.metaDescription ?? data.subheadline,
     },
   };
@@ -848,12 +848,12 @@ export default async function PlatformPage({ params }: { params: Promise<{ platf
       <section className={SECTION}>
         <div className="grid grid-cols-1 items-start gap-7 md:gap-10 lg:grid-cols-[1fr_1.4fr] lg:gap-20">
           <div className="lg:sticky lg:top-25">
-            <span className={KICKER}>What Posthive supports</span>
+            <span className={KICKER}>What Lilt supports</span>
             <h2 className={cn(H2, "mb-5")}>
               Native, not glued on.
             </h2>
             <p className="type-body-r-m text-muted">
-              Every {data.name} feature Posthive supports is implemented against the native {data.name} API — not workarounds, not browser automation.
+              Every {data.name} feature Lilt supports is implemented against the native {data.name} API — not workarounds, not browser automation.
             </p>
           </div>
           <ul className="grid grid-cols-1 md:grid-cols-2">
@@ -875,7 +875,7 @@ export default async function PlatformPage({ params }: { params: Promise<{ platf
       <section className={SECTION}>
         <div className="mb-8 flex flex-wrap items-baseline justify-between gap-4">
           <div>
-            <span className={KICKER}>In Posthive</span>
+            <span className={KICKER}>In Lilt</span>
             <h2 className="type-head-sb-5 tracking-tight md:type-head-sb-3">Schedule {data.name} from one composer.</h2>
           </div>
           <Link href={registerUrl} className="type-body-r-s text-brand-800 transition-colors hover:text-brand-900">Try it yourself</Link>
@@ -883,7 +883,7 @@ export default async function PlatformPage({ params }: { params: Promise<{ platf
         <div className="w-full overflow-hidden rounded-2xl">
           <PageImage src={data.image} alt={data.imageAlt} />
         </div>
-        <p className="mt-3 type-body-r-xs text-muted">Fig. 01 — Posthive composer showing {data.name} post preview</p>
+        <p className="mt-3 type-body-r-xs text-muted">Fig. 01 — Lilt composer showing {data.name} post preview</p>
       </section>
 
       <Rule />
@@ -926,7 +926,7 @@ export default async function PlatformPage({ params }: { params: Promise<{ platf
       {/* ── Why section ── */}
       {data.why && data.why.length > 0 && (
         <section className={SECTION}>
-          <span className={KICKER}>Why use Posthive for {data.name}</span>
+          <span className={KICKER}>Why use Lilt for {data.name}</span>
           <h2 className={cn(H2, "mb-10 max-w-lg")}>
             Built for {data.name} from day one.
           </h2>
@@ -973,7 +973,7 @@ export default async function PlatformPage({ params }: { params: Promise<{ platf
           {data.name} is one of thirteen platforms.
         </h2>
         <p className="mb-8 max-w-xl type-body-r-m text-muted">
-          Posthive also posts to Bluesky, Threads, Instagram, LinkedIn, Mastodon, Pixelfed, YouTube, Facebook Pages, Pinterest, Telegram, Nostr, Discord, and Tumblr — all from the same composer.
+          Lilt also posts to Bluesky, Threads, Instagram, LinkedIn, Mastodon, Pixelfed, YouTube, Facebook Pages, Pinterest, Telegram, Nostr, Discord, and Tumblr — all from the same composer.
         </p>
         <div className="mb-8 flex flex-wrap gap-2">
           {(["bluesky", "threads", "instagram", "linkedin", "mastodon", "pixelfed", "youtube", "facebook", "pinterest", "telegram", "twitter", "nostr", "discord", "tumblr"] as const)

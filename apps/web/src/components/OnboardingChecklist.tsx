@@ -249,7 +249,7 @@ export function OnboardingChecklist() {
         {allDone && (
           <div className="mt-2 mb-2.5 rounded-xl bg-green-50 px-3.5 py-2.5 text-center">
             <p className="type-body-sb-s text-green-700">You&apos;re all set! 🎉</p>
-            <p className="mt-0.5 type-body-r-xs text-green-700">Posthive is ready to post.</p>
+            <p className="mt-0.5 type-body-r-xs text-green-700">Lilt is ready to post.</p>
           </div>
         )}
         <button

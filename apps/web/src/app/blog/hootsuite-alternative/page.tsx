@@ -14,9 +14,9 @@ const articleSchema = {
   description: "Hootsuite starts at $99/month. Here are 5 alternatives that cost less, support more platforms, and one that's free to self-host.",
   datePublished: "2026-07-07",
   dateModified: "2026-08-01",
-  image: `${WEB_URL}/og/landingogimage.jpg`,
+  image: `${WEB_URL}/api/og?layout=home&title=Lilt%20-%20Social%20Media%20Scheduler&desc=Write%20once%2C%20publish%20everywhere.`,
   author: { "@type": "Person", name: "Guna", url: "https://x.com/gunaa_dev" },
-  publisher: { "@type": "Organization", name: "Posthive", url: WEB_URL },
+  publisher: { "@type": "Organization", name: "Lilt", url: WEB_URL },
   url: `${WEB_URL}/blog/hootsuite-alternative`,
 };
 
@@ -32,45 +32,45 @@ const faqSchema = {
     {
       "@type": "Question",
       name: "What is the cheapest Hootsuite alternative?",
-      acceptedAnswer: { "@type": "Answer", text: "If you self-host Posthive, the cost is effectively zero — just your hosting infrastructure. The hosted Posthive plan starts at $9/month with no per-account pricing." },
+      acceptedAnswer: { "@type": "Answer", text: "If you self-host Lilt, the cost is effectively zero — just your hosting infrastructure. The hosted Lilt plan starts at $9/month with no per-account pricing." },
     },
     {
       "@type": "Question",
-      name: "Does Posthive support bulk scheduling like Hootsuite?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. Posthive has a CSV bulk scheduler — upload a spreadsheet with dates, text, and platform targets and it schedules every row automatically. This is available on all plans." },
+      name: "Does Lilt support bulk scheduling like Hootsuite?",
+      acceptedAnswer: { "@type": "Answer", text: "Yes. Lilt has a CSV bulk scheduler — upload a spreadsheet with dates, text, and platform targets and it schedules every row automatically. This is available on all plans." },
     },
     {
       "@type": "Question",
-      name: "Can Posthive replace Hootsuite for agencies?",
-      acceptedAnswer: { "@type": "Answer", text: "For most agency workflows — scheduling, content calendars, multi-platform posting — yes. Posthive covers the core scheduling stack. Deep analytics and team role management at enterprise scale are areas where Hootsuite still has an edge." },
+      name: "Can Lilt replace Hootsuite for agencies?",
+      acceptedAnswer: { "@type": "Answer", text: "For most agency workflows — scheduling, content calendars, multi-platform posting — yes. Lilt covers the core scheduling stack. Deep analytics and team role management at enterprise scale are areas where Hootsuite still has an edge." },
     },
     {
       "@type": "Question",
       name: "Is there a free Hootsuite alternative?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. Posthive is open source and free to self-host — you only pay for your own server (typically $5-10/month on Railway or Hetzner). Buffer also has a free plan covering 3 channels. Metricool has a free tier for 1 brand." },
+      acceptedAnswer: { "@type": "Answer", text: "Yes. Lilt is open source and free to self-host — you only pay for your own server (typically $5-10/month on Railway or Hetzner). Buffer also has a free plan covering 3 channels. Metricool has a free tier for 1 brand." },
     },
     {
       "@type": "Question",
-      name: "What platforms does Posthive support that Hootsuite doesn't?",
-      acceptedAnswer: { "@type": "Answer", text: "Posthive supports Bluesky, Mastodon, Pixelfed, Threads, Telegram, Nostr, Discord, Tumblr, and Lemmy — none of which are available on Hootsuite. Hootsuite focuses on mainstream platforms (Twitter, Facebook, Instagram, LinkedIn, Pinterest, TikTok)." },
+      name: "What platforms does Lilt support that Hootsuite doesn't?",
+      acceptedAnswer: { "@type": "Answer", text: "Lilt supports Bluesky, Mastodon, Pixelfed, Threads, Telegram, Nostr, Discord, Tumblr, and Lemmy — none of which are available on Hootsuite. Hootsuite focuses on mainstream platforms (Twitter, Facebook, Instagram, LinkedIn, Pinterest, TikTok)." },
     },
   ],
 };
 
 export const metadata: Metadata = {
-  title: "5 Best Hootsuite Alternatives in 2026 | Posthive",
+  title: "5 Best Hootsuite Alternatives in 2026 | Lilt",
   description: "Hootsuite starts at $99/month. Here are 5 alternatives that cost less, support more platforms, and one that's completely free to self-host.",
-  keywords: ["Hootsuite alternative", "Hootsuite alternatives 2026", "cheap Hootsuite alternative", "open source Hootsuite alternative", "free Hootsuite alternative", "Hootsuite vs Posthive"],
+  keywords: ["Hootsuite alternative", "Hootsuite alternatives 2026", "cheap Hootsuite alternative", "open source Hootsuite alternative", "free Hootsuite alternative", "Hootsuite vs Lilt"],
   alternates: { canonical: `${WEB_URL}/blog/hootsuite-alternative` },
   openGraph: {
-    title: "5 Best Hootsuite Alternatives in 2026 | Posthive",
+    title: "5 Best Hootsuite Alternatives in 2026 | Lilt",
     description: "Hootsuite starts at $99/month. Here are 5 alternatives that cost less, support more platforms, and one that's completely free to self-host.",
     url: `${WEB_URL}/blog/hootsuite-alternative`,
     images: [{ url: "/api/og?layout=post&title=5+Best+Hootsuite+Alternatives&desc=Cheaper+%C2%B7+Open+Source+%C2%B7+More+Platforms&badge=Comparison&date=July+7%2C+2026", width: 1200, height: 630 }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "5 Best Hootsuite Alternatives in 2026 | Posthive",
+    title: "5 Best Hootsuite Alternatives in 2026 | Lilt",
     description: "Hootsuite starts at $99/month. Here are 5 alternatives that cost less, support more platforms, and one that's completely free to self-host.",
   },
 };
@@ -78,11 +78,11 @@ export const metadata: Metadata = {
 // Price card and "best for" tag colors, keyed by item.
 const PRICE_TONE: Record<string, { card: string; price: string }> = {
   "Hootsuite Professional": { card: "border-red-200", price: "text-red-600" },
-  "Posthive Creator": { card: "border-green-200", price: "text-green-700" },
+  "Lilt Creator": { card: "border-green-200", price: "text-green-700" },
 };
 
 const TAG_TONE: Record<string, string> = {
-  Posthive: "bg-green-50 text-green-700",
+  Lilt: "bg-green-50 text-green-700",
   Buffer: "bg-blue-50 text-blue-700",
   Later: "bg-red-50 text-red-600",
   Metricool: "bg-brand-100 text-brand-800",
@@ -114,14 +114,14 @@ export default function HootsuiteAlternativePage() {
           </p>
 
           <p>
-            If you&apos;re paying $99/month to schedule posts and you&apos;re not a 50-person marketing team, you&apos;re almost certainly overpaying. Here&apos;s how Posthive compares — and when it might be the right switch.
+            If you&apos;re paying $99/month to schedule posts and you&apos;re not a 50-person marketing team, you&apos;re almost certainly overpaying. Here&apos;s how Lilt compares — and when it might be the right switch.
           </p>
 
           {/* Price callout */}
           <div className="my-8 grid grid-cols-1 gap-3 sm:grid-cols-2">
             {[
               { label: "Hootsuite Professional", price: "$99/mo", sub: "1 user · 10 accounts" },
-              { label: "Posthive Creator", price: "$9/mo", sub: "All platforms · no per-account fee" },
+              { label: "Lilt Creator", price: "$9/mo", sub: "All platforms · no per-account fee" },
             ].map((p) => (
               <div key={p.label} className={cn("card px-4 py-5 text-center", PRICE_TONE[p.label].card)}>
                 <div className="mb-2 type-body-sb-xs text-muted">{p.label}</div>
@@ -144,7 +144,7 @@ export default function HootsuiteAlternativePage() {
           </p>
 
           <h2>
-            Hootsuite vs Posthive: head-to-head
+            Hootsuite vs Lilt: head-to-head
           </h2>
 
           <div className="mb-8 overflow-x-auto">
@@ -153,7 +153,7 @@ export default function HootsuiteAlternativePage() {
                 <tr>
                   <th>Feature</th>
                   <th className="text-center">Hootsuite</th>
-                  <th className="text-center text-brand-800">Posthive</th>
+                  <th className="text-center text-brand-800">Lilt</th>
                 </tr>
               </thead>
               <tbody>
@@ -193,7 +193,7 @@ export default function HootsuiteAlternativePage() {
             {[
               {
                 rank: "01",
-                name: "Posthive",
+                name: "Lilt",
                 tag: "Best overall",
                 price: "From $9/mo · Free to self-host",
                 desc: "Covers 14 platforms including Bluesky, Mastodon, Pixelfed, Threads, Telegram, and Nostr — platforms Hootsuite ignores entirely. Open source (AGPL-3.0), self-hostable, per-platform overrides, bulk CSV scheduling, and first comment scheduling. Best pick if you post to the fediverse or want to own your data.",
@@ -248,7 +248,7 @@ export default function HootsuiteAlternativePage() {
           </p>
 
           <p>
-            Posthive is <strong>AGPL-3.0</strong> — the full source code is public, auditable, and forkable. OAuth credentials are AES-256-GCM encrypted at rest. Self-hosted users keep everything on their own infrastructure. There is no vendor lock-in.
+            Lilt is <strong>AGPL-3.0</strong> — the full source code is public, auditable, and forkable. OAuth credentials are AES-256-GCM encrypted at rest. Self-hosted users keep everything on their own infrastructure. There is no vendor lock-in.
           </p>
 
           <h2>
@@ -260,7 +260,7 @@ export default function HootsuiteAlternativePage() {
           </p>
 
           <p>
-            But if you&apos;re a solo creator, a founder, or a small team who just wants a reliable scheduler that covers all the platforms you actually use — Posthive will do more, cost less, and give you back control.
+            But if you&apos;re a solo creator, a founder, or a small team who just wants a reliable scheduler that covers all the platforms you actually use — Lilt will do more, cost less, and give you back control.
           </p>
 
           <h2>
@@ -300,7 +300,7 @@ export default function HootsuiteAlternativePage() {
                 { href: "/blog/buffer-alternative-open-source", label: "The best open-source Buffer alternative in 2026" },
                 { href: "/blog/best-social-media-scheduler", label: "The best social media schedulers in 2026 compared" },
                 { href: "/platforms/bluesky", label: "Schedule Bluesky posts — a platform Hootsuite doesn't support" },
-                { href: "/platforms/mastodon", label: "Schedule to any Mastodon instance with Posthive" },
+                { href: "/platforms/mastodon", label: "Schedule to any Mastodon instance with Lilt" },
                 { href: "/platforms/linkedin", label: "Stay consistent on LinkedIn without logging in every day" },
               ].map(({ href, label }) => (
                 <Link key={href} href={href} className="flex items-center gap-2 type-body-r-s text-brand-800 transition-colors hover:text-brand-900">
@@ -319,7 +319,7 @@ export default function HootsuiteAlternativePage() {
             <Link key={label} href={href} className="type-body-r-s text-muted transition-colors hover:text-fg">{label}</Link>
           ))}
         </div>
-        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Posthive · AGPL-3.0</p>
+        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Lilt · AGPL-3.0</p>
       </footer>
     </div>
   );

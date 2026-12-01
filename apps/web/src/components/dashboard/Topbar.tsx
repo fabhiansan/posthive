@@ -54,11 +54,11 @@ export function TopbarActions({ fullName, avatarUrl, today }: ActionsProps) {
 }
 
 type Props = ActionsProps & {
-  /** The whole greeting ("Good morning, Puteri"); without it, "Welcome to Postly, Puteri". */
+  /** The whole greeting ("Good morning, Puteri"); without it, "Welcome to Lilt, Puteri". */
   greeting?: string;
   /** The person's first name, for the greeting. */
   firstName: string;
-  /** The product name: "Welcome to Postly, Puteri". */
+  /** The product name: "Welcome to Lilt, Puteri". */
   brand: string;
   subtitle: string;
   /** Replaces the subtitle's own look (size, colour); the design team's dashboard sets its subtitle smaller. */

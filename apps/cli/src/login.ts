@@ -1,7 +1,7 @@
 /**
  * Browser-based OAuth login for posthive-cli.
  *
- * Reuses the existing Posthive OAuth 2.0 Authorization Code + PKCE server
+ * Reuses the existing Lilt OAuth 2.0 Authorization Code + PKCE server
  * (built for the Claude.ai MCP connector) via the standard CLI "loopback"
  * pattern: spin up a local HTTP server, open the browser to /oauth/authorize
  * with a 127.0.0.1 redirect_uri, and receive the code on that local server —
@@ -26,14 +26,14 @@ function openBrowser(url: string): void {
   exec(cmd, () => {}); // best-effort; URL is always printed as a fallback
 }
 
-const SUCCESS_HTML = `<!DOCTYPE html><html><head><title>Posthive</title><style>
+const SUCCESS_HTML = `<!DOCTYPE html><html><head><title>Lilt</title><style>
 body{font-family:system-ui,-apple-system,sans-serif;background:#0a0a0a;color:#ededed;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}
 .card{text-align:center}
 h1{font-size:20px;margin-bottom:8px}
 p{color:#888;font-size:14px}
-</style></head><body><div class="card"><h1>&#10003; Logged in to Posthive</h1><p>You can close this window and return to your terminal.</p></div></body></html>`;
+</style></head><body><div class="card"><h1>&#10003; Logged in to Lilt</h1><p>You can close this window and return to your terminal.</p></div></body></html>`;
 
-const DENIED_HTML = `<!DOCTYPE html><html><head><title>Posthive</title><style>
+const DENIED_HTML = `<!DOCTYPE html><html><head><title>Lilt</title><style>
 body{font-family:system-ui,-apple-system,sans-serif;background:#0a0a0a;color:#ededed;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}
 .card{text-align:center}
 h1{font-size:20px;margin-bottom:8px;color:#ef4444}
@@ -95,7 +95,7 @@ export async function runLogin(apiUrl: string): Promise<void> {
       authorizeUrl.searchParams.set("code_challenge", challenge);
       authorizeUrl.searchParams.set("code_challenge_method", "S256");
       authorizeUrl.searchParams.set("state", state);
-      authorizeUrl.searchParams.set("client_id", "Posthive CLI");
+      authorizeUrl.searchParams.set("client_id", "Lilt CLI");
 
       process.stdout.write("Opening browser to sign in...\n");
       process.stdout.write(`If it doesn't open automatically, visit:\n${authorizeUrl.toString()}\n\n`);

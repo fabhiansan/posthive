@@ -14,9 +14,9 @@ const articleSchema = {
   description: "Storrito focuses on Instagram Stories and Reels. If you need a scheduler that covers more platforms and costs less, here are the best Storrito alternatives in 2026.",
   datePublished: "2026-07-17",
   dateModified: "2026-07-30",
-  image: `${WEB_URL}/og/landingogimage.jpg`,
+  image: `${WEB_URL}/api/og?layout=home&title=Lilt%20-%20Social%20Media%20Scheduler&desc=Write%20once%2C%20publish%20everywhere.`,
   author: { "@type": "Person", name: "Guna", url: "https://x.com/gunaa_dev" },
-  publisher: { "@type": "Organization", name: "Posthive", url: WEB_URL },
+  publisher: { "@type": "Organization", name: "Lilt", url: WEB_URL },
   url: `${WEB_URL}/blog/storrito-alternative`,
 };
 
@@ -41,23 +41,23 @@ const faqSchema = {
     },
     {
       "@type": "Question",
-      name: "Does Posthive support Instagram Stories scheduling?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. Posthive supports Instagram Stories, Reels, feed posts, and carousels — the same content types as Storrito — plus 13 additional platforms including Bluesky, Mastodon, LinkedIn, Threads, YouTube, and more." },
+      name: "Does Lilt support Instagram Stories scheduling?",
+      acceptedAnswer: { "@type": "Answer", text: "Yes. Lilt supports Instagram Stories, Reels, feed posts, and carousels — the same content types as Storrito — plus 13 additional platforms including Bluesky, Mastodon, LinkedIn, Threads, YouTube, and more." },
     },
     {
       "@type": "Question",
       name: "Is there a free Storrito alternative?",
-      acceptedAnswer: { "@type": "Answer", text: "Posthive offers a 14-day free trial with full Instagram support. It is also open source (AGPL-3.0) and free to self-host — you only pay for your own server infrastructure." },
+      acceptedAnswer: { "@type": "Answer", text: "Lilt offers a 14-day free trial with full Instagram support. It is also open source (AGPL-3.0) and free to self-host — you only pay for your own server infrastructure." },
     },
     {
       "@type": "Question",
       name: "What is the difference between Storrito and Later?",
-      acceptedAnswer: { "@type": "Answer", text: "Both focus on Instagram but Later has a broader feature set including a visual grid planner and link-in-bio tool. Later supports a few more platforms than Storrito. Neither supports Bluesky, Mastodon, or Nostr — Posthive does." },
+      acceptedAnswer: { "@type": "Answer", text: "Both focus on Instagram but Later has a broader feature set including a visual grid planner and link-in-bio tool. Later supports a few more platforms than Storrito. Neither supports Bluesky, Mastodon, or Nostr — Lilt does." },
     },
     {
       "@type": "Question",
       name: "Can I schedule Instagram Reels with a Storrito alternative?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. Posthive, Later, Buffer, and Publer all support Instagram Reels scheduling. Posthive also lets you schedule Reels alongside posts to 13 other platforms in one go." },
+      acceptedAnswer: { "@type": "Answer", text: "Yes. Lilt, Later, Buffer, and Publer all support Instagram Reels scheduling. Lilt also lets you schedule Reels alongside posts to 13 other platforms in one go." },
     },
     {
       "@type": "Question",
@@ -68,19 +68,19 @@ const faqSchema = {
 };
 
 export const metadata: Metadata = {
-  title: "Best Storrito Alternative in 2026 | Posthive",
-  description: "Looking for a Storrito alternative? Posthive schedules Instagram Stories, Reels, and feed posts — plus 13 other platforms. Open source, self-hostable.",
+  title: "Best Storrito Alternative in 2026 | Lilt",
+  description: "Looking for a Storrito alternative? Lilt schedules Instagram Stories, Reels, and feed posts — plus 13 other platforms. Open source, self-hostable.",
   keywords: ["storrito alternative", "storrito alternatives", "storrito vs posthive", "instagram stories scheduler alternative", "instagram reels scheduler alternative to storrito"],
   alternates: { canonical: `${WEB_URL}/blog/storrito-alternative` },
   openGraph: {
-    title: "Best Storrito Alternative in 2026 | Posthive",
+    title: "Best Storrito Alternative in 2026 | Lilt",
     description: "Schedule Instagram Stories, Reels, and 13 other platforms. Open source and self-hostable.",
     url: `${WEB_URL}/blog/storrito-alternative`,
     images: [{ url: "/api/og?layout=post&title=Best+Storrito+Alternative+2026&desc=More+platforms+%C2%B7+Lower+price+%C2%B7+Open+source&badge=Comparison&date=July+17%2C+2026", width: 1200, height: 630 }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Best Storrito Alternative in 2026 | Posthive",
+    title: "Best Storrito Alternative in 2026 | Lilt",
     description: "Schedule Instagram Stories, Reels, and 13 other platforms. Open source and self-hostable.",
   },
 };
@@ -153,11 +153,11 @@ export default function StorritorAlternativePage() {
           </p>
 
           <p>
-            For comparison, Posthive starts at <strong>$9/month</strong> with a flat limit of 400 posts across all 14 supported platforms. No per-slot pricing, no platform add-ons.
+            For comparison, Lilt starts at <strong>$9/month</strong> with a flat limit of 400 posts across all 14 supported platforms. No per-slot pricing, no platform add-ons.
           </p>
 
           <h2>
-            Storrito vs Posthive: head-to-head
+            Storrito vs Lilt: head-to-head
           </h2>
 
           <div className="mb-8 overflow-x-auto">
@@ -166,7 +166,7 @@ export default function StorritorAlternativePage() {
                 <tr>
                   <th>Feature</th>
                   <th className="text-center">Storrito</th>
-                  <th className="text-center text-brand-800">Posthive</th>
+                  <th className="text-center text-brand-800">Lilt</th>
                 </tr>
               </thead>
               <tbody>
@@ -225,7 +225,7 @@ export default function StorritorAlternativePage() {
               },
               {
                 name: "Planoly",
-                desc: "Instagram-focused like Storrito, with a strong visual planner and Story scheduling. Better design tools than Posthive but limited to Instagram and Pinterest. Starts at $14/mo.",
+                desc: "Instagram-focused like Storrito, with a strong visual planner and Story scheduling. Better design tools than Lilt but limited to Instagram and Pinterest. Starts at $14/mo.",
                 tag: "Design-focused",
                 best: "Heavy Instagram + visual brand planning",
               },
@@ -252,7 +252,7 @@ export default function StorritorAlternativePage() {
           </h2>
 
           <p>
-            If Instagram is literally your only platform and you want the most polished Stories editing experience on desktop, Storrito is purpose-built for that. It is not a bad tool — it is a narrow tool. The moment you start posting to LinkedIn, Bluesky, or Threads alongside Instagram, a multi-platform scheduler like Posthive will save you more time and cost less per month.
+            If Instagram is literally your only platform and you want the most polished Stories editing experience on desktop, Storrito is purpose-built for that. It is not a bad tool — it is a narrow tool. The moment you start posting to LinkedIn, Bluesky, or Threads alongside Instagram, a multi-platform scheduler like Lilt will save you more time and cost less per month.
           </p>
 
           <h2>
@@ -266,11 +266,11 @@ export default function StorritorAlternativePage() {
           <div className="mb-8 flex flex-col gap-2">
             {[
               { if: "You only post to Instagram and want the best Stories editor", pick: "Storrito or Planoly" },
-              { if: "You post to Instagram + LinkedIn + Bluesky/Threads/Mastodon", pick: "Posthive" },
+              { if: "You post to Instagram + LinkedIn + Bluesky/Threads/Mastodon", pick: "Lilt" },
               { if: "You want the simplest possible tool and don't care about the open social web", pick: "Buffer" },
               { if: "You want a visual grid planner with link-in-bio", pick: "Later" },
               { if: "You want AI captions built in", pick: "Publer" },
-              { if: "You are a developer who wants to self-host for free", pick: "Posthive (open source)" },
+              { if: "You are a developer who wants to self-host for free", pick: "Lilt (open source)" },
             ].map((row) => (
               <div key={row.if} className="card flex flex-col gap-1 px-4 py-3 type-body-r-s sm:flex-row sm:gap-3">
                 <div className="flex flex-1 gap-3 text-muted">
@@ -296,7 +296,7 @@ export default function StorritorAlternativePage() {
           </div>
 
           <div className="card mt-12 p-8 text-center">
-            <p className="mb-2 type-head-sb-5 text-fg">Try Posthive free for 14 days</p>
+            <p className="mb-2 type-head-sb-5 text-fg">Try Lilt free for 14 days</p>
             <p className="mb-6 type-body-r-s text-muted">Instagram Stories, Reels, carousels — plus 13 other platforms. No credit card required.</p>
             <div className="flex flex-wrap justify-center gap-3">
               <Link href="/register" className="btn-primary px-6 py-3">
@@ -333,7 +333,7 @@ export default function StorritorAlternativePage() {
             <Link key={label} href={href} className="type-body-r-s text-muted transition-colors hover:text-fg">{label}</Link>
           ))}
         </div>
-        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Posthive · AGPL-3.0</p>
+        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Lilt · AGPL-3.0</p>
       </footer>
     </div>
   );

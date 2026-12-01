@@ -1,6 +1,6 @@
 # posthive-cli
 
-Posthive CLI — schedule posts to multiple social platforms from the command line or any AI agent that can run shell commands (Claude Code, OpenClaw, Cursor, custom pipelines).
+Lilt CLI — schedule posts to multiple social platforms from the command line or any AI agent that can run shell commands (Claude Code, OpenClaw, Cursor, custom pipelines).
 
 **Supported platforms:** Bluesky, Threads, Instagram, LinkedIn, Mastodon, YouTube, Facebook Pages, Pinterest, Telegram, X (Twitter), Nostr
 
@@ -24,16 +24,16 @@ Sign in once with your browser — no API key copy-pasting:
 posthive login
 ```
 
-This opens your browser to sign in to Posthive, then stores credentials in `~/.posthive/config.json`. Run `posthive logout` to sign out, or `posthive whoami` to check who's currently logged in.
+This opens your browser to sign in to Lilt, then stores credentials in `~/.posthive/config.json`. Run `posthive logout` to sign out, or `posthive whoami` to check who's currently logged in.
 
-Self-hosted Posthive: `posthive login --api-url http://localhost:3001`
+Self-hosted Lilt: `posthive login --api-url http://localhost:3001`
 
 Prefer env vars (CI, scripts, or a manually generated key from Settings → API Keys)? They always take priority over the stored login:
 
 ```bash
 export POSTHIVE_API_KEY=ph_your_key_here
 
-# Optional — only needed for self-hosted Posthive. Defaults to https://api.posthive.co
+# Optional — only needed for self-hosted Lilt. Defaults to https://api.posthive.co
 export POSTHIVE_API_URL=http://localhost:3001
 ```
 
@@ -83,7 +83,7 @@ Prefer MCP? Use [`posthive-mcp`](https://www.npmjs.com/package/posthive-mcp) for
 
 ## Links
 
-- [Posthive](https://posthive.co)
+- [Lilt](https://posthive.co)
 - [Documentation](https://posthive.co/docs)
 - [For Developers](https://posthive.co/for-developers)
 - [GitHub](https://github.com/AstaBlackClove/posthive)

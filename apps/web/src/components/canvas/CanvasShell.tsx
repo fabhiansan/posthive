@@ -117,7 +117,7 @@ export function CanvasShell({ title, onRename, nameMaxLength, status, banner, on
         >
           <ArrowLeftIcon className="size-4 text-muted" />
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/posthivemain.png" alt="" className="size-7 rounded-lg" />
+          <img src="/icon.svg" alt="" className="size-7 rounded-lg" />
         </Link>
         <div className="hidden min-w-0 shrink-0 items-center sm:flex">
           {onRename ? <NameField value={title} maxLength={nameMaxLength} onCommit={onRename} /> : <p className="max-w-48 truncate type-body-sb-s text-fg">{title}</p>}

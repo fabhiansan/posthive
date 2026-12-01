@@ -24,9 +24,9 @@ describe("looksLikeCode", () => {
 });
 
 describe("recoveryCodesFile", () => {
-  const text = recoveryCodesFile(["AAAAA-BBBBB", "CCCCC-DDDDD"], "Postly", "puteri@example.com", new Date("2026-11-18T10:00:00Z"));
+  const text = recoveryCodesFile(["AAAAA-BBBBB", "CCCCC-DDDDD"], "Lilt", "puteri@example.com", new Date("2026-11-18T10:00:00Z"));
   it("names the product, the account and the day, says what the codes are for, and lists every code on its own line", () => {
-    expect(text).toContain("Postly recovery codes for puteri@example.com");
+    expect(text).toContain("Lilt recovery codes for puteri@example.com");
     expect(text).toContain("Made on 2026-11-18");
     expect(text).toContain("Each code works once");
     expect(text.split("\n")).toEqual(expect.arrayContaining(["AAAAA-BBBBB", "CCCCC-DDDDD"]));

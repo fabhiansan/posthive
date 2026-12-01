@@ -117,7 +117,7 @@ export default function CharacterCounterPage() {
 
             {/* CTA */}
             <div className="mt-6 rounded-xl border border-brand-300 bg-brand-100 p-4.5">
-              <p className="mb-1 type-body-sb-s text-fg">Schedule this post with Posthive</p>
+              <p className="mb-1 type-body-sb-s text-fg">Schedule this post with Lilt</p>
               <p className="mb-3 type-body-r-s text-muted">
                 Schedule to 14 platforms at once. Bluesky, Threads, Instagram, LinkedIn one composer.
               </p>

@@ -74,7 +74,7 @@ describe("UploadStep", () => {
   it("without a file: a dropzone, the template twice, the columns we expect, and the note on flexible dates", () => {
     render(<UploadStep {...props} file={null} />);
     expect(screen.getByText("Drag & drop your CSV or XLSX file here")).toBeTruthy();
-    expect(screen.getAllByRole("link", { name: /Download Postly template|Download the Postly template/ })).toHaveLength(2);
+    expect(screen.getAllByRole("link", { name: /Download Lilt template|Download the Lilt template/ })).toHaveLength(2);
     expect(screen.getAllByRole("link", { name: /template/ })[0].getAttribute("href")).toBe("/import-plan-template.xlsx");
     const expected = within(screen.getByRole("heading", { name: "Expected columns" }).closest("section")!);
     expect(expected.getByText("Content Title")).toBeTruthy();

@@ -3,8 +3,8 @@ import Link from "next/link";
 import { SiteNav } from "../../components/SiteNav";
 
 export const metadata: Metadata = {
-  title: "Terms of Service - Posthive",
-  description: "Read Posthive's Terms of Service. These terms govern your use of Posthive — including account access, scheduling features, billing, and acceptable use.",
+  title: "Terms of Service - Lilt",
+  description: "Read Lilt's Terms of Service. These terms govern your use of Lilt — including account access, scheduling features, billing, and acceptable use.",
 };
 
 const LAST_UPDATED = "July 20, 2026";
@@ -23,7 +23,7 @@ export default function TermsPage() {
           </div>
           <h1 className="mb-4 type-head-sb-2">Terms of Service</h1>
           <p className="type-body-r-m text-muted">
-            By using Posthive you agree to these terms. They are written to be readable, not intimidating. If something is unclear, email us.
+            By using Lilt you agree to these terms. They are written to be readable, not intimidating. If something is unclear, email us.
           </p>
         </div>
 
@@ -32,15 +32,15 @@ export default function TermsPage() {
         <div className="article-body">
           <h2>1. Acceptance</h2>
           <p>
-            By creating an account or using the Posthive service ("Service") you agree to be bound by these Terms of Service ("Terms"). If you do not agree, do not use the Service. If you are using Posthive on behalf of an organisation, you represent that you have authority to bind that organisation.
+            By creating an account or using the Lilt service ("Service") you agree to be bound by these Terms of Service ("Terms"). If you do not agree, do not use the Service. If you are using Lilt on behalf of an organisation, you represent that you have authority to bind that organisation.
           </p>
 
           <h2>2. The Service</h2>
           <p>
-            Posthive is a social media scheduling tool that lets you compose, schedule and publish posts to connected social media accounts. The Service is provided "as is" and we reserve the right to modify, suspend or discontinue any part of it at any time with reasonable notice.
+            Lilt is a social media scheduling tool that lets you compose, schedule and publish posts to connected social media accounts. The Service is provided "as is" and we reserve the right to modify, suspend or discontinue any part of it at any time with reasonable notice.
           </p>
           <p>
-            Posthive is open-source software licensed under <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener">AGPL-3.0</a>. Your right to use the hosted Service is governed by these Terms, not the AGPL. The AGPL governs your rights to the source code.
+            Lilt is open-source software licensed under <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener">AGPL-3.0</a>. Your right to use the hosted Service is governed by these Terms, not the AGPL. The AGPL governs your rights to the source code.
           </p>
 
           <h2>3. Accounts</h2>
@@ -53,7 +53,7 @@ export default function TermsPage() {
           </ul>
 
           <h2>4. Acceptable use</h2>
-          <p>You agree not to use Posthive to:</p>
+          <p>You agree not to use Lilt to:</p>
           <ul>
             <li>Post spam, unsolicited messages, or content that violates any platform's own terms of service</li>
             <li>Distribute malware, phishing content, or links to harmful resources</li>
@@ -68,7 +68,7 @@ export default function TermsPage() {
 
           <h2>5. Social platform compliance</h2>
           <p>
-            You are solely responsible for ensuring your use of connected social platforms (Bluesky, Threads, Instagram, LinkedIn, Mastodon) complies with each platform's own terms of service and community guidelines. Posthive is a scheduling tool we do not control and are not responsible for the content you publish.
+            You are solely responsible for ensuring your use of connected social platforms (Bluesky, Threads, Instagram, LinkedIn, Mastodon) complies with each platform's own terms of service and community guidelines. Lilt is a scheduling tool we do not control and are not responsible for the content you publish.
           </p>
 
           <h2>6. Billing & subscriptions</h2>
@@ -85,18 +85,18 @@ export default function TermsPage() {
 
           <h3>Self-hosted</h3>
           <p>
-            Self-hosted deployments of Posthive are free of charge. These Terms do not apply to self-hosted instances only to the hosted service at posthive.co.
+            Self-hosted deployments of Lilt are free of charge. These Terms do not apply to self-hosted instances only to the hosted service at posthive.co.
           </p>
 
           <h2>7. Your content</h2>
           <p>
-            You retain all ownership of the content you create and schedule through Posthive. By using the Service you grant Posthive a limited, non-exclusive licence to store and process your content solely for the purpose of providing the Service (i.e. publishing your posts at the scheduled time).
+            You retain all ownership of the content you create and schedule through Lilt. By using the Service you grant Lilt a limited, non-exclusive licence to store and process your content solely for the purpose of providing the Service (i.e. publishing your posts at the scheduled time).
           </p>
           <p>We will never use your content for advertising, training AI models, or any purpose other than delivering the Service.</p>
 
           <h2>8. Intellectual property</h2>
           <p>
-            The Posthive name, logo, and UI design are owned by the Posthive team. The underlying source code is available under AGPL-3.0 see the <a href="https://github.com/AstaBlackClove/posthive" target="_blank" rel="noopener">GitHub repository</a> for details.
+            The Lilt name, logo, and UI design are owned by the Lilt team. The underlying source code is available under AGPL-3.0 see the <a href="https://github.com/AstaBlackClove/posthive" target="_blank" rel="noopener">GitHub repository</a> for details.
           </p>
 
           <h2>9. Disclaimer of warranties</h2>
@@ -106,7 +106,7 @@ export default function TermsPage() {
 
           <h2>10. Limitation of liability</h2>
           <p>
-            To the maximum extent permitted by law, Posthive's total liability for any claim arising out of or relating to these Terms or the Service is limited to the amount you paid us in the 3 months preceding the claim. We are not liable for indirect, incidental, special, consequential, or exemplary damages.
+            To the maximum extent permitted by law, Lilt's total liability for any claim arising out of or relating to these Terms or the Service is limited to the amount you paid us in the 3 months preceding the claim. We are not liable for indirect, incidental, special, consequential, or exemplary damages.
           </p>
 
           <h2>11. Termination</h2>
@@ -133,7 +133,7 @@ export default function TermsPage() {
 
       {/* Footer */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border px-5 py-6 type-body-r-s text-muted md:px-10">
-        <span>© 2026 Posthive. Open source under AGPL-3.0.</span>
+        <span>© 2026 Lilt. Open source under AGPL-3.0.</span>
         <div className="flex gap-6">
           <Link href="/privacy" className="transition-colors hover:text-fg">Privacy</Link>
           <Link href="/terms" className="text-brand-800">Terms</Link>

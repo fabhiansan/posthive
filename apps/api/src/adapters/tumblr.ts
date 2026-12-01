@@ -116,7 +116,7 @@ export const tumblrAdapter: PlatformAdapter = {
       headers: {
         Authorization: tumblrApiAuthHeader("POST", url, accessToken, accessSecret),
         "Content-Type": "application/json",
-        "User-Agent": "Posthive/1.0",
+        "User-Agent": "Lilt/1.0",
       },
       body: JSON.stringify({ content: blocks, state: "published" }),
     });

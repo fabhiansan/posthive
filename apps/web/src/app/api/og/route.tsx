@@ -33,7 +33,7 @@ function TopBar() {
   return (
     <div style={{
       position: "absolute", top: 0, left: 0, right: 0, height: 3, display: "flex",
-      background: "linear-gradient(90deg, #5b63d3 0%, #818cf8 60%, transparent 100%)",
+      background: "linear-gradient(90deg, #FFD43B 0%, #E6B800 60%, transparent 100%)",
     }} />
   );
 }
@@ -42,7 +42,7 @@ function Logo({ src, size = 48 }: { src: string; size?: number }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
       <img src={src} alt="" width={size} height={size} style={{ borderRadius: 11, display: "flex" }} />
-      <span style={{ fontSize: 22, fontWeight: 700, color: "#ededed", letterSpacing: "-0.01em" }}>Posthive</span>
+      <span style={{ fontSize: 22, fontWeight: 700, color: "#ededed", letterSpacing: "-0.01em" }}>Lilt</span>
     </div>
   );
 }
@@ -53,7 +53,7 @@ function Badge({ text }: { text: string }) {
       display: "flex", background: "rgba(91,99,211,0.18)",
       border: "1px solid rgba(91,99,211,0.4)", borderRadius: 20,
       padding: "7px 20px", fontSize: 13, fontWeight: 700,
-      color: "#9ba2ee", letterSpacing: "0.1em", textTransform: "uppercase",
+      color: "#FEE692", letterSpacing: "0.1em", textTransform: "uppercase",
     }}>
       {text}
     </div>
@@ -76,7 +76,7 @@ function HomeLayout({ logo, title, desc }: { logo: string; title: string; desc: 
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
           <Logo src={logo} />
           <div style={{ width: 1, height: 24, background: "#2a2a2a", display: "flex" }} />
-          <span style={{ fontSize: 15, color: "#5b63d3", fontWeight: 600, letterSpacing: "0.02em" }}>Social media scheduling</span>
+          <span style={{ fontSize: 15, color: "#FFD43B", fontWeight: 600, letterSpacing: "0.02em" }}>Social media scheduling</span>
         </div>
 
         {/* Middle — headline */}
@@ -97,7 +97,7 @@ function HomeLayout({ logo, title, desc }: { logo: string; title: string; desc: 
               </div>
             ))}
           </div>
-          <span style={{ fontSize: 15, color: "#333", letterSpacing: "0.08em", textTransform: "uppercase", fontWeight: 600 }}>POSTHIVE.CO</span>
+          <span style={{ fontSize: 15, color: "#333", letterSpacing: "0.08em", textTransform: "uppercase", fontWeight: 600 }}>LILT</span>
         </div>
 
       </div>
@@ -143,11 +143,11 @@ function PricingLayout({ logo, title, desc }: { logo: string; title: string; des
             position: "relative",
           }}>
             {p.popular && (
-              <div style={{ position: "absolute", top: -12, display: "flex", background: "#5b63d3", color: "#fff", fontSize: 10, fontWeight: 700, padding: "3px 12px", borderRadius: 20, letterSpacing: "0.06em", textTransform: "uppercase" }}>
+              <div style={{ position: "absolute", top: -12, display: "flex", background: "#FFD43B", color: "#181401", fontSize: 10, fontWeight: 700, padding: "3px 12px", borderRadius: 20, letterSpacing: "0.06em", textTransform: "uppercase" }}>
                 Popular
               </div>
             )}
-            <span style={{ fontSize: 15, fontWeight: 700, color: p.popular ? "#c4c9ff" : "#aaa" }}>{p.name}</span>
+            <span style={{ fontSize: 15, fontWeight: 700, color: p.popular ? "#FEE692" : "#aaa" }}>{p.name}</span>
             <span style={{ fontSize: 32, fontWeight: 800, color: "#fff", letterSpacing: "-0.02em" }}>{p.price}</span>
             <span style={{ fontSize: 12, color: "#555" }}>{p.sub}</span>
           </div>
@@ -182,7 +182,7 @@ function DocsLayout({ logo, title, desc }: { logo: string; title: string; desc: 
           <div style={{ fontSize: 68, fontWeight: 800, color: "#fff", lineHeight: 1.05, letterSpacing: "-0.04em", display: "flex", flexWrap: "wrap" }}>{title}</div>
           <div style={{ fontSize: 22, color: "#555", lineHeight: 1.5, display: "flex" }}>{desc}</div>
         </div>
-        <span style={{ fontSize: 15, color: "#333", letterSpacing: "0.08em", textTransform: "uppercase", fontWeight: 600 }}>POSTHIVE.CO</span>
+        <span style={{ fontSize: 15, color: "#333", letterSpacing: "0.08em", textTransform: "uppercase", fontWeight: 600 }}>LILT</span>
       </div>
 
       {/* Right — doc section list */}
@@ -228,7 +228,7 @@ function FeaturesLayout({ logo, title, desc }: { logo: string; title: string; de
       <div style={{ display: "flex", flexWrap: "wrap", alignContent: "center", flex: 1, padding: "60px 60px 60px 0", gap: 12 }}>
         {features.map((f) => (
           <div key={f.name} style={{ display: "flex", alignItems: "center", gap: 10, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 12, padding: "14px 18px", width: "47%" }}>
-            <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#5b63d3", display: "flex", flexShrink: 0, boxShadow: "0 0 8px rgba(91,99,211,0.8)" }} />
+            <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#FFD43B", display: "flex", flexShrink: 0, boxShadow: "0 0 8px rgba(91,99,211,0.8)" }} />
             <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
               <span style={{ fontSize: 13, fontWeight: 600, color: "#ddd" }}>{f.name}</span>
               <span style={{ fontSize: 11, color: "#555" }}>{f.badge}</span>
@@ -248,7 +248,7 @@ function BlogLayout({ logo, title, desc }: { logo: string; title: string; desc: 
       <Grid />
       <Glow top={-100} left={500} size={500} opacity={0.14} />
       {/* Top accent bar — thicker for blog */}
-      <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: 4, display: "flex", background: "linear-gradient(90deg, #5b63d3 0%, #a78bfa 50%, #f472b6 100%)" }} />
+      <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: 4, display: "flex", background: "linear-gradient(90deg, #FFD43B 0%, #a78bfa 50%, #f472b6 100%)" }} />
 
       <div style={{ display: "flex", flexDirection: "column", flex: 1, padding: "56px 80px", justifyContent: "space-between" }}>
         <Logo src={logo} />
@@ -300,12 +300,12 @@ function PostLayout({ logo, title, desc, badge, date }: { logo: string; title: s
 
         {/* Author row */}
         <div style={{ display: "flex", alignItems: "center", gap: 16, borderTop: "1px solid rgba(255,255,255,0.06)", paddingTop: 24 }}>
-          <div style={{ width: 40, height: 40, borderRadius: "50%", background: "linear-gradient(135deg, #5b63d3, #818cf8)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <div style={{ width: 40, height: 40, borderRadius: "50%", background: "linear-gradient(135deg, #FFD43B, #E6B800)", display: "flex", alignItems: "center", justifyContent: "center" }}>
             <span style={{ fontSize: 16, fontWeight: 700, color: "#fff" }}>G</span>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <span style={{ fontSize: 14, fontWeight: 600, color: "#ededed" }}>Guna</span>
-            <span style={{ fontSize: 12, color: "#555" }}>Founder, Posthive</span>
+            <span style={{ fontSize: 12, color: "#555" }}>Founder, Lilt</span>
           </div>
           <div style={{ marginLeft: "auto", fontSize: 13, color: "#444" }}>{date}</div>
         </div>
@@ -324,7 +324,7 @@ export async function GET(request: NextRequest) {
   const layout = searchParams.get("layout") ?? "home";
   const date   = searchParams.get("date")   ?? "July 3, 2026";
 
-  const logoSrc = await fetch(`${origin}/posthivemain.png`)
+  const logoSrc = await fetch(`${origin}/lilt-icon.png`)
     .then((r) => r.arrayBuffer())
     .then((buf) => `data:image/png;base64,${Buffer.from(buf).toString("base64")}`);
 

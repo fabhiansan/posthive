@@ -9,28 +9,28 @@ const WEB_URL = process.env.NEXT_PUBLIC_WEB_URL ?? "https://posthive.co";
 const articleSchema = {
   "@context": "https://schema.org",
   "@type": "Article",
-  headline: "Introducing Posthive: Schedule Posts to multiple platforms at Once",
-  description: "We built Posthive because we were tired of switching between tabs just to post the same update everywhere. Here's what we shipped.",
+  headline: "Introducing Lilt: Schedule Posts to multiple platforms at Once",
+  description: "We built Lilt because we were tired of switching between tabs just to post the same update everywhere. Here's what we shipped.",
   datePublished: "2026-07-03",
   dateModified: "2026-08-01",
-  image: `${WEB_URL}/og/landingogimage.jpg`,
+  image: `${WEB_URL}/api/og?layout=home&title=Lilt%20-%20Social%20Media%20Scheduler&desc=Write%20once%2C%20publish%20everywhere.`,
   author: { "@type": "Person", name: "Guna", url: "https://x.com/gunaa_dev" },
-  publisher: { "@type": "Organization", name: "Posthive", url: WEB_URL },
+  publisher: { "@type": "Organization", name: "Lilt", url: WEB_URL },
   url: `${WEB_URL}/blog/introducing-posthive`,
 };
 
 export const metadata: Metadata = {
-  title: "Introducing Posthive: Multi-Platform Social Scheduler | Posthive",
+  title: "Introducing Lilt: Multi-Platform Social Scheduler | Lilt",
   description:
-    "We built Posthive because we were tired of switching between tabs just to post the same update everywhere. Here's what we shipped.",
+    "We built Lilt because we were tired of switching between tabs just to post the same update everywhere. Here's what we shipped.",
   alternates: { canonical: `${WEB_URL}/blog/introducing-posthive` },
   openGraph: {
-    title: "Introducing Posthive: Schedule Posts to multiple platforms at Once",
+    title: "Introducing Lilt: Schedule Posts to multiple platforms at Once",
     description:
-      "We built Posthive because we were tired of switching between tabs just to post the same update everywhere. Here's what we shipped.",
+      "We built Lilt because we were tired of switching between tabs just to post the same update everywhere. Here's what we shipped.",
     images: [
       {
-        url: "/api/og?layout=post&title=Introducing%20Posthive&desc=Schedule%20posts%20to%20Bluesky%2C%20Threads%2C%20Instagram%2C%20LinkedIn%2C%20Mastodon%2C%20YouTube%20and%20Facebook%20from%20one%20place.&badge=Blog",
+        url: "/api/og?layout=post&title=Introducing%20Lilt&desc=Schedule%20posts%20to%20Bluesky%2C%20Threads%2C%20Instagram%2C%20LinkedIn%2C%20Mastodon%2C%20YouTube%20and%20Facebook%20from%20one%20place.&badge=Blog",
         width: 1200,
         height: 630,
       },
@@ -38,9 +38,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Introducing Posthive: Schedule Posts to multiple platforms at Once",
+    title: "Introducing Lilt: Schedule Posts to multiple platforms at Once",
     description:
-      "We built Posthive because we were tired of switching between tabs just to post the same update everywhere.",
+      "We built Lilt because we were tired of switching between tabs just to post the same update everywhere.",
   },
 };
 
@@ -56,7 +56,7 @@ export default function PostPage() {
           category="Product"
           date="July 3, 2026"
           readTime="5 min read"
-          title="Introducing Posthive: Schedule posts to multiple platforms at once"
+          title="Introducing Lilt: Schedule posts to multiple platforms at once"
         />
 
         {/* Content */}
@@ -69,15 +69,15 @@ export default function PostPage() {
           </p>
 
           <p>
-            So I built <strong>Posthive</strong>.
+            So I built <strong>Lilt</strong>.
           </p>
 
           <h2>
-            What Posthive does
+            What Lilt does
           </h2>
 
           <p>
-            Posthive is a single composer where you write once and schedule to all eleven platforms:{" "}
+            Lilt is a single composer where you write once and schedule to all eleven platforms:{" "}
             <Link href="/platforms/bluesky">Bluesky</Link>,{" "}
             <Link href="/platforms/threads">Threads</Link>,{" "}
             <Link href="/platforms/instagram">Instagram</Link>,{" "}
@@ -121,7 +121,7 @@ export default function PostPage() {
           </h2>
 
           <p>
-            My favourite thing we built is bulk CSV scheduling. Create a spreadsheet with columns for date, text, platforms, optional first comment, and image URLs — then upload it. Posthive validates every row instantly and shows a preview table before scheduling anything. Bad date? Shows an error. Instagram row missing an image? Caught. You can even write <code>!instagram</code> in the accounts column to exclude a platform for that row without affecting others.
+            My favourite thing we built is bulk CSV scheduling. Create a spreadsheet with columns for date, text, platforms, optional first comment, and image URLs — then upload it. Lilt validates every row instantly and shows a preview table before scheduling anything. Bad date? Shows an error. Instagram row missing an image? Caught. You can even write <code>!instagram</code> in the accounts column to exclude a platform for that row without affecting others.
           </p>
 
           <p>
@@ -141,7 +141,7 @@ export default function PostPage() {
           </h2>
 
           <p>
-            Posthive has a 14-day free trial If you're a developer or want to self-host, the repo is public on GitHub.
+            Lilt has a 14-day free trial If you're a developer or want to self-host, the repo is public on GitHub.
           </p>
 
           <div className="flex flex-wrap gap-3">
@@ -163,7 +163,7 @@ export default function PostPage() {
               { href: "/blog/best-social-media-scheduler", label: "The best social media schedulers in 2026 compared" },
               { href: "/blog/buffer-alternative-open-source", label: "The best open-source Buffer alternative" },
               { href: "/blog/hootsuite-alternative", label: "Hootsuite alternatives: cheaper, open source, more platforms" },
-              { href: "/platforms/instagram", label: "Schedule Instagram Reels, Stories, and carousels with Posthive" },
+              { href: "/platforms/instagram", label: "Schedule Instagram Reels, Stories, and carousels with Lilt" },
               { href: "/platforms/bluesky", label: "Schedule Bluesky posts without the tab-switching" },
             ].map(({ href, label }) => (
               <Link key={href} href={href} className="flex items-center gap-2 type-body-r-s text-brand-800 transition-colors hover:text-brand-900">
@@ -183,7 +183,7 @@ export default function PostPage() {
             <Link key={label} href={href} className="type-body-r-s text-muted transition-colors hover:text-fg">{label}</Link>
           ))}
         </div>
-        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Posthive · AGPL-3.0</p>
+        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Lilt · AGPL-3.0</p>
       </footer>
     </div>
   );

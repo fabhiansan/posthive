@@ -378,7 +378,7 @@ describe("what the editor makes, the server accepts", () => {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  const EXTREME: unknown[] = [Number.NaN, Infinity, -Infinity, 1e12, -1e12, 0, -1, 0.5, 1, 1e-9, 99_999, 100_001, 20_001, 3601, 5000, "x", "", null, undefined, true, {}, [], "#fff", "#ABCDEF", "Inter", "KoHo", "Comic", "600", "left", "asset-1", "protected", "text", "image"];
+  const EXTREME: unknown[] = [Number.NaN, Infinity, -Infinity, 1e12, -1e12, 0, -1, 0.5, 1, 1e-9, 99_999, 100_001, 20_001, 3601, 5000, "x", "", null, undefined, true, {}, [], "#fff", "#ABCDEF", "Inter", "Barlow", "Comic", "600", "left", "asset-1", "protected", "text", "image"];
   // parentId is left out on purpose: the editor only checks its shape (nothing sets it yet), so a random one would dangle.
   const FIELDS = ["x", "y", "width", "height", "rotation", "opacity", "visible", "permission", "fill", "stroke", "strokeWidth", "cornerRadius", "shadow", "name", "text", "fontFamily", "fontSize", "fontStyle", "align", "lineHeight", "letterSpacing", "assetId", "fit", "foo", "__proto__"];
   const SCALES = [0, -2, Number.NaN, 1e9, 1e-9, 0.5, 2, Infinity, 1];
@@ -855,9 +855,9 @@ describe("validateOverrides: a whole layer with its properties changed", () => {
   };
 
   it("accepts properties changed on a text field and on an image field, and keeps the manifest's order", () => {
-    const out = ok([layer("photo", { fit: "contain", rotation: 10 }), layer("head", { fontFamily: "KoHo", fontSize: 84, fontStyle: "400", align: "right", lineHeight: 1.5, letterSpacing: 2, fill: "#112233" })]);
+    const out = ok([layer("photo", { fit: "contain", rotation: 10 }), layer("head", { fontFamily: "Barlow", fontSize: 84, fontStyle: "400", align: "right", lineHeight: 1.5, letterSpacing: 2, fill: "#112233" })]);
     expect(out.map((e) => e.nodeId)).toEqual(["head", "photo"]);
-    expect(out[0]).toMatchObject({ node: { id: "head", fontFamily: "KoHo", fontSize: 84, align: "right", fill: "#112233" } });
+    expect(out[0]).toMatchObject({ node: { id: "head", fontFamily: "Barlow", fontSize: 84, align: "right", fill: "#112233" } });
     expect(out[1]).toMatchObject({ node: { id: "photo", fit: "contain", rotation: 10 } });
   });
 

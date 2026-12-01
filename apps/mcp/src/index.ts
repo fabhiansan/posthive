@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Posthive MCP Server
+ * Lilt MCP Server
  *
- * Exposes Posthive's scheduling API as MCP tools for use with Claude Code,
+ * Exposes Lilt's scheduling API as MCP tools for use with Claude Code,
  * Cursor, or any MCP-compatible agent.
  *
  * Auth: if POSTHIVE_API_KEY isn't set, falls back to the credentials stored by
@@ -10,8 +10,8 @@
  * CLI and both it and this MCP server share the same login.
  *
  * Env vars:
- *   POSTHIVE_API_KEY  — optional if already logged in via posthive-cli. API key from Posthive Settings → API Keys
- *   POSTHIVE_API_URL  — optional. Base URL of your Posthive API (default: https://api.posthive.co).
+ *   POSTHIVE_API_KEY  — optional if already logged in via posthive-cli. API key from Lilt Settings → API Keys
+ *   POSTHIVE_API_URL  — optional. Base URL of your Lilt API (default: https://api.posthive.co).
  *                       Set this for self-hosted deployments.
  */
 
@@ -80,15 +80,15 @@ const TOOLS = [
   {
     name: "list_accounts",
     description:
-      "List all connected social media accounts for this Posthive workspace. " +
+      "List all connected social media accounts for this Lilt workspace. " +
       "Returns account IDs, platforms, and display names. Use these IDs when creating posts.",
     inputSchema: { type: "object" as const, properties: {}, required: [] },
   },
   {
     name: "create_post",
     description:
-      "Create a post in Posthive. " +
-      "BY DEFAULT posts are saved as DRAFTS and require manual approval in the Posthive review queue before anything is published. " +
+      "Create a post in Lilt. " +
+      "BY DEFAULT posts are saved as DRAFTS and require manual approval in the Lilt review queue before anything is published. " +
       "Nothing is published automatically unless schedule_directly is explicitly set to true with a future scheduled_time. " +
       "Use list_accounts to get valid account IDs before calling this tool.",
     inputSchema: {
@@ -237,7 +237,7 @@ const TOOLS = [
   {
     name: "list_templates",
     description:
-      "List the published design templates in this Posthive workspace — one reference design per content category " +
+      "List the published design templates in this Lilt workspace — one reference design per content category " +
       "(pillar + category), with a Figma file and/or link. Templates carry no caption or post media.",
     inputSchema: { type: "object" as const, properties: {}, required: [] },
   },
@@ -317,7 +317,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           ...(data as object),
           _note: scheduleDirectly
             ? "Post scheduled — will publish at scheduled_time."
-            : "Post saved as DRAFT. Use approve_draft to schedule it, or review it in Posthive → Posts.",
+            : "Post saved as DRAFT. Use approve_draft to schedule it, or review it in Lilt → Posts.",
         });
       }
 

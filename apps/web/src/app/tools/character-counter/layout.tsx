@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 const WEB_URL = process.env.NEXT_PUBLIC_WEB_URL ?? "https://posthive.co";
 
 export const metadata: Metadata = {
-  title: "Social Media Character Counter — Free Tool | Posthive",
+  title: "Social Media Character Counter — Free Tool | Lilt",
   description: "Check character limits for Twitter/X (280), Instagram (2,200), LinkedIn (3,000), Bluesky (300), Threads (500), and 12 more platforms. Free, instant, no sign-up.",
   keywords: ["social media character counter", "twitter character counter", "instagram character limit", "linkedin character limit", "bluesky character limit", "threads character limit"],
   alternates: { canonical: `${WEB_URL}/tools/character-counter` },

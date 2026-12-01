@@ -116,7 +116,7 @@ const codeAt = (secret: string, step: number) => hotp(base32Decode(secret), step
 /** A person with two-step on, as setup leaves them. */
 async function personWithTwoStep() {
   db.users = [{ id: "u1", totpSecret: null, totpEnabledAt: null, totpLastStep: null }];
-  const setup = (await beginSetup("u1", "puteri@example.com", "Postly"))!;
+  const setup = (await beginSetup("u1", "puteri@example.com", "Lilt"))!;
   const done = await finishSetup("u1", codeAt(setup.setupKey, stepOf(NOW)), NOW);
   if (done.result !== "ok") throw new Error("setup failed: " + done.result);
   return { secret: setup.setupKey, recoveryCodes: done.recoveryCodes };
@@ -138,7 +138,7 @@ afterEach(() => vi.useRealTimers());
 describe("turning it on", () => {
   it("a secret is made and kept encrypted, but it does not count until a code from it is typed", async () => {
     db.users = [{ id: "u1", totpSecret: null, totpEnabledAt: null, totpLastStep: null }];
-    const setup = (await beginSetup("u1", "puteri@example.com", "Postly"))!;
+    const setup = (await beginSetup("u1", "puteri@example.com", "Lilt"))!;
     expect(setup.setupKey).toMatch(/^[A-Z2-7]{32}$/);
     expect(setup.otpauthUrl).toContain(`secret=${setup.setupKey}`);
     expect(user().totpSecret).toBe(`enc:${setup.setupKey}`); // stored encrypted, never as typed
@@ -159,7 +159,7 @@ describe("turning it on", () => {
 
   it("a wrong first code switches nothing on and makes no recovery codes", async () => {
     db.users = [{ id: "u1", totpSecret: null, totpEnabledAt: null, totpLastStep: null }];
-    await beginSetup("u1", "a@b.co", "Postly");
+    await beginSetup("u1", "a@b.co", "Lilt");
     expect((await finishSetup("u1", "000000", NOW)).result).toBe("wrong");
     expect(user().totpEnabledAt).toBeNull();
     expect(db.recovery).toHaveLength(0);
@@ -174,13 +174,13 @@ describe("turning it on", () => {
 
   it("when it is already on, a second setup cannot swap the secret (a stolen session cannot replace the phone)", async () => {
     const { secret } = await personWithTwoStep();
-    expect(await beginSetup("u1", "a@b.co", "Postly")).toBeNull();
+    expect(await beginSetup("u1", "a@b.co", "Lilt")).toBeNull();
     expect(user().totpSecret).toBe(`enc:${secret}`);
   });
 
   it("two people finishing at the same moment with the same secret switch it on once, with one set of recovery codes", async () => {
     db.users = [{ id: "u1", totpSecret: null, totpEnabledAt: null, totpLastStep: null }];
-    const setup = (await beginSetup("u1", "a@b.co", "Postly"))!;
+    const setup = (await beginSetup("u1", "a@b.co", "Lilt"))!;
     const code = codeAt(setup.setupKey, stepOf(NOW));
     const results = await Promise.all([finishSetup("u1", code, NOW), finishSetup("u1", code, NOW)]);
     expect(results.filter((r) => r.result === "ok")).toHaveLength(1);

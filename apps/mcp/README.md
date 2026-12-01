@@ -1,6 +1,6 @@
 # posthive-mcp
 
-MCP server for [Posthive](https://posthive.co) — schedule posts to multiple social platforms directly from Claude, Cursor, Windsurf, or any MCP-compatible AI agent.
+MCP server for [Lilt](https://posthive.co) — schedule posts to multiple social platforms directly from Claude, Cursor, Windsurf, or any MCP-compatible AI agent.
 
 **Supported platforms:** Bluesky, Threads, Instagram, LinkedIn, Mastodon, YouTube, Facebook Pages, Pinterest, Telegram, X (Twitter), Nostr
 
@@ -58,9 +58,9 @@ Add to your MCP config (`.cursor/mcp.json` or `.windsurf/mcp.json`):
 }
 ```
 
-### Self-hosted Posthive
+### Self-hosted Lilt
 
-Set `POSTHIVE_API_URL` to your own API URL (e.g. `http://localhost:3001`). Omit it to use the hosted Posthive API at `https://api.posthive.co`.
+Set `POSTHIVE_API_URL` to your own API URL (e.g. `http://localhost:3001`). Omit it to use the hosted Lilt API at `https://api.posthive.co`.
 
 ---
 
@@ -68,8 +68,8 @@ Set `POSTHIVE_API_URL` to your own API URL (e.g. `http://localhost:3001`). Omit 
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `POSTHIVE_API_KEY` | No, if logged in via `posthive-cli login` | API key from Posthive Settings → API Keys. Overrides the stored login when set. |
-| `POSTHIVE_API_URL` | No | Base URL of your Posthive API. Defaults to `https://api.posthive.co`. Set this only for self-hosted deployments. |
+| `POSTHIVE_API_KEY` | No, if logged in via `posthive-cli login` | API key from Lilt Settings → API Keys. Overrides the stored login when set. |
+| `POSTHIVE_API_URL` | No | Base URL of your Lilt API. Defaults to `https://api.posthive.co`. Set this only for self-hosted deployments. |
 
 ---
 
@@ -90,7 +90,7 @@ Set `POSTHIVE_API_URL` to your own API URL (e.g. `http://localhost:3001`). Omit 
 
 ### Draft-first by default
 
-All posts created via MCP are saved as **drafts** unless you explicitly pass `schedule_directly: true`. Drafts show up in Posthive → Posts for review before anything goes live. Use `approve_draft` to promote a draft to the scheduled queue.
+All posts created via MCP are saved as **drafts** unless you explicitly pass `schedule_directly: true`. Drafts show up in Lilt → Posts for review before anything goes live. Use `approve_draft` to promote a draft to the scheduled queue.
 
 ---
 
@@ -112,7 +112,7 @@ Create posts for all my accounts announcing today's product update.
 
 ## Links
 
-- [Posthive](https://posthive.co)
+- [Lilt](https://posthive.co)
 - [Documentation](https://posthive.co/docs#mcp-overview)
 - [For Developers](https://posthive.co/for-developers)
 - [GitHub](https://github.com/AstaBlackClove/posthive)

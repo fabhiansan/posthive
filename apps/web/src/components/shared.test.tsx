@@ -242,7 +242,7 @@ describe("AccountAvatar", () => {
 describe("AccountPicker", () => {
   const accounts: PickerAccount[] = [
     { id: "a", platform: "instagram", displayName: "@posthive" },
-    { id: "b", platform: "linkedin", displayName: "Posthive Inc" },
+    { id: "b", platform: "linkedin", displayName: "Lilt Inc" },
   ];
 
   function Host({ initial = [] as string[], onChange }: { initial?: string[]; onChange?: (ids: string[]) => void }) {
@@ -266,7 +266,7 @@ describe("AccountPicker", () => {
     await userEvent.click(first);
     expect(onChange).toHaveBeenLastCalledWith(["a"]);
     expect(first.getAttribute("aria-pressed")).toBe("true");
-    await userEvent.click(screen.getByRole("button", { name: /Posthive Inc/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Lilt Inc/ }));
     expect(onChange).toHaveBeenLastCalledWith(["a", "b"]);
     await userEvent.click(first);
     expect(onChange).toHaveBeenLastCalledWith(["b"]);
@@ -285,7 +285,7 @@ describe("AccountPicker", () => {
 
   it("starts with the chosen ones on", () => {
     render(<Host initial={["b"]} />);
-    expect(screen.getByRole("button", { name: /Posthive Inc/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: /Lilt Inc/ }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: /@posthive/ }).getAttribute("aria-pressed")).toBe("false");
   });
 

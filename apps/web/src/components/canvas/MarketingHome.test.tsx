@@ -271,7 +271,7 @@ describe("Marketing home: my designs", () => {
       await screen.findByText("Design 1");
       await userEvent.click(screen.getByRole("button", { name: "Delete Design 1" }));
       await userEvent.click(await screen.findByRole("button", { name: "Delete design" }));
-      await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("Posthive had a problem on its side. Try again in a moment."));
+      await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("Lilt had a problem on its side. Try again in a moment."));
       expect(screen.getByText("Design 1")).toBeTruthy();
     });
 

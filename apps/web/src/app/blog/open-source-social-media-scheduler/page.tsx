@@ -11,12 +11,12 @@ const articleSchema = {
   "@context": "https://schema.org",
   "@type": "Article",
   headline: "The Best Open-Source Social Media Schedulers in 2026",
-  description: "Tired of paying $50-100/month for a social media scheduler? Here are the best open-source alternatives you can self-host for free — including Posthive, Postiz, and more.",
+  description: "Tired of paying $50-100/month for a social media scheduler? Here are the best open-source alternatives you can self-host for free — including Lilt, Postiz, and more.",
   datePublished: "2026-07-17",
   dateModified: "2026-09-24",
-  image: `${WEB_URL}/og/landingogimage.jpg`,
+  image: `${WEB_URL}/api/og?layout=home&title=Lilt%20-%20Social%20Media%20Scheduler&desc=Write%20once%2C%20publish%20everywhere.`,
   author: { "@type": "Person", name: "Guna", url: "https://x.com/gunaa_dev" },
-  publisher: { "@type": "Organization", name: "Posthive", url: WEB_URL },
+  publisher: { "@type": "Organization", name: "Lilt", url: WEB_URL },
   url: `${WEB_URL}/blog/open-source-social-media-scheduler`,
 };
 
@@ -27,22 +27,22 @@ const faqSchema = {
     {
       "@type": "Question",
       name: "Are there free open-source social media schedulers?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. Posthive and Postiz are both open source and free to self-host. You only pay for your server infrastructure (typically $5-10/month). Both support multiple social platforms including Instagram, LinkedIn, Bluesky, and Mastodon." },
+      acceptedAnswer: { "@type": "Answer", text: "Yes. Lilt and Postiz are both open source and free to self-host. You only pay for your server infrastructure (typically $5-10/month). Both support multiple social platforms including Instagram, LinkedIn, Bluesky, and Mastodon." },
     },
     {
       "@type": "Question",
       name: "What is the best self-hosted social media scheduler?",
-      acceptedAnswer: { "@type": "Answer", text: "Posthive is the best self-hosted social media scheduler in 2026 for most use cases. It covers 14 platforms including fediverse platforms (Bluesky, Mastodon, Pixelfed, Nostr, Lemmy), supports bulk CSV scheduling, first comment scheduling, and MCP agent integration. It runs with one Docker Compose command." },
+      acceptedAnswer: { "@type": "Answer", text: "Lilt is the best self-hosted social media scheduler in 2026 for most use cases. It covers 14 platforms including fediverse platforms (Bluesky, Mastodon, Pixelfed, Nostr, Lemmy), supports bulk CSV scheduling, first comment scheduling, and MCP agent integration. It runs with one Docker Compose command." },
     },
     {
       "@type": "Question",
       name: "Can I schedule Instagram Reels with an open-source tool?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. Posthive supports Instagram Reels, Stories, carousels, and feed posts via the official Instagram Content Publishing API. You need an Instagram Business or Creator account. Self-hosters need to configure their own Meta app credentials." },
+      acceptedAnswer: { "@type": "Answer", text: "Yes. Lilt supports Instagram Reels, Stories, carousels, and feed posts via the official Instagram Content Publishing API. You need an Instagram Business or Creator account. Self-hosters need to configure their own Meta app credentials." },
     },
     {
       "@type": "Question",
       name: "How hard is it to self-host a social media scheduler?",
-      acceptedAnswer: { "@type": "Answer", text: "With Posthive, self-hosting takes about 15 minutes. You need Docker, a Postgres database, and a Redis instance. Copy the .env.example, fill in your API keys, run docker compose up. Full instructions are in the README." },
+      acceptedAnswer: { "@type": "Answer", text: "With Lilt, self-hosting takes about 15 minutes. You need Docker, a Postgres database, and a Redis instance. Copy the .env.example, fill in your API keys, run docker compose up. Full instructions are in the README." },
     },
   ],
 };
@@ -67,7 +67,7 @@ export const metadata: Metadata = {
 
 // Tag tint per tool, same tone per tool across blog posts
 const TAG_TONE: Record<string, string> = {
-  Posthive: "bg-green-50 text-green-700",
+  Lilt: "bg-green-50 text-green-700",
   Postiz: "bg-blue-50 text-blue-700",
   Mixpost: "bg-brand-100 text-brand-800",
 };
@@ -130,7 +130,7 @@ export default function OpenSourceSocialMediaSchedulerPage() {
             {[
               {
                 rank: "01",
-                name: "Posthive",
+                name: "Lilt",
                 license: "AGPL-3.0",
                 platforms: "14 platforms",
                 tag: "Best overall",
@@ -144,7 +144,7 @@ export default function OpenSourceSocialMediaSchedulerPage() {
                 license: "AGPL-3.0",
                 platforms: "34+ platforms",
                 tag: "Feature-rich",
-                desc: "Another well-maintained open-source scheduler with a large platform list. Includes an image editor (Polotno), team collaboration, and analytics. Built with NestJS. More complex to self-host than Posthive. Larger codebase, active community. Good choice if you need team features or the built-in design editor.",
+                desc: "Another well-maintained open-source scheduler with a large platform list. Includes an image editor (Polotno), team collaboration, and analytics. Built with NestJS. More complex to self-host than Lilt. Larger codebase, active community. Good choice if you need team features or the built-in design editor.",
                 link: "https://github.com/gitroomhq/postiz-app",
                 selfHosted: "Docker, Railway",
               },
@@ -184,7 +184,7 @@ export default function OpenSourceSocialMediaSchedulerPage() {
           </div>
 
           <h2>
-            How to self-host Posthive in 15 minutes
+            How to self-host Lilt in 15 minutes
           </h2>
 
           <p>You need: Docker, a Postgres database, and a Redis instance. Then:</p>
@@ -199,7 +199,7 @@ export default function OpenSourceSocialMediaSchedulerPage() {
           </div>
 
           <p>
-            Full self-host documentation including environment variable reference, platform OAuth setup guides, and Railway/Hetzner deployment guides is in the <Link href="/docs">Posthive docs</Link>.
+            Full self-host documentation including environment variable reference, platform OAuth setup guides, and Railway/Hetzner deployment guides is in the <Link href="/docs">Lilt docs</Link>.
           </p>
 
           <h2>
@@ -212,7 +212,7 @@ export default function OpenSourceSocialMediaSchedulerPage() {
                 <tr>
                   <th> </th>
                   <th className="text-center">Self-hosted</th>
-                  <th className="text-center text-brand-800">Posthive Cloud</th>
+                  <th className="text-center text-brand-800">Lilt Cloud</th>
                 </tr>
               </thead>
               <tbody>
@@ -248,7 +248,7 @@ export default function OpenSourceSocialMediaSchedulerPage() {
           </div>
 
           <div className="card mt-12 p-8 text-center">
-            <p className="mb-2 type-head-sb-5 text-fg">Try Posthive — self-host or use the cloud</p>
+            <p className="mb-2 type-head-sb-5 text-fg">Try Lilt — self-host or use the cloud</p>
             <p className="mb-6 type-body-r-s text-muted">14-day free trial on cloud. Fully open source. AGPL-3.0.</p>
             <div className="flex flex-wrap justify-center gap-3">
               <Link href="/register" className="btn-primary px-6 py-3">
@@ -268,7 +268,7 @@ export default function OpenSourceSocialMediaSchedulerPage() {
                 { href: "/blog/how-to-schedule-instagram-reels", label: "How to schedule Instagram Reels in 2026 (step-by-step)" },
                 { href: "/blog/hootsuite-alternative", label: "5 best Hootsuite alternatives in 2026" },
                 { href: "/blog/buffer-alternative-open-source", label: "The best open-source Buffer alternative in 2026" },
-                { href: "/features/self-hostable", label: "How Posthive self-hosting works" },
+                { href: "/features/self-hostable", label: "How Lilt self-hosting works" },
                 { href: "/docs", label: "Self-host documentation and setup guide" },
               ].map(({ href, label }) => (
                 <Link key={href} href={href} className="flex items-center gap-2 type-body-r-s text-brand-800 transition-colors hover:text-brand-900">
@@ -287,7 +287,7 @@ export default function OpenSourceSocialMediaSchedulerPage() {
             <Link key={label} href={href} className="type-body-r-s text-muted transition-colors hover:text-fg">{label}</Link>
           ))}
         </div>
-        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Posthive · AGPL-3.0</p>
+        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Lilt · AGPL-3.0</p>
       </footer>
     </div>
   );

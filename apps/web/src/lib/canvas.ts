@@ -7,15 +7,15 @@ import { API_BASE, apiFetch } from "./api";
 const FONT_TIMEOUT_MS = 10_000;
 // Built-ins are served by next/font; every face they ship is loaded before the editor opens because
 // Konva does not redraw when a font arrives late. Google faces are loaded on demand (ensureFonts).
-const BUILTIN_FONT_VARS: Readonly<Record<string, string>> = { Inter: "--font-inter", KoHo: "--font-koho" };
+const BUILTIN_FONT_VARS: Readonly<Record<string, string>> = { Inter: "--font-inter", Barlow: "--font-barlow" };
 const FONT_FACES: Array<[weight: number, variable: string]> = [
   [400, "--font-inter"],
   [500, "--font-inter"],
   [600, "--font-inter"],
   [700, "--font-inter"],
-  [400, "--font-koho"],
-  [500, "--font-koho"],
-  [600, "--font-koho"],
+  [400, "--font-barlow"],
+  [500, "--font-barlow"],
+  [600, "--font-barlow"],
 ];
 
 /** How long a person waits for faces before the editor offers a retry. */
@@ -33,7 +33,7 @@ async function withFontTimeout<T>(loading: Promise<T>): Promise<T> {
 
 /**
  * Loads the built-in faces the editor draws text with. Next's font loader gives each family a generated
- * name, exposed on <html> as --font-inter / --font-koho, so the real name is read from there.
+ * name, exposed on <html> as --font-inter / --font-barlow, so the real name is read from there.
  * Rejects if a face fails to load or takes longer than 10s, so the loader can offer a retry.
  */
 export async function loadEditorFonts(): Promise<void> {
@@ -154,11 +154,11 @@ export function canvasProblem(err: unknown, fallback = "Something went wrong. Tr
     return message || fallback;
   }
   if (status === 429) return "You are doing that too fast. Wait a moment and try again.";
-  if (status === 503) return "Posthive is busy right now. Try again in a moment.";
+  if (status === 503) return "Lilt is busy right now. Try again in a moment.";
   // 501 is not a fault: it is the server saying on purpose that it cannot do this (Canvas images need local storage), and a retry
   // cannot help. Its own text names the server setting, which is for the log, not for a person: they get the one plain sentence.
   if (status === 501) return STORAGE_UNSUPPORTED_MESSAGE;
-  if (status >= 500) return "Posthive had a problem on its side. Try again in a moment.";
+  if (status >= 500) return "Lilt had a problem on its side. Try again in a moment.";
   return message && !/^\d{3} error$/.test(message) ? message : fallback; // apiFetch's own "400 error" says nothing
 }
 

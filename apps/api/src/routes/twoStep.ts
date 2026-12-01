@@ -12,7 +12,7 @@ import { guessLimit } from "../lib/ipRateLimit.js";
 import { answerChallenge, beginSetup, finishSetup, newRecoveryCodes, turnOff, twoStepState, verifySecondFactor } from "../lib/auth/twoStep.js";
 
 /** What an authenticator app calls the entry. Kept in step with BRAND.name in the web app. */
-const ISSUER = process.env.TWO_STEP_ISSUER ?? "Posthive";
+const ISSUER = process.env.TWO_STEP_ISSUER ?? "Lilt";
 
 const code = z.string().trim().min(6, "Enter the code from your app.").max(32, "That code is too long.");
 const enableBody = z.object({ password: z.string().min(1, "Enter your password."), code });

@@ -219,7 +219,7 @@ describe("Template page: the design team", () => {
     render(<TemplateDetailPage />);
     await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Delete Case Study?" });
-    expect(within(dialog).getByText(/permanently removes the template, its preview and its Figma link from Postly/)).toBeTruthy();
+    expect(within(dialog).getByText(/permanently removes the template, its preview and its Figma link from Lilt/)).toBeTruthy();
     expect(within(dialog).getByText("Dewi K. · 12 Nov 2026")).toBeTruthy();
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(h.apiFetch.mock.calls.filter(([, i]) => i?.method === "DELETE")).toHaveLength(0);
@@ -681,8 +681,8 @@ describe("Template page: the Canvas design of a template (the design team)", () 
 
   it("a server fault or a busy server is told in a plain sentence, never as the server's class name", async () => {
     for (const [status, shown] of [
-      [500, "Posthive had a problem on its side. Try again in a moment."],
-      [503, "Posthive is busy right now. Try again in a moment."],
+      [500, "Lilt had a problem on its side. Try again in a moment."],
+      [503, "Lilt is busy right now. Try again in a moment."],
     ] as const) {
       h.toast.error.mockClear();
       h.apiFetch.mockImplementation(async (path: string, init?: { method?: string }) => {

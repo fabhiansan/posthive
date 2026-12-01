@@ -1,7 +1,7 @@
 {
   "name": "posthive-cli",
   "version": "0.1.9",
-  "description": "Posthive CLI — schedule posts to multiple social platforms from the command line or any AI agent (Claude Code, OpenClaw, Cursor)",
+  "description": "Lilt CLI — schedule posts to multiple social platforms from the command line or any AI agent (Claude Code, OpenClaw, Cursor)",
   "type": "module",
   "bin": {
     "posthive": "./dist/index.js"
@@ -31,7 +31,7 @@
     "instagram",
     "mastodon"
   ],
-  "author": "Posthive",
+  "author": "Lilt",
   "license": "AGPL-3.0",
   "homepage": "https://posthive.co/for-developers",
   "repository": {

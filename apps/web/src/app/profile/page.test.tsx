@@ -902,7 +902,7 @@ describe("My Profile: two-step verification", () => {
   });
 
   it("Turn on opens the dialog and asks the API for a fresh secret", async () => {
-    answers["/user/two-step/start"] = { setupKey: "JBSWY3DPEHPK3PXP", otpauthUrl: "otpauth://totp/Postly:a%40b.co?secret=JBSWY3DPEHPK3PXP&issuer=Postly" };
+    answers["/user/two-step/start"] = { setupKey: "JBSWY3DPEHPK3PXP", otpauthUrl: "otpauth://totp/Lilt:a%40b.co?secret=JBSWY3DPEHPK3PXP&issuer=Lilt" };
     render(<ProfilePage />);
     await screen.findByText("Ask for a code from an authenticator app each time you sign in.");
     await userEvent.click(within(row()).getByRole("button", { name: "Turn on" }));
@@ -914,7 +914,7 @@ describe("My Profile: two-step verification", () => {
   });
 
   it("the right first code turns it on, shows the recovery codes once, and the page reads the state and the devices again", async () => {
-    answers["/user/two-step/start"] = { setupKey: "JBSWY3DPEHPK3PXP", otpauthUrl: "otpauth://totp/Postly:a%40b.co?secret=JBSWY3DPEHPK3PXP&issuer=Postly" };
+    answers["/user/two-step/start"] = { setupKey: "JBSWY3DPEHPK3PXP", otpauthUrl: "otpauth://totp/Lilt:a%40b.co?secret=JBSWY3DPEHPK3PXP&issuer=Lilt" };
     answers["/user/two-step/enable"] = { ok: true, recoveryCodes: ["AAAAA-BBBBB", "CCCCC-DDDDD"] };
     render(<ProfilePage />);
     await screen.findByText("Ask for a code from an authenticator app each time you sign in.");

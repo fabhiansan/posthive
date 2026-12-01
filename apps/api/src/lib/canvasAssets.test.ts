@@ -144,7 +144,7 @@ describe("SVG accepts", () => {
         <path d="M12 2L2 7l10 5 10-5-10-5z" fill="#FF5C00" fill-opacity="0.8" fill-rule="evenodd"/>
         <g filter="url(#filter0_d_1_2)"><circle cx="12" cy="12" r="4" fill="url(#paint0_linear_1_2)"/></g>
         <rect x="2" y="2" width="8" height="8" fill="url(#pattern0)" stroke="rgba(0, 0, 0, 0.5)" stroke-linecap="round"/>
-        <text x="2" y="20" font-family="Inter, 'Helvetica Neue'" font-size="4" font-weight="600" fill="#282202">Posthive &amp; co</text>
+        <text x="2" y="20" font-family="Inter, 'Helvetica Neue'" font-size="4" font-weight="600" fill="#282202">Lilt &amp; co</text>
       </g>
       <defs>
         <filter id="filter0_d_1_2" x="0" y="0" width="24" height="24" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
@@ -171,7 +171,7 @@ describe("SVG accepts", () => {
     expect(out.height).toBe(24);
     expect(out.svg).toContain("<feGaussianBlur");
     expect(out.svg).toContain("<clipPath");
-    expect(out.svg).toContain("Posthive &amp; co");
+    expect(out.svg).toContain("Lilt &amp; co");
     expect(out.embedded).toHaveLength(1);
 
     // What the sanitizer lets through must also draw: the sample's data: image is a stub, so swap in a real PNG.

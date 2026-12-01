@@ -14,9 +14,9 @@ const articleSchema = {
   description: "Honest comparison of the best social media schedulers in 2026. Free plans, pricing, platform support, and who each tool is actually built for.",
   datePublished: "2026-07-07",
   dateModified: "2026-08-01",
-  image: `${WEB_URL}/og/landingogimage.jpg`,
+  image: `${WEB_URL}/api/og?layout=home&title=Lilt%20-%20Social%20Media%20Scheduler&desc=Write%20once%2C%20publish%20everywhere.`,
   author: { "@type": "Person", name: "Guna", url: "https://x.com/gunaa_dev" },
-  publisher: { "@type": "Organization", name: "Posthive", url: WEB_URL },
+  publisher: { "@type": "Organization", name: "Lilt", url: WEB_URL },
   url: `${WEB_URL}/blog/best-social-media-scheduler`,
 };
 
@@ -27,52 +27,52 @@ const faqSchema = {
     {
       "@type": "Question",
       name: "What is the best free social media scheduler?",
-      acceptedAnswer: { "@type": "Answer", text: "Posthive offers the most generous free trial (14 days, all features) and is the only major scheduler that is also open source and self-hostable at zero cost. Buffer has a free plan limited to 3 channels and 10 scheduled posts." },
+      acceptedAnswer: { "@type": "Answer", text: "Lilt offers the most generous free trial (14 days, all features) and is the only major scheduler that is also open source and self-hostable at zero cost. Buffer has a free plan limited to 3 channels and 10 scheduled posts." },
     },
     {
       "@type": "Question",
       name: "What is the cheapest social media scheduler?",
-      acceptedAnswer: { "@type": "Answer", text: "Posthive starts at $9 per month with no per-channel pricing and support multiple platforms. Buffer charges per channel, making it more expensive as you add accounts. Self-hosted Posthive is free." },
+      acceptedAnswer: { "@type": "Answer", text: "Lilt starts at $9 per month with no per-channel pricing and support multiple platforms. Buffer charges per channel, making it more expensive as you add accounts. Self-hosted Lilt is free." },
     },
     {
       "@type": "Question",
       name: "Which social media scheduler supports the most platforms?",
-      acceptedAnswer: { "@type": "Answer", text: "Posthive supports multiple platforms: Bluesky, Threads, Instagram, LinkedIn, Mastodon, YouTube, Facebook, Pinterest, Telegram, Nostr, and X. Most other schedulers do not support Bluesky, Mastodon, Threads, or Telegram." },
+      acceptedAnswer: { "@type": "Answer", text: "Lilt supports multiple platforms: Bluesky, Threads, Instagram, LinkedIn, Mastodon, YouTube, Facebook, Pinterest, Telegram, Nostr, and X. Most other schedulers do not support Bluesky, Mastodon, Threads, or Telegram." },
     },
     {
       "@type": "Question",
       name: "Is there an open source social media scheduler?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. Posthive is open source under AGPL-3.0. You can self-host the entire application on your own server, audit the code, and modify it freely. Most social media schedulers are proprietary SaaS tools." },
+      acceptedAnswer: { "@type": "Answer", text: "Yes. Lilt is open source under AGPL-3.0. You can self-host the entire application on your own server, audit the code, and modify it freely. Most social media schedulers are proprietary SaaS tools." },
     },
     {
       "@type": "Question",
       name: "Can I schedule posts to Bluesky and Mastodon?",
-      acceptedAnswer: { "@type": "Answer", text: "Most schedulers do not support Bluesky or Mastodon. Posthive supports both natively. Connect your Bluesky account with an app password and your Mastodon account via OAuth on any instance." },
+      acceptedAnswer: { "@type": "Answer", text: "Most schedulers do not support Bluesky or Mastodon. Lilt supports both natively. Connect your Bluesky account with an app password and your Mastodon account via OAuth on any instance." },
     },
   ],
 };
 
 export const metadata: Metadata = {
   title: "10 Best Social Media Schedulers 2026: Free & Paid Compared",
-  description: "Compared: Buffer, Hootsuite, Later, Posthive, and more. Pricing, platform support (Bluesky, Threads, Instagram), free plans, and who each tool is actually built for.",
+  description: "Compared: Buffer, Hootsuite, Later, Lilt, and more. Pricing, platform support (Bluesky, Threads, Instagram), free plans, and who each tool is actually built for.",
   keywords: ["best social media scheduler", "best free social media scheduler", "social media scheduler comparison", "cheapest social media scheduler", "top social media scheduling tools"],
   alternates: { canonical: `${WEB_URL}/blog/best-social-media-scheduler` },
   openGraph: {
     title: "10 Best Social Media Schedulers 2026: Free & Paid Compared",
-    description: "Compared: Buffer, Hootsuite, Later, Posthive, and more. Pricing, platform support, free plans, and who each tool is actually built for.",
+    description: "Compared: Buffer, Hootsuite, Later, Lilt, and more. Pricing, platform support, free plans, and who each tool is actually built for.",
     url: `${WEB_URL}/blog/best-social-media-scheduler`,
     images: [{ url: "/api/og?layout=post&title=Best+Social+Media+Scheduler+2026&desc=Free+and+paid+options+compared&badge=Comparison&date=July+7%2C+2026", width: 1200, height: 630 }],
   },
   twitter: {
     card: "summary_large_image",
     title: "10 Best Social Media Schedulers 2026: Free & Paid Compared",
-    description: "Compared: Buffer, Hootsuite, Later, Posthive, and more. Pricing, platform support, free plans, and who each tool is actually built for.",
+    description: "Compared: Buffer, Hootsuite, Later, Lilt, and more. Pricing, platform support, free plans, and who each tool is actually built for.",
   },
 };
 
 // Badge tint per tool, same tone per tool across blog posts
 const BADGE_TONE: Record<string, string> = {
-  Posthive: "bg-green-50 text-green-700",
+  Lilt: "bg-green-50 text-green-700",
   Buffer: "bg-blue-50 text-blue-700",
   Hootsuite: "bg-neutral-100 text-neutral-700",
   Later: "bg-red-50 text-red-600",
@@ -156,7 +156,7 @@ export default function BestSocialMediaSchedulerPage() {
           <div className="card mb-8 px-5 py-4">
             <p className="mb-2.5 type-body-sb-s text-fg">Tools covered in this guide</p>
             <div className="flex flex-wrap gap-2">
-              {["Posthive", "Buffer", "Hootsuite", "Later", "Metricool", "Publer"].map((t) => (
+              {["Lilt", "Buffer", "Hootsuite", "Later", "Metricool", "Publer"].map((t) => (
                 <span key={t} className="rounded-md bg-neutral-100 px-2.5 py-0.5 type-body-r-xs text-neutral-700">{t}</span>
               ))}
             </div>
@@ -194,7 +194,7 @@ export default function BestSocialMediaSchedulerPage() {
 
           <div className="mb-8 flex flex-col gap-4">
             <ToolCard
-              name="Posthive"
+              name="Lilt"
               badge="Best for multi-platform"
               starting="$9/month (hosted) or free (self-hosted)"
               bestFor="Indie hackers, creators, developers"
@@ -302,8 +302,8 @@ export default function BestSocialMediaSchedulerPage() {
               <thead>
                 <tr>
                   <th>Platform</th>
-                  {["Posthive", "Buffer", "Hootsuite", "Later", "Metricool"].map((t) => (
-                    <th key={t} className={cn("text-center", t === "Posthive" && "text-brand-800")}>{t}</th>
+                  {["Lilt", "Buffer", "Hootsuite", "Later", "Metricool"].map((t) => (
+                    <th key={t} className={cn("text-center", t === "Lilt" && "text-brand-800")}>{t}</th>
                   ))}
                 </tr>
               </thead>
@@ -350,14 +350,14 @@ export default function BestSocialMediaSchedulerPage() {
               </thead>
               <tbody>
                 {[
-                  ["Posthive", "$9/month", "Flat rate", "14-day trial + self-host free"],
+                  ["Lilt", "$9/month", "Flat rate", "14-day trial + self-host free"],
                   ["Buffer", "$6/channel/month", "Per channel", "Free (3 channels, 10 posts)"],
                   ["Hootsuite", "$99/month", "Per user + channels", "30-day trial only"],
                   ["Later", "$16.67/month", "Per user", "Free (1 profile per platform)"],
                   ["Metricool", "$22/month", "Per brand", "Free (limited)"],
                 ].map(([tool, price, model, free]) => (
                   <tr key={tool as string}>
-                    <td className={cn(tool === "Posthive" ? "type-body-sb-s text-brand-800" : "text-fg")}>{tool as string}</td>
+                    <td className={cn(tool === "Lilt" ? "type-body-sb-s text-brand-800" : "text-fg")}>{tool as string}</td>
                     <td className="text-muted">{price as string}</td>
                     <td className="text-muted">{model as string}</td>
                     <td className="text-muted">{free as string}</td>
@@ -373,12 +373,12 @@ export default function BestSocialMediaSchedulerPage() {
 
           <div className="mb-8 flex flex-col gap-3">
             {[
-              { who: "You post to Bluesky, Mastodon, or Threads", pick: "Posthive", reason: "The only major scheduler that supports all three." },
+              { who: "You post to Bluesky, Mastodon, or Threads", pick: "Lilt", reason: "The only major scheduler that supports all three." },
               { who: "You are just getting started and want simple", pick: "Buffer", reason: "Clean interface, free plan, and easy to learn." },
               { who: "You run a large agency or marketing team", pick: "Hootsuite", reason: "Deep analytics, team workflows, and approval tools." },
               { who: "You are an Instagram-first creator", pick: "Later", reason: "Best visual planning experience for Instagram-heavy workflows." },
-              { who: "You care about data ownership", pick: "Posthive (self-hosted)", reason: "Open source, runs on your server, zero vendor lock-in." },
-              { who: "You need TikTok scheduling", pick: "Buffer or Metricool", reason: "Posthive does not support TikTok yet. Both Buffer and Metricool do." },
+              { who: "You care about data ownership", pick: "Lilt (self-hosted)", reason: "Open source, runs on your server, zero vendor lock-in." },
+              { who: "You need TikTok scheduling", pick: "Buffer or Metricool", reason: "Lilt does not support TikTok yet. Both Buffer and Metricool do." },
             ].map((item) => (
               <div key={item.who} className="card p-5">
                 <p className="mb-1 type-body-r-s text-muted">If...</p>
@@ -409,7 +409,7 @@ export default function BestSocialMediaSchedulerPage() {
           </div>
 
           <div className="card mt-12 p-8 text-center">
-            <p className="mb-2 type-head-sb-5 text-fg">Try Posthive free for 14 days</p>
+            <p className="mb-2 type-head-sb-5 text-fg">Try Lilt free for 14 days</p>
             <p className="mb-6 type-body-r-s text-muted">Multi platforms, flat pricing, no credit card required.</p>
             <div className="flex flex-wrap justify-center gap-3">
               <Link href="/register" className="btn-primary px-6 py-3">
@@ -449,7 +449,7 @@ export default function BestSocialMediaSchedulerPage() {
             <Link key={label} href={href} className="type-body-r-s text-muted transition-colors hover:text-fg">{label}</Link>
           ))}
         </div>
-        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Posthive · AGPL-3.0</p>
+        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Lilt · AGPL-3.0</p>
       </footer>
     </div>
   );

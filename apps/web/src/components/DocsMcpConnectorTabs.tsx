@@ -41,9 +41,9 @@ const CONNECTORS = [
         <p className="mb-4 type-body-r-m text-muted">Streamable HTTP MCP endpoint — no local binary required. Claude handles OAuth automatically.</p>
         <p className="mb-4 type-body-r-m text-muted"><strong>Steps:</strong></p>
         <p className="mb-4 type-body-r-m text-muted">1. Go to <strong>Claude.ai → Settings → Connectors → Add custom connector</strong></p>
-        <p className="mb-4 type-body-r-m text-muted">2. Enter the Posthive MCP URL:</p>
+        <p className="mb-4 type-body-r-m text-muted">2. Enter the Lilt MCP URL:</p>
         <CopyCode>https://api.posthive.co/mcp</CopyCode>
-        <p className="mb-4 type-body-r-m text-muted">3. Claude.ai opens a Posthive authorization page — log in and click <strong>Allow access</strong>.</p>
+        <p className="mb-4 type-body-r-m text-muted">3. Claude.ai opens a Lilt authorization page — log in and click <strong>Allow access</strong>.</p>
         <p className="mb-4 type-body-r-m text-muted">4. Claude.ai discovers all tools automatically. Revoke access anytime from <strong>Settings → API Keys</strong>.</p>
         <Warn>
           Self-hosters: replace <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">https://api.posthive.co</span> with your own API URL.
@@ -61,7 +61,7 @@ const CONNECTORS = [
         <p className="mb-4 type-body-r-m text-muted">1. Go to <strong>ChatGPT → Settings → Apps → Advanced settings</strong> and turn on <strong>Developer mode</strong>.</p>
         <p className="mb-4 type-body-r-m text-muted">2. Go to <strong>Settings → Apps → Add app / Add custom connector</strong> and enter:</p>
         <CopyCode>https://api.posthive.co/mcp</CopyCode>
-        <p className="mb-4 type-body-r-m text-muted">3. ChatGPT opens a Posthive authorization page — log in and click <strong>Allow access</strong>.</p>
+        <p className="mb-4 type-body-r-m text-muted">3. ChatGPT opens a Lilt authorization page — log in and click <strong>Allow access</strong>.</p>
         <p className="mb-4 type-body-r-m text-muted">4. Try <em>&quot;@posthive list my connected accounts&quot;</em> to confirm it&apos;s working.</p>
         <Warn>
           Developer Mode connectors are private to your account — no app review needed.
@@ -77,12 +77,12 @@ const CONNECTORS = [
         <p className="mb-4 type-body-r-m text-muted">Grok Bot (xAI) supports custom MCP connectors via OAuth — same endpoint as Claude and ChatGPT, no API key needed.</p>
         <p className="mb-4 type-body-r-m text-muted"><strong>Steps:</strong></p>
         <p className="mb-4 type-body-r-m text-muted">1. Go to <strong>grok.com → Connectors → New Connector → Custom</strong></p>
-        <p className="mb-4 type-body-r-m text-muted">2. Enter the Posthive MCP URL:</p>
+        <p className="mb-4 type-body-r-m text-muted">2. Enter the Lilt MCP URL:</p>
         <CopyCode>https://api.posthive.co/mcp</CopyCode>
-        <p className="mb-4 type-body-r-m text-muted">3. Grok Bot opens a Posthive authorization page — log in and click <strong>Allow access</strong>.</p>
-        <p className="mb-4 type-body-r-m text-muted">4. Try <em>&quot;list my Posthive accounts&quot;</em> to confirm it&apos;s working.</p>
+        <p className="mb-4 type-body-r-m text-muted">3. Grok Bot opens a Lilt authorization page — log in and click <strong>Allow access</strong>.</p>
+        <p className="mb-4 type-body-r-m text-muted">4. Try <em>&quot;list my Lilt accounts&quot;</em> to confirm it&apos;s working.</p>
         <Warn>
-          Requires a Pro or Team plan on Posthive (API access required).
+          Requires a Pro or Team plan on Lilt (API access required).
         </Warn>
       </>
     ),

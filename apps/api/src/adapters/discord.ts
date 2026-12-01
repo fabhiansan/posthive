@@ -87,7 +87,7 @@ export const discordAdapter: PlatformAdapter = {
     const videoUrl = content.mediaUrls.find(isVideo);
     const mediaUrls = videoUrl ? [videoUrl] : imageUrls.slice(0, 10);
 
-    const payload = { content: content.text || undefined, username: "Posthive" };
+    const payload = { content: content.text || undefined, username: "Lilt" };
     let result: { id: string };
 
     if (mediaUrls.length > 0 && storageAdapter) {

@@ -1,5 +1,5 @@
 /**
- * OAuth 2.0 Authorization Code + PKCE server for the Posthive MCP connector.
+ * OAuth 2.0 Authorization Code + PKCE server for the Lilt MCP connector.
  *
  * Claude.ai (and other MCP clients) discover this via:
  *   GET /.well-known/oauth-authorization-server
@@ -8,7 +8,7 @@
  *   1. Claude.ai → GET /oauth/authorize  → redirect to frontend /mcp-connect
  *   2. User approves in browser          → frontend POST /oauth/approve
  *   3. API stores code, redirects back   → Claude.ai lands on callback URL
- *   4. Claude.ai → POST /oauth/token     → receives a Posthive API key as access_token
+ *   4. Claude.ai → POST /oauth/token     → receives a Lilt API key as access_token
  *   5. All /mcp calls use that token     → existing withApiKey middleware handles it
  */
 

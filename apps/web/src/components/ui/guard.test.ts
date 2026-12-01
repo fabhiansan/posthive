@@ -46,7 +46,7 @@ export const RULES: { name: string; why: string; pattern: RegExp }[] = [
   },
   {
     name: "rounded-md / rounded-xs",
-    why: "Postly radii: controls rounded-xl, items rounded-lg, panels rounded-2xl, small rounded-sm",
+    why: "Lilt radii: controls rounded-xl, items rounded-lg, panels rounded-2xl, small rounded-sm",
     pattern: new RegExp(`${B}rounded-(?:md|xs)${E}`),
   },
   {
@@ -56,7 +56,7 @@ export const RULES: { name: string; why: string; pattern: RegExp }[] = [
   },
   {
     name: "shadow-xs",
-    why: "Postly has no hairline shadow; borders do that job",
+    why: "Lilt has no hairline shadow; borders do that job",
     pattern: new RegExp(`${B}shadow-xs${E}`),
   },
   {
@@ -133,7 +133,7 @@ describe("guard rules catch what they are meant to", () => {
     });
   }
 
-  it("lets the Postly tokens through", () => {
+  it("lets the Lilt tokens through", () => {
     for (const sample of good) {
       for (const rule of RULES) expect(rule.pattern.test(sample), `${rule.name} on ${sample}`).toBe(false);
     }

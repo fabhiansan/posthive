@@ -166,13 +166,13 @@ export function LandingFooter() {
       <div className="border-t border-border">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-5 md:px-12">
           <span className="type-body-r-xs text-muted">
-            © 2026 Posthive. All rights reserved.
+            © 2026 Lilt. All rights reserved.
           </span>
           <span className="type-body-r-xs text-muted">
             Open-source · AGPL-3.0 · Built by an indie builder.
           </span>
           <a href="https://kittylaunch.com/p/posthive?utm_source=badge" target="_blank" rel="noopener">
-            <img src="https://kittylaunch.com/api/public/badges/launch_badge.svg?style=pill&theme=light" width="160" alt="Posthive — Verified by KittyLaunch" />
+            <img src="https://kittylaunch.com/api/public/badges/launch_badge.svg?style=pill&theme=light" width="160" alt="Lilt — Verified by KittyLaunch" />
           </a>
         </div>
       </div>

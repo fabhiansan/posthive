@@ -14,9 +14,9 @@ const articleSchema = {
   description: "Learn how to automatically post a first comment on Instagram right after your post goes live. Schedule hashtags, CTAs, and links without cluttering your caption.",
   datePublished: "2026-07-17",
   dateModified: "2026-07-30",
-  image: `${WEB_URL}/og/landingogimage.jpg`,
+  image: `${WEB_URL}/api/og?layout=home&title=Lilt%20-%20Social%20Media%20Scheduler&desc=Write%20once%2C%20publish%20everywhere.`,
   author: { "@type": "Person", name: "Guna", url: "https://x.com/gunaa_dev" },
-  publisher: { "@type": "Organization", name: "Posthive", url: WEB_URL },
+  publisher: { "@type": "Organization", name: "Lilt", url: WEB_URL },
   url: `${WEB_URL}/blog/how-to-schedule-first-comment-instagram`,
 };
 
@@ -32,7 +32,7 @@ const faqSchema = {
     {
       "@type": "Question",
       name: "Does scheduling a first comment on Instagram work for Reels?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. Posthive supports first comments on Instagram feed posts, Reels, and carousels. The first comment is posted automatically within seconds of the content going live." },
+      acceptedAnswer: { "@type": "Answer", text: "Yes. Lilt supports first comments on Instagram feed posts, Reels, and carousels. The first comment is posted automatically within seconds of the content going live." },
     },
     {
       "@type": "Question",
@@ -47,22 +47,22 @@ const faqSchema = {
     {
       "@type": "Question",
       name: "Can I schedule a first comment on a Reel without scheduling the Reel itself?",
-      acceptedAnswer: { "@type": "Answer", text: "No. The first comment is tied to the post it accompanies. You need to schedule the post and the first comment together in Posthive. Both publish automatically at the scheduled time." },
+      acceptedAnswer: { "@type": "Answer", text: "No. The first comment is tied to the post it accompanies. You need to schedule the post and the first comment together in Lilt. Both publish automatically at the scheduled time." },
     },
     {
       "@type": "Question",
       name: "Can I schedule a first comment on LinkedIn?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. Posthive supports first comment scheduling on LinkedIn. Many LinkedIn creators use the first comment to add a link (since LinkedIn deprioritises posts with links in the caption) or a list of related resources. The first comment fires within seconds of the LinkedIn post going live." },
+      acceptedAnswer: { "@type": "Answer", text: "Yes. Lilt supports first comment scheduling on LinkedIn. Many LinkedIn creators use the first comment to add a link (since LinkedIn deprioritises posts with links in the caption) or a list of related resources. The first comment fires within seconds of the LinkedIn post going live." },
     },
     {
       "@type": "Question",
       name: "Can I schedule a first comment on Bluesky or Mastodon?",
-      acceptedAnswer: { "@type": "Answer", text: "Yes. Posthive supports first comment scheduling on Bluesky and Mastodon. On Bluesky the first comment appears as a reply to your post in the thread. On Mastodon it appears as a reply toot. Both are useful for adding links you could not fit in the 300-character limit." },
+      acceptedAnswer: { "@type": "Answer", text: "Yes. Lilt supports first comment scheduling on Bluesky and Mastodon. On Bluesky the first comment appears as a reply to your post in the thread. On Mastodon it appears as a reply toot. Both are useful for adding links you could not fit in the 300-character limit." },
     },
     {
       "@type": "Question",
       name: "Which social media schedulers support first comment scheduling?",
-      acceptedAnswer: { "@type": "Answer", text: "Posthive supports first comments on Instagram, LinkedIn, Bluesky, Mastodon, and Threads. Most other major schedulers (Buffer, Later, Hootsuite) do not support first comment scheduling. Sprout Social supports it on Instagram at higher price tiers." },
+      acceptedAnswer: { "@type": "Answer", text: "Lilt supports first comments on Instagram, LinkedIn, Bluesky, Mastodon, and Threads. Most other major schedulers (Buffer, Later, Hootsuite) do not support first comment scheduling. Sprout Social supports it on Instagram at higher price tiers." },
     },
     {
       "@type": "Question",
@@ -81,30 +81,30 @@ const howToSchema = {
   "@context": "https://schema.org",
   "@type": "HowTo",
   name: "How to Schedule a First Comment on Instagram",
-  description: "Step-by-step guide to automatically posting a first comment on Instagram using Posthive.",
+  description: "Step-by-step guide to automatically posting a first comment on Instagram using Lilt.",
   step: [
     { "@type": "HowToStep", position: 1, name: "Connect your Instagram account", text: "Sign up at posthive.co and connect your Instagram Business or Creator account via Meta OAuth." },
     { "@type": "HowToStep", position: 2, name: "Open Compose", text: "Click Compose in the sidebar. Select your Instagram account from the platform picker." },
     { "@type": "HowToStep", position: 3, name: "Write your caption", text: "Write your post caption in the main text area. Keep it clean — no hashtags here." },
     { "@type": "HowToStep", position: 4, name: "Add your first comment", text: "Below the caption, find the First Comment field. Add your hashtags, CTA, or link here." },
-    { "@type": "HowToStep", position: 5, name: "Schedule", text: "Pick a date and time. Posthive publishes the post and posts the first comment automatically within seconds." },
+    { "@type": "HowToStep", position: 5, name: "Schedule", text: "Pick a date and time. Lilt publishes the post and posts the first comment automatically within seconds." },
   ],
 };
 
 export const metadata: Metadata = {
-  title: "How to Schedule a First Comment on Instagram | Posthive",
+  title: "How to Schedule a First Comment on Instagram | Lilt",
   description: "Automatically post a first comment on Instagram right after your post goes live. Add hashtags, CTAs, and links without cluttering your caption.",
   keywords: ["schedule first comment instagram", "how to schedule first comment", "instagram first comment", "instagram first comment scheduler", "hashtags in first comment instagram"],
   alternates: { canonical: `${WEB_URL}/blog/how-to-schedule-first-comment-instagram` },
   openGraph: {
-    title: "How to Schedule a First Comment on Instagram | Posthive",
+    title: "How to Schedule a First Comment on Instagram | Lilt",
     description: "Automatically post a first comment on Instagram right after your post goes live. Keep captions clean, hashtags in comments.",
     url: `${WEB_URL}/blog/how-to-schedule-first-comment-instagram`,
     images: [{ url: "/api/og?layout=post&title=Schedule+Instagram+First+Comment&desc=Hashtags+in+comments+%C2%B7+Clean+captions&badge=Guide&date=July+17%2C+2026", width: 1200, height: 630 }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "How to Schedule a First Comment on Instagram | Posthive",
+    title: "How to Schedule a First Comment on Instagram | Lilt",
     description: "Automatically post a first comment on Instagram right after your post goes live.",
   },
 };
@@ -156,7 +156,7 @@ export default function HowToScheduleFirstCommentPage() {
           <div className="my-8 rounded-xl border border-brand-300 bg-brand-100 px-5 py-4">
             <p className="section-label mb-2 text-brand-800">Quick answer</p>
             <p className="type-body-r-m text-fg">
-              <strong>Yes, you can schedule a first comment on Instagram.</strong> In Posthive, write your post caption, add hashtags or a CTA to the First Comment field below it, then schedule. Posthive posts the comment automatically within seconds of the post going live.
+              <strong>Yes, you can schedule a first comment on Instagram.</strong> In Lilt, write your post caption, add hashtags or a CTA to the First Comment field below it, then schedule. Lilt posts the comment automatically within seconds of the post going live.
             </p>
           </div>
 
@@ -207,11 +207,11 @@ export default function HowToScheduleFirstCommentPage() {
           </p>
 
           <h2>
-            How to schedule a first comment on Instagram with Posthive
+            How to schedule a first comment on Instagram with Lilt
           </h2>
 
           <p>
-            Posthive supports first comments on feed posts, Reels, and carousels. Here is the exact process:
+            Lilt supports first comments on feed posts, Reels, and carousels. Here is the exact process:
           </p>
 
           <div className="mb-8 flex flex-col gap-3">
@@ -220,7 +220,7 @@ export default function HowToScheduleFirstCommentPage() {
             <StepCard n={3} title="Write your caption" desc="Write your post content in the main text area. Keep it clean — this is what your audience reads first. No hashtags here." />
             <StepCard n={4} title="Add your first comment" desc="Below the caption, you will see a First Comment field. Add your hashtags, CTA, or any additional text here. This is posted as a comment automatically right after the post goes live." />
             <StepCard n={5} title="Upload media and set your schedule" desc="Attach your image, video, or carousel. Pick a date and time for the post to go live." />
-            <StepCard n={6} title="Schedule" desc="Click Schedule. At the chosen time, Posthive publishes the post and immediately posts the first comment. You do not need to be online." />
+            <StepCard n={6} title="Schedule" desc="Click Schedule. At the chosen time, Lilt publishes the post and immediately posts the first comment. You do not need to be online." />
           </div>
 
           <div className="my-8 rounded-xl border border-brand-300 bg-brand-100 px-5 py-4">
@@ -273,7 +273,7 @@ export default function HowToScheduleFirstCommentPage() {
           </h2>
 
           <p>
-            First comment scheduling is not just an Instagram trick. Posthive supports it across multiple platforms, each with a slightly different use case:
+            First comment scheduling is not just an Instagram trick. Lilt supports it across multiple platforms, each with a slightly different use case:
           </p>
 
           <div className="mb-8 flex flex-col gap-3">
@@ -284,7 +284,7 @@ export default function HowToScheduleFirstCommentPage() {
               },
               {
                 platform: "Bluesky",
-                use: "Bluesky posts are capped at 300 characters. First comments let you continue a thought, add a link, or start a thread — the same way you would manually reply to yourself. Posthive posts the reply within seconds of the main post going live.",
+                use: "Bluesky posts are capped at 300 characters. First comments let you continue a thought, add a link, or start a thread — the same way you would manually reply to yourself. Lilt posts the reply within seconds of the main post going live.",
               },
               {
                 platform: "Mastodon",
@@ -292,7 +292,7 @@ export default function HowToScheduleFirstCommentPage() {
               },
               {
                 platform: "Threads",
-                use: "Threads posts can carry a first comment for extra context or a call to action. Posthive supports first comments on Threads the same way it does Instagram — write it in the First Comment field in the composer.",
+                use: "Threads posts can carry a first comment for extra context or a call to action. Lilt supports first comments on Threads the same way it does Instagram — write it in the First Comment field in the composer.",
               },
             ] as { platform: string; use: string }[]).map((row) => (
               <div key={row.platform} className={cn("card border-l-3 p-5", PLATFORM_BORDER[row.platform])}>
@@ -321,7 +321,7 @@ export default function HowToScheduleFirstCommentPage() {
               </thead>
               <tbody>
                 {([
-                  ["Posthive", "✓", "✓", "✓", "✓", "✓", "From $9/mo"],
+                  ["Lilt", "✓", "✓", "✓", "✓", "✓", "From $9/mo"],
                   ["Sprout Social", "✓", "✗", "✗", "✗", "✗", "From $249/mo"],
                   ["Later", "✗", "✗", "✗", "✗", "✗", "From $18/mo"],
                   ["Buffer", "✗", "✗", "✗", "✗", "✗", "From $6/mo"],
@@ -329,9 +329,9 @@ export default function HowToScheduleFirstCommentPage() {
                   ["Meta Business Suite", "✗", "✗", "✗", "✗", "✗", "Free"],
                 ] as string[][]).map(([tool, ...vals]) => (
                   <tr key={tool}>
-                    <td className={cn(tool === "Posthive" ? "type-body-sb-s text-brand-800" : "text-fg")}>{tool}</td>
+                    <td className={cn(tool === "Lilt" ? "type-body-sb-s text-brand-800" : "text-fg")}>{tool}</td>
                     {vals.map((v, i) => (
-                      <td key={i} className={cn(v === "✗" ? "text-neutral-400" : v === "✓" ? "text-green-700" : tool === "Posthive" ? "text-brand-800" : "text-muted")}>{v}</td>
+                      <td key={i} className={cn(v === "✗" ? "text-neutral-400" : v === "✓" ? "text-green-700" : tool === "Lilt" ? "text-brand-800" : "text-muted")}>{v}</td>
                     ))}
                   </tr>
                 ))}
@@ -413,7 +413,7 @@ export default function HowToScheduleFirstCommentPage() {
             <Link key={label} href={href} className="type-body-r-s text-muted transition-colors hover:text-fg">{label}</Link>
           ))}
         </div>
-        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Posthive · AGPL-3.0</p>
+        <p className="type-body-r-xs text-muted">© {new Date().getFullYear()} Lilt · AGPL-3.0</p>
       </footer>
     </div>
   );

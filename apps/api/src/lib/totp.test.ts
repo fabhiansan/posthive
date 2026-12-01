@@ -117,11 +117,11 @@ describe("verifyTotp", () => {
 
 describe("otpauthUrl", () => {
   it("is what an authenticator app scans: the issuer and account the person sees, the secret, six digits, 30 seconds", () => {
-    const url = new URL(otpauthUrl("JBSWY3DPEHPK3PXP", "puteri@example.com", "Postly"));
+    const url = new URL(otpauthUrl("JBSWY3DPEHPK3PXP", "puteri@example.com", "Lilt"));
     expect(url.protocol).toBe("otpauth:");
     expect(url.host).toBe("totp");
-    expect(decodeURIComponent(url.pathname)).toBe("/Postly:puteri@example.com");
-    expect(Object.fromEntries(url.searchParams)).toEqual({ secret: "JBSWY3DPEHPK3PXP", issuer: "Postly", algorithm: "SHA1", digits: "6", period: "30" });
+    expect(decodeURIComponent(url.pathname)).toBe("/Lilt:puteri@example.com");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ secret: "JBSWY3DPEHPK3PXP", issuer: "Lilt", algorithm: "SHA1", digits: "6", period: "30" });
   });
 
   it("an account with characters that need escaping still reads back the same", () => {

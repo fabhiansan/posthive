@@ -51,7 +51,7 @@ export function AiChatPanel({ messages = [], onSend, pending = false }: AiChatPa
           <SparklesIcon className="size-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="type-body-sb-s text-fg">Posthive Assistant</p>
+          <p className="type-body-sb-s text-fg">Lilt Assistant</p>
           <p className="type-body-r-xs text-muted">Edit designs by describing the change</p>
         </div>
         <span className="shrink-0 rounded-full border border-brand-400 bg-brand-100 px-2 py-0.5 type-body-sb-xs text-brand-800">

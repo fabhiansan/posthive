@@ -264,15 +264,15 @@ describe("GET /dashboard", () => {
 
   it("lists a connected channel once with its first account's name and the month's published and scheduled posts", async () => {
     h.accounts = [
-      { id: "a1", platform: "instagram", displayName: "@postly.studio" },
-      { id: "a2", platform: "instagram", displayName: "@postly.second" },
-      { id: "a3", platform: "linkedin", displayName: "Postly Studio" },
+      { id: "a1", platform: "instagram", displayName: "@lilt.studio" },
+      { id: "a2", platform: "instagram", displayName: "@lilt.second" },
+      { id: "a3", platform: "linkedin", displayName: "Lilt Studio" },
     ];
     h.targets = [{ accountId: "a1", _count: { accountId: 4 } }, { accountId: "a2", _count: { accountId: 2 } }];
     const json = (await app.inject({ method: "GET", url: "/dashboard" })).json();
     expect(json.channels).toEqual([
-      { platform: "instagram", accounts: 2, handle: "@postly.studio", posts: 6 },
-      { platform: "linkedin", accounts: 1, handle: "Postly Studio", posts: 0 },
+      { platform: "instagram", accounts: 2, handle: "@lilt.studio", posts: 6 },
+      { platform: "linkedin", accounts: 1, handle: "Lilt Studio", posts: 0 },
     ]);
   });
 

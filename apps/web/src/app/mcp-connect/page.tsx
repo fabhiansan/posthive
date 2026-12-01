@@ -79,9 +79,7 @@ export default function McpConnectPage() {
 
         {/* Logos */}
         <div className="mb-8 flex items-center justify-center gap-5">
-          <div className="flex size-13 items-center justify-center rounded-xl border border-brand-300 bg-brand-100">
-            <Wordmark variant="mark" size="md" />
-          </div>
+          <Wordmark variant="mark" size="lg" className="size-13" />
           <div className="flex gap-1">
             {[0,1,2].map(i => <div key={i} className="size-1 rounded-full bg-neutral-300" />)}
           </div>
@@ -99,7 +97,7 @@ export default function McpConnectPage() {
           Authorize MCP access
         </h1>
         <p className="mb-7 text-center type-body-r-s text-muted">
-          <strong className="text-brand-800">{clientId}</strong> wants to access your Posthive workspace as <strong className="text-fg">{user.email}</strong>
+          <strong className="text-brand-800">{clientId}</strong> wants to access your Lilt workspace as <strong className="text-fg">{user.email}</strong>
         </p>
 
         {/* Permissions */}

@@ -82,12 +82,12 @@ export function designImageProblems(content: unknown, platforms: Iterable<string
     }
     const name = NAME[platform] ?? platform;
     if (JPEG_ONLY.has(platform)) {
-      problems.push(`${name} publishes JPEG pictures only, and an approved Canvas design is a PNG that Posthive does not convert. Remove the design or pick another channel.`);
+      problems.push(`${name} publishes JPEG pictures only, and an approved Canvas design is a PNG that Lilt does not convert. Remove the design or pick another channel.`);
       continue;
     }
     const max = MAX_BYTES[platform];
     const big = max === undefined ? undefined : designs.find((d) => d.bytes !== undefined && d.bytes > max);
-    if (big?.bytes !== undefined && max !== undefined) problems.push(`${name} accepts pictures up to ${mb(max)}, and an approved Canvas design on this post is ${mb(big.bytes)}. Posthive does not shrink it. Remove the design or pick another channel.`);
+    if (big?.bytes !== undefined && max !== undefined) problems.push(`${name} accepts pictures up to ${mb(max)}, and an approved Canvas design on this post is ${mb(big.bytes)}. Lilt does not shrink it. Remove the design or pick another channel.`);
   }
   return problems;
 }

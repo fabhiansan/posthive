@@ -350,11 +350,7 @@ function OnboardingContent() {
       {/* ── Step 1: Welcome ───────────────────────────────────────────────────── */}
       {step === 1 && (
         <div className="w-full max-w-lg flex flex-col items-center text-center">
-          <div
-            className="w-16 h-16 rounded-2xl flex items-center justify-center mb-6 border border-brand-300 bg-brand-100"
-          >
-            <Wordmark variant="mark" size="lg" />
-          </div>
+          <Wordmark variant="mark" size="lg" className="mb-6 size-16" />
 
           <h1 className="type-head-sb-3 mb-3 text-fg">
             Schedule smarter,<br />post everywhere.

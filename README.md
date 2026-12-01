@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="apps/web/public/posthivemain.png" alt="Posthive" width="160" />
+  <img src="apps/web/public/lilt-icon.png" alt="Lilt" width="160" />
 </p>
 
-<h1 align="center">Posthive</h1>
+<h1 align="center">Lilt</h1>
 
 <p align="center">
   The agentic social media scheduling platform with built-in AI agent support.<br/>
@@ -45,7 +45,7 @@
 <br/>
 
 <p align="center">
-  <img src="apps/web/public/posthiveconver.png" alt="Posthive dashboard" width="100%" />
+  <img src="apps/web/public/app-screenshot.png" alt="Lilt dashboard" width="100%" />
 </p>
 
 ---
@@ -119,7 +119,7 @@ pnpm dev        # starts API + Web + Postgres (Docker)
 
 ## AI Agent Integration (MCP)
 
-Connect any MCP-compatible AI agent to Posthive with a single URL no API key to generate or paste.
+Connect any MCP-compatible AI agent to Lilt with a single URL no API key to generate or paste.
 
 ```bash
 # Claude Code

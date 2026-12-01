@@ -1,9 +1,9 @@
 ---
 name: posthive
-description: Schedule social media posts to (Bluesky, Threads, Instagram, LinkedIn, Mastodon, YouTube, Facebook Pages, Pinterest, Telegram, X/Twitter, Nostr, tumbler and more) via the Posthive CLI. Use when the user asks to create, schedule, list, update, or delete social media posts, or manage their posting queue.
+description: Schedule social media posts to (Bluesky, Threads, Instagram, LinkedIn, Mastodon, YouTube, Facebook Pages, Pinterest, Telegram, X/Twitter, Nostr, tumbler and more) via the Lilt CLI. Use when the user asks to create, schedule, list, update, or delete social media posts, or manage their posting queue.
 ---
 
-# Posthive — social media scheduling
+# Lilt — social media scheduling
 
 Schedule posts to multiple social platforms from the command line. Every command outputs structured JSON.
 
@@ -14,8 +14,8 @@ If the user isn't already logged in, run `posthive login` — it opens their bro
 Alternatively, env vars always take priority over the stored login (useful for CI or scripts):
 
 ```bash
-export POSTHIVE_API_KEY=ph_xxx        # Posthive → Settings → API Keys (Pro/Team plan)
-export POSTHIVE_API_URL=http://localhost:3001   # optional — only for self-hosted Posthive, defaults to https://api.posthive.co
+export POSTHIVE_API_KEY=ph_xxx        # Lilt → Settings → API Keys (Pro/Team plan)
+export POSTHIVE_API_URL=http://localhost:3001   # optional — only for self-hosted Lilt, defaults to https://api.posthive.co
 ```
 
 Run commands with `npx posthive-cli` or `posthive` if installed globally (`npm i -g posthive-cli`).
@@ -23,7 +23,7 @@ Run commands with `npx posthive-cli` or `posthive` if installed globally (`npm i
 ## Workflow
 
 1. **Always start with `accounts:list`** to get valid account IDs — never guess IDs.
-2. Create posts with `posts:create`. **Posts are saved as DRAFTS by default** — the user reviews them in Posthive before anything publishes. Only pass `--schedule` when the user explicitly asks to schedule directly.
+2. Create posts with `posts:create`. **Posts are saved as DRAFTS by default** — the user reviews them in Lilt before anything publishes. Only pass `--schedule` when the user explicitly asks to schedule directly.
 3. Use `posts:approve` to promote a draft to the scheduled queue.
 
 ## Commands

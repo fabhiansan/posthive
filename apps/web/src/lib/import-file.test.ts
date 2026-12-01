@@ -41,7 +41,7 @@ describe("steps", () => {
   });
 
   it("use the product name from the brand file, not a hard-coded one", () => {
-    expect(STEPS[1].hint).toBe("Match to Postly fields");
+    expect(STEPS[1].hint).toBe("Match to Lilt fields");
   });
 });
 

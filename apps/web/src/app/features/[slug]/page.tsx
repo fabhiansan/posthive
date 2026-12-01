@@ -36,11 +36,11 @@ const FEATURES: Record<string, FeatureData> = {
     subheadline:
       "One composer, eleven platforms. Draft your content once and send it to Bluesky, Threads, Instagram, LinkedIn, Mastodon, YouTube, Facebook, Pinterest, Telegram, Nostr, and X in a single click.",
     image: "/screenshots/feature-multi-platform.png",
-    imageAlt: "Posthive composer selecting multiple platforms",
+    imageAlt: "Lilt composer selecting multiple platforms",
     why: [
       {
         title: "Stop the copy-paste grind",
-        desc: "Opening seven tabs, copy-pasting the same text, adjusting for each platform. That's 20 minutes per post. Posthive collapses it to one action.",
+        desc: "Opening seven tabs, copy-pasting the same text, adjusting for each platform. That's 20 minutes per post. Lilt collapses it to one action.",
       },
       {
         title: "Native previews per platform",
@@ -48,14 +48,14 @@ const FEATURES: Record<string, FeatureData> = {
       },
       {
         title: "Consistent presence, less effort",
-        desc: "Showing up consistently is what builds an audience. Posthive makes that sustainable instead of exhausting.",
+        desc: "Showing up consistently is what builds an audience. Lilt makes that sustainable instead of exhausting.",
       },
     ],
     how: [
       {
         n: "01",
         title: "Connect your accounts",
-        desc: "Link each platform once. Posthive securely stores encrypted credentials so you never have to re-authenticate.",
+        desc: "Link each platform once. Lilt securely stores encrypted credentials so you never have to re-authenticate.",
       },
       {
         n: "02",
@@ -65,7 +65,7 @@ const FEATURES: Record<string, FeatureData> = {
       {
         n: "03",
         title: "Compose and schedule",
-        desc: "Write your content, attach media, set a time. Posthive handles every platform independently at the scheduled moment.",
+        desc: "Write your content, attach media, set a time. Lilt handles every platform independently at the scheduled moment.",
       },
     ],
     usecases: [
@@ -76,16 +76,16 @@ const FEATURES: Record<string, FeatureData> = {
     ],
     faq: [
       {
-        q: "How many platforms does Posthive support?",
-        a: "Posthive currently supports multiple platforms: Bluesky, Threads, Instagram, LinkedIn, Mastodon, YouTube, Facebook Pages, Pinterest, Telegram, Nostr, X (Twitter), Discord, Tumblr and more",
+        q: "How many platforms does Lilt support?",
+        a: "Lilt currently supports multiple platforms: Bluesky, Threads, Instagram, LinkedIn, Mastodon, YouTube, Facebook Pages, Pinterest, Telegram, Nostr, X (Twitter), Discord, Tumblr and more",
       },
       {
         q: "Can I post different content to each platform?",
-        a: "Yes. Posthive's per-platform override feature lets you write a base post and then customise the text, media, and first comment independently for each account.",
+        a: "Yes. Lilt's per-platform override feature lets you write a base post and then customise the text, media, and first comment independently for each account.",
       },
       {
-        q: "Is Posthive a good Buffer or Hootsuite alternative?",
-        a: "Yes. Posthive covers all major platforms, costs significantly less, and is open source you can self-host it if you prefer full data control.",
+        q: "Is Lilt a good Buffer or Hootsuite alternative?",
+        a: "Yes. Lilt covers all major platforms, costs significantly less, and is open source you can self-host it if you prefer full data control.",
       },
       {
         q: "Do I need a separate account for each platform?",
@@ -101,9 +101,9 @@ const FEATURES: Record<string, FeatureData> = {
     headline:
       "Full Instagram support. Reels, Stories, feed posts all scheduled.",
     subheadline:
-      "Most schedulers support basic Instagram posts. Posthive goes further. Schedule Reels, Stories, and carousels without leaving the composer.",
+      "Most schedulers support basic Instagram posts. Lilt goes further. Schedule Reels, Stories, and carousels without leaving the composer.",
     image: "/screenshots/feature-reels-stories.png",
-    imageAlt: "Posthive Instagram Reel scheduling with content type selector",
+    imageAlt: "Lilt Instagram Reel scheduling with content type selector",
     imageRatio: "4/3",
     why: [
       {
@@ -116,7 +116,7 @@ const FEATURES: Record<string, FeatureData> = {
       },
       {
         title: "Carousels drive the most saves",
-        desc: "Carousel posts get more saves and shares than single images. Posthive supports up to 10 items per carousel with alt text on each.",
+        desc: "Carousel posts get more saves and shares than single images. Lilt supports up to 10 items per carousel with alt text on each.",
       },
     ],
     how: [
@@ -133,7 +133,7 @@ const FEATURES: Record<string, FeatureData> = {
       {
         n: "03",
         title: "Schedule and publish",
-        desc: "Posthive processes the media through Instagram's container API and publishes at your scheduled time automatically.",
+        desc: "Lilt processes the media through Instagram's container API and publishes at your scheduled time automatically.",
       },
     ],
     usecases: [
@@ -144,11 +144,11 @@ const FEATURES: Record<string, FeatureData> = {
     ],
     faq: [
       {
-        q: "Can I schedule Instagram Reels with Posthive?",
-        a: "Yes. Posthive supports Instagram Reels scheduling via the official Instagram Content Publishing API. Connect a Business or Creator account and choose 'Reel' in the composer.",
+        q: "Can I schedule Instagram Reels with Lilt?",
+        a: "Yes. Lilt supports Instagram Reels scheduling via the official Instagram Content Publishing API. Connect a Business or Creator account and choose 'Reel' in the composer.",
       },
       {
-        q: "Does Posthive support Instagram Stories?",
+        q: "Does Lilt support Instagram Stories?",
         a: "Yes. You can schedule Stories from the composer just select 'Story' as the content type and upload an image or short video.",
       },
       {
@@ -170,7 +170,7 @@ const FEATURES: Record<string, FeatureData> = {
     subheadline:
       "See all your scheduled posts on a calendar. Drag to move them. Click to edit. No spreadsheets, no mental math. Just a clear picture of what's going live and when.",
     image: "/screenshots/feature-calendar.png",
-    imageAlt: "Posthive calendar view with drag-to-reschedule",
+    imageAlt: "Lilt calendar view with drag-to-reschedule",
     imageRatio: "16/9",
     why: [
       {
@@ -179,7 +179,7 @@ const FEATURES: Record<string, FeatureData> = {
       },
       {
         title: "Reschedule in one drag",
-        desc: "Plans change. Drag a post to a new day and Posthive updates the schedule instantly. No forms, no dropdowns.",
+        desc: "Plans change. Drag a post to a new day and Lilt updates the schedule instantly. No forms, no dropdowns.",
       },
       {
         title: "Filter by platform",
@@ -200,7 +200,7 @@ const FEATURES: Record<string, FeatureData> = {
       {
         n: "03",
         title: "Drag to reschedule",
-        desc: "Grab any post and drop it on a new date. Posthive updates the queue in real time. The post publishes at the new time.",
+        desc: "Grab any post and drop it on a new date. Lilt updates the queue in real time. The post publishes at the new time.",
       },
     ],
     usecases: [
@@ -212,7 +212,7 @@ const FEATURES: Record<string, FeatureData> = {
     faq: [
       {
         q: "Can I drag posts to reschedule them?",
-        a: "Yes. The calendar view on the Posts page lets you drag any scheduled post to a new date and Posthive updates the publish time instantly.",
+        a: "Yes. The calendar view on the Posts page lets you drag any scheduled post to a new date and Lilt updates the publish time instantly.",
       },
       {
         q: "What calendar views are available?",
@@ -237,12 +237,12 @@ const FEATURES: Record<string, FeatureData> = {
     subheadline:
       "Drop your hashtags, a key link, or a follow-up thought in the first comment - posted automatically the moment your main content goes live.",
     image: "/screenshots/feature-first-comment.png",
-    imageAlt: "Posthive composer first comment field",
+    imageAlt: "Lilt composer first comment field",
     imageRatio: "4/3",
     why: [
       {
         title: "Hashtags without the clutter",
-        desc: "On Instagram and Threads, putting hashtags in a comment keeps your caption clean while still getting the reach benefit. Posthive handles this automatically.",
+        desc: "On Instagram and Threads, putting hashtags in a comment keeps your caption clean while still getting the reach benefit. Lilt handles this automatically.",
       },
       {
         title: "Add context without editing the post",
@@ -250,7 +250,7 @@ const FEATURES: Record<string, FeatureData> = {
       },
       {
         title: "Timing is everything",
-        desc: "The first comment needs to go live right when the post does - before anyone else comments. Posthive publishes both in the same pipeline, seconds apart.",
+        desc: "The first comment needs to go live right when the post does - before anyone else comments. Lilt publishes both in the same pipeline, seconds apart.",
       },
     ],
     how: [
@@ -267,7 +267,7 @@ const FEATURES: Record<string, FeatureData> = {
       {
         n: "03",
         title: "Auto-published on the dot",
-        desc: "When the job runs, Posthive posts your content first, then immediately posts the comment as a reply - per platform, per account.",
+        desc: "When the job runs, Lilt posts your content first, then immediately posts the comment as a reply - per platform, per account.",
       },
     ],
     usecases: [
@@ -287,7 +287,7 @@ const FEATURES: Record<string, FeatureData> = {
       },
       {
         q: "Can I put hashtags in the first comment to avoid cluttering my caption?",
-        a: "Yes. This is one of the most popular use cases. Write your hashtags in the first comment field and Posthive posts them as the first reply, keeping your caption clean.",
+        a: "Yes. This is one of the most popular use cases. Write your hashtags in the first comment field and Lilt posts them as the first reply, keeping your caption clean.",
       },
       {
         q: "Can the first comment contain a link?",
@@ -304,7 +304,7 @@ const FEATURES: Record<string, FeatureData> = {
     subheadline:
       "LinkedIn and Bluesky have different audiences, different character limits, and different norms. Per-platform overrides let you tailor your message for each network without creating separate posts.",
     image: "/screenshots/feature-overrides.png",
-    imageAlt: "Posthive per-platform customize dialog",
+    imageAlt: "Lilt per-platform customize dialog",
     imageRatio: "4/3",
     why: [
       {
@@ -317,7 +317,7 @@ const FEATURES: Record<string, FeatureData> = {
       },
       {
         title: "Consistent theme, different voice",
-        desc: "Keep the same core message but adjust the tone, the hashtags, the CTA, or the media per account. Posthive tracks it all in one scheduled post.",
+        desc: "Keep the same core message but adjust the tone, the hashtags, the CTA, or the media per account. Lilt tracks it all in one scheduled post.",
       },
     ],
     how: [
@@ -334,7 +334,7 @@ const FEATURES: Record<string, FeatureData> = {
       {
         n: "03",
         title: "Tailor and schedule",
-        desc: "Edit the text (and first comment) independently for that account. Posthive uses the override for that platform, the base post for the rest.",
+        desc: "Edit the text (and first comment) independently for that account. Lilt uses the override for that platform, the base post for the rest.",
       },
     ],
     usecases: [
@@ -354,7 +354,7 @@ const FEATURES: Record<string, FeatureData> = {
       },
       {
         q: "What happens if I don't set an override for a platform?",
-        a: "If no override is set, Posthive uses the base post text for that platform. Overrides are optional and only apply where you explicitly configure them.",
+        a: "If no override is set, Lilt uses the base post text for that platform. Overrides are optional and only apply where you explicitly configure them.",
       },
       {
         q: "Is per-platform overrides available on the free plan?",
@@ -369,9 +369,9 @@ const FEATURES: Record<string, FeatureData> = {
     badgeBg: "var(--color-green-50)",
     headline: "Schedule hundreds of posts from a spreadsheet.",
     subheadline:
-      "Upload a CSV file and Posthive schedules every row automatically across multiple platforms with images, first comments, and per-row platform exclusions.",
+      "Upload a CSV file and Lilt schedules every row automatically across multiple platforms with images, first comments, and per-row platform exclusions.",
     image: "/screenshots/feature-bulk-csv.png",
-    imageAlt: "Posthive bulk CSV scheduling modal with preview table",
+    imageAlt: "Lilt bulk CSV scheduling modal with preview table",
     imageRatio: "16/9",
     why: [
       {
@@ -401,7 +401,7 @@ const FEATURES: Record<string, FeatureData> = {
       {
         n: "03",
         title: "Schedule all at once",
-        desc: "Review the preview table, fix any errors, then click Schedule N posts. Posthive enqueues each valid row and shows a progress bar as they're submitted.",
+        desc: "Review the preview table, fix any errors, then click Schedule N posts. Lilt enqueues each valid row and shows a progress bar as they're submitted.",
       },
     ],
     usecases: [
@@ -425,7 +425,7 @@ const FEATURES: Record<string, FeatureData> = {
       },
       {
         q: "Can I include images in the CSV?",
-        a: "Yes. Add an image_urls column with one or more public image URLs per row (comma-separated). Posthive fetches and attaches them at publish time.",
+        a: "Yes. Add an image_urls column with one or more public image URLs per row (comma-separated). Lilt fetches and attaches them at publish time.",
       },
     ],
   },
@@ -467,7 +467,7 @@ const FEATURES: Record<string, FeatureData> = {
       {
         n: "03",
         title: "Pick an action",
-        desc: "Select the action you want. Posthive sends your caption to Claude Haiku and replaces the text with the improved version in under two seconds.",
+        desc: "Select the action you want. Lilt sends your caption to Claude Haiku and replaces the text with the improved version in under two seconds.",
       },
     ],
     usecases: [
@@ -500,11 +500,11 @@ const FEATURES: Record<string, FeatureData> = {
     badge: "Open source",
     badgeColor: "#0e7490",
     badgeBg: "rgba(14,116,144,.1)",
-    headline: "Run Posthive on your own infrastructure.",
+    headline: "Run Lilt on your own infrastructure.",
     subheadline:
-      "Posthive is open source under AGPL-3.0. Self-host it on Railway, Fly.io, Render, or your own VPS - full control, no vendor lock-in, no per-seat pricing.",
+      "Lilt is open source under AGPL-3.0. Self-host it on Railway, Fly.io, Render, or your own VPS - full control, no vendor lock-in, no per-seat pricing.",
     image: "/screenshots/feature-self-hostable.png",
-    imageAlt: "Posthive self-hosting architecture",
+    imageAlt: "Lilt self-hosting architecture",
     imageRatio: "16/9",
     why: [
       {
@@ -529,7 +529,7 @@ const FEATURES: Record<string, FeatureData> = {
       {
         n: "02",
         title: "Run the database migration",
-        desc: "Run pnpm db:migrate inside apps/api. Posthive supports SQLite for local dev and Postgres for production.",
+        desc: "Run pnpm db:migrate inside apps/api. Lilt supports SQLite for local dev and Postgres for production.",
       },
       {
         n: "03",
@@ -541,23 +541,23 @@ const FEATURES: Record<string, FeatureData> = {
       "Developers who want full control over their scheduling stack",
       "Teams running internal social media tools without SaaS fees",
       "Privacy-conscious users who don't want credentials on third-party servers",
-      "Engineers building on top of Posthive for custom workflows",
+      "Engineers building on top of Lilt for custom workflows",
     ],
     faq: [
       {
         q: "What does self-hostable mean?",
-        a: "Self-hostable means you can run the entire Posthive application on your own server or cloud account. Your data including encrypted OAuth credentials stays on your infrastructure.",
+        a: "Self-hostable means you can run the entire Lilt application on your own server or cloud account. Your data including encrypted OAuth credentials stays on your infrastructure.",
       },
       {
-        q: "What infrastructure do I need to self-host Posthive?",
+        q: "What infrastructure do I need to self-host Lilt?",
         a: "You need a Node.js server (or a platform like Railway or Fly.io), a Postgres or SQLite database, and a Redis instance (Upstash works well on a free tier).",
       },
       {
-        q: "Is self-hosted Posthive free?",
+        q: "Is self-hosted Lilt free?",
         a: "Yes. The code is free under AGPL-3.0. You only pay for your hosting costs (which can be near-zero on hobby plans). Set ENABLE_BILLING=false to unlock all features.",
       },
       {
-        q: "Can I modify Posthive and run it privately?",
+        q: "Can I modify Lilt and run it privately?",
         a: "Yes, with one caveat: AGPL-3.0 requires you to share your modifications if you run a modified version as a public service. For private internal use, you can modify it freely.",
       },
     ],
@@ -901,7 +901,7 @@ function FirstCommentMockup() {
               @yourhandle
             </div>
             <div className="type-body-r-xs text-muted">
-              Just now · via Posthive
+              Just now · via Lilt
             </div>
           </div>
           <div className="ml-auto self-start rounded-md border border-green-200 bg-green-50 px-2 py-0.5 type-body-r-xxs text-green-700">
@@ -959,7 +959,7 @@ function OverridesMockup() {
     {
       name: "LinkedIn",
       color: "#0a66c2",
-      text: "Thrilled to announce Posthive's v2.0 release - a major step forward in how teams manage cross-platform social media. Our drag-to-reschedule calendar and bulk CSV import have been the most requested features since launch. We built them with efficiency in mind. Looking forward to hearing how teams use them. 🔗 posthive.co",
+      text: "Thrilled to announce Lilt's v2.0 release - a major step forward in how teams manage cross-platform social media. Our drag-to-reschedule calendar and bulk CSV import have been the most requested features since launch. We built them with efficiency in mind. Looking forward to hearing how teams use them. 🔗 posthive.co",
       chars: "312 / 3000",
     },
     {
@@ -1145,7 +1145,7 @@ function AiCaptionMockup() {
       <div className="rounded-2xl border border-green-200 bg-green-50 p-5">
         <div className="mb-2.5 type-body-sb-xs uppercase tracking-wider text-green-700">✦ Polished</div>
         <div className="type-body-r-s text-fg">
-          Posthive v2 is live. Drag-to-reschedule and bulk CSV scheduling are now available the two most-requested features since launch. Try it at <span className="text-brand-800">posthive.co</span>
+          Lilt v2 is live. Drag-to-reschedule and bulk CSV scheduling are now available the two most-requested features since launch. Try it at <span className="text-brand-800">posthive.co</span>
         </div>
       </div>
     </div>
@@ -1284,7 +1284,7 @@ const SLUG_OVERRIDES: Record<
   { title: string; description: string; keywords: string[] }
 > = {
   "multi-platform-posting": {
-    title: "Multi-Platform Social Scheduler | Posthive",
+    title: "Multi-Platform Social Scheduler | Lilt",
     description:
       "Write once, post everywhere. Schedule to Bluesky, Threads, Instagram, LinkedIn, Mastodon, YouTube, Facebook, Pinterest, Telegram, Nostr, and X in one click.",
     keywords: [
@@ -1296,7 +1296,7 @@ const SLUG_OVERRIDES: Record<
     ],
   },
   "instagram-reels-scheduler": {
-    title: "Instagram Reels & Stories Scheduler | Posthive",
+    title: "Instagram Reels & Stories Scheduler | Lilt",
     description:
       "Schedule Instagram Reels, Stories, carousels, and feed posts without switching tabs. The easiest Instagram Reels scheduler for creators and brands.",
     keywords: [
@@ -1308,7 +1308,7 @@ const SLUG_OVERRIDES: Record<
     ],
   },
   "drag-to-reschedule": {
-    title: "Social Media Content Calendar | Posthive",
+    title: "Social Media Content Calendar | Lilt",
     description:
       "Visualise your entire posting schedule on a drag-and-drop calendar. Move posts instantly, spot gaps, and never miss a publish date.",
     keywords: [
@@ -1319,7 +1319,7 @@ const SLUG_OVERRIDES: Record<
     ],
   },
   "first-comment": {
-    title: "Schedule First Comment Automatically | Posthive",
+    title: "Schedule First Comment Automatically | Lilt",
     description:
       "Automatically post a first comment the moment your content goes live. Keep captions clean and drop hashtags, links, or CTAs in the first comment.",
     keywords: [
@@ -1330,7 +1330,7 @@ const SLUG_OVERRIDES: Record<
     ],
   },
   "per-platform-overrides": {
-    title: "Per-Platform Post Customization | Posthive",
+    title: "Per-Platform Post Customization | Lilt",
     description:
       "Write one post, customise it for every platform. Different character limits, different audiences, different tones all from a single composer.",
     keywords: [
@@ -1342,7 +1342,7 @@ const SLUG_OVERRIDES: Record<
   },
   "bulk-csv-scheduling": {
     title:
-      "Bulk CSV Social Media Scheduler | Posthive",
+      "Bulk CSV Social Media Scheduler | Lilt",
     description:
       "Upload a CSV and schedule hundreds of social media posts at once across multiple platforms. The fastest way to bulk-schedule content for creators and agencies.",
     keywords: [
@@ -1354,7 +1354,7 @@ const SLUG_OVERRIDES: Record<
     ],
   },
   "ai-caption-assist": {
-    title: "AI Caption Assist for Social Media | Posthive",
+    title: "AI Caption Assist for Social Media | Lilt",
     description:
       "Seven AI-powered caption actions built into the composer. Fix grammar, make it concise, expand, rephrase, or polish powered by Claude Haiku without leaving the compose window.",
     keywords: [
@@ -1366,7 +1366,7 @@ const SLUG_OVERRIDES: Record<
     ],
   },
   "self-hostable": {
-    title: "Self-Hostable Open Source Social Media Scheduler | Posthive",
+    title: "Self-Hostable Open Source Social Media Scheduler | Lilt",
     description:
       "Run your own social media scheduler. Open source (AGPL-3.0), self-hostable on Railway, Fly.io, or any VPS. Full data ownership, no vendor lock-in.",
     keywords: [
@@ -1391,7 +1391,7 @@ export async function generateMetadata({
   const data = FEATURES[slug];
   if (!data) return {};
   const override = SLUG_OVERRIDES[slug];
-  const title = override?.title ?? `${data.title} | Posthive`;
+  const title = override?.title ?? `${data.title} | Lilt`;
   const description = override?.description ?? data.subheadline;
   const ogImage = `/api/og?layout=features&title=${encodeURIComponent(data.headline)}&desc=${encodeURIComponent(data.badge)}&badge=${encodeURIComponent(data.badge)}`;
   return {
@@ -1446,7 +1446,7 @@ export default async function FeaturePage({
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
     itemListElement: [
-      { "@type": "ListItem", position: 1, name: "Posthive", item: WEB_URL },
+      { "@type": "ListItem", position: 1, name: "Lilt", item: WEB_URL },
       {
         "@type": "ListItem",
         position: 2,
@@ -1765,14 +1765,14 @@ export default async function FeaturePage({
               &ldquo;I was copy-pasting the same post into five different apps
               every day. Every tool I tried was too expensive, too bloated, or
               didn&apos;t support the platforms I actually used. So I built
-              Posthive.&rdquo;
+              Lilt.&rdquo;
             </p>
             <div className="flex items-center gap-3">
               <div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-full bg-neutral-100">
                 {" "}
                 <img
                   src="/founder.jpg"
-                  alt="Guna, founder of Posthive"
+                  alt="Guna, founder of Lilt"
                   width={72}
                   height={72}
                   className="block size-full rounded-full object-cover"

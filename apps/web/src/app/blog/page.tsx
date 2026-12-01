@@ -9,7 +9,7 @@ const POSTS = [
     date: "July 17, 2026",
     readTime: "6 min read",
     category: "Guide",
-    excerpt: "Tired of paying $50-100/month for Buffer or Hootsuite? Here are the best open-source schedulers you can self-host for free — including Posthive, Postiz, and Mixpost.",
+    excerpt: "Tired of paying $50-100/month for Buffer or Hootsuite? Here are the best open-source schedulers you can self-host for free — including Lilt, Postiz, and Mixpost.",
   },
   {
     slug: "how-to-schedule-first-comment-instagram",
@@ -25,7 +25,7 @@ const POSTS = [
     date: "July 17, 2026",
     readTime: "5 min read",
     category: "Comparison",
-    excerpt: "Storrito focuses on Instagram only. Posthive schedules Instagram Stories, Reels, and carousels — plus 13 other platforms. Open source and self-hostable.",
+    excerpt: "Storrito focuses on Instagram only. Lilt schedules Instagram Stories, Reels, and carousels — plus 13 other platforms. Open source and self-hostable.",
   },
   {
     slug: "best-social-media-scheduler",
@@ -41,7 +41,7 @@ const POSTS = [
     date: "July 7, 2026",
     readTime: "8 min read",
     category: "Guide",
-    excerpt: "Learn how to schedule Instagram Reels in advance using Posthive. Save hours every week by batching your content and publishing automatically at peak times.",
+    excerpt: "Learn how to schedule Instagram Reels in advance using Lilt. Save hours every week by batching your content and publishing automatically at peak times.",
   },
   {
     slug: "canva-social-media-scheduler-alternative",
@@ -57,7 +57,7 @@ const POSTS = [
     date: "July 7, 2026",
     readTime: "6 min read",
     category: "Comparison",
-    excerpt: "Hootsuite costs $99/month minimum. Posthive does the same job across multi platforms for a fraction of the price — and it's open source.",
+    excerpt: "Hootsuite costs $99/month minimum. Lilt does the same job across multi platforms for a fraction of the price — and it's open source.",
   },
   {
     slug: "buffer-alternative-open-source",
@@ -65,16 +65,16 @@ const POSTS = [
     date: "July 7, 2026",
     readTime: "7 min read",
     category: "Comparison",
-    excerpt: "Looking for a Buffer alternative that's open source, self-hostable, and supports more platforms? Posthive does everything Buffer does and more for less.",
+    excerpt: "Looking for a Buffer alternative that's open source, self-hostable, and supports more platforms? Lilt does everything Buffer does and more for less.",
   },
   {
     slug: "introducing-posthive",
-    title: "Introducing Posthive Schedule posts to multi platforms at once",
+    title: "Introducing Lilt Schedule posts to multi platforms at once",
     date: "July 3, 2026",
     readTime: "5 min read",
     category: "Product",
     excerpt:
-      "We built Posthive because we were tired of switching between tabs just to post the same update everywhere. Here's what we shipped.",
+      "We built Lilt because we were tired of switching between tabs just to post the same update everywhere. Here's what we shipped.",
   },
 ];
 
@@ -93,7 +93,7 @@ export default function BlogPage() {
             Updates &amp; insights
           </h1>
           <p className="type-body-r-l text-muted">
-            Product updates, guides, and creator insights from the Posthive team.
+            Product updates, guides, and creator insights from the Lilt team.
           </p>
         </div>
 

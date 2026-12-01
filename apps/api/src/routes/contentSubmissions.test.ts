@@ -156,8 +156,8 @@ const post = (patch: Partial<Post> = {}) => {
     commentText: "First comment",
     designRequest: null,
     targets: [
-      { id: "t1", accountId: "a1", account: { platform: "linkedin", displayName: "Posthive" } },
-      { id: "t2", accountId: "a2", account: { platform: "instagram", displayName: "Posthive IG" } },
+      { id: "t1", accountId: "a1", account: { platform: "linkedin", displayName: "Lilt" } },
+      { id: "t2", accountId: "a2", account: { platform: "instagram", displayName: "Lilt IG" } },
     ],
     ...patch,
   };
@@ -226,8 +226,8 @@ describe("POST /jobs/:id/submit — the snapshot and its platform files", () => 
     // The snapshot keeps what was sent: the content, the channels it was for, and every drawn file plus the manual ones
     expect(submission.content).toMatchObject({ title: "When Data Leads!", format: "carousel", canvasInstanceId: INSTANCE });
     expect(submission.targets).toEqual([
-      { accountId: "a1", platform: "linkedin", displayName: "Posthive" },
-      { accountId: "a2", platform: "instagram", displayName: "Posthive IG" },
+      { accountId: "a1", platform: "linkedin", displayName: "Lilt" },
+      { accountId: "a2", platform: "instagram", displayName: "Lilt IG" },
     ]);
     expect(submission.artifacts).toEqual([linkedinPdf(), instagramPngs()]);
     expect((submission.mediaUrls as string[]).sort()).toEqual(["/uploads/li.pdf", "/uploads/manual.png", "/uploads/s1.png", "/uploads/s2.png"]);

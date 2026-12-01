@@ -199,7 +199,7 @@ export function FeedbackDialog({ open, onOpenChange, onUnreadChange }: Props) {
                   {thread.replies.map((r) => (
                     <div key={r.id} className={cn("flex", r.sender === "user" ? "justify-end" : "justify-start")}>
                       <div className={cn("max-w-[85%] rounded-xl border px-3 py-2", r.sender === "user" ? "border-border bg-neutral-100" : TONE.success)}>
-                        {r.sender === "admin" && <p className="mb-0.5 type-body-sb-xxs">Posthive</p>}
+                        {r.sender === "admin" && <p className="mb-0.5 type-body-sb-xxs">Lilt</p>}
                         <p className="whitespace-pre-wrap type-body-r-xs text-fg">{r.message}</p>
                       </div>
                     </div>

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Posthive CLI
+ * Lilt CLI
  *
  * Schedule posts to multiple social platforms from the command line or any
  * AI agent that can run shell commands (Claude Code, OpenClaw, Cursor).
@@ -10,8 +10,8 @@
  * Auth: run `posthive login` once to sign in via your browser (no API key
  * copy-paste needed) — credentials are stored in ~/.posthive/config.json.
  * Or set env vars directly, which always take priority:
- *   POSTHIVE_API_KEY  — API key from Posthive Settings → API Keys
- *   POSTHIVE_API_URL  — Base URL of the Posthive API (default: https://api.posthive.co).
+ *   POSTHIVE_API_KEY  — API key from Lilt Settings → API Keys
+ *   POSTHIVE_API_URL  — Base URL of the Lilt API (default: https://api.posthive.co).
  *                       Set this for self-hosted deployments.
  */
 
@@ -94,7 +94,7 @@ async function api(method: string, path: string, body?: unknown): Promise<unknow
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch (err) {
-    fail(`Cannot reach Posthive API at ${API_URL} — check POSTHIVE_API_URL and your network. (${err instanceof Error ? err.message : String(err)})`);
+    fail(`Cannot reach Lilt API at ${API_URL} — check POSTHIVE_API_URL and your network. (${err instanceof Error ? err.message : String(err)})`);
   }
 
   const text = await res.text();
@@ -120,7 +120,7 @@ const HELP = {
   usage: "posthive <command> [args] [--flags]",
   auth: "Run `posthive login` once to sign in via your browser. No API key copy-paste needed.",
   env: {
-    POSTHIVE_API_KEY: "optional — overrides stored login. API key from Posthive Settings → API Keys",
+    POSTHIVE_API_KEY: "optional — overrides stored login. API key from Lilt Settings → API Keys",
     POSTHIVE_API_URL: "optional — API base URL (default: https://api.posthive.co)",
   },
   commands: {
@@ -142,7 +142,7 @@ const HELP = {
   },
   notes: [
     "All output is JSON.",
-    "Posts default to DRAFT status - review them in Posthive → Posts, or pass --schedule to schedule directly.",
+    "Posts default to DRAFT status - review them in Lilt → Posts, or pass --schedule to schedule directly.",
     "Get account IDs from accounts:list before creating posts.",
   ],
 };
@@ -213,7 +213,7 @@ switch (command) {
       ...(data as object),
       _note: schedule
         ? "Post scheduled — will publish at the given time."
-        : "Post saved as DRAFT. Approve with posts:approve or review in Posthive → Posts.",
+        : "Post saved as DRAFT. Approve with posts:approve or review in Lilt → Posts.",
     });
     break;
   }
@@ -328,7 +328,7 @@ switch (command) {
         body: form,
       });
     } catch (err) {
-      fail(`Cannot reach Posthive API at ${API_URL} — check POSTHIVE_API_URL and your network. (${err instanceof Error ? err.message : String(err)})`);
+      fail(`Cannot reach Lilt API at ${API_URL} — check POSTHIVE_API_URL and your network. (${err instanceof Error ? err.message : String(err)})`);
     }
 
     const text = await res.text();

@@ -41,7 +41,7 @@ const api = (patch: Partial<ApiDashboard> = {}): ApiDashboard => ({
     risk: { count: 0, posts: [] },
     activity: { count: 9, posts: [post({ id: "x1" })] },
   },
-  channels: [{ platform: "instagram", accounts: 1, handle: "@postly.studio", posts: 4 }],
+  channels: [{ platform: "instagram", accounts: 1, handle: "@lilt.studio", posts: 4 }],
   setup: { imported: false, created: true, accounts: 1, members: 1, invites: 0 },
   ...patch,
 });
@@ -124,14 +124,14 @@ describe("quick start", () => {
   const setup = { imported: false, created: false, accounts: 0, members: 1, invites: 0 };
 
   it("a new workspace has all four steps, with the quarter and the product named", () => {
-    const { steps, done } = quickStart(setup, "Q4 2026", "Postly");
+    const { steps, done } = quickStart(setup, "Q4 2026", "Lilt");
     expect(steps.map((s) => s.step)).toEqual([1, 2, 3, 4]);
     expect(done).toBe(false);
     expect(steps[0].description).toContain("Q4 2026");
     // milestones come from the plan's categories now: nobody "sets" them, so the banner must not say so
     expect(steps[0].description).not.toMatch(/set milestones/i);
     expect(steps[0].description).toMatch(/categor/i);
-    expect(steps[2].description).toContain("Postly");
+    expect(steps[2].description).toContain("Lilt");
     expect(JSON.stringify(steps)).not.toMatch(/\{quarter\}|\{brand\}/);
   });
 
@@ -159,14 +159,14 @@ describe("quick start", () => {
   });
 
   it("the design's heading is for a workspace where nothing is done; after that it is about finishing", () => {
-    expect(quickStart(setup, "Q4", "Postly").title).toBeUndefined();
-    expect(quickStart({ ...setup, accounts: 1 }, "Q4", "Postly").title).toBe("Finish setting up Postly");
-    expect(quickStart({ ...setup, invites: 1 }, "Q4", "Postly").title).toBe("Finish setting up Postly");
+    expect(quickStart(setup, "Q4", "Lilt").title).toBeUndefined();
+    expect(quickStart({ ...setup, accounts: 1 }, "Q4", "Lilt").title).toBe("Finish setting up Lilt");
+    expect(quickStart({ ...setup, invites: 1 }, "Q4", "Lilt").title).toBe("Finish setting up Lilt");
   });
 
   it("a person who can open only some of the steps still gets the new-workspace heading when nothing is done", () => {
     const member = (href: string) => !["/settings?tab=platform", "/settings?tab=team"].includes(href);
-    expect(quickStart(setup, "Q4", "Postly", member).title).toBeUndefined();
+    expect(quickStart(setup, "Q4", "Lilt", member).title).toBeUndefined();
   });
 
   it("a person only sees steps whose page their role opens", () => {
@@ -185,8 +185,8 @@ describe("quick start", () => {
 
 describe("channels", () => {
   it("Instagram and LinkedIn are always listed; one with an account shows its name and the month's posts", () => {
-    expect(channelStats([{ platform: "instagram", accounts: 1, handle: "@postly.studio", posts: 4 }])).toEqual([
-      { platform: "instagram", handle: "@postly.studio", connected: true, posts: 4 },
+    expect(channelStats([{ platform: "instagram", accounts: 1, handle: "@lilt.studio", posts: 4 }])).toEqual([
+      { platform: "instagram", handle: "@lilt.studio", connected: true, posts: 4 },
       { platform: "linkedin", handle: null, connected: false, posts: 0 },
     ]);
   });
@@ -200,7 +200,7 @@ describe("channels", () => {
 });
 
 describe("toDashboardData", () => {
-  const build = (a = api()) => toDashboardData({ api: a, userName: "Putri", brand: "Postly" });
+  const build = (a = api()) => toDashboardData({ api: a, userName: "Putri", brand: "Lilt" });
 
   it("takes the numbers the server counted", () => {
     const d = build();
