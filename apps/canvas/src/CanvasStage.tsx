@@ -1,8 +1,8 @@
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import type Konva from "konva";
 import type { KonvaEventObject } from "konva/lib/Node";
-import { Ellipse, Image as KonvaImage, Layer, Path, Rect, Stage, Text, Transformer } from "react-konva";
-import { clamp, foldScale, imageShapeProps, limitPatch, MAX_ZOOM, MIN_ZOOM, round2, type CanvasDocument, type CanvasNode, type NodePatch } from "./document";
+import { Ellipse, Group as KonvaGroup, Image as KonvaImage, Layer, Path, Rect, Stage, Text, Transformer } from "react-konva";
+import { clamp, foldScale, imageShapeProps, limitPatch, MAX_ZOOM, MIN_ZOOM, round2, type CanvasDocument, type CanvasNode, type ClipShape, type NodePatch } from "./document";
 import { exportStage, type ExportOptions } from "./exportImage";
 import { handleRules, layerRules, type StageMode } from "./stageMode";
 
@@ -56,6 +56,30 @@ const ALL_ANCHORS = ["top-left", "top-center", "top-right", "middle-right", "bot
 // Text grows by its width (side handles) or proportionally (corners); never by height alone.
 const TEXT_ANCHORS = ["top-left", "top-right", "bottom-right", "bottom-left", "middle-right", "middle-left"];
 const SELECTION = "#876114";
+
+/**
+ * What a clip keeps, in absolute artboard coordinates, as a Path2D (so no transform is left active in the context). A path clip is its
+ * 0..1000 data stretched to the box; otherwise a rectangle with optional radius. Rotation turns it clockwise about the box centre.
+ */
+function clipPath2D(c: ClipShape): [Path2D, CanvasFillRule] {
+  const turn = new DOMMatrix().translate(c.x + c.width / 2, c.y + c.height / 2).rotate(c.rotation ?? 0).translate(-(c.x + c.width / 2), -(c.y + c.height / 2));
+  const shape = new Path2D();
+  if (c.path) {
+    shape.addPath(new Path2D(c.path), turn.translate(c.x, c.y).scale(c.width / 1000, c.height / 1000));
+    return [shape, c.fillRule ?? "nonzero"];
+  }
+  const r = clamp(c.radius ?? 0, 0, Math.min(c.width, c.height) / 2);
+  const [x0, y0, x1, y1] = [c.x, c.y, c.x + c.width, c.y + c.height];
+  const base = new Path2D();
+  base.moveTo(x0 + r, y0);
+  base.arcTo(x1, y0, x1, y1, r);
+  base.arcTo(x1, y1, x0, y1, r);
+  base.arcTo(x0, y1, x0, y0, r);
+  base.arcTo(x0, y0, x1, y0, r);
+  base.closePath();
+  shape.addPath(base, turn);
+  return [shape, "nonzero"];
+}
 
 const isTextField = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
@@ -294,9 +318,26 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
           />
         );
       case "group":
-        return null; // v1 has no way to create a group
+        return null; // a group draws nothing itself; a clipped one is built by renderOwned
     }
   }
+
+  // A layer is drawn inside its nearest clipped ancestor group (null: at the top). Children keep absolute coordinates and document order.
+  const byId = new Map(doc.nodes.map((n) => [n.id, n]));
+  const ownerOf = (n: CanvasNode): string | null => {
+    const seen = new Set([n.id]);
+    for (let p = n.parentId === null ? undefined : byId.get(n.parentId); p && !seen.has(p.id); p = p.parentId === null ? undefined : byId.get(p.parentId)) {
+      if (p.type === "group" && p.clip) return p.id;
+      seen.add(p.id);
+    }
+    return null;
+  };
+  const owners = new Map(doc.nodes.map((n) => [n.id, ownerOf(n)]));
+  const renderOwned = (owner: string | null): React.ReactNode[] =>
+    doc.nodes
+      .filter((n) => owners.get(n.id) === owner)
+      .map((n) => (n.type === "group" && n.clip ? <KonvaGroup key={n.id} clipFunc={() => clipPath2D(n.clip!)}>{renderOwned(n.id)}</KonvaGroup> : renderNode(n)));
+  const docClip = doc.clip;
 
   const keepRatio = selected?.type === "text" || selected?.type === "image";
 
@@ -324,7 +365,7 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
           </Layer>
           <Layer ref={contentLayer}>
             <Rect name="artboard" width={doc.width} height={doc.height} fill={doc.background.color} />
-            {doc.nodes.map(renderNode)}
+            {docClip ? <KonvaGroup clipFunc={() => clipPath2D(docClip)}>{renderOwned(null)}</KonvaGroup> : renderOwned(null)}
           </Layer>
           <Layer ref={uiLayer}>
             <Transformer

@@ -12,11 +12,11 @@ const graphOf = (specs: Record<string, Spec>) => {
 };
 
 describe("unsupportedEstimate", () => {
-  it("counts a mask once, even when its type is unsupported too", () => {
+  it("does not count a supported mask as unsupported (it becomes a clip)", () => {
     const node = { type: "VECTOR", isMask: true, fills: [], vectorNetwork: net };
-    expect(isUnsupportedNode(node as Parameters<typeof isUnsupportedNode>[0])).toBe(true);
+    expect(isUnsupportedNode(node as Parameters<typeof isUnsupportedNode>[0])).toBe(false);
     const graph = graphOf({ "1": { type: "FRAME", childIds: ["2"] }, "2": { type: "VECTOR", isMask: true, vectorNetwork: net } });
-    expect(unsupportedEstimate(graph, "1")).toBe(1);
+    expect(unsupportedEstimate(graph, "1")).toBe(0);
   });
 
   it("counts unsupported types and ellipse image fills, and leaves supported nodes (incl. vectors with a network) out", () => {
@@ -32,7 +32,7 @@ describe("unsupportedEstimate", () => {
     expect(unsupportedEstimate(graph, "1")).toBe(2);
   });
 
-  it("counts a masked group with its whole subtree once, including a supported vector inside it", () => {
+  it("leaves a mask group and its shape out, but still counts an unsupported type with its subtree", () => {
     const graph = graphOf({
       "1": { type: "FRAME", childIds: ["2", "5"] },
       "2": { type: "GROUP", isMask: true, childIds: ["3"] },
@@ -40,6 +40,6 @@ describe("unsupportedEstimate", () => {
       "5": { type: "BOOLEAN_OPERATION", childIds: ["6"] },
       "6": { type: "RECTANGLE", isMask: true },
     });
-    expect(unsupportedEstimate(graph, "1")).toBe(2 + 2);
+    expect(unsupportedEstimate(graph, "1")).toBe(2);
   });
 });

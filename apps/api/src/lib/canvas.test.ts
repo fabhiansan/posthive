@@ -1260,3 +1260,34 @@ describe("the layers Marketing added to its own design", () => {
     expect(sameInstanceOverrides(withLayer, { ...none, added: [[layer() as never]] })).toBe(true);
   });
 });
+
+describe("clip metadata", () => {
+  const clip = { x: 10, y: 20, width: 300, height: 200, rotation: 15, radius: 12 };
+  const group = { ...createShape(blank, "rect"), id: "g", type: "group", name: "Frame" } as Record<string, unknown>;
+  const docWithClip = (c: unknown, g: unknown = { ...group, clip: c }) => ({ ...blank, clip: c, nodes: [g] });
+
+  it("accepts a rectangle, a rounded and rotated one, and a path clip, on the document and on a group", () => {
+    expect(accepts(docWithClip(clip))).toBe(true);
+    expect(accepts(docWithClip({ x: 0, y: 0, width: 1, height: 1 }))).toBe(true);
+    expect(accepts(docWithClip({ ...clip, path: "M0 0L1000 0L500 1000Z", fillRule: "evenodd" }))).toBe(true);
+  });
+
+  it("leaves old documents and the blank document unchanged", () => {
+    expect(accepts(sample())).toBe(true);
+    expect("clip" in BLANK_DOCUMENT).toBe(false);
+    expect(canvasDocument.parse(sample())).not.toHaveProperty("clip");
+  });
+
+  it("rejects unknown keys, bad paths, bad sizes and a clip on a layer that is not a group", () => {
+    expect(accepts(docWithClip({ ...clip, url: "x" }))).toBe(false);
+    expect(accepts(docWithClip({ ...clip, path: "L0 0" }))).toBe(false); // must start with M
+    expect(accepts(docWithClip({ ...clip, path: "M0 0A5 5 0 0 1 10 10" }))).toBe(false); // no arcs
+    expect(accepts(docWithClip({ ...clip, path: "M0 0".padEnd(ENGINE.path.length + 1, " ") }))).toBe(false);
+    expect(accepts(docWithClip({ ...clip, fillRule: "winding" }))).toBe(false);
+    expect(accepts(docWithClip({ ...clip, width: 0 }))).toBe(false);
+    expect(accepts(docWithClip({ ...clip, x: Number.NaN }))).toBe(false);
+    expect(accepts(docWithClip({ ...clip, rotation: 3601 }))).toBe(false);
+    expect(accepts(docWithClip({ ...clip, radius: -1 }))).toBe(false);
+    expect(accepts(withNode("r", { clip }))).toBe(false); // a rect cannot carry one
+  });
+});

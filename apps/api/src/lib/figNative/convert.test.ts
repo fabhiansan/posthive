@@ -272,18 +272,6 @@ function textBase(characters: string) {
 }
 
 describe("F4.0 fidelity fixes", () => {
-  it("reports the frame's own clipping, not only a container's", () => {
-    const plan = convertFrameIr(frame([], { clipsContent: true }), "sha");
-    expect(plan.warnings.map((warning) => warning.code)).toContain("frame-clipping-not-supported");
-  });
-
-  it("reports a nested container that clips", () => {
-    const ir = frame(["1:3"]);
-    add(ir, node("1:3", "GROUP", { clipsContent: true }));
-    const plan = convertFrameIr(ir, "sha");
-    expect(plan.warnings.map((warning) => warning.code)).toContain("clipping-not-supported");
-  });
-
   it("keeps a gradient-only layer visible with its first colour and says so", () => {
     const ir = frame(["1:2"]);
     add(
@@ -477,9 +465,9 @@ describe("VECTOR → path", () => {
     expect(plan.warnings.find((w) => w.code === "path-too-large")?.message).toMatch(/has \d+ characters/);
   });
 
-  it("keeps a vector inside a mask group skipped", () => {
+  it("keeps a mask directly under the frame skipped, with its subtree", () => {
     const ir = frame(["1:2"]);
-    add(ir, node("1:2", "GROUP", { isMask: true, childIds: ["1:3"] }), node("1:3", "VECTOR", { vector: vec(), fills: [solid(0, 0, 0)] }));
+    add(ir, node("1:2", "GROUP", { isMask: true, maskType: "VECTOR", childIds: ["1:3"] }), node("1:3", "VECTOR", { vector: vec(), fills: [solid(0, 0, 0)] }));
     const plan = convertFrameIr(ir, "sha");
     expect(plan.document.nodes).toHaveLength(0);
     expect(plan.unsupported).toMatchObject([{ nodeId: "1:2", reason: "mask", count: 2 }]);
@@ -490,5 +478,93 @@ describe("VECTOR → path", () => {
     add(ir, node("1:2", "VECTOR", { vector: vec(), fills: [solid(0, 0, 0)] }), node("1:3", "VECTOR", { vector: null }));
     const plan = convertFrameIr(ir, "sha");
     expect(plan.counts).toMatchObject({ sourceNodes: 3, convertedNodes: 1, unsupportedNodes: 1 });
+  });
+});
+
+describe("masks and clipping → clip metadata", () => {
+  // Root is 800×600 at (100, 50); a group "1:2" holds an optional mask first, then a rectangle "1:9".
+  const grouped = (children: FigIrNode[], group: Partial<FigIrNode> = {}) => {
+    const ir = frame(["1:2"]);
+    add(ir, node("1:2", "GROUP", { childIds: children.map((child) => child.id), ...group }), ...children);
+    return convertFrameIr(ir, "sha");
+  };
+  const content = () => node("1:9", "RECTANGLE", { fills: [solid(1, 0, 0)] });
+  const codes = (plan: ReturnType<typeof convertFrameIr>) => plan.warnings.map((warning) => warning.code);
+
+  it("turns an ALPHA rounded-rectangle mask into a rect clip on its group and renders the siblings", () => {
+    const mask = node("1:3", "ROUNDED_RECTANGLE", { isMask: true, maskType: "ALPHA", absolute: { x: 150, y: 90, rotation: 0 }, width: 200, height: 100, cornerRadius: 12 });
+    const plan = grouped([mask, content()]);
+    expect(plan.document.nodes.map((item) => item.id)).toEqual(["1_2", "1_9"]);
+    expect(plan.document.nodes[0].clip).toEqual({ x: 50, y: 40, width: 200, height: 100, radius: 12 });
+    expect(plan.counts).toMatchObject({ maskNodes: 1, clippedContainers: 1, unsupportedNodes: 0, sourceNodes: 4, convertedNodes: 2 });
+    expect(codes(plan)).not.toContain("mask");
+  });
+
+  it("puts a rotated mask's box centre where Figma has it (clockwise about the centre)", () => {
+    // 180°: Figma's origin is the opposite corner, so the unrotated box ends up at the same place.
+    const mask = node("1:3", "RECTANGLE", { isMask: true, maskType: "ALPHA", absolute: { x: 300, y: 150, rotation: 180 }, width: 200, height: 100 });
+    const clip = grouped([mask, content()]).document.nodes[0].clip!;
+    expect(clip).toMatchObject({ x: 0, y: 0, width: 200, height: 100, rotation: 180 });
+  });
+
+  it("turns an ALPHA ellipse mask into a path clip", () => {
+    const mask = node("1:3", "ELLIPSE", { isMask: true, maskType: "ALPHA", width: 80, height: 40 });
+    const clip = grouped([mask, content()]).document.nodes[0].clip!;
+    expect(clip).toMatchObject({ x: 0, y: 0, width: 80, height: 40 });
+    expect(clip.path).toMatch(/^M500 0C.*Z$/);
+  });
+
+  it("consumes a VECTOR mask group and its only shape, using the shape's path and winding", () => {
+    const shape = node("1:4", "VECTOR", { absolute: { x: 120, y: 60, rotation: 0 }, width: 20, height: 10, vector: vec({ path: "M0 0L20 0L20 10Z", evenOdd: true }) });
+    const mask = node("1:3", "GROUP", { isMask: true, maskType: "VECTOR", width: 500, height: 500, childIds: ["1:4"] });
+    const ir = frame(["1:2"]);
+    add(ir, node("1:2", "GROUP", { childIds: ["1:3", "1:9"] }), mask, shape, content());
+    const done = convertFrameIr(ir, "sha");
+    expect(done.document.nodes.map((item) => item.id)).toEqual(["1_2", "1_9"]);
+    expect(done.document.nodes[0].clip).toEqual({ x: 20, y: 10, width: 20, height: 10, path: "M0 0L1000 0L1000 1000Z", fillRule: "evenodd" });
+    expect(done.counts).toMatchObject({ maskNodes: 2, clippedContainers: 1, unsupportedNodes: 0, sourceNodes: 5, convertedNodes: 2 });
+  });
+
+  it("applies a container's clipsContent as a group clip and counts it", () => {
+    const plan = grouped([content()], { clipsContent: true, absolute: { x: 110, y: 60, rotation: 0 }, width: 300, height: 200, cornerRadius: 8 });
+    expect(plan.document.nodes[0].clip).toEqual({ x: 10, y: 10, width: 300, height: 200, radius: 8 });
+    expect(plan.counts.clippedContainers).toBe(1);
+    expect(codes(plan)).not.toContain("clipping-not-supported");
+  });
+
+  it("clips the document to the artboard when the selected frame clips", () => {
+    const plan = convertFrameIr(frame([], { clipsContent: true }), "sha");
+    expect(plan.document.clip).toEqual({ x: 0, y: 0, width: 800, height: 600 });
+    expect(plan.counts.clippedContainers).toBe(1);
+    expect(codes(plan)).not.toContain("frame-clipping-not-supported");
+    expect(convertFrameIr(frame([]), "sha").document.clip).toBeUndefined();
+    expect(finalizeImportDocument(plan, new Map()).document.clip).toEqual({ x: 0, y: 0, width: 800, height: 600 });
+  });
+
+  it("applies the mask when a container also clips, and says the two were not combined", () => {
+    const mask = node("1:3", "RECTANGLE", { isMask: true, maskType: "ALPHA", width: 50, height: 50 });
+    const plan = grouped([mask, content()], { clipsContent: true });
+    expect(plan.document.nodes[0].clip).toMatchObject({ width: 50, height: 50 });
+    expect(plan.counts.clippedContainers).toBe(1);
+    expect(codes(plan)).toContain("clip-not-combined");
+  });
+
+  it("reports an unsupported mask form instead of dropping it, and renders the content unclipped", () => {
+    const cases: Array<[string, FigIrNode[]]> = [
+      ["LUMINANCE", [node("1:3", "RECTANGLE", { isMask: true, maskType: "LUMINANCE" }), content()]],
+      ["not first", [content(), node("1:3", "RECTANGLE", { isMask: true, maskType: "ALPHA" })]],
+      ["two masks", [node("1:3", "RECTANGLE", { isMask: true, maskType: "ALPHA" }), node("1:4", "RECTANGLE", { isMask: true, maskType: "ALPHA" }), content()]],
+      ["unsupported shape", [node("1:3", "TEXT", { isMask: true, maskType: "ALPHA" }), content()]],
+    ];
+    for (const [label, children] of cases) {
+      const plan = grouped(children);
+      expect(plan.document.nodes[0].clip, label).toBeUndefined();
+      expect(plan.document.nodes.some((item) => item.id === "1_9"), label).toBe(true);
+      expect(plan.unsupported.length, label).toBeGreaterThan(0);
+      expect(plan.unsupported.every((record) => record.reason === "mask"), label).toBe(true);
+      expect(codes(plan), label).toContain("mask");
+      expect(plan.counts.maskNodes, label).toBe(0);
+      expect(plan.counts.unsupportedNodes, label).toBe(plan.unsupported.reduce((sum, record) => sum + record.count, 0));
+    }
   });
 });

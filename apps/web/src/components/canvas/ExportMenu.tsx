@@ -33,7 +33,7 @@ export function ExportMenu({ width, height, busy, onExport }: ExportMenuProps) {
             {i > 0 && <DropdownMenuSeparator />}
             <DropdownMenuLabel>{label}</DropdownMenuLabel>
             {([1, 2] as const).map((multiplier) => (
-              <DropdownMenuItem key={multiplier} onSelect={() => onExport({ format, multiplier })}>
+              <DropdownMenuItem key={multiplier} data-testid={`export-${format}-${multiplier}x`} onSelect={() => onExport({ format, multiplier })}>
                 {multiplier === 1 ? "Original size" : "Double size"}
                 <span className="ml-auto type-body-r-xs text-muted">{width * multiplier} × {height * multiplier}</span>
               </DropdownMenuItem>

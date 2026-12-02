@@ -45,6 +45,7 @@ interface InspectorProps {
 }
 
 function NumberField({
+  testId,
   label,
   value,
   min,
@@ -54,6 +55,7 @@ function NumberField({
   onChange,
   onSeal,
 }: {
+  testId?: string;
   label: string;
   value: number;
   min: number;
@@ -71,6 +73,7 @@ function NumberField({
       <Label htmlFor={id}>{label}</Label>
       <Input
         id={id}
+        data-testid={testId}
         type="number"
         inputMode="decimal"
         value={draft ?? String(Math.round(value * 100) / 100)}
@@ -168,6 +171,7 @@ export function Inspector({
   const key = (field: string) => `${n.id}:${field}`;
   const num = (field: keyof NodePatch, value: number, range: { min: number; max: number }, extra: { label: string; step?: number }) => (
     <NumberField
+      testId={`inspector-${field}`}
       label={extra.label}
       value={value}
       min={range.min}

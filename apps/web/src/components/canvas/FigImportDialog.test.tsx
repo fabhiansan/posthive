@@ -51,7 +51,7 @@ beforeEach(() => {
     designId: "design-1",    frame: { id: "frame-ok", name: "Artboard", width: 1080, height: 1080, nodeCount: 12, textChars: 40 },
     warnings: [],
     warningSummary: { countByCode: {}, omittedWarnings: 0 },
-    counts: { sourceNodes: 12, convertedNodes: 9, unsupportedNodes: 3, textNodes: 2, imageNodes: 1, groupNodes: 4, warningCount: 0 },
+    counts: { sourceNodes: 12, convertedNodes: 9, unsupportedNodes: 3, textNodes: 2, imageNodes: 1, groupNodes: 4, maskNodes: 0, clippedContainers: 0, warningCount: 0 },
     unsupported: [{ nodeId: "v1", nodeName: "Star", nodeType: "STAR", reason: "unsupported-type", count: 1 }],
     assets: { saved: 1, failed: 0 },
     timings: { loadPageMs: 8, buildIrMs: 2, convertMs: 3 },
@@ -77,8 +77,9 @@ describe("Figma import dialog", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Artboard/ }));
 
     const note = document.body.textContent ?? "";
-    expect(note).not.toContain("vectors, gradients, masks and effects");
+    expect(note).not.toContain("gradients, masks, advanced vector features and effects are reported as unsupported");
     expect(note).toContain("simple vectors become native layers");
+    expect(note).toContain("Masks and frame clipping are applied when they are representable");
     expect(note).toContain("advanced vector features");
     expect(note).toContain("The unsupported count is an estimate; conversion can report a few more.");
     expect(screen.getByTitle(/An estimate/)).toBeTruthy();

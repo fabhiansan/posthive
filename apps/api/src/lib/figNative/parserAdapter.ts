@@ -115,16 +115,15 @@ function textLength(node: SceneNode): number {
   return node.type === "TEXT" && typeof node.text === "string" ? node.text.length : 0;
 }
 
-/** A node the converter skips, counted once (a mask is skipped before its type is looked at). */
-export function isUnsupportedNode(node: Pick<SceneNode, "type" | "isMask" | "fills"> & { vectorNetwork?: SceneNode["vectorNetwork"] }): boolean {
-  if (node.isMask) return true;
+/** A node the converter skips by type; a mask is a clip when supported and is not estimated. */
+export function isUnsupportedNode(node: Pick<SceneNode, "type" | "fills"> & { vectorNetwork?: SceneNode["vectorNetwork"] }): boolean {
   if (UNSUPPORTED_TYPES.has(node.type)) return true;
   if (node.type === "VECTOR") return !node.vectorNetwork;
   return node.type === "ELLIPSE" && (node.fills ?? []).some(isImageFill);
 }
 
 /**
- * What the converter will skip below `rootId`: an unsupported or masked node counts once with its
+ * What the converter will skip below `rootId`: an unsupported node counts once with its
  * whole subtree and is not descended into (an ellipse with an image fill counts itself only).
  */
 export function unsupportedEstimate(graph: SceneGraph, rootId: string): number {
@@ -138,7 +137,7 @@ export function unsupportedEstimate(graph: SceneGraph, rootId: string): number {
     const node = graph.getNode(id);
     if (!node) continue;
     if (isUnsupportedNode(node)) {
-      total += node.type === "ELLIPSE" && !node.isMask ? 1 : walk(graph, id).length;
+      total += node.type === "ELLIPSE" ? 1 : walk(graph, id).length;
       continue;
     }
     for (const child of childrenOf(graph, id)) stack.push(child.id);
@@ -335,6 +334,7 @@ function irNode(node: SceneNode, graph: SceneGraph): FigIrNode {
     effects: (node.effects ?? []).map(effect),
     blendMode: node.blendMode ? String(node.blendMode) : null,
     isMask: node.isMask === true,
+    maskType: node.maskType ? String(node.maskType) : null,
     clipsContent: node.clipsContent === true,
     cornerRadius: node.cornerRadius === undefined || node.cornerRadius === null ? null : finite(node.cornerRadius),
     cornerRadii: cornerRadii(node),

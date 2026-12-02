@@ -53,8 +53,25 @@ export interface RectNode extends NodeBase {
 export interface EllipseNode extends NodeBase {
   type: "ellipse";
 }
+/**
+ * A clip region in absolute artboard coordinates, protected metadata (the editor never edits it, so NodePatch has no clip).
+ * With `path` (0..1000 box, stretched to width x height) the clip is that shape, else a rectangle with optional `radius`.
+ * `rotation` turns it clockwise about the centre of its box. Mirrored by clipShape in apps/api/src/lib/canvas.ts.
+ */
+export interface ClipShape {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation?: number;
+  radius?: number;
+  path?: string;
+  fillRule?: "nonzero" | "evenodd";
+}
 export interface GroupNode extends NodeBase {
   type: "group";
+  /** Clips the group's descendants; nested clips compose. */
+  clip?: ClipShape;
 }
 
 export interface TextNode extends NodeBase {
@@ -95,6 +112,8 @@ export interface CanvasDocument {
   height: number;
   background: { color: string };
   nodes: CanvasNode[];
+  /** Clips every layer (not the background). */
+  clip?: ClipShape;
   /** Generic metadata for future import adapters. */
   source?: { kind: string; ref?: string; importedAt?: string };
 }

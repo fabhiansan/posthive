@@ -1,6 +1,7 @@
 import { LIMITS } from "../canvas.js";
 import { FigNativeError } from "./types.js";
 import type {
+  ClipShape,
   ConversionPlan,
   FigCanvasDraft,
   FigDraftNode,
@@ -37,6 +38,8 @@ const UNSUPPORTED_TYPES = new Set([
 
 const CONTAINER_TYPES = new Set(["FRAME", "SECTION", "GROUP", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
 const RECT_TYPES = new Set(["RECTANGLE", "ROUNDED_RECTANGLE"]);
+// A circle in the 0..1000 box: four cubic arcs with the 0.5523 handle.
+const ELLIPSE_PATH = "M500 0C776.15 0 1000 223.85 1000 500C1000 776.15 776.15 1000 500 1000C223.85 1000 0 776.15 0 500C0 223.85 223.85 0 500 0Z";
 
 type Weight = "400" | "500" | "600" | "700";
 
@@ -319,6 +322,8 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
   let textNodes = 0;
   let imageNodes = 0;
   let groupNodes = 0;
+  let maskNodes = 0;
+  let clippedContainers = 0;
 
   const place = (node: FigIrNode) => {
     const x = round(clamp(node.absolute.x - originX, LIMITS.position.min, LIMITS.position.max));
@@ -406,6 +411,53 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
     };
   };
 
+  /** The node's box as a clip: place() gives the rotated top-left, a clip wants the unrotated box rotating about its centre. */
+  const boxClip = (node: FigIrNode, rounded: boolean): ClipShape => {
+    const p = place(node);
+    const rad = (p.rotation * Math.PI) / 180;
+    const cx = p.x + (Math.cos(rad) * p.width) / 2 - (Math.sin(rad) * p.height) / 2;
+    const cy = p.y + (Math.sin(rad) * p.width) / 2 + (Math.cos(rad) * p.height) / 2;
+    const clip: ClipShape = {
+      x: round(clamp(cx - p.width / 2, LIMITS.position.min, LIMITS.position.max)),
+      y: round(clamp(cy - p.height / 2, LIMITS.position.min, LIMITS.position.max)),
+      width: p.width,
+      height: p.height,
+    };
+    if (p.rotation) clip.rotation = p.rotation;
+    const radius = rounded ? radiusOf(node) : undefined;
+    if (radius) clip.radius = radius;
+    return clip;
+  };
+
+  const shapeClip = (shape: FigIrNode): ClipShape | null => {
+    if (RECT_TYPES.has(shape.type)) return boxClip(shape, true);
+    if (shape.type === "ELLIPSE") return { ...boxClip(shape, false), path: ELLIPSE_PATH };
+    if (shape.type !== "VECTOR" || !shape.vector || !(shape.width > 0) || !(shape.height > 0)) return null;
+    const d = normalizePathData(shape.vector.path, shape.width, shape.height);
+    if (!d || d.length > PATH_LIMIT) return null;
+    return { ...boxClip(shape, false), path: d, ...(shape.vector.evenOdd ? { fillRule: "evenodd" as const } : {}) };
+  };
+
+  /** One mask, first in its container: an ALPHA shape, or a VECTOR mask (a vector, or a group of exactly one shape). Else null. */
+  const maskOf = (container: FigIrNode): { clip: ClipShape; consumed: FigIrNode[] } | null => {
+    const children = container.childIds.map((childId) => byId.get(childId)).filter((child): child is FigIrNode => Boolean(child));
+    const first = byId.get(container.childIds[0] ?? "");
+    if (!first?.isMask || children.filter((child) => child.isMask).length !== 1) return null;
+    let shape: FigIrNode | null = null;
+    const consumed = [first];
+    if (first.maskType === "ALPHA" && (RECT_TYPES.has(first.type) || first.type === "ELLIPSE")) shape = first;
+    else if (first.maskType === "VECTOR" && first.type === "VECTOR") shape = first;
+    else if (first.maskType === "VECTOR" && first.type === "GROUP" && first.childIds.length === 1) {
+      const only = byId.get(first.childIds[0]);
+      if (only && !only.isMask) {
+        shape = only;
+        consumed.push(only);
+      }
+    }
+    const clip = shape ? shapeClip(shape) : null;
+    return clip ? { clip, consumed } : null;
+  };
+
   const emit = (node: FigIrNode, parentId: string | null, inheritedVisible: boolean, inheritedOpacity: number): void => {
     if (draft.length >= LIMITS.nodes) throw new FigNativeError("FIG_FRAME_LIMIT", 422, "This frame has too many layers to import.", { limit: LIMITS.nodes });
     const visible = inheritedVisible && node.visible;
@@ -415,8 +467,9 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
     const name = safeLabel(node.name, node.type);
     const base = { id, name, parentId, ...geometry, opacity, visible, permission: "protected" as const };
 
+    // A supported mask is consumed by its container (`maskOf`); one that reaches here is not.
     if (node.isMask) {
-      recordUnsupported(node, "mask", sizeOf(node.id));
+      recordUnsupported(node, "mask", sizeOf(node.id), "A mask is imported only as the single first layer of a group, as a rectangle, ellipse or vector shape; the other layers were left unclipped.");
       return;
     }
     if (UNSUPPORTED_TYPES.has(node.type)) {
@@ -428,7 +481,7 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
       return;
     }
     if (node.blendMode && node.blendMode !== "NORMAL" && node.blendMode !== "PASS_THROUGH") warn("blend-mode", `Blend mode ${node.blendMode} is not supported.`, node);
-    if (node.clipsContent) warn("clipping-not-supported", "Clipping is not supported.", node);
+    if (node.clipsContent && !CONTAINER_TYPES.has(node.type)) warn("clipping-not-supported", "Clipping is not supported.", node);
 
     if (node.type === "VECTOR" && node.vector) {
       const vector = node.vector;
@@ -474,6 +527,18 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
       const group: FigDraftNode = { ...base, type: "group" };
       draft.push(group);
       groupNodes++;
+      const mask = maskOf(node);
+      const skip = new Set<string>();
+      if (mask) {
+        group.clip = mask.clip;
+        for (const used of mask.consumed) skip.add(used.id);
+        maskNodes += mask.consumed.length;
+        clippedContainers++;
+        if (node.clipsContent) warn("clip-not-combined", "This container has a mask and also clips its content; only the mask was applied.", node);
+      } else if (node.clipsContent) {
+        group.clip = boxClip(node, true);
+        clippedContainers++;
+      }
       if (node.type === "INSTANCE" || node.type === "COMPONENT" || node.type === "COMPONENT_SET") {
         warn("component-link", "The link to the Figma component is not imported; its layers are.", node);
       }
@@ -481,6 +546,7 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
         warn("container-paint-dropped", "This container's own fill or stroke was not imported.", node);
       }
       for (const childId of node.childIds) {
+        if (skip.has(childId)) continue;
         const child = byId.get(childId);
         if (child) emit(child, id, visible, opacity);
         else warn("missing-node", "A layer listed by the file was missing and was skipped.", node);
@@ -599,7 +665,12 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
     else warn("missing-node", "A layer listed by the file was missing and was skipped.");
   }
 
-  if (root.clipsContent) warn("frame-clipping-not-supported", "The frame clips its content; imported layers are not clipped to the artboard in the editor.", root);
+  let rootClip: ClipShape | undefined;
+  if (root.clipsContent) {
+    const radius = radiusOf(root);
+    rootClip = { x: 0, y: 0, width, height, ...(radius ? { radius } : {}) };
+    clippedContainers++;
+  }
 
   const draftDocument: FigCanvasDraft = {
     schemaVersion: 1,
@@ -607,6 +678,7 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
     height,
     background: { color: frameBackground(root, (code, message) => warn(code, message, root)) },
     nodes: draft,
+    ...(rootClip ? { clip: rootClip } : {}),
     source: { kind: "fig", ref: refLabel(root.name, "Figma frame"), importedAt: new Date().toISOString() },
   };
 
@@ -633,6 +705,8 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
       textNodes,
       imageNodes,
       groupNodes,
+      maskNodes,
+      clippedContainers,
       warningCount,
     },
     timings: { loadPageMs: 0, buildIrMs: 0, convertMs: round(performance.now() - started, 1) },

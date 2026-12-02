@@ -58,3 +58,57 @@ describe("renderCanvasPreviews", () => {
     expect((await sharp(out[0]).metadata()).width).toBe(100);
   });
 });
+
+describe("clipped previews", () => {
+  const rect = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, name: id, type: "rect", parentId: null, x: 0, y: 0, width: 100, height: 80, rotation: 0, opacity: 1, visible: true, permission: "protected", fill: "#ff0000", ...extra }) as CanvasDocumentJson["nodes"][number];
+  const group = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, name: id, type: "group", parentId: null, x: 0, y: 0, width: 100, height: 80, rotation: 0, opacity: 1, visible: true, permission: "protected", ...extra }) as CanvasDocumentJson["nodes"][number];
+  const pixel = async (d: CanvasDocumentJson, x: number, y: number) => {
+    const [png] = await renderCanvasPreviews([d], new Map());
+    const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+    const i = (y * info.width + x) * info.channels;
+    return [data[i], data[i + 1], data[i + 2]];
+  };
+  const RED = [255, 0, 0];
+  const WHITE = [255, 255, 255];
+
+  it("clips every layer to the document clip but not the background", async () => {
+    const d = { ...doc("#00ff00", [rect("a")]), clip: { x: 20, y: 10, width: 40, height: 30 } };
+    expect(await pixel(d, 30, 20)).toEqual(RED);
+    expect(await pixel(d, 70, 20)).toEqual([0, 255, 0]); // outside the clip: the background shows
+    expect(await pixel(d, 30, 60)).toEqual([0, 255, 0]);
+  });
+
+  it("clips a group's descendants only, and nested clips compose", async () => {
+    const nodes = [
+      group("g", { clip: { x: 0, y: 0, width: 60, height: 80 } }),
+      group("h", { parentId: "g", clip: { x: 0, y: 0, width: 100, height: 40 } }),
+      rect("in", { parentId: "h" }),
+      rect("free", { x: 90, y: 70, width: 10, height: 10, fill: "#0000ff" }),
+    ];
+    const d = doc("#ffffff", nodes);
+    expect(await pixel(d, 30, 20)).toEqual(RED);
+    expect(await pixel(d, 80, 20)).toEqual(WHITE); // outside g
+    expect(await pixel(d, 30, 60)).toEqual(WHITE); // outside h
+    expect(await pixel(d, 95, 75)).toEqual([0, 0, 255]); // not under a clipped group
+  });
+
+  it("clips to a path (stretched from 0..1000, evenodd honoured) and to a rotated rectangle", async () => {
+    const square = "M0 0L1000 0L1000 1000L0 1000Z";
+    const hole = "M250 250L750 250L750 750L250 750Z";
+    const d = { ...doc("#ffffff", [rect("a")]), clip: { x: 0, y: 0, width: 100, height: 80, path: square + hole, fillRule: "evenodd" as const } };
+    expect(await pixel(d, 10, 10)).toEqual(RED);
+    expect(await pixel(d, 50, 40)).toEqual(WHITE); // the hole
+    const turned = { ...doc("#ffffff", [rect("a")]), clip: { x: 0, y: 30, width: 100, height: 10, rotation: 90 } }; // a vertical bar through (50, 35)
+    expect(await pixel(turned, 50, 5)).toEqual(RED);
+    expect(await pixel(turned, 20, 35)).toEqual(WHITE);
+  });
+
+  it("leaves a document with no clip drawn exactly as before (no defs, no wrapper)", async () => {
+    const plain = doc("#ffffff", [rect("a"), group("g", { clip: undefined })]);
+    const png = (await renderCanvasPreviews([plain], new Map()))[0];
+    const ref = (await renderCanvasPreviews([doc("#ffffff", [rect("a")])], new Map()))[0];
+    expect(png.equals(ref)).toBe(true);
+  });
+});

@@ -110,7 +110,7 @@ const plan: ConversionPlan = {
   warnings: [],
   warningSummary: { countByCode: {}, omittedWarnings: 0 },
   unsupported: [{ nodeId: "2:1", nodeName: "Star", nodeType: "STAR", reason: "unsupported-node", count: 1 }],
-  counts: { sourceNodes: 2, convertedNodes: 1, unsupportedNodes: 1, textNodes: 0, imageNodes: 0, groupNodes: 0, warningCount: 0 },
+  counts: { sourceNodes: 2, convertedNodes: 1, unsupportedNodes: 1, textNodes: 0, imageNodes: 0, groupNodes: 0, maskNodes: 0, clippedContainers: 0, warningCount: 0 },
   timings: { loadPageMs: 2, buildIrMs: 3, convertMs: 4 },
   sha256: "b".repeat(64),
 };

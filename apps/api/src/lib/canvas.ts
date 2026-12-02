@@ -127,7 +127,20 @@ const shape = {
 const protectedOnly = z.literal("protected");
 const rect = z.object({ ...shape, type: z.literal("rect"), permission: protectedOnly }).strict();
 const ellipse = z.object({ ...shape, type: z.literal("ellipse"), permission: protectedOnly }).strict();
-const group = z.object({ ...shape, type: z.literal("group"), permission: protectedOnly }).strict();
+// A clip region in absolute artboard coordinates (mirrors ClipShape in apps/canvas): protected metadata, never a layer.
+const clipShape = z
+  .object({
+    x: number(LIMITS.position),
+    y: number(LIMITS.position),
+    width: number(LIMITS.size),
+    height: number(LIMITS.size),
+    rotation: number(LIMITS.rotation).optional(),
+    radius: number(LIMITS.cornerRadius).optional(),
+    path: z.string().min(1).max(LIMITS.path.length).regex(/^M[MmLlHhVvCcSsQqTtZz0-9 ,.\-+eE]*$/, "Must be SVG path data starting with M.").optional(),
+    fillRule: z.enum(LIMITS.path.rules).optional(),
+  })
+  .strict();
+const group = z.object({ ...shape, type: z.literal("group"), permission: protectedOnly, clip: clipShape.optional() }).strict();
 const textNode = z
   .object({
     ...shape,
@@ -168,6 +181,7 @@ export const canvasDocument = z
     height: z.number().int().min(LIMITS.side.min).max(LIMITS.side.max),
     background: z.object({ color: colour }).strict(),
     nodes: z.array(node).max(LIMITS.nodes),
+    clip: clipShape.optional(),
     source: z
       .object({ kind: metadata(LIMITS.source.kind), ref: metadata(LIMITS.source.ref).optional(), importedAt: metadata(LIMITS.source.importedAt).optional() })
       .strict()

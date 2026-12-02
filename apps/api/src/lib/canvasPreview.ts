@@ -50,11 +50,54 @@ function imageBox(n: ImageNode, img: AssetImage | undefined) {
   return { x: n.x, y: n.y, width: n.width, height: n.height, fit: n.fit === "contain" ? "xMidYMid meet" : "xMidYMid slice" };
 }
 
+type Clip = NonNullable<CanvasDocumentJson["clip"]>;
+
+/** The clipPath body for one clip: a rotated (rounded) rectangle, or its 0..1000 path stretched to the box. Coordinates are absolute. */
+function clipShapeSvg(c: Clip): string {
+  const k = (v: number) => Math.round(v * 1e6) / 1e6;
+  const turn = c.rotation ? `rotate(${num(c.rotation)} ${num(c.x + c.width / 2)} ${num(c.y + c.height / 2)}) ` : "";
+  if (c.path) {
+    const rule = c.fillRule ?? "nonzero";
+    return `<path d="${c.path}" fill-rule="${rule}" clip-rule="${rule}" transform="${turn}translate(${num(c.x)} ${num(c.y)}) scale(${k(c.width / 1000)} ${k(c.height / 1000)})"/>`;
+  }
+  return `<rect x="${num(c.x)}" y="${num(c.y)}" width="${num(c.width)}" height="${num(c.height)}" rx="${num(c.radius ?? 0)}"${turn ? ` transform="${turn.trim()}"` : ""}/>`;
+}
+
 function slideSvg(doc: CanvasDocumentJson, assets: ReadonlyMap<string, AssetImage>): string {
   const hidden = hiddenIds(doc);
   const parts: string[] = [`<rect width="${doc.width}" height="${doc.height}" fill="${doc.background.color}"/>`];
+  const byId = new Map(doc.nodes.map((n) => [n.id, n]));
+  const defs: string[] = [];
+  const clipIds = new Map<string, string>(); // group id -> clipPath id
+  const clipId = (key: string, clip: Clip) => {
+    let id = clipIds.get(key);
+    if (!id) {
+      id = `clip${clipIds.size}`;
+      clipIds.set(key, id);
+      defs.push(`<clipPath id="${id}">${clipShapeSvg(clip)}</clipPath>`);
+    }
+    return id;
+  };
+  /** Wraps one drawn layer in the clips of its ancestor groups (innermost next to it) and the document's (outermost). */
+  const clipped = (n: (typeof doc.nodes)[number], svg: string): string => {
+    const seen = new Set<string>([n.id]);
+    let out = svg;
+    for (let cur = n.parentId ? byId.get(n.parentId) : undefined; cur && !seen.has(cur.id); cur = cur.parentId ? byId.get(cur.parentId) : undefined) {
+      seen.add(cur.id);
+      if (cur.type === "group" && cur.clip) out = `<g clip-path="url(#${clipId(cur.id, cur.clip)})">${out}</g>`;
+    }
+    return doc.clip ? `<g clip-path="url(#${clipId("", doc.clip)})">${out}</g>` : out;
+  };
   for (const n of doc.nodes) {
     if (hidden.has(n.id) || n.type === "group") continue;
+    const before = parts.length;
+    drawNode(n);
+    if (parts.length > before) parts[before] = clipped(n, parts[before]);
+  }
+  if (defs.length) parts.splice(1, 0, `<defs>${defs.join("")}</defs>`);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${doc.width}" height="${doc.height}" viewBox="0 0 ${doc.width} ${doc.height}">${parts.join("")}</svg>`;
+
+  function drawNode(n: Exclude<(typeof doc.nodes)[number], { type: "group" }>) {
     const common = `opacity="${num(n.opacity)}"${transform(n)}`;
     if (n.type === "rect") {
       parts.push(`<rect x="${num(n.x)}" y="${num(n.y)}" width="${num(n.width)}" height="${num(n.height)}" rx="${num(n.cornerRadius ?? 0)}"${paint(n)} ${common}/>`);
@@ -82,12 +125,11 @@ function slideSvg(doc: CanvasDocumentJson, assets: ReadonlyMap<string, AssetImag
     } else if (n.type === "image") {
       const img = assets.get(n.assetId);
       const href = imageHref(img);
-      if (!href) continue;
+      if (!href) return;
       const box = imageBox(n, img);
       parts.push(`<image x="${num(box.x)}" y="${num(box.y)}" width="${num(box.width)}" height="${num(box.height)}" preserveAspectRatio="${box.fit}" href="${href}" ${common}/>`);
     }
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${doc.width}" height="${doc.height}" viewBox="0 0 ${doc.width} ${doc.height}">${parts.join("")}</svg>`;
 }
 
 /** One PNG per slide, in order. `assets` holds the bytes of the images the documents name, by asset id. */

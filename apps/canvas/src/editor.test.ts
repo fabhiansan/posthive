@@ -945,3 +945,35 @@ describe("containCrop (fit: contain)", () => {
     expect(updateNode(after, id, { fit: "stretch" as never })).toBe(after); // not a fit: dropped
   });
 });
+
+describe("clip metadata (protected, never edited)", () => {
+  const clip = { x: 10, y: 20, width: 300, height: 200, rotation: 15, radius: 12 };
+  const clipped = (): CanvasDocument => {
+    const blank = createDocument();
+    const group: CanvasNode = { id: "g", name: "Frame", type: "group", parentId: null, x: 0, y: 0, width: 300, height: 200, rotation: 0, opacity: 1, visible: true, permission: "protected", clip };
+    return { ...blank, clip, nodes: [group, { ...createShape(blank, "rect"), id: "r", parentId: "g" }] };
+  };
+
+  it("keeps a document and group clip through updateNode, addNode, moveNode and removeNode of other layers", () => {
+    let doc = updateNode(clipped(), "g", { opacity: 0.5 } as NodePatch);
+    expect(nodeById(doc, "g")).toMatchObject({ opacity: 0.5, clip });
+    doc = updateNode(doc, "r", { x: 50 });
+    doc = addNode(doc, { ...createShape(doc, "ellipse"), id: "e" });
+    doc = moveNode(doc, "e", "bottom");
+    doc = removeNode(doc, "e");
+    expect(doc.clip).toEqual(clip);
+    expect(nodeById(doc, "g")).toMatchObject({ clip });
+  });
+
+  it("limitPatch never lets a patch set or clear a clip", () => {
+    const group = nodeById(clipped(), "g")!;
+    expect(limitPatch(group, { clip: undefined, x: 4 } as unknown as NodePatch)).toEqual({ x: 4 });
+    expect(limitPatch(group, { clip: { x: 0, y: 0, width: 1, height: 1 } } as unknown as NodePatch)).toEqual({});
+  });
+
+  it("an old document has no clip and stays as it was", () => {
+    expect("clip" in createDocument()).toBe(false);
+    const doc = addNode(createDocument(), { ...createShape(createDocument(), "rect"), id: "r" });
+    expect(updateNode(doc, "r", { x: 3 })).not.toHaveProperty("clip");
+  });
+});

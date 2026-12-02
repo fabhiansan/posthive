@@ -10,7 +10,7 @@ import { FigImportReport } from "./FigImportReport";
 const base = {
   designId: "d1",
   frame: { id: "f1", name: "Artboard", width: 1080, height: 1080, nodeCount: 12, textChars: 40 },
-  counts: { sourceNodes: 12, convertedNodes: 9, unsupportedNodes: 3, textNodes: 2, imageNodes: 1, groupNodes: 4, warningCount: 10 },
+  counts: { sourceNodes: 12, convertedNodes: 9, unsupportedNodes: 3, textNodes: 2, imageNodes: 1, groupNodes: 4, maskNodes: 4, clippedContainers: 4, warningCount: 10 },
   unsupported: [{ nodeId: "u1", nodeName: "clippath", nodeType: "GROUP", reason: "unsupported-type", count: 2 }],
   assets: { saved: 1, failed: 0 },
   timings: { loadPageMs: 1, buildIrMs: 1, convertMs: 1 },
@@ -32,9 +32,11 @@ describe("Figma import report", () => {
     expect(text).toContain("12 source objects → 9 native objects");
     expect(text).toContain("3 unsupported skipped");
     expect(text).toContain("1 image saved");
+    expect(text).toContain("4 masks applied");
+    expect(text).toContain("4 clips applied");
     expect(text).toContain("10 warnings");
     expect(text).toContain("clippath (GROUP) ×2");
-    expect(text).toContain("Gradients approximated by a solid colour (6), Masked layers skipped (4)");
+    expect(text).toContain("Gradients approximated by a solid colour (6), Unsupported masks left unclipped (4)");
     expect(text).toContain("3 more warning rows not listed.");
     expect(text).toContain("approximations are listed above");
     expect(text).not.toContain("nothing was approximated silently");

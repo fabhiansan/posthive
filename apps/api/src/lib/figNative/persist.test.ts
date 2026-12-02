@@ -96,7 +96,7 @@ function plan(overrides: Partial<ConversionPlan> = {}): ConversionPlan {
     warnings: [],
     warningSummary: { countByCode: {}, omittedWarnings: 0 },
     unsupported: [],
-    counts: { sourceNodes: 1, convertedNodes: 1, unsupportedNodes: 0, textNodes: 0, imageNodes: 1, groupNodes: 0, warningCount: 0 },
+    counts: { sourceNodes: 1, convertedNodes: 1, unsupportedNodes: 0, textNodes: 0, imageNodes: 1, groupNodes: 0, maskNodes: 0, clippedContainers: 0, warningCount: 0 },
     timings: { loadPageMs: 1, buildIrMs: 1, convertMs: 1 },
     sha256: "sha",
     ...overrides,

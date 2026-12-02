@@ -8,7 +8,7 @@ const count = (n: number) => n.toLocaleString();
 
 const WARNING_LABELS: Record<string, string> = {
   "unsupported-fill-fallback": "Gradients approximated by a solid colour",
-  mask: "Masked layers skipped",
+  mask: "Unsupported masks left unclipped",
   "blend-mode": "Blend modes not applied",
   "component-link": "Component links not preserved",
   "clipping-not-supported": "Clipping not applied",
@@ -70,6 +70,8 @@ export function FigImportReport({ designId }: { designId: string }) {
   const unsupported = all.slice(0, 4);
   const more = all.length - unsupported.length;
   const warnings = report.counts.warningCount;
+  const masks = report.counts.maskNodes ?? 0;
+  const clips = report.counts.clippedContainers ?? 0;
   const kinds = warningKinds(report);
   const shownKinds = kinds.slice(0, 4);
   const moreKinds = kinds.length - shownKinds.length;
@@ -83,6 +85,8 @@ export function FigImportReport({ designId }: { designId: string }) {
           {count(report.counts.sourceNodes)} source objects → {count(report.counts.convertedNodes)} native objects
           {" · "}{count(report.counts.unsupportedNodes)} unsupported skipped
           {" · "}{count(report.assets.saved)} {report.assets.saved === 1 ? "image" : "images"} saved
+          {masks > 0 && <> · {count(masks)} {masks === 1 ? "mask" : "masks"} applied</>}
+          {clips > 0 && <> · {count(clips)} {clips === 1 ? "clip" : "clips"} applied</>}
           {warnings > 0 && <> · {count(warnings)} {warnings === 1 ? "warning" : "warnings"}</>}
         </p>
         {unsupported.length > 0 && (

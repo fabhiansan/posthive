@@ -104,6 +104,8 @@ export interface ConversionCounts {
   textNodes: number;
   imageNodes: number;
   groupNodes: number;
+  maskNodes: number;
+  clippedContainers: number;
   warningCount: number;
 }
 
@@ -208,6 +210,8 @@ export interface FigIrNode {
   effects: FigIrEffect[];
   blendMode: string | null;
   isMask: boolean;
+  /** Figma's mask kind (ALPHA, VECTOR, LUMINANCE); only meaningful with `isMask`. */
+  maskType?: string | null;
   clipsContent: boolean;
   cornerRadius: number | null;
   cornerRadii: [number, number, number, number] | null;
@@ -254,6 +258,21 @@ export interface FigDraftNode {
   fit?: "cover" | "contain";
   path?: string;
   fillRule?: "nonzero" | "evenodd";
+  /** A group's clip: it trims the group's descendants (a Figma mask or a frame that clips). */
+  clip?: ClipShape;
+}
+
+/** Canvas clip metadata: absolute artboard coordinates; rotation is clockwise about the box centre. */
+export interface ClipShape {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation?: number;
+  radius?: number;
+  /** Normalized 0..1000 path, drawn in a 0..1000 box scaled to width × height. */
+  path?: string;
+  fillRule?: "nonzero" | "evenodd";
 }
 
 export interface FigCanvasDraft {
@@ -262,5 +281,6 @@ export interface FigCanvasDraft {
   height: number;
   background: { color: string };
   nodes: FigDraftNode[];
+  clip?: ClipShape;
   source: { kind: string; ref?: string; importedAt?: string };
 }

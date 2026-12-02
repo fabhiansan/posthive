@@ -412,6 +412,8 @@ export interface FigImportCounts {
   textNodes: number;
   imageNodes: number;
   groupNodes: number;
+  maskNodes?: number;
+  clippedContainers?: number;
   warningCount: number;
 }
 
