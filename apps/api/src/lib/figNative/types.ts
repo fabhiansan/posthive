@@ -131,6 +131,8 @@ export interface FigIrPaint {
   visible: boolean;
   opacity: number;
   color: FigIrColor | null;
+  /** Gradient stops, in paint order. Only the first stop is used as an F3 fallback colour. */
+  stops: FigIrColor[];
   blendMode: string | null;
   imageHash: string | null;
   imageScaleMode: string | null;

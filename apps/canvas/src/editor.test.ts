@@ -14,6 +14,7 @@ import {
   createText,
   editableLayers,
   foldScale,
+  imageShapeProps,
   limitPatch,
   moveNode,
   nodeById,
@@ -231,6 +232,15 @@ describe("document operations", () => {
     expect(tall).toEqual({ x: 0, y: 50, width: 100, height: 100 });
     const same = coverCrop(300, 150, 600, 300);
     expect(same).toEqual({ x: 0, y: 0, width: 300, height: 150 });
+  });
+
+  it("imageShapeProps keeps the stored corner radius and picks the right crop", () => {
+    const image = { naturalWidth: 200, naturalHeight: 100 };
+    const cover = imageShapeProps({ width: 100, height: 100, cornerRadius: 12, fit: "cover" }, image);
+    expect(cover.cornerRadius).toBe(12);
+    expect(cover.crop).toEqual(coverCrop(200, 100, 100, 100));
+    expect(imageShapeProps({ width: 100, height: 100, fit: "contain" }, image).crop).toEqual(containCrop(200, 100, 100, 100));
+    expect(imageShapeProps({ width: 100, height: 100, fit: "cover" }, image).cornerRadius).toBe(0);
   });
 });
 

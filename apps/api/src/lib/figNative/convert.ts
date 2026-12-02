@@ -102,6 +102,22 @@ function colourAlpha(fill: FigIrPaint | FigIrStroke): number {
   return clamp((fill.color?.a ?? 1) * fill.opacity, 0, 1);
 }
 
+/** The colour a paint can still contribute when it is not a solid: its first gradient stop. */
+function paintColour(paint: FigIrPaint): FigIrColor | null {
+  return paint.color ?? paint.stops[0] ?? null;
+}
+
+function paintAlpha(paint: FigIrPaint): number {
+  return clamp((paintColour(paint)?.a ?? 1) * paint.opacity, 0, 1);
+}
+
+/** A gradient's first stop, so a layer with no solid paint is visible instead of disappearing. */
+function gradientFallback(fills: FigIrPaint[]): FigIrPaint | null {
+  const gradient = fills.find((fill) => fill.type.startsWith("GRADIENT_") && fill.stops.length > 0);
+  if (gradient) return gradient;
+  return fills.find((fill) => fill.type !== "SOLID" && fill.type !== "IMAGE" && fill.stops.length > 0) ?? null;
+}
+
 function shadowOf(node: FigIrNode, warn: (code: string, message: string) => void): FigDraftNode["shadow"] {
   const effects = node.effects.filter((effect) => effect.visible);
   if (effects.length === 0) return undefined;
@@ -319,8 +335,11 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
     const solids = fills.filter((fill) => fill.type === "SOLID" && fill.color);
     if (solids.length > 1) warn("multiple-fills", "Only the bottom solid fill was imported.", node);
     const nonSolids = fills.filter((fill) => fill.type !== "SOLID" && fill.type !== "IMAGE");
-    if (nonSolids.length > 0) warn("unsupported-fill", `Not imported: ${[...new Set(nonSolids.map((fill) => fill.type))].join(", ")} fill.`, node);
-    const fill = solids.at(0) ?? null;
+    const solid = solids.at(0) ?? null;
+    const fallback = solid ? null : gradientFallback(nonSolids);
+    if (!fallback && nonSolids.length > 0) warn("unsupported-fill", `Not imported: ${[...new Set(nonSolids.map((fill) => fill.type))].join(", ")} fill.`, node);
+    if (fallback) warn("unsupported-fill-fallback", `A ${fallback.type} fill was approximated by its first colour.`, node);
+    const fill = solid ?? fallback;
     const strokes = visibleStrokes(node);
     if (strokes.length > 1) warn("multiple-strokes", "Only one stroke was imported.", node);
     const stroke = strokes.find((item) => item.type === "SOLID" && item.color) ?? null;
@@ -332,9 +351,9 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
     }
 
     let resultOpacity = opacity;
-    if (fill && colourAlpha(fill) < 0.999) {
+    if (fill && paintAlpha(fill) < 0.999) {
       if (stroke) warn("fill-alpha", "Fill transparency also faded the stroke.", node);
-      resultOpacity = round(clamp(opacity * colourAlpha(fill), 0, 1), 4);
+      resultOpacity = round(clamp(opacity * paintAlpha(fill), 0, 1), 4);
     }
 
     let strokeWidth: number | undefined;
@@ -346,7 +365,7 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
     }
 
     return {
-      fill: fill ? hex(fill.color) : undefined,
+      fill: fill ? hex(paintColour(fill)) : undefined,
       stroke: stroke ? hex(stroke.color) : undefined,
       strokeWidth,
       opacity: resultOpacity,
@@ -371,12 +390,12 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
       return;
     }
     if (node.blendMode && node.blendMode !== "NORMAL" && node.blendMode !== "PASS_THROUGH") warn("blend-mode", `Blend mode ${node.blendMode} is not supported.`, node);
+    if (node.clipsContent) warn("clipping-not-supported", "Clipping is not supported.", node);
 
     if (CONTAINER_TYPES.has(node.type)) {
       const group: FigDraftNode = { ...base, type: "group" };
       draft.push(group);
       groupNodes++;
-      if (node.clipsContent) warn("clipping-not-supported", "Clipping is not supported.", node);
       if (node.type === "INSTANCE" || node.type === "COMPONENT" || node.type === "COMPONENT_SET") {
         warn("component-link", "The link to the Figma component is not imported; its layers are.", node);
       }
@@ -411,16 +430,20 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
       if (text.hasList) warn("text-list", "List formatting was imported as plain text.", node);
       if (text.hasTextPicture) warn("text-picture", "A text picture was not imported.", node);
       if (text.align === "JUSTIFIED") warn("text-justified", "Justified text was imported left-aligned.", node);
-      const fill = bottomSolid(node);
+      const solidFill = bottomSolid(node);
+      const otherFills = visibleFills(node).filter((item) => item.type !== "SOLID");
+      const fallback = solidFill ? null : gradientFallback(otherFills);
+      const fill = solidFill ?? fallback;
       if (visibleFills(node).filter((item) => item.type === "SOLID").length > 1) warn("multiple-fills", "Only the bottom solid fill was imported.", node);
       let nodeOpacity = opacity;
-      if (fill) nodeOpacity = round(clamp(opacity * colourAlpha(fill), 0, 1), 4);
-      if (visibleFills(node).some((item) => item.type !== "SOLID")) warn("unsupported-fill", "A non-solid text fill was not imported.", node);
+      if (fill) nodeOpacity = round(clamp(opacity * paintAlpha(fill), 0, 1), 4);
+      if (!fallback && otherFills.length > 0) warn("unsupported-fill", "A non-solid text fill was not imported.", node);
+      if (fallback) warn("unsupported-fill-fallback", `A ${fallback.type} text fill was approximated by its first colour.`, node);
       draft.push({
         ...base,
         type: "text",
         opacity: nodeOpacity,
-        fill: fill ? hex(fill.color) : undefined,
+        fill: fill ? hex(paintColour(fill)) : undefined,
         stroke: solidStroke(node) ? hex(solidStroke(node)!.color) : undefined,
         strokeWidth: solidStroke(node) ? round(clamp(solidStroke(node)!.weight, LIMITS.strokeWidth.min, LIMITS.strokeWidth.max)) : undefined,
         shadow: shadowOf(node, (code, message) => warn(code, message, node)),
@@ -497,6 +520,8 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
     if (child) emit(child, null, root.visible, clamp(root.opacity, 0, 1));
     else warn("missing-node", "A layer listed by the file was missing and was skipped.");
   }
+
+  if (root.clipsContent) warn("frame-clipping-not-supported", "The frame clips its content; imported layers are not clipped to the artboard in the editor.", root);
 
   const draftDocument: FigCanvasDraft = {
     schemaVersion: 1,

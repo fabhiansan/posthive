@@ -114,13 +114,15 @@ function textLength(node: SceneNode): number {
   return node.type === "TEXT" && typeof node.text === "string" ? node.text.length : 0;
 }
 
-function unsupportedEstimate(nodes: SceneNode[]): number {
-  let count = 0;
-  for (const node of nodes) {
-    if (UNSUPPORTED_TYPES.has(node.type)) count++;
-    else if (node.type === "ELLIPSE" && (node.fills ?? []).some(isImageFill)) count++;
-  }
-  return count;
+/** A node the converter skips, counted once (a mask is skipped before its type is looked at). */
+export function isUnsupportedNode(node: Pick<SceneNode, "type" | "isMask" | "fills">): boolean {
+  if (node.isMask) return true;
+  if (UNSUPPORTED_TYPES.has(node.type)) return true;
+  return node.type === "ELLIPSE" && (node.fills ?? []).some(isImageFill);
+}
+
+export function unsupportedEstimate(nodes: Array<Pick<SceneNode, "type" | "isMask" | "fills">>): number {
+  return nodes.reduce((count, node) => count + (isUnsupportedNode(node) ? 1 : 0), 0);
 }
 
 /** Top-level artboards, plus the artboards directly inside a top-level section. */
@@ -177,6 +179,9 @@ function paint(fill: Fill): FigIrPaint {
     visible: fill.visible !== false,
     opacity: Math.min(1, Math.max(0, finite(fill.opacity ?? 1))),
     color: colour(fill.color),
+    stops: Array.isArray(fill.gradientStops)
+      ? fill.gradientStops.map((stop) => colour(stop.color)).filter((stop): stop is FigIrColor => stop !== null)
+      : [],
     blendMode: fill.blendMode ? String(fill.blendMode) : null,
     imageHash: typeof fill.imageHash === "string" && fill.imageHash.length > 0 ? fill.imageHash : null,
     imageScaleMode: fill.imageScaleMode ? String(fill.imageScaleMode) : null,

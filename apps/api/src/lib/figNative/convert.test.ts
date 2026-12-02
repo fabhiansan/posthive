@@ -10,6 +10,7 @@ const solid = (r: number, g: number, b: number, a = 1): FigIrPaint => ({
   blendMode: null,
   imageHash: null,
   imageScaleMode: null,
+  stops: [],
 });
 
 const node = (id: string, type: string, overrides: Partial<FigIrNode> = {}): FigIrNode => ({
@@ -269,6 +270,62 @@ function textBase(characters: string) {
     hasTextPicture: false,
   };
 }
+
+describe("F4.0 fidelity fixes", () => {
+  it("reports the frame's own clipping, not only a container's", () => {
+    const plan = convertFrameIr(frame([], { clipsContent: true }), "sha");
+    expect(plan.warnings.map((warning) => warning.code)).toContain("frame-clipping-not-supported");
+  });
+
+  it("reports a nested container that clips", () => {
+    const ir = frame(["1:3"]);
+    add(ir, node("1:3", "GROUP", { clipsContent: true }));
+    const plan = convertFrameIr(ir, "sha");
+    expect(plan.warnings.map((warning) => warning.code)).toContain("clipping-not-supported");
+  });
+
+  it("keeps a gradient-only layer visible with its first colour and says so", () => {
+    const ir = frame(["1:2"]);
+    add(
+      ir,
+      node("1:2", "RECTANGLE", {
+        fills: [{ ...solid(0, 0, 0), type: "GRADIENT_LINEAR", color: null, stops: [{ r: 1, g: 0.5, b: 0, a: 0.5 }, { r: 0, g: 0, b: 1, a: 1 }] }],
+      }),
+    );
+    const plan = convertFrameIr(ir, "sha");
+    expect(plan.document.nodes[0]).toMatchObject({ type: "rect", fill: "#FF8000", opacity: 0.5 });
+    expect(plan.warnings.map((warning) => warning.code)).toContain("unsupported-fill-fallback");
+  });
+
+  it("keeps gradient-only text visible with its first colour", () => {
+    const ir = frame(["1:2"]);
+    add(
+      ir,
+      node("1:2", "TEXT", {
+        fills: [{ ...solid(0, 0, 0), type: "GRADIENT_RADIAL", color: null, stops: [{ r: 0, g: 0.5, b: 0, a: 0.5 }] }],
+        text: {
+          characters: "Gradient",
+          fontFamily: "Inter",
+          fontWeight: 400,
+          italic: false,
+          fontStyle: "Regular",
+          fontSize: 16,
+          align: "LEFT",
+          lineHeight: null,
+          letterSpacing: null,
+          runsMixed: false,
+          textCase: null,
+          textDecoration: null,
+          hasList: false,
+          hasTextPicture: false,
+        },
+      }),
+    );
+    const plan = convertFrameIr(ir, "sha");
+    expect(plan.document.nodes[0]).toMatchObject({ type: "text", fill: "#008000", opacity: 0.5 });
+    expect(plan.warnings.map((warning) => warning.code)).toContain("unsupported-fill-fallback");
+  });
+});
 
 describe("finalizeImportDocument", () => {
   const imagePlan = () => {

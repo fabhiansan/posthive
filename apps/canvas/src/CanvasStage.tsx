@@ -2,7 +2,7 @@ import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import type Konva from "konva";
 import type { KonvaEventObject } from "konva/lib/Node";
 import { Ellipse, Image as KonvaImage, Layer, Rect, Stage, Text, Transformer } from "react-konva";
-import { clamp, containCrop, coverCrop, foldScale, limitPatch, MAX_ZOOM, MIN_ZOOM, round2, type CanvasDocument, type CanvasNode, type NodePatch } from "./document";
+import { clamp, foldScale, imageShapeProps, limitPatch, MAX_ZOOM, MIN_ZOOM, round2, type CanvasDocument, type CanvasNode, type NodePatch } from "./document";
 import { exportStage, type ExportOptions } from "./exportImage";
 import { handleRules, layerRules, type StageMode } from "./stageMode";
 
@@ -265,15 +265,12 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
         );
       case "image": {
         const img = images.get(n.assetId);
-        if (!img) return <Rect key={n.id} {...shared(n)} width={n.width} height={n.height} fill="#D6D2C0" />;
+        if (!img) return <Rect key={n.id} {...shared(n)} width={n.width} height={n.height} cornerRadius={n.cornerRadius ?? 0} fill="#D6D2C0" />;
         return (
           <KonvaImage
             key={n.id}
             {...shared(n)}
-            image={img}
-            width={n.width}
-            height={n.height}
-            crop={(n.fit === "contain" ? containCrop : coverCrop)(img.naturalWidth, img.naturalHeight, n.width, n.height)}
+            {...imageShapeProps(n, img)}
           />
         );
       }

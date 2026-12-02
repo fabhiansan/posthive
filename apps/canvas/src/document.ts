@@ -566,3 +566,17 @@ export function containCrop(imageWidth: number, imageHeight: number, boxWidth: n
   const height = boxHeight / scale;
   return { x: (imageWidth - width) / 2, y: (imageHeight - height) / 2, width, height };
 }
+
+/** What an image layer draws: its crop, box and (since Konva supports it) its rounded corners. */
+export function imageShapeProps<T extends { naturalWidth: number; naturalHeight: number }>(
+  node: { width: number; height: number; cornerRadius?: number; fit: "cover" | "contain" },
+  image: T,
+) {
+  return {
+    image,
+    width: node.width,
+    height: node.height,
+    cornerRadius: node.cornerRadius ?? 0,
+    crop: (node.fit === "contain" ? containCrop : coverCrop)(image.naturalWidth, image.naturalHeight, node.width, node.height),
+  };
+}
