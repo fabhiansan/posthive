@@ -177,6 +177,17 @@ describe("GET /dashboard", () => {
     ]);
   });
 
+  it("counts the pipeline and Drafts to schedule in the quarter we are in: old plans and next quarter stay out", async () => {
+    await app.inject({ method: "GET", url: "/dashboard" });
+    const pipeline = h.calls.find((c) => c.fn === "groupBy" && (c.args as { by: string[] }).by.length === 2 && JSON.stringify(c.args).includes('"status":{"in":["draft"'))!;
+    const where = JSON.stringify(pipeline.args);
+    expect(where).toContain("2026-09-30T17:00:00.000Z");
+    expect(where).toContain("2026-12-31T17:00:00.000Z");
+    expect(where).toContain('"scheduledFor":null'); // a post with no date is in the quarter we are in
+    const ready = h.calls.find((c) => c.fn === "count" && JSON.stringify(c.args).includes('"targets"'))!;
+    expect(JSON.stringify(ready.args)).toContain('"lt":"2026-12-31T17:00:00.000Z"');
+  });
+
   it("carries the counts and the posts of every list, with the true total next to a cut list", async () => {
     h.counts = { upcoming: 31, risk: 1, activity: 40, ready: 5, today: 3, tasks: 2 };
     h.attentionGroups = [{ status: "failed", approvalStatus: null, _count: 2 }];

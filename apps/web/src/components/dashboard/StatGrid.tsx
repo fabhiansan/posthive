@@ -26,6 +26,8 @@ function GoButton({ href, label, className }: { href: string; label: string; cla
 /** The production pipeline and the four stat cards beside it. */
 export function StatGrid({ data }: Props) {
   const { pipeline, plan, readyToSchedule, published, needAttention, needAttentionNote, tasksToday } = data;
+  // The bars measure against the quarter's planned posts; with none planned there is no "/ 0" and no empty bar
+  const total = plan.planned > 0 ? plan.planned : undefined;
   const inProgress = PRODUCTION_STAGES.reduce((sum, k) => sum + (pipeline.counts[k] ?? 0), 0);
   const segments = PRODUCTION_STAGES.map((k) => ({ label: CONTENT_STATUS[k].label, value: pipeline.counts[k] ?? 0, className: CONTENT_STATUS[k].dot }));
 
@@ -36,7 +38,7 @@ export function StatGrid({ data }: Props) {
           <CardTitle className="type-body-sb-m">
             <h2>Production pipeline</h2>
           </CardTitle>
-          <CardDescription className="type-body-r-xs">In production, not yet published</CardDescription>
+          <CardDescription className="type-body-r-xs">In production this quarter, not yet published</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-1 flex-col justify-between gap-6 px-4">
           <p className="mt-6 flex items-baseline gap-2">
@@ -50,8 +52,8 @@ export function StatGrid({ data }: Props) {
         </CardContent>
       </Card>
 
-      <StatCard title="Drafts to schedule" subtitle="Dated drafts with a channel, not yet scheduled" value={readyToSchedule} total={plan.quota} unit="posts" />
-      <StatCard title="Published" subtitle="Published this quarter" value={published} total={plan.quota} unit="posts" />
+      <StatCard title="Drafts to schedule" subtitle="Dated this quarter, with a channel, not yet scheduled" value={readyToSchedule} total={total} unit="posts" />
+      <StatCard title="Published" subtitle="Published this quarter" value={published} total={total} unit="posts" />
       <StatCard
         title="Need attention"
         subtitle={needAttention === 0 ? "Nothing at risk right now" : (needAttentionNote ?? "Behind schedule or blocked")}

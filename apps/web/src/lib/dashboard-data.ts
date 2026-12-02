@@ -211,7 +211,7 @@ export function toDashboardData({ api, userName, brand, canAccess }: Build): Das
   const { steps, done, title } = quickStart(api.setup, api.quarter.label, brand, canAccess);
   return {
     userName,
-    plan: { label: api.quarter.label, planned: api.quarter.planned },
+    plan: { label: api.quarter.label, planned: api.quarter.planned, published: api.quarter.published },
     quickStart: steps,
     quickStartDone: done,
     quickStartTitle: title,

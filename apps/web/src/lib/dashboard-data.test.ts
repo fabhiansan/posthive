@@ -204,7 +204,7 @@ describe("toDashboardData", () => {
 
   it("takes the numbers the server counted", () => {
     const d = build();
-    expect(d.plan).toEqual({ label: "Q4 2026", planned: 12 });
+    expect(d.plan).toEqual({ label: "Q4 2026", planned: 12, published: 5 });
     expect(d.published).toBe(5);
     expect(d.readyToSchedule).toBe(2);
     expect(d.needAttention).toBe(1);
@@ -213,8 +213,8 @@ describe("toDashboardData", () => {
     expect(d.tabCounts).toEqual({ upcoming: 31, attention: 1, risk: 0, activity: 9 });
   });
 
-  it("invents no quota: nothing stores one", () => {
-    expect("quota" in build().plan).toBe(false);
+  it("the plan carries what is planned and what is out, and invents no quota", () => {
+    expect(build().plan).toEqual({ label: "Q4 2026", planned: 12, published: 5 });
   });
 
   it("the tab counts are the true totals, the rows are the cut lists", () => {

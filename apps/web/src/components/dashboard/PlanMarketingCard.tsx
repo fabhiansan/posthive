@@ -13,9 +13,11 @@ type Props = {
   canWrite?: boolean;
 };
 
-/** The quarter's plan: how many posts are planned of the quota, and the two ways to add more. */
+/** The quarter's plan: how many of the planned posts are out, and the two ways to add more. */
 export function PlanMarketingCard({ plan, canWrite = true }: Props) {
-  const { label, quota, planned } = plan;
+  const { label, planned, published } = plan;
+  const hasPlan = planned > 0;
+  const complete = hasPlan && published >= planned;
   return (
     <Card className="flex-col gap-4 px-5 py-4 xl:flex-row xl:items-center xl:gap-5">
       <div className="xl:shrink-0">
@@ -24,14 +26,14 @@ export function PlanMarketingCard({ plan, canWrite = true }: Props) {
       </div>
       <div className="min-w-0 flex-1 space-y-2 xl:min-w-48">
         <p className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <span className="type-head-r-3 text-fg tabular-nums">{planned}</span>
+          <span className="type-head-r-3 text-fg tabular-nums">{hasPlan ? published : planned}</span>
           <span className="type-body-r-xs text-muted-foreground">
-            {quota === undefined
-              ? `${planned === 1 ? "post" : "posts"} planned in ${label}`
-              : `/ ${quota} posts planned · quota set for ${label.split(" ")[0]}`}
+            {hasPlan
+              ? `/ ${planned} ${planned === 1 ? "post" : "posts"} published · ${complete ? `${label.split(" ")[0]} plan complete` : label}`
+              : `posts planned in ${label}`}
           </span>
         </p>
-        {quota !== undefined && <Progress value={percentOf(planned, quota)} aria-label={`Posts planned: ${planned} of ${quota}`} />}
+        {hasPlan && <Progress value={percentOf(published, planned)} aria-label={`Posts published: ${published} of ${planned}`} />}
       </div>
       {canWrite && (
       <div className="flex shrink-0 flex-wrap gap-2">

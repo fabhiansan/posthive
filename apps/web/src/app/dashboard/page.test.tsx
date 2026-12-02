@@ -115,9 +115,10 @@ describe("dashboard page: real data", () => {
     serve(dashboard());
     render(<DashboardPage />);
     await screen.findByText("Plan Marketing");
-    expect(screen.getByText("posts planned in Q4 2026").previousElementSibling!.textContent).toBe("12");
+    expect(screen.getByText("/ 12 posts published · Q4 2026").previousElementSibling!.textContent).toBe("5");
+    expect(screen.getByRole("progressbar", { name: "Posts published: 5 of 12" }).getAttribute("aria-valuenow")).toBe("42");
     expect(screen.getByText("Published this quarter").closest("[data-slot=card]")!.textContent).toContain("5");
-    expect(screen.getByText("Dated drafts with a channel, not yet scheduled").closest("[data-slot=card]")!.textContent).toContain("2");
+    expect(screen.getByText("Dated this quarter, with a channel, not yet scheduled").closest("[data-slot=card]")!.textContent).toContain("2");
     expect(screen.getByText("Launch teaser")).toBeTruthy();
     expect(screen.getByText("Today post")).toBeTruthy();
     expect(screen.getByText("A draft of the day")).toBeTruthy();

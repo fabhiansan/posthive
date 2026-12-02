@@ -8,10 +8,10 @@ import type { QuickStart } from "./QuickStartStep";
 export interface PlanQuarter {
   /** "Q4 2026". */
   label: string;
-  /** The quarter's target, when the workspace has set one. Nothing stores one yet, so without it the cards show counts and no bar. */
-  quota?: number;
-  /** Posts with a date in the quarter. */
+  /** Posts with a date in the quarter: the total every bar on the dashboard is measured against (no quota is stored). */
   planned: number;
+  /** Of those, the ones that are out (the same count as the Published card). */
+  published: number;
 }
 
 export interface PipelineData {

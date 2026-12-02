@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { getUser, getWorkspaceId, getWorkspaceRole, jobVisibilityWhere, withAuth } from "../lib/auth/withAuth.js";
 import { STATUS_GROUPS } from "../lib/jobFilters.js";
+import { quarterKey, quarterRange, quarterWhere } from "../lib/quarter.js";
 import {
   ACTIVITY_DAYS,
   DESIGN_ACTIVITY_LIMIT,
@@ -144,6 +145,13 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
         AND: [base, { scheduledFor: { gte: wibStart(quarter.start), lt: wibStart(quarter.end) } }],
       };
 
+      // The pipeline and Drafts to schedule are about the quarter we are in, like the "/ N posts" beside them: an archive draft
+      // of an old plan is not in production, and a draft of next quarter is not due yet. A post with no date counts in the
+      // current quarter, as on the Content List's pills (quarterWhere).
+      const thisQuarter = quarterKey(now);
+      const current = quarterWhere(thisQuarter, now);
+      const beforeQuarterEnd: Prisma.PostJobWhereInput = { scheduledFor: { lt: quarterRange(thisQuarter).to } };
+
       const list = (kind: ListKind) => ({
         findMany: () =>
           prisma.postJob.findMany({
@@ -179,7 +187,7 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
       ] = await Promise.all([
         prisma.postJob.groupBy({
           by: ["status", "approvalStatus"],
-          where: { AND: [base, { status: { in: ["draft", ...STATUS_GROUPS.pending] } }] },
+          where: { AND: [base, current, { status: { in: ["draft", ...STATUS_GROUPS.pending] } }] },
           _count: true,
         }),
         // The totals count every post of the quarter in the database: exact, and nothing is read. The milestones read
@@ -196,7 +204,7 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
           select: { status: true, content: true },
           take: QUARTER_LIMIT,
         }),
-        prisma.postJob.count({ where: { AND: [base, readyToSchedule(now)] } }),
+        prisma.postJob.count({ where: { AND: [base, readyToSchedule(now), beforeQuarterEnd] } }),
         upcoming.findMany(), upcoming.count(),
         attention.findMany(),
         // The total and what the posts are in one query: the browser says "2 publishes failed · 1 changes requested" from the pairs

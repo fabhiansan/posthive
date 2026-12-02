@@ -49,8 +49,8 @@ describe("fixture: a brand-new account", () => {
     expect(Object.values(empty.tabCounts).every((n) => n === 0)).toBe(true);
   });
 
-  it("the quarter and the quota come from the data, not from the markup", () => {
-    expect(empty.plan).toEqual({ label: "Q4 2026", planned: 0 });
+  it("the quarter and its counts come from the data, not from the markup", () => {
+    expect(empty.plan).toEqual({ label: "Q4 2026", planned: 0, published: 0 });
   });
 
   it("the quick-start copy names the quarter and the product", () => {
@@ -137,20 +137,26 @@ describe("QuickStartBanner", () => {
 });
 
 describe("PlanMarketingCard", () => {
-  it("shows the quarter, the planned count against the quota, and both actions", () => {
+  it("shows the quarter, both actions and, with nothing planned, no bar", () => {
     render(<PlanMarketingCard plan={empty.plan} />);
     expect(screen.getByText("Plan Marketing")).toBeTruthy();
     expect(screen.getByText("Q4 2026 · Oct – Dec")).toBeTruthy();
     expect(screen.getByText(/posts planned in Q4 2026/)).toBeTruthy();
-    expect(screen.queryByRole("progressbar")).toBeNull(); // no quota is stored anywhere, so no bar and no made-up target
+    expect(screen.queryByRole("progressbar")).toBeNull(); // nothing planned: no "/ 0" and no empty bar
     expect(screen.getByRole("link", { name: "Import plan" }).getAttribute("href")).toBe("/jobs/import");
     expect(screen.getByRole("link", { name: "Add content" }).getAttribute("href")).toBe("/compose");
   });
 
-  it("its numbers come from the props", () => {
-    render(<PlanMarketingCard plan={{ label: "Q1 2027", quota: 120, planned: 30 }} />);
-    expect(screen.getByText(/\/ 120 posts planned · quota set for Q1/)).toBeTruthy();
-    expect(screen.getByRole("progressbar", { name: "Posts planned: 30 of 120" }).getAttribute("aria-valuenow")).toBe("25");
+  it("the bar is the posts published of the posts planned", () => {
+    render(<PlanMarketingCard plan={{ label: "Q1 2027", planned: 120, published: 30 }} />);
+    expect(screen.getByText("/ 120 posts published · Q1 2027").previousElementSibling!.textContent).toBe("30");
+    expect(screen.getByRole("progressbar", { name: "Posts published: 30 of 120" }).getAttribute("aria-valuenow")).toBe("25");
+  });
+
+  it("says the plan is complete when every planned post is out", () => {
+    render(<PlanMarketingCard plan={{ label: "Q4 2026", planned: 60, published: 60 }} />);
+    expect(screen.getByText("/ 60 posts published · Q4 plan complete")).toBeTruthy();
+    expect(screen.getByRole("progressbar", { name: "Posts published: 60 of 60" }).getAttribute("aria-valuenow")).toBe("100");
   });
 });
 
@@ -187,9 +193,17 @@ describe("StatGrid", () => {
     expect(screen.getByRole("link", { name: "See today's tasks" })).toBeTruthy();
   });
 
-  it("the totals use the quarter's quota", () => {
-    render(<StatGrid data={{ ...empty, plan: { ...empty.plan, quota: 90 } }} />);
+  it("the two totals are the quarter's planned posts, with a bar each", () => {
+    render(<StatGrid data={{ ...empty, plan: { ...empty.plan, planned: 90, published: 9 }, published: 9, readyToSchedule: 4 }} />);
     expect(screen.getAllByText("/ 90 posts")).toHaveLength(2);
+    expect(screen.getByRole("progressbar", { name: "Published: 9 of 90" }).getAttribute("aria-valuenow")).toBe("10");
+    expect(screen.getByRole("progressbar", { name: "Drafts to schedule: 4 of 90" })).toBeTruthy();
+  });
+
+  it("with nothing planned there is no total and no bar", () => {
+    render(<StatGrid data={empty} />);
+    expect(screen.queryByText(/^\/ \d+ posts$/)).toBeNull();
+    expect(screen.queryAllByRole("progressbar")).toHaveLength(0);
   });
 });
 
@@ -218,7 +232,7 @@ describe("SideColumn", () => {
 
   it("the milestones panel is the quarter's categories with their bars, under the tasks and above the channels", () => {
     const milestones = { rows: [{ category: "Product Features", planned: 15, posted: 6, scheduled: 4 }], uncategorized: 0 };
-    render(<SideColumn data={{ ...empty, plan: { label: "Q4 2026", planned: 15 }, milestones }} today={TODAY} />);
+    render(<SideColumn data={{ ...empty, plan: { label: "Q4 2026", planned: 15, published: 0 }, milestones }} today={TODAY} />);
     const panel = screen.getByRole("heading", { name: "Quarter milestones" }).closest("[data-slot=card]")!;
     expect(within(panel as HTMLElement).getByRole("progressbar", { name: "Product Features" }).getAttribute("aria-valuetext")).toBe("6 of 15 posted, 4 scheduled");
     expect(within(panel as HTMLElement).getByText("Q4 2026 · posted of planned, per category")).toBeTruthy();
@@ -646,7 +660,7 @@ describe("SideColumn: today's posts and tasks", () => {
 
   it("a connected channel says Connected, and the quarter's posts are counted across them", () => {
     const channels = [{ platform: "instagram", handle: "@braga.geo", connected: true, posts: 3 }, { platform: "linkedin", handle: null, connected: false, posts: 0 }];
-    render(<SideColumn data={{ ...empty, plan: { label: "Q4 2026", planned: 12 }, channels }} today={TODAY} />);
+    render(<SideColumn data={{ ...empty, plan: { label: "Q4 2026", planned: 12, published: 0 }, channels }} today={TODAY} />);
     expect(screen.getByText("Connected")).toBeTruthy();
     expect(screen.getByText("Not connected")).toBeTruthy();
     expect(screen.getByText("12 posts planned across 1 connected channel this quarter.")).toBeTruthy();
