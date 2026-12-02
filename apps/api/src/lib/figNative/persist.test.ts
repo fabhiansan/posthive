@@ -168,6 +168,40 @@ describe("persistImportedDesign", () => {
     expect(h.remove).toHaveBeenCalledWith("/uploads/private/asset.png");
   });
 
+  it("totals warnings by their counts, including omitted ones and image failures", async () => {
+    h.prepared = false;
+    const counted = plan({
+      warnings: [
+        { code: "mask", message: "m", count: 2 },
+        { code: "blend-mode", message: "b" },
+      ],
+      warningSummary: { countByCode: { mask: 2, "blend-mode": 1, "unsupported-fill-fallback": 5 }, omittedWarnings: 5 },
+    });
+    const result = await persistImportedDesign({ workspaceId: "ws-1", userId: "user-1", plan: counted, storage });
+
+    expect(result.warningSummary.countByCode).toEqual({
+      mask: 2,
+      "blend-mode": 1,
+      "unsupported-fill-fallback": 5,
+      "image-store-failed": 1,
+      "image-missing-asset": 1,
+    });
+    expect(result.warningSummary.omittedWarnings).toBe(5);
+    expect(result.counts.warningCount).toBe(10);
+    expect(result.warnings).toHaveLength(4);
+  });
+
+  it("counts rows dropped from the returned slice as omitted", async () => {
+    h.prepared = false;
+    const rows = Array.from({ length: 200 }, () => ({ code: "x", message: "x" }));
+    const full = plan({ warnings: rows, warningSummary: { countByCode: { x: 200 }, omittedWarnings: 0 } });
+    const result = await persistImportedDesign({ workspaceId: "ws-1", userId: "user-1", plan: full, storage });
+
+    expect(result.warnings).toHaveLength(200);
+    expect(result.warningSummary.omittedWarnings).toBe(2);
+    expect(result.counts.warningCount).toBe(202);
+  });
+
   it("falls back to the default name for an unusable frame name", async () => {
     const blank = plan();
     blank.frame.name = "   ";

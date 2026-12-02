@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDownIcon, ChevronUpIcon, CircleIcon, EyeIcon, EyeOffIcon, ImageIcon, LayersIcon, PencilIcon, SquareIcon, TypeIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, CircleIcon, EyeIcon, EyeOffIcon, ImageIcon, LayersIcon, PencilIcon, PenToolIcon, SquareIcon, TypeIcon } from "lucide-react";
 import type { CanvasNode, MoveTo, NodeType } from "posthive-canvas";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 
-const ICONS: Record<NodeType, typeof SquareIcon> = { rect: SquareIcon, ellipse: CircleIcon, text: TypeIcon, image: ImageIcon, group: LayersIcon };
+const ICONS: Record<NodeType, typeof SquareIcon> = { rect: SquareIcon, ellipse: CircleIcon, text: TypeIcon, image: ImageIcon, group: LayersIcon, path: PenToolIcon };
 
 interface LayersPanelProps {
   /** In paint order (first = bottom). The panel lists them top first, like every design tool. */

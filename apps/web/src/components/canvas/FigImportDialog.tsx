@@ -268,7 +268,9 @@ export function FigImportDialog({ open, onClose }: FigImportDialogProps) {
                         </span>
                         <span className="mt-0.5 block type-body-r-xs text-muted">
                           {count(frame.nodeCount)} objects · {count(frame.textChars)} characters
-                          {frame.unsupportedEstimate > 0 && <> · ~{count(frame.unsupportedEstimate)} unsupported</>}
+                          {frame.unsupportedEstimate > 0 && (
+                            <> · <span title="An estimate; conversion can report a few more.">~{count(frame.unsupportedEstimate)} unsupported (estimate)</span></>
+                          )}
                         </span>
                         {tooMany && <span className="mt-1 block type-body-r-xs text-red-600">Too large to import: {count(frame.nodeCount)} objects (limit 500).</span>}
                         {!tooMany && tooMuchText && <span className="mt-1 block type-body-r-xs text-red-600">Too much text: {count(frame.textChars)} characters (limit 80,000).</span>}
@@ -280,7 +282,7 @@ export function FigImportDialog({ open, onClose }: FigImportDialogProps) {
             )}
             {chosen && (
               <p className="type-body-r-xs text-muted">
-                Only this frame is imported. Nested frames become groups; vectors, gradients, masks and effects are reported as unsupported.
+                Only this frame is imported. Nested frames become groups. Basic shapes, text and simple vectors become native layers; gradients, masks, advanced vector features and effects are reported as unsupported. The unsupported count is an estimate; conversion can report a few more.
               </p>
             )}
           </div>

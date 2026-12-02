@@ -73,6 +73,7 @@ export const LIMITS = {
     aligns: ["left", "center", "right"],
   },
   fits: ["cover", "contain"],
+  path: { length: 20_000, rules: ["nonzero", "evenodd"] },
   source: { kind: 40, ref: 200, importedAt: 40 },
 } as const;
 
@@ -146,7 +147,18 @@ const imageNode = z
   .object({ ...shape, type: z.literal("image"), permission: z.enum(["protected", "image"]), assetId: identifier, fit: z.enum(LIMITS.fits) })
   .strict();
 
-const node = z.discriminatedUnion("type", [rect, ellipse, group, textNode, imageNode]);
+// SVG path data in a 0..1000 box: starts with M, no arcs, nothing that could break out of an attribute (mirrors PATH_DATA in apps/canvas).
+const pathNode = z
+  .object({
+    ...shape,
+    type: z.literal("path"),
+    permission: protectedOnly,
+    path: z.string().min(1).max(LIMITS.path.length).regex(/^M[MmLlHhVvCcSsQqTtZz0-9 ,.\-+eE]*$/, "Must be SVG path data starting with M."),
+    fillRule: z.enum(LIMITS.path.rules).optional(),
+  })
+  .strict();
+
+const node = z.discriminatedUnion("type", [rect, ellipse, group, textNode, imageNode, pathNode]);
 export type CanvasNodeJson = z.infer<typeof node>;
 
 export const canvasDocument = z

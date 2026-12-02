@@ -215,6 +215,40 @@ describe("rejections", () => {
     expect(accepts({ ...blank, nodes: [group("a", null), group("b", "a"), group("c", "b")] })).toBe(true);
   });
 
+  describe("path layers", () => {
+    const path = (change: Record<string, unknown> = {}) => ({ ...createShape(blank, "rect"), id: "p", type: "path", name: "Path", path: "M0 0L1000 0L1000 1000Z", ...change });
+    const withPath = (change: Record<string, unknown> = {}) => ({ ...sample(), nodes: [...sample().nodes, path(change)] });
+
+    it("accepts a path with or without a fill rule, stroke and a group parent; old layers still validate", () => {
+      expect(accepts(withPath())).toBe(true);
+      expect(accepts(withPath({ fillRule: "evenodd", fill: "#112233", stroke: "#000000", strokeWidth: 2 }))).toBe(true);
+      expect(accepts(withPath({ fillRule: "nonzero", path: "M0,0 c1e2 -3.5 +4 5 6 7 S1 2 3 4 Q1 2 3 4 T5 6 h1 v2 z" }))).toBe(true);
+      const group = { ...createShape(blank, "rect"), id: "g", type: "group", name: "G" };
+      expect(accepts({ ...blank, nodes: [group, path({ parentId: "g" })] })).toBe(true);
+      expect(accepts(sample())).toBe(true);
+      for (const rule of ENGINE.path.rules) expect(accepts(withPath({ fillRule: rule }))).toBe(true);
+    });
+
+    it("holds the data to the length, the charset and a leading M", () => {
+      expect(accepts(withPath({ path: "M" + "0".repeat(ENGINE.path.length - 1) }))).toBe(true);
+      expect(accepts(withPath({ path: "M" + "0".repeat(ENGINE.path.length) }))).toBe(false);
+      for (const bad of ["", "L0 0", "m0 0", " M0 0", "M0 0A5 5 0 0 1 10 10", "M0 0<", 'M0 0"', "M0 0'", "M0 0&", "M0 0\u0000", "M0 0\nL1 1", 5, null, undefined]) {
+        expect(accepts(withPath({ path: bad })), String(bad)).toBe(false);
+      }
+      expect(accepts(withPath({ fillRule: "other" }))).toBe(false);
+      expect(accepts(withPath({ extra: 1 }))).toBe(false);
+    });
+
+    it("is never a Marketing field: the permission must be protected", () => {
+      for (const permission of ["text", "image"]) expect(accepts(withPath({ permission }))).toBe(false);
+    });
+
+    it("refuses path data on another layer type", () => {
+      expect(accepts(withNode("r", { path: "M0 0" }))).toBe(false);
+      expect(accepts(withNode("t", { fillRule: "evenodd" }))).toBe(false);
+    });
+  });
+
   it("an unknown key on the document, a layer, the background, a shadow or the source", () => {
     for (const key of ["url", "src", "href", "__proto__"]) {
       const extra = JSON.parse(`{"${key}": "https://evil.example/x"}`) as Record<string, unknown>;

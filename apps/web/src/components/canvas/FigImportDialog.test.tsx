@@ -75,6 +75,14 @@ describe("Figma import dialog", () => {
     expect(screen.getByText(/Too large to import: 701 objects/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("radio", { name: /Artboard/ }));
+
+    const note = document.body.textContent ?? "";
+    expect(note).not.toContain("vectors, gradients, masks and effects");
+    expect(note).toContain("simple vectors become native layers");
+    expect(note).toContain("advanced vector features");
+    expect(note).toContain("The unsupported count is an estimate; conversion can report a few more.");
+    expect(screen.getByTitle(/An estimate/)).toBeTruthy();
+
     fireEvent.click(screen.getByRole("button", { name: /Import frame/ }));
 
     await waitFor(() => expect(convertFigImport).toHaveBeenCalledWith("imp-1", "frame-ok"));

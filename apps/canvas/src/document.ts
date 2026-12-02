@@ -76,7 +76,17 @@ export interface ImageNode extends NodeBase {
   fit: "cover" | "contain";
 }
 
-export type CanvasNode = RectNode | EllipseNode | TextNode | ImageNode | GroupNode;
+/** A vector shape. `path` is SVG path data in a 0..1000 box, drawn stretched to width x height. */
+export interface PathNode extends NodeBase {
+  type: "path";
+  path: string;
+  fillRule?: "nonzero" | "evenodd";
+}
+
+/** Path data: absolute or relative commands but no arcs, starting with M; mirrored by apps/api/src/lib/canvas.ts. */
+export const PATH_DATA = /^M[MmLlHhVvCcSsQqTtZz0-9 ,.\-+eE]*$/;
+
+export type CanvasNode = RectNode | EllipseNode | TextNode | ImageNode | GroupNode | PathNode;
 export type NodeType = CanvasNode["type"];
 
 export interface CanvasDocument {
@@ -92,7 +102,7 @@ export interface CanvasDocument {
 type Editable<T> = Omit<T, "id" | "type">;
 // Omit first, then intersect: TextNode & ImageNode alone have clashing `type` literals and collapse to never.
 /** Any field a node may carry; used to change one or several of them at once. */
-export type NodePatch = Partial<Editable<TextNode> & Editable<ImageNode>>;
+export type NodePatch = Partial<Editable<TextNode> & Editable<ImageNode> & Editable<PathNode>>;
 
 export const round2 = (n: number): number => Math.round(n * 100) / 100;
 export const clamp = (n: number, min: number, max: number): number => Math.min(max, Math.max(min, n));
@@ -312,7 +322,7 @@ export function nodeById(doc: CanvasDocument, id: string | null): CanvasNode | u
   return id === null ? undefined : doc.nodes.find((n) => n.id === id);
 }
 
-const LABEL: Record<NodeType, string> = { rect: "Rectangle", ellipse: "Ellipse", text: "Text", image: "Image", group: "Group" };
+const LABEL: Record<NodeType, string> = { rect: "Rectangle", ellipse: "Ellipse", text: "Text", image: "Image", group: "Group", path: "Path" };
 
 function nextName(doc: CanvasDocument, type: NodeType): string {
   const taken = new Set(doc.nodes.map((n) => n.name));
@@ -453,6 +463,8 @@ const TEXT_ONLY = new Map<string, Rule>(
   }),
 );
 const IMAGE_ONLY = new Map<string, Rule>(Object.entries({ assetId: identifier, fit: oneOf(LIMITS.fits) }));
+const pathData: Rule = (v) => (typeof v === "string" && v.length <= LIMITS.path.length && PATH_DATA.test(v) ? v : SKIP);
+const PATH_ONLY = new Map<string, Rule>(Object.entries({ path: pathData, fillRule: optional(oneOf(LIMITS.path.rules)) }));
 
 /**
  * Holds a patch to LIMITS and to what the layer's type has: a number must be finite and is clamped to its range;
@@ -460,7 +472,7 @@ const IMAGE_ONLY = new Map<string, Rule>(Object.entries({ assetId: identifier, f
  * enum value, key or wrong type is dropped. Returns only what may be applied.
  */
 export function limitPatch(node: CanvasNode, patch: NodePatch, textMax: number = LIMITS.text.length): NodePatch {
-  const own = node.type === "text" ? TEXT_ONLY : node.type === "image" ? IMAGE_ONLY : null;
+  const own = node.type === "text" ? TEXT_ONLY : node.type === "image" ? IMAGE_ONLY : node.type === "path" ? PATH_ONLY : null;
   const out: Record<string, unknown> = {};
   for (const [key, raw] of Object.entries(patch)) {
     let value: unknown = SKIP;
@@ -539,6 +551,10 @@ const finiteOr1 = (scale: number): number => (Number.isFinite(scale) ? scale : 1
 export function foldScale(node: CanvasNode, scaleX: number, scaleY: number): NodePatch {
   const sx = finiteOr1(scaleX);
   const sy = finiteOr1(scaleY);
+  // A path is drawn at scale width/1000, so Konva's scale is already absolute: the new size is scale * 1000, not width * scale.
+  if (node.type === "path") {
+    return { width: clamp(round2(sx * 1000), LIMITS.size.min, LIMITS.size.max), height: clamp(round2(sy * 1000), LIMITS.size.min, LIMITS.size.max) };
+  }
   const width = clamp(round2(node.width * sx), LIMITS.size.min, LIMITS.size.max);
   if (node.type === "text") {
     return { width, fontSize: clamp(round2(node.fontSize * sy), LIMITS.text.fontSize.min, LIMITS.text.fontSize.max) };

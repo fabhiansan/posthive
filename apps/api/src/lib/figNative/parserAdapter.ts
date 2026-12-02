@@ -2,6 +2,7 @@ import { createFigDocumentSession } from "@open-pencil/fig";
 import { loadFigDataDecompressor } from "@open-pencil/kiwi/fig/container";
 import { getAbsolutePositionFull } from "@open-pencil/scene-graph/coordinate";
 import { imageHeader } from "@open-pencil/scene-graph/images";
+import { vectorNetworkToSVGPaths } from "@open-pencil/scene-graph/vector-network";
 import type { Effect, Fill, SceneNode, SceneGraph, Stroke } from "@open-pencil/scene-graph";
 import { FigNativeError } from "./types.js";
 import type {
@@ -13,13 +14,13 @@ import type {
   FigIrPaint,
   FigIrStroke,
   FigIrText,
+  FigIrVector,
   FrameSummary,
 } from "./types.js";
 
 type ParserSession = ReturnType<typeof createFigDocumentSession>;
 
 const UNSUPPORTED_TYPES = new Set([
-  "VECTOR",
   "LINE",
   "STAR",
   "POLYGON",
@@ -115,14 +116,34 @@ function textLength(node: SceneNode): number {
 }
 
 /** A node the converter skips, counted once (a mask is skipped before its type is looked at). */
-export function isUnsupportedNode(node: Pick<SceneNode, "type" | "isMask" | "fills">): boolean {
+export function isUnsupportedNode(node: Pick<SceneNode, "type" | "isMask" | "fills"> & { vectorNetwork?: SceneNode["vectorNetwork"] }): boolean {
   if (node.isMask) return true;
   if (UNSUPPORTED_TYPES.has(node.type)) return true;
+  if (node.type === "VECTOR") return !node.vectorNetwork;
   return node.type === "ELLIPSE" && (node.fills ?? []).some(isImageFill);
 }
 
-export function unsupportedEstimate(nodes: Array<Pick<SceneNode, "type" | "isMask" | "fills">>): number {
-  return nodes.reduce((count, node) => count + (isUnsupportedNode(node) ? 1 : 0), 0);
+/**
+ * What the converter will skip below `rootId`: an unsupported or masked node counts once with its
+ * whole subtree and is not descended into (an ellipse with an image fill counts itself only).
+ */
+export function unsupportedEstimate(graph: SceneGraph, rootId: string): number {
+  let total = 0;
+  const seen = new Set<string>([rootId]);
+  const stack = childrenOf(graph, rootId).map((child) => child.id).reverse();
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const node = graph.getNode(id);
+    if (!node) continue;
+    if (isUnsupportedNode(node)) {
+      total += node.type === "ELLIPSE" && !node.isMask ? 1 : walk(graph, id).length;
+      continue;
+    }
+    for (const child of childrenOf(graph, id)) stack.push(child.id);
+  }
+  return total;
 }
 
 /** Top-level artboards, plus the artboards directly inside a top-level section. */
@@ -158,7 +179,7 @@ export function listFrameCandidates(session: ParserSession, pageId: string): Fra
         textChars,
         overCap: nodes.length > 500,
         overTextCap: textChars > 80_000,
-        unsupportedEstimate: unsupportedEstimate(nodes),
+        unsupportedEstimate: unsupportedEstimate(graph, node.id),
       };
     });
 }
@@ -267,6 +288,29 @@ function cornerRadii(node: SceneNode): [number, number, number, number] | null {
   return values as [number, number, number, number];
 }
 
+function vector(node: SceneNode): FigIrVector | null {
+  const network = node.type === "VECTOR" ? node.vectorNetwork : null;
+  if (!network) return null;
+  let path: string;
+  try {
+    path = vectorNetworkToSVGPaths(network, 2).join("");
+  } catch {
+    return null;
+  }
+  if (!path) return null;
+  const rules = new Set(network.regions.map((region) => region.windingRule));
+  return {
+    path,
+    evenOdd: rules.has("EVENODD"),
+    mixedWinding: rules.has("EVENODD") && rules.has("NONZERO"),
+    regionFills: network.regions.some((region) => region.fills !== undefined || region.fillStyleId !== undefined),
+    // handleMirroring is editor state, not outline; cap/join only count when they differ from Figma's defaults (NONE, MITER).
+    vertexProps: network.vertices.some((v) => (v.strokeCap !== undefined && v.strokeCap !== "NONE") || (v.strokeJoin !== undefined && v.strokeJoin !== "MITER")),
+    arc: node.arcData !== null && node.arcData !== undefined,
+    dash: Array.isArray(node.dashPattern) && node.dashPattern.length > 0,
+  };
+}
+
 function irNode(node: SceneNode, graph: SceneGraph): FigIrNode {
   let absolute = { x: finite(node.x), y: finite(node.y), rotation: finite(node.rotation) };
   try {
@@ -297,6 +341,7 @@ function irNode(node: SceneNode, graph: SceneGraph): FigIrNode {
     text: node.type === "TEXT" ? text(node) : null,
     image: image(node, graph),
     componentId: typeof node.componentId === "string" ? node.componentId : null,
+    vector: vector(node),
   };
 }
 

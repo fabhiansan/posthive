@@ -225,6 +225,43 @@ describe("document operations", () => {
     });
   });
 
+  describe("path layers", () => {
+    const empty = createDocument();
+    const pathNode = (extra: Record<string, unknown> = {}) =>
+      ({ ...createShape(empty, "rect"), id: "p", type: "path", name: "Path 1", path: "M0 0L1000 0L1000 1000Z", width: 200, height: 100, ...extra }) as unknown as CanvasNode;
+    const pathDoc = () => addNode(empty, pathNode());
+
+    it("is added like any layer and keeps its fields through an edit", () => {
+      const doc = updateNode(pathDoc(), "p", { x: 5, rotation: 30, opacity: 0.5, fill: "#112233", fillRule: "evenodd" });
+      expect(nodeById(doc, "p")).toMatchObject({ type: "path", x: 5, rotation: 30, opacity: 0.5, fill: "#112233", fillRule: "evenodd", path: "M0 0L1000 0L1000 1000Z" });
+    });
+
+    it("foldScale reads the resize scale as absolute: width = scaleX * 1000", () => {
+      // Konva leaves width/1000 = 0.2 on an untouched path; a resize to 400 x 50 leaves 0.4 and 0.5
+      expect(foldScale(pathNode(), 0.4, 0.5)).toEqual({ width: 400, height: 500 });
+      expect(foldScale(pathNode(), 0.2, 0.1)).toEqual({ width: 200, height: 100 }); // unchanged
+      expect(foldScale(pathNode(), 1e9, 0)).toEqual({ width: LIMITS.size.max, height: LIMITS.size.min });
+      expect(foldScale(pathNode(), Number.NaN, 0.0004)).toEqual({ width: 1000, height: 1 });
+    });
+
+    it("limitPatch accepts valid path data and a fill rule, and drops the rest", () => {
+      const n = pathNode();
+      expect(limitPatch(n, { path: "M10 10 C 20,20 30,30 40,40 Z", fillRule: "nonzero" })).toEqual({ path: "M10 10 C 20,20 30,30 40,40 Z", fillRule: "nonzero" });
+      expect(limitPatch(n, { fillRule: undefined })).toEqual({ fillRule: undefined });
+      for (const bad of ["", "L0 0", "m0 0", "M0 0A5 5 0 0 1 10 10", "M0 0<", 'M0 0"', "M0 0\u0000", 5, null, "M0 0" + "L1 1".repeat(LIMITS.path.length)]) {
+        expect(limitPatch(n, patch("path", bad)), String(bad).slice(0, 20)).toEqual({});
+      }
+      expect(limitPatch(n, patch("fillRule", "other"))).toEqual({});
+      expect(limitPatch(n, { path: "M" + "0".repeat(LIMITS.path.length - 1) }).path).toHaveLength(LIMITS.path.length);
+    });
+
+    it("a path field is dropped on any other layer, and the layer stays protected", () => {
+      expect(limitPatch(createShape(empty, "rect"), { path: "M0 0" })).toEqual({});
+      expect(limitPatch(pathNode(), { permission: "text" })).toEqual({});
+      expect(limitPatch(pathNode(), { permission: "image" })).toEqual({});
+    });
+  });
+
   it("coverCrop fills the box without distortion, centered", () => {
     const wide = coverCrop(200, 100, 100, 100); // a wide image in a square box loses its sides
     expect(wide).toEqual({ x: 50, y: 0, width: 100, height: 100 });

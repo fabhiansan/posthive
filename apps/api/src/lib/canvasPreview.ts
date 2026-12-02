@@ -71,6 +71,14 @@ function slideSvg(doc: CanvasDocumentJson, assets: ReadonlyMap<string, AssetImag
       parts.push(
         `<text x="${num(x)}" y="${num(n.y)}" dominant-baseline="text-before-edge" text-anchor="${anchor}" fill="${n.fill ?? "#000000"}" font-family="sans-serif" font-size="${num(n.fontSize)}" font-weight="${n.fontStyle}" letter-spacing="${num(n.letterSpacing)}" ${common}>${spans}</text>`,
       );
+    } else if (n.type === "path") {
+      // The data lives in a 0..1000 box: move to (x, y), stretch by width/1000 x height/1000. The stroke is divided by the
+      // x scale so it stays strokeWidth px (as the editor does). The group carries rotation about the box centre, like the others.
+      const k = (v: number) => Math.round(v * 1e6) / 1e6;
+      const stroke = n.stroke ? ` stroke="${n.stroke}" stroke-width="${k(((n.strokeWidth ?? 1) * 1000) / n.width)}"` : "";
+      parts.push(
+        `<g ${common}><path d="${n.path}" fill-rule="${n.fillRule ?? "nonzero"}" fill="${n.fill ?? "none"}"${stroke} transform="translate(${num(n.x)} ${num(n.y)}) scale(${k(n.width / 1000)} ${k(n.height / 1000)})"/></g>`,
+      );
     } else if (n.type === "image") {
       const img = assets.get(n.assetId);
       const href = imageHref(img);

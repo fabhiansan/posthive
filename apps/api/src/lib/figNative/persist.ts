@@ -19,10 +19,12 @@ export interface PersistImportedDesignResult {
   documentNodeCount: number;
 }
 
-function summarize(warnings: ImportWarning[]): WarningSummary {
-  const countByCode: Record<string, number> = {};
-  for (const warning of warnings) countByCode[warning.code] = (countByCode[warning.code] ?? 0) + 1;
-  return { countByCode, omittedWarnings: Math.max(0, warnings.length - MAX_WARNING_ROWS) };
+/** The plan's summary already counts every plan warning (kept or omitted); add only the rows made after it, by their counts. */
+function summarize(plan: WarningSummary, added: ImportWarning[], keptRows: number): WarningSummary & { total: number } {
+  const countByCode = { ...plan.countByCode };
+  for (const warning of added) countByCode[warning.code] = (countByCode[warning.code] ?? 0) + (warning.count ?? 1);
+  const total = Object.values(countByCode).reduce((sum, n) => sum + n, 0);
+  return { countByCode, omittedWarnings: plan.omittedWarnings + Math.max(0, keptRows - MAX_WARNING_ROWS), total };
 }
 
 async function rollback(created: Array<{ id: string; storageRef: string }>, storage: StorageAdapter): Promise<void> {
@@ -114,12 +116,12 @@ export async function persistImportedDesign(input: {
     throw error;
   }
 
-  const warningSummary = summarize(warnings);
+  const { total, ...warningSummary } = summarize(input.plan.warningSummary, warnings.slice(input.plan.warnings.length), warnings.length);
   return {
     designId,
     warnings: warnings.slice(0, MAX_WARNING_ROWS),
     warningSummary,
-    counts: { ...input.plan.counts, convertedNodes: parsed.data.nodes.length, warningCount: warnings.length },
+    counts: { ...input.plan.counts, convertedNodes: parsed.data.nodes.length, warningCount: total },
     assets: { saved: assetIds.size, failed },
     documentNodeCount: parsed.data.nodes.length,
   };

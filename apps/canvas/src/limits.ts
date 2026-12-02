@@ -48,6 +48,8 @@ export const LIMITS = {
     aligns: ["left", "center", "right"],
   },
   fits: ["cover", "contain"],
+  /** SVG path data of a path layer, absolute-friendly commands in a 0..1000 box (no arcs). */
+  path: { length: 20_000, rules: ["nonzero", "evenodd"] },
   /** Metadata for future import adapters. Never fetched or followed. */
   source: { kind: 40, ref: 200, importedAt: 40 },
 } as const;

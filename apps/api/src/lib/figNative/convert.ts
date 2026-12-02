@@ -23,8 +23,9 @@ const FONTS = LIMITS.text.fonts as readonly string[];
 const WEIGHTS = LIMITS.text.weights as readonly string[];
 const ALIGNS = LIMITS.text.aligns as readonly string[];
 
+const PATH_LIMIT = LIMITS.path.length;
+
 const UNSUPPORTED_TYPES = new Set([
-  "VECTOR",
   "LINE",
   "STAR",
   "POLYGON",
@@ -102,9 +103,16 @@ function colourAlpha(fill: FigIrPaint | FigIrStroke): number {
   return clamp((fill.color?.a ?? 1) * fill.opacity, 0, 1);
 }
 
-/** The colour a paint can still contribute when it is not a solid: its first gradient stop. */
+/** A solid keeps its colour; any other paint's `color` is an opaque base, so use its first visible stop. */
 function paintColour(paint: FigIrPaint): FigIrColor | null {
-  return paint.color ?? paint.stops[0] ?? null;
+  if (paint.type === "SOLID") return paint.color ?? paint.stops[0] ?? null;
+  const visible = paint.stops.find((stop) => Number.isFinite(stop.a) && stop.a > 0);
+  return visible ?? paint.stops[0] ?? paint.color;
+}
+
+function fallbackMessage(paint: FigIrPaint, what: string): string {
+  const first = paint.type.startsWith("GRADIENT_") ? "first visible stop" : "first colour";
+  return `A ${paint.type} ${what}was approximated by its ${first} ${hex(paintColour(paint))}.`;
 }
 
 function paintAlpha(paint: FigIrPaint): number {
@@ -116,6 +124,32 @@ function gradientFallback(fills: FigIrPaint[]): FigIrPaint | null {
   const gradient = fills.find((fill) => fill.type.startsWith("GRADIENT_") && fill.stops.length > 0);
   if (gradient) return gradient;
   return fills.find((fill) => fill.type !== "SOLID" && fill.type !== "IMAGE" && fill.stops.length > 0) ?? null;
+}
+
+/**
+ * Scales path data from node-local pixels into the 0..1000 box. Every command's numbers are
+ * lengths or positions along x or y, so a pure scale is right for absolute and relative
+ * commands alike (H/V take one axis, the rest alternate x, y). Arcs never reach here (the
+ * serializer emits M/L/C/Z); anything else makes the whole path unusable (null).
+ */
+export function normalizePathData(d: string, width: number, height: number): string | null {
+  const sx = 1000 / width;
+  const sy = 1000 / height;
+  const out: string[] = [];
+  const re = /([A-Za-z])([^A-Za-z]*)/g;
+  let consumed = 0;
+  for (const match of d.matchAll(re)) {
+    if (match.index !== consumed) return null;
+    consumed += match[0].length;
+    const command = match[1];
+    const upper = command.toUpperCase();
+    if (!"MLHVCSQTZ".includes(upper)) return null;
+    const numbers = (match[2].match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g) ?? []).map(Number);
+    if (numbers.some((n) => !Number.isFinite(n))) return null;
+    const scaled = numbers.map((n, i) => round(n * (upper === "H" || (upper !== "V" && i % 2 === 0) ? sx : sy)));
+    out.push(command + scaled.join(" "));
+  }
+  return consumed === d.length && out.length > 0 && out[0].startsWith("M") ? out.join("") : null;
 }
 
 function shadowOf(node: FigIrNode, warn: (code: string, message: string) => void): FigDraftNode["shadow"] {
@@ -254,15 +288,15 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
       omittedWarnings += count;
       return;
     }
-    warnings.push({ code, message, ...(node ? { nodeId: node.id, nodeName: node.name || node.type, nodeType: node.type } : {}) });
+    warnings.push({ code, message, count, ...(node ? { nodeId: node.id, nodeName: node.name || node.type, nodeType: node.type } : {}) });
   };
 
   const unsupported: UnsupportedRecord[] = [];
   let unsupportedNodes = 0;
-  const recordUnsupported = (node: FigIrNode, reason: string, count: number) => {
+  const recordUnsupported = (node: FigIrNode, reason: string, count: number, detail = "") => {
     unsupportedNodes += count;
     unsupported.push({ nodeId: node.id, nodeName: node.name || node.type, nodeType: node.type, reason, count });
-    warn(reason, `Not imported: ${node.name || node.type} (${reason.replaceAll("-", " ")}).`, node, count);
+    warn(reason, `Not imported: ${node.name || node.type} (${reason.replaceAll("-", " ")}).${detail ? ` ${detail}` : ""}`, node, count);
   };
 
   const byId = new Map(ir.nodes.map((node) => [node.id, node]));
@@ -338,7 +372,7 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
     const solid = solids.at(0) ?? null;
     const fallback = solid ? null : gradientFallback(nonSolids);
     if (!fallback && nonSolids.length > 0) warn("unsupported-fill", `Not imported: ${[...new Set(nonSolids.map((fill) => fill.type))].join(", ")} fill.`, node);
-    if (fallback) warn("unsupported-fill-fallback", `A ${fallback.type} fill was approximated by its first colour.`, node);
+    if (fallback) warn("unsupported-fill-fallback", fallbackMessage(fallback, "fill "), node);
     const fill = solid ?? fallback;
     const strokes = visibleStrokes(node);
     if (strokes.length > 1) warn("multiple-strokes", "Only one stroke was imported.", node);
@@ -389,8 +423,52 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
       recordUnsupported(node, "unsupported-type", sizeOf(node.id));
       return;
     }
+    if (node.type === "VECTOR" && !node.vector) {
+      recordUnsupported(node, "vector-no-network", sizeOf(node.id));
+      return;
+    }
     if (node.blendMode && node.blendMode !== "NORMAL" && node.blendMode !== "PASS_THROUGH") warn("blend-mode", `Blend mode ${node.blendMode} is not supported.`, node);
     if (node.clipsContent) warn("clipping-not-supported", "Clipping is not supported.", node);
+
+    if (node.type === "VECTOR" && node.vector) {
+      const vector = node.vector;
+      if (!(node.width > 0) || !(node.height > 0) || !Number.isFinite(node.width) || !Number.isFinite(node.height)) {
+        recordUnsupported(node, "vector-no-size", sizeOf(node.id));
+        return;
+      }
+      const d = normalizePathData(vector.path, node.width, node.height);
+      if (!d) {
+        recordUnsupported(node, "vector-bad-path", sizeOf(node.id));
+        return;
+      }
+      if (d.length > PATH_LIMIT) {
+        // Never truncated: a cut path is a different shape.
+        recordUnsupported(node, "path-too-large", sizeOf(node.id), `The path has ${d.length} characters; the limit is ${PATH_LIMIT}.`);
+        return;
+      }
+      if (vector.mixedWinding) warn("mixed-fill-rule", "Regions use different winding rules; even-odd was used for all.", node);
+      if (vector.regionFills) warn("region-fills-dropped", "Per-region fills were replaced by the layer's fill.", node);
+      if (vector.vertexProps) warn("vector-vertex-props", "Per-vertex stroke caps, joins or handle settings were not imported.", node);
+      if (vector.arc) warn("vector-arc", "Arc data was not imported; the traced outline was.", node);
+      const dashBefore = countByCode["stroke-dash"] ?? 0;
+      const paint = paintOf(node, opacity);
+      // paintOf already warns for the stroke it imports; add the node's own dash pattern or a dashed stroke it did not pick.
+      const dashed = vector.dash || node.strokes.some((s) => s.visible && s.dash.length > 0);
+      if (dashed && (countByCode["stroke-dash"] ?? 0) === dashBefore) warn("stroke-dash", "A dashed stroke was imported as solid.", node);
+      // shortcut: open sub-paths are drawn with the layer's fill too (Figma only strokes them), upgrade with a per-subpath fill flag if it shows.
+      draft.push({
+        ...base,
+        type: "path",
+        opacity: paint.opacity,
+        path: d,
+        ...(vector.evenOdd ? { fillRule: "evenodd" as const } : {}),
+        fill: paint.fill,
+        stroke: paint.stroke,
+        strokeWidth: paint.strokeWidth,
+        shadow: shadowOf(node, (code, message) => warn(code, message, node)),
+      });
+      return;
+    }
 
     if (CONTAINER_TYPES.has(node.type)) {
       const group: FigDraftNode = { ...base, type: "group" };
@@ -438,7 +516,7 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
       let nodeOpacity = opacity;
       if (fill) nodeOpacity = round(clamp(opacity * paintAlpha(fill), 0, 1), 4);
       if (!fallback && otherFills.length > 0) warn("unsupported-fill", "A non-solid text fill was not imported.", node);
-      if (fallback) warn("unsupported-fill-fallback", `A ${fallback.type} text fill was approximated by its first colour.`, node);
+      if (fallback) warn("unsupported-fill-fallback", fallbackMessage(fallback, "text fill "), node);
       draft.push({
         ...base,
         type: "text",

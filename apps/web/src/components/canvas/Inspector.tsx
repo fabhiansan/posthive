@@ -187,8 +187,8 @@ export function Inspector({
     const at = Number(text.fontStyle);
     return available.reduce((best, w) => (Math.abs(Number(w) - at) < Math.abs(Number(best) - at) ? w : best), available[0] ?? "400");
   };
-  const hasFill = n.type === "rect" || n.type === "ellipse" || n.type === "text";
-  const hasStroke = n.type === "rect" || n.type === "ellipse";
+  const hasFill = n.type === "rect" || n.type === "ellipse" || n.type === "text" || n.type === "path";
+  const hasStroke = n.type === "rect" || n.type === "ellipse" || n.type === "path";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 p-4">

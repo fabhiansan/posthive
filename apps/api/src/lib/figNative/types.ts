@@ -180,6 +180,18 @@ export interface FigIrImage {
   height: number | null;
 }
 
+/** A VECTOR's geometry as SVG path data in node-local pixels, plus what a single path cannot carry. */
+export interface FigIrVector {
+  /** Joined `vectorNetworkToSVGPaths(network, 2)`, absolute commands, node-local pixels. */
+  path: string;
+  evenOdd: boolean;
+  mixedWinding: boolean;
+  regionFills: boolean;
+  vertexProps: boolean;
+  arc: boolean;
+  dash: boolean;
+}
+
 export interface FigIrNode {
   id: string;
   sourceId: string | null;
@@ -202,6 +214,8 @@ export interface FigIrNode {
   text: FigIrText | null;
   image: FigIrImage | null;
   componentId: string | null;
+  /** Set only for a VECTOR with a usable network; a VECTOR without it stays unsupported. */
+  vector?: FigIrVector | null;
 }
 
 export interface FigIrFrame {
@@ -214,7 +228,7 @@ export interface FigDraftNode {
   id: string;
   name: string;
   parentId: string | null;
-  type: "rect" | "ellipse" | "group" | "text" | "image";
+  type: "rect" | "ellipse" | "group" | "text" | "image" | "path";
   x: number;
   y: number;
   width: number;
@@ -238,6 +252,8 @@ export interface FigDraftNode {
   imageHash?: string;
   assetId?: string;
   fit?: "cover" | "contain";
+  path?: string;
+  fillRule?: "nonzero" | "evenodd";
 }
 
 export interface FigCanvasDraft {

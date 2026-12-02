@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import type Konva from "konva";
 import type { KonvaEventObject } from "konva/lib/Node";
-import { Ellipse, Image as KonvaImage, Layer, Rect, Stage, Text, Transformer } from "react-konva";
+import { Ellipse, Image as KonvaImage, Layer, Path, Rect, Stage, Text, Transformer } from "react-konva";
 import { clamp, foldScale, imageShapeProps, limitPatch, MAX_ZOOM, MIN_ZOOM, round2, type CanvasDocument, type CanvasNode, type NodePatch } from "./document";
 import { exportStage, type ExportOptions } from "./exportImage";
 import { handleRules, layerRules, type StageMode } from "./stageMode";
@@ -221,6 +221,11 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
       node.scaleX(1);
       node.scaleY(1);
       const patch = limitPatch(n, { x: round2(node.x()), y: round2(node.y()), rotation: round2(node.rotation()), ...foldScale(n, sx, sy) });
+      // A path's scale is derived (width / 1000), not 1: put it back in case a clamp leaves the document unchanged and nothing re-renders.
+      if (n.type === "path") {
+        node.scaleX((patch.width ?? n.width) / 1000);
+        node.scaleY((patch.height ?? n.height) / 1000);
+      }
       node.position({ x: patch.x ?? n.x, y: patch.y ?? n.y });
       node.rotation(patch.rotation ?? n.rotation);
       onChange(n.id, patch);
@@ -274,6 +279,20 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
           />
         );
       }
+      case "path":
+        // Data lives in a 0..1000 box and is stretched by a derived scale; the stroke is divided by it so it stays n.strokeWidth px.
+        return (
+          <Path
+            key={n.id}
+            {...shared(n)}
+            {...paint(n)}
+            data={n.path}
+            fillRule={n.fillRule}
+            scaleX={n.width / 1000}
+            scaleY={n.height / 1000}
+            strokeWidth={n.stroke ? ((n.strokeWidth ?? 1) * 1000) / n.width : 0}
+          />
+        );
       case "group":
         return null; // v1 has no way to create a group
     }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+﻿import { describe, expect, it } from "vitest";
 import { convertFrameIr, finalizeImportDocument } from "./convert.js";
 import type { FigIrFrame, FigIrNode, FigIrPaint } from "./types.js";
 
@@ -194,7 +194,7 @@ describe("convertFrameIr", () => {
 
   it("skips unsupported node types and counts their descendants", () => {
     const ir = frame(["1:2"]);
-    add(ir, node("1:2", "VECTOR", { childIds: ["1:3"] }), node("1:3", "RECTANGLE"));
+    add(ir, node("1:2", "BOOLEAN_OPERATION", { childIds: ["1:3"] }), node("1:3", "RECTANGLE"));
     const plan = convertFrameIr(ir, "sha");
     expect(plan.document.nodes).toHaveLength(0);
     expect(plan.unsupported).toHaveLength(1);
@@ -297,6 +297,28 @@ describe("F4.0 fidelity fixes", () => {
     expect(plan.warnings.map((warning) => warning.code)).toContain("unsupported-fill-fallback");
   });
 
+  it("skips a transparent first stop and ignores the opaque base colour of a gradient", () => {
+    const ir = frame(["1:2"]);
+    add(
+      ir,
+      node("1:2", "RECTANGLE", {
+        fills: [
+          {
+            ...solid(0, 0, 0),
+            type: "GRADIENT_LINEAR",
+            color: { r: 0, g: 0, b: 0, a: 1 },
+            stops: [{ r: 0, g: 1, b: 1, a: 0 }, { r: 0, g: 0, b: 1, a: 1 }],
+          },
+        ],
+      }),
+    );
+    const plan = convertFrameIr(ir, "sha");
+    expect(plan.document.nodes[0]).toMatchObject({ type: "rect", fill: "#0000FF" });
+    expect(plan.document.nodes[0].opacity).toBe(1);
+    const warning = plan.warnings.find((w) => w.code === "unsupported-fill-fallback");
+    expect(warning?.message).toContain("#0000FF");
+  });
+
   it("keeps gradient-only text visible with its first colour", () => {
     const ir = frame(["1:2"]);
     add(
@@ -352,5 +374,121 @@ describe("finalizeImportDocument", () => {
     const result = finalizeImportDocument(plan, new Map());
     expect(result.document.nodes).toHaveLength(0);
     expect(result.warnings.map((warning) => warning.code)).toContain("image-missing-asset");
+  });
+});
+
+const vec = (overrides: Partial<NonNullable<FigIrNode["vector"]>> = {}): NonNullable<FigIrNode["vector"]> => ({
+  path: "M0 0L10 0L10 10Z",
+  evenOdd: false,
+  mixedWinding: false,
+  regionFills: false,
+  vertexProps: false,
+  arc: false,
+  dash: false,
+  ...overrides,
+});
+
+describe("VECTOR → path", () => {
+  const convert = (vector: FigIrNode["vector"], overrides: Partial<FigIrNode> = {}, extra: FigIrNode[] = []) => {
+    const ir = frame(["1:2"]);
+    add(ir, node("1:2", "VECTOR", { absolute: { x: 130, y: 90, rotation: 30 }, width: 20, height: 40, fills: [solid(1, 0, 0)], vector, ...overrides }), ...extra);
+    return convertFrameIr(ir, "sha");
+  };
+
+  it("emits a protected path normalized to 0..1000 with the declared size and placement", () => {
+    const plan = convert(vec());
+    expect(plan.document.nodes).toHaveLength(1);
+    expect(plan.document.nodes[0]).toMatchObject({
+      type: "path",
+      path: "M0 0L500 0L500 250Z",
+      x: 30,
+      y: 40,
+      width: 20,
+      height: 40,
+      rotation: 30,
+      fill: "#FF0000",
+      permission: "protected",
+    });
+    expect(plan.document.nodes[0].fillRule).toBeUndefined();
+    expect(plan.counts.convertedNodes).toBe(1);
+    expect(plan.counts.unsupportedNodes).toBe(0);
+  });
+
+  it("scales curves and several subpaths, rounding to two decimals", () => {
+    const plan = convert(vec({ path: "M0 0C1 2 3 4 5 6ZM-1.5 3L10 20Z" }), { width: 3, height: 7 });
+    expect(plan.document.nodes[0].path).toBe("M0 0C333.33 285.71 1000 571.43 1666.67 857.14ZM-500 428.57L3333.33 2857.14Z");
+  });
+
+  it("scales relative commands and H/V on their own axis", () => {
+    const plan = convert(vec({ path: "M0 0h10v10l5 5z" }), { width: 10, height: 20 });
+    expect(plan.document.nodes[0].path).toBe("M0 0h1000v500l500 250z");
+  });
+
+  it("uses evenodd when any region is even-odd and warns on mixed rules", () => {
+    const even = convert(vec({ evenOdd: true }));
+    expect(even.document.nodes[0].fillRule).toBe("evenodd");
+    expect(even.warnings.map((w) => w.code)).not.toContain("mixed-fill-rule");
+    const mixed = convert(vec({ evenOdd: true, mixedWinding: true }));
+    expect(mixed.document.nodes[0].fillRule).toBe("evenodd");
+    expect(mixed.warnings.map((w) => w.code)).toContain("mixed-fill-rule");
+  });
+
+  it("warns for what one path cannot carry", () => {
+    const plan = convert(vec({ regionFills: true, vertexProps: true, arc: true, dash: true }));
+    const codes = plan.warnings.map((w) => w.code);
+    expect(codes).toEqual(expect.arrayContaining(["region-fills-dropped", "vector-vertex-props", "vector-arc", "stroke-dash"]));
+    expect(plan.document.nodes).toHaveLength(1);
+  });
+
+  it("warns stroke-dash exactly once: dashed stroke, node dash pattern, or both; never when solid", () => {
+    const stroke = (dash: number[]) => ({ ...solid(0, 0, 0), weight: 2, align: "CENTER", dash });
+    const count = (plan: ReturnType<typeof convert>) => plan.warnings.filter((w) => w.code === "stroke-dash").length;
+    expect(count(convert(vec(), { strokes: [stroke([4, 2])] }))).toBe(1);
+    expect(count(convert(vec({ dash: true }), { strokes: [stroke([])] }))).toBe(1);
+    expect(count(convert(vec({ dash: true }), { strokes: [stroke([4, 2])] }))).toBe(1);
+    expect(count(convert(vec({ dash: true })))).toBe(1);
+    expect(count(convert(vec(), { strokes: [stroke([])] }))).toBe(0);
+  });
+
+  it("keeps a gradient fill's first colour with the existing fallback warning", () => {
+    const gradient: FigIrPaint = { ...solid(0, 0, 0), type: "GRADIENT_LINEAR", color: null, stops: [{ r: 0, g: 0, b: 1, a: 1 }] };
+    const plan = convert(vec(), { fills: [gradient] });
+    expect(plan.document.nodes[0].fill).toBe("#0000FF");
+    expect(plan.warnings.map((w) => w.code)).toContain("unsupported-fill-fallback");
+  });
+
+  it("skips a vector without a network and its subtree", () => {
+    const plan = convert(null, { childIds: ["1:3"] }, [node("1:3", "RECTANGLE")]);
+    expect(plan.document.nodes).toHaveLength(0);
+    expect(plan.unsupported).toMatchObject([{ nodeId: "1:2", reason: "vector-no-network", count: 2 }]);
+  });
+
+  it("skips a vector with no usable size", () => {
+    const plan = convert(vec(), { width: 0 });
+    expect(plan.document.nodes).toHaveLength(0);
+    expect(plan.unsupported[0].reason).toBe("vector-no-size");
+  });
+
+  it("skips (never truncates) a path over the limit and records its length", () => {
+    const long = `M0 0${"L1 1".repeat(5000)}Z`;
+    const plan = convert(vec({ path: long }), { width: 1000, height: 1000 });
+    expect(plan.document.nodes).toHaveLength(0);
+    expect(plan.unsupported[0]).toMatchObject({ nodeId: "1:2", reason: "path-too-large" });
+    expect(plan.warnings.find((w) => w.code === "path-too-large")?.message).toMatch(/has \d+ characters/);
+  });
+
+  it("keeps a vector inside a mask group skipped", () => {
+    const ir = frame(["1:2"]);
+    add(ir, node("1:2", "GROUP", { isMask: true, childIds: ["1:3"] }), node("1:3", "VECTOR", { vector: vec(), fills: [solid(0, 0, 0)] }));
+    const plan = convertFrameIr(ir, "sha");
+    expect(plan.document.nodes).toHaveLength(0);
+    expect(plan.unsupported).toMatchObject([{ nodeId: "1:2", reason: "mask", count: 2 }]);
+  });
+
+  it("counts vectors like any other source node", () => {
+    const ir = frame(["1:2", "1:3"]);
+    add(ir, node("1:2", "VECTOR", { vector: vec(), fills: [solid(0, 0, 0)] }), node("1:3", "VECTOR", { vector: null }));
+    const plan = convertFrameIr(ir, "sha");
+    expect(plan.counts).toMatchObject({ sourceNodes: 3, convertedNodes: 1, unsupportedNodes: 1 });
   });
 });
