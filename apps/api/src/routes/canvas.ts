@@ -61,6 +61,9 @@ import { canvasDesignRoutes } from "./canvasDesigns.js";
 import { FIG_LIMITS, FigError } from "../lib/figImport/limits.js";
 import { inspectFigWithWorker, tryAcquireFigSlot } from "../lib/figImport/inspect.js";
 import { createFigStaging, deleteFigStaging, saveFigUpload, startFigStagingCleanup } from "../lib/figImport/staging.js";
+import { convertImportFrame, listImportFrames, openFigImport, releaseFigImport, startFigNativeCleanup } from "../lib/figNative/session.js";
+import { FigNativeError } from "../lib/figNative/types.js";
+import { persistImportedDesign } from "../lib/figNative/persist.js";
 
 const STORAGE_UNSUPPORTED = {
   error: "Canvas image assets need local storage (STORAGE_PROVIDER=local). R2 and Supabase private storage is not supported yet.",
@@ -113,6 +116,23 @@ function figError(error: unknown): FigError {
   return new FigError("FIG_INVALID");
 }
 
+function nativeFailure(error: unknown): FigNativeError {
+  if (error instanceof FigNativeError) return error;
+  if (error instanceof FigError) {
+    if (error.code === "FIG_UPLOAD_TIMEOUT") return new FigNativeError("FIG_TIMEOUT", 504, FIG_MESSAGES.FIG_UPLOAD_TIMEOUT);
+    return new FigNativeError(error.code, error.status, FIG_MESSAGES[error.code]);
+  }
+  if ((error as { statusCode?: number } | null)?.statusCode === 413) return new FigNativeError("FIG_TOO_LARGE", 413, "The .fig is larger than 50 MB.");
+  return new FigNativeError("FIG_CONVERT_FAILED", 500, "The Figma import failed. Try again.");
+}
+
+function nativeRefusal(reply: FastifyReply, failure: FigNativeError) {
+  const body: { error: string; code: string; details?: Record<string, unknown> } = { error: failure.message, code: failure.code };
+  if (failure.details) body.details = failure.details;
+  if (failure.code === "FIG_BUSY") reply.header("Retry-After", "5");
+  return reply.status(failure.status).send(body);
+}
+
 /** Locks one design's row until the transaction ends. Lock order everywhere: the template first, then the design. */
 async function lockDesign(tx: Prisma.TransactionClient, id: string, workspaceId: string): Promise<boolean> {
   const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Design" WHERE "id" = ${id} AND "workspaceId" = ${workspaceId} AND "kind" = ${KIND} FOR UPDATE`;
@@ -131,6 +151,7 @@ class TemplateChanged extends Error {}
 export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { storage: StorageAdapter; gate?: CanvasAuthGate | false }): Promise<void> {
   if (gate !== false) registerCanvasAuthGate(app, gate);
   startFigStagingCleanup();
+  startFigNativeCleanup();
   const local = isPrivateAssetStorage(storage);
   if (!local) app.log.warn("Canvas image assets are disabled: they need STORAGE_PROVIDER=local (private delivery is only built for local disk).");
 
@@ -162,6 +183,108 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       release();
       if (staged) await deleteFigStaging(staged);
     }
+  });
+
+  // F3 native import. The staged file is opened into one parser session; the session owns it only after open
+  // succeeds. Every route is designer-only and bound to the session's workspace and person. The F1 inspect route
+  // above is unchanged.
+  app.post("/canvas/imports", { preHandler: [needsLocalStorage, withAuth, designerOnly], config: userLimit(10) }, async (req, reply) => {
+    let staged: string | undefined;
+    try {
+      const file = await req.file({ limits: { fileSize: FIG_LIMITS.uploadBytes, files: 1 } });
+      if (!file) return reply.status(400).send({ error: "No file uploaded. Send it as the multipart field 'file'.", code: "FIG_INVALID" });
+      if (file.fieldname !== "file" || !/\.fig$/i.test(file.filename ?? "")) {
+        return reply.status(400).send({ error: "Send one .fig file as the multipart field 'file'.", code: "FIG_INVALID" });
+      }
+      staged = await createFigStaging();
+      await saveFigUpload(file, staged);
+      const opened = await openFigImport({
+        userId: getUser(req).id,
+        workspaceId: getWorkspaceId(req),
+        stagedPath: staged,
+        fileName: file.filename ?? "upload.fig",
+        sha256: "",
+        sizeBytes: 0,
+      });
+      staged = undefined; // the open session owns the staged file from here; release deletes it
+      return opened;
+    } catch (error) {
+      const failure = nativeFailure(error);
+      req.log.warn({ code: failure.code }, "Figma import refused");
+      return nativeRefusal(reply, failure);
+    } finally {
+      if (staged) await deleteFigStaging(staged);
+    }
+  });
+
+  app.get(
+    "/canvas/imports/:id/pages/:pageId/frames",
+    { preHandler: [withAuth, designerOnly], config: userLimit(60) },
+    async (req, reply) => {
+      const { id, pageId } = req.params as { id: string; pageId: string };
+      if (!id || id.length > 100 || !pageId || pageId.length > 200) {
+        return reply.status(404).send({ error: "Import not found. Start the import again.", code: "FIG_NOT_FOUND" });
+      }
+      try {
+        return await listImportFrames(id, { userId: getUser(req).id, workspaceId: getWorkspaceId(req) }, pageId);
+      } catch (error) {
+        const failure = nativeFailure(error);
+        req.log.warn({ code: failure.code }, "Figma frame list refused");
+        return nativeRefusal(reply, failure);
+      }
+    },
+  );
+
+  app.post(
+    "/canvas/imports/:id/convert",
+    { preHandler: [needsLocalStorage, withAuth, designerOnly, jsonOnly], config: userLimit(10) },
+    async (req, reply) => {
+      const { id } = req.params as { id: string };
+      if (!id || id.length > 100) return reply.status(404).send({ error: "Import not found. Start the import again.", code: "FIG_NOT_FOUND" });
+      const body = req.body as { frameId?: unknown } | null;
+      if (typeof body?.frameId !== "string" || !body.frameId || body.frameId.length > 200) {
+        return reply.status(400).send({ error: "Send the frame to import as { frameId }.", code: "INVALID_REQUEST" });
+      }
+      const scope = { userId: getUser(req).id, workspaceId: getWorkspaceId(req) };
+      try {
+        const plan = await convertImportFrame(id, scope, body.frameId);
+        const saved = await persistImportedDesign({ workspaceId: scope.workspaceId, userId: scope.userId, plan, storage });
+        return {
+          designId: saved.designId,
+          warnings: saved.warnings,
+          warningSummary: saved.warningSummary,
+          counts: saved.counts,
+          unsupported: plan.unsupported,
+          assets: saved.assets,
+          timings: plan.timings,
+          frame: plan.frame,
+        };
+      } catch (error) {
+        const failure = nativeFailure(error);
+        req.log.warn({ code: failure.code }, "Figma frame import refused");
+        return nativeRefusal(reply, failure);
+      } finally {
+        // One-shot: success, refusal and a failed persist all end the session. A cleanup failure is logged,
+        // never allowed to replace the answer the caller already earned.
+        try {
+          await releaseFigImport(id, scope);
+        } catch (error) {
+          req.log.warn({ code: nativeFailure(error).code }, "Figma import release failed");
+        }
+      }
+    },
+  );
+
+  app.delete("/canvas/imports/:id", { preHandler: [withAuth, designerOnly], config: userLimit(30) }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (id && id.length <= 100) {
+      try {
+        await releaseFigImport(id, { userId: getUser(req).id, workspaceId: getWorkspaceId(req) });
+      } catch (error) {
+        req.log.warn({ code: nativeFailure(error).code }, "Figma import cancel cleanup failed");
+      }
+    }
+    return reply.status(204).send(); // no import with that id, or another workspace's, is the same answer
   });
 
   // Any workspace member may import: Marketing replaces images and Designers build with them.

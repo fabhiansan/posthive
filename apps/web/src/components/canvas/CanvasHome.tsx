@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeftIcon, CircleAlertIcon, PaletteIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ArrowLeftIcon, CircleAlertIcon, FileUpIcon, PaletteIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Spinner } from "@/components/Spinner";
 import { useToast } from "@/components/Toast";
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { canvasProblem, createDesign, deleteDesign, DESIGN_LIST_MAX, listDesigns, type DesignSummary } from "@/lib/canvas";
 import { useBootNone } from "./CanvasBoot";
+import { FigImportDialog } from "./FigImportDialog";
 import { ReviewIndicator } from "./ReviewIndicator";
 
 type Listing = { status: "loading" } | { status: "error" } | { status: "ready"; designs: DesignSummary[] };
@@ -25,6 +26,7 @@ export function CanvasHome() {
   const [listing, setListing] = useState<Listing>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [doomed, setDoomed] = useState<DesignSummary | null>(null);
 
   useEffect(() => {
@@ -71,6 +73,9 @@ export function CanvasHome() {
         <h1 className="type-body-sb-m text-fg">Canvas</h1>
         <div className="ml-auto flex items-center gap-2">
           <ReviewIndicator />
+          <Button size="sm" variant="secondary" onClick={() => setImportOpen(true)}>
+            <FileUpIcon /> Import from Figma
+          </Button>
           <Button size="sm" onClick={create} disabled={creating}>
             {creating ? <Spinner size="sm" label="Creating" /> : <PlusIcon />} New design
           </Button>
@@ -150,6 +155,8 @@ export function CanvasHome() {
           </div>
         )}
       </main>
+
+      <FigImportDialog open={importOpen} onClose={() => setImportOpen(false)} />
 
       <ConfirmDialog
         open={doomed !== null}

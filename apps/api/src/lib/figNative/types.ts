@@ -1,0 +1,248 @@
+/**
+ * Types for the native `.fig` import (F3). The parser never leaks its own types past
+ * `parserAdapter.ts`: this file is the boundary the converter and the route work with.
+ */
+
+export type FigNativeErrorCode =
+  | "FIG_INVALID"
+  | "FIG_LIMIT"
+  | "FIG_TOO_LARGE"
+  | "FIG_BUSY"
+  | "FIG_TIMEOUT"
+  | "FIG_WORKER_FAILED"
+  | "FIG_UNSUPPORTED"
+  | "FIG_NOT_FOUND"
+  | "FIG_NO_FRAMES"
+  | "FIG_NO_PAGES"
+  | "FIG_FRAME_LIMIT"
+  | "FIG_TEXT_LIMIT"
+  | "FIG_FRAME_TOO_LARGE"
+  | "FIG_CONVERT_FAILED";
+
+export class FigNativeError extends Error {
+  constructor(
+    readonly code: FigNativeErrorCode,
+    readonly status: number,
+    message: string,
+    readonly details?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = "FigNativeError";
+  }
+}
+
+export interface ImportScope {
+  userId: string;
+  workspaceId: string;
+}
+
+export interface ImportPage {
+  id: string;
+  name: string;
+}
+
+export interface OpenedImport {
+  importId: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  pages: ImportPage[];
+  timings: { sessionMs: number };
+}
+
+export interface FrameSummary {
+  id: string;
+  name: string;
+  kind: string;
+  width: number;
+  height: number;
+  depth: number;
+  nodeCount: number;
+  textChars: number;
+  overCap: boolean;
+  overTextCap: boolean;
+  unsupportedEstimate: number;
+}
+
+export interface ImportWarning {
+  code: string;
+  message: string;
+  nodeId?: string;
+  nodeName?: string;
+  nodeType?: string;
+  count?: number;
+}
+
+export interface UnsupportedRecord {
+  nodeId: string;
+  nodeName: string;
+  nodeType: string;
+  reason: string;
+  count: number;
+}
+
+export interface ExtractedAsset {
+  hash: string;
+  format: string;
+  width: number;
+  height: number;
+  bytes: number;
+  /** Server-only staging path. Never returned to the browser. */
+  tempPath: string;
+  nodeIds: string[];
+}
+
+export interface WarningSummary {
+  countByCode: Record<string, number>;
+  omittedWarnings: number;
+}
+
+export interface ConversionCounts {
+  sourceNodes: number;
+  convertedNodes: number;
+  unsupportedNodes: number;
+  textNodes: number;
+  imageNodes: number;
+  groupNodes: number;
+  warningCount: number;
+}
+
+export interface ConversionPlan {
+  frame: { id: string; name: string; width: number; height: number; nodeCount: number; textChars: number };
+  document: FigCanvasDraft;
+  assets: ExtractedAsset[];
+  warnings: ImportWarning[];
+  warningSummary: WarningSummary;
+  unsupported: UnsupportedRecord[];
+  counts: ConversionCounts;
+  timings: { loadPageMs: number; buildIrMs: number; convertMs: number };
+  sha256: string;
+}
+
+export interface FigIrColor {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+export interface FigIrPaint {
+  type: string;
+  visible: boolean;
+  opacity: number;
+  color: FigIrColor | null;
+  blendMode: string | null;
+  imageHash: string | null;
+  imageScaleMode: string | null;
+}
+
+export interface FigIrStroke extends FigIrPaint {
+  weight: number;
+  align: string | null;
+  dash: number[];
+}
+
+export interface FigIrEffect {
+  type: string;
+  visible: boolean;
+  color: FigIrColor | null;
+  offsetX: number;
+  offsetY: number;
+  radius: number;
+  spread: number;
+}
+
+export interface FigIrText {
+  characters: string;
+  fontFamily: string | null;
+  fontWeight: number | null;
+  italic: boolean;
+  fontStyle: string | null;
+  fontSize: number | null;
+  align: string;
+  lineHeight: { value: number; unit: string } | null;
+  letterSpacing: { value: number; unit: string } | null;
+  runsMixed: boolean;
+  textCase: string | null;
+  textDecoration: string | null;
+  hasList: boolean;
+  hasTextPicture: boolean;
+}
+
+export interface FigIrImage {
+  hash: string;
+  scaleMode: string | null;
+  available: boolean;
+  format: string | null;
+  width: number | null;
+  height: number | null;
+}
+
+export interface FigIrNode {
+  id: string;
+  sourceId: string | null;
+  type: string;
+  name: string;
+  childIds: string[];
+  absolute: { x: number; y: number; rotation: number };
+  width: number;
+  height: number;
+  visible: boolean;
+  opacity: number;
+  fills: FigIrPaint[];
+  strokes: FigIrStroke[];
+  effects: FigIrEffect[];
+  blendMode: string | null;
+  isMask: boolean;
+  clipsContent: boolean;
+  cornerRadius: number | null;
+  cornerRadii: [number, number, number, number] | null;
+  text: FigIrText | null;
+  image: FigIrImage | null;
+  componentId: string | null;
+}
+
+export interface FigIrFrame {
+  root: FigIrNode;
+  nodes: FigIrNode[];
+  imageHashes: string[];
+}
+
+export interface FigDraftNode {
+  id: string;
+  name: string;
+  parentId: string | null;
+  type: "rect" | "ellipse" | "group" | "text" | "image";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  opacity: number;
+  visible: boolean;
+  permission: "protected";
+  fill?: string;
+  stroke?: string;
+  strokeWidth?: number;
+  cornerRadius?: number;
+  shadow?: { color: string; blur: number; offsetX: number; offsetY: number; opacity: number };
+  text?: string;
+  fontFamily?: string;
+  fontSize?: number;
+  fontStyle?: "400" | "500" | "600" | "700";
+  align?: "left" | "center" | "right";
+  lineHeight?: number;
+  letterSpacing?: number;
+  imageHash?: string;
+  assetId?: string;
+  fit?: "cover" | "contain";
+}
+
+export interface FigCanvasDraft {
+  schemaVersion: 1;
+  width: number;
+  height: number;
+  background: { color: string };
+  nodes: FigDraftNode[];
+  source: { kind: string; ref?: string; importedAt?: string };
+}

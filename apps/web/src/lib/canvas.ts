@@ -359,6 +359,95 @@ export const saveDesign = (id: string, body: { version: number; document: Canvas
   apiFetch<{ version: number }>(designPath(id), { method: "PUT", body: JSON.stringify(body) });
 export const deleteDesign = (id: string) => apiFetch<{ ok: true }>(designPath(id), { method: "DELETE" });
 
+// ── Figma (.fig) import ─────────────────────────────────────────────────────
+// Designer only. The server owns the upload between these calls; cancel or convert releases it.
+// Unsupported Figma features are reported, never copied: the converted design only holds the Canvas v1 node types.
+
+export interface FigImportPage { id: string; name: string }
+
+export interface FigImportOpened {
+  importId: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  pages: FigImportPage[];
+  timings: { sessionMs: number };
+}
+
+export interface FigFrameSummary {
+  id: string;
+  name: string;
+  kind: string;
+  width: number;
+  height: number;
+  depth: number;
+  nodeCount: number;
+  textChars: number;
+  overCap: boolean;
+  overTextCap: boolean;
+  unsupportedEstimate: number;
+}
+
+export interface FigImportWarning {
+  code: string;
+  message: string;
+  nodeId?: string;
+  nodeName?: string;
+  nodeType?: string;
+  count?: number;
+}
+
+export interface FigUnsupportedRecord {
+  nodeId: string;
+  nodeName: string;
+  nodeType: string;
+  reason: string;
+  count: number;
+}
+
+export interface FigImportCounts {
+  sourceNodes: number;
+  convertedNodes: number;
+  unsupportedNodes: number;
+  textNodes: number;
+  imageNodes: number;
+  groupNodes: number;
+  warningCount: number;
+}
+
+export interface FigImportReport {
+  designId: string;
+  frame: { id: string; name: string; width: number; height: number; nodeCount: number; textChars: number };
+  warnings: FigImportWarning[];
+  warningSummary: { countByCode: Record<string, number>; omittedWarnings: number };
+  counts: FigImportCounts;
+  unsupported: FigUnsupportedRecord[];
+  assets: { saved: number; failed: number };
+  timings: { loadPageMs: number; buildIrMs: number; convertMs: number };
+}
+
+export const FIG_IMPORT_MAX_BYTES = 50_000_000;
+
+/** Where the report of a just-finished import waits for the editor page to read it once. */
+export const figImportReportKey = (designId: string) => `posthive:fig-import-report:${designId}`;
+
+export function startFigImport(file: File) {
+  const body = new FormData();
+  body.append("file", file);
+  return apiFetch<FigImportOpened>("/canvas/imports", { method: "POST", body });
+}
+
+export const listFigFrames = (importId: string, pageId: string) =>
+  apiFetch<{ page: FigImportPage; frames: FigFrameSummary[]; timings: { loadPageMs: number; countMs: number } }>(
+    `/canvas/imports/${encodeURIComponent(importId)}/pages/${encodeURIComponent(pageId)}/frames`,
+  );
+
+export const convertFigImport = (importId: string, frameId: string) =>
+  apiFetch<FigImportReport>(`/canvas/imports/${encodeURIComponent(importId)}/convert`, { method: "POST", body: JSON.stringify({ frameId }) });
+
+export const cancelFigImport = (importId: string) =>
+  apiFetch<void>(`/canvas/imports/${encodeURIComponent(importId)}`, { method: "DELETE" });
+
 // ── Revisions and templates (phase 4) ───────────────────────────────────────
 // Publishing a revision freezes the saved design and the layers Marketing may change. It does not make anything visible to
 // Marketing: that is the template's own Publish. `version` is the one the editor last saved (a 409 VERSION_CONFLICT otherwise).

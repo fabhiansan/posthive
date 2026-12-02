@@ -14,6 +14,7 @@ import { LayersPanel } from "./LayersPanel";
 import { PublishAction } from "./PublishAction";
 import { ReviewIndicator } from "./ReviewIndicator";
 import { needsBanner, SaveBanner, SaveStatus } from "./SaveStatus";
+import { FigImportReport } from "./FigImportReport";
 import { SlideNavigator } from "./SlideNavigator";
 import { Toolbar } from "./Toolbar";
 import { useAutosave } from "./useAutosave";
@@ -292,7 +293,12 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
         onRename={design ? rename : undefined}
         nameMaxLength={LIMITS.designName.max}
         status={design ? <SaveStatus info={autosave.info} onRetry={autosave.retry} /> : undefined}
-        banner={design && needsBanner(autosave.info.state) ? <SaveBanner state={autosave.info.state} onReload={autosave.reload} onRetry={autosave.retry} /> : undefined}
+        banner={design ? (
+          <>
+            <FigImportReport designId={design.id} />
+            {needsBanner(autosave.info.state) && <SaveBanner state={autosave.info.state} onReload={autosave.reload} onRetry={autosave.retry} />}
+          </>
+        ) : undefined}
         onBeforeLeave={design ? beforeLeave : undefined}
         propertiesSignal={textSignal}
         toolbar={

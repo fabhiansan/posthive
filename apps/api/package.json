@@ -13,7 +13,8 @@
     "db:generate": "prisma generate",
     "db:studio": "prisma studio",
     "db:seed-dev": "tsx scripts/seed-dev.ts",
-    "fig:measure": "tsx scripts/fig-measure.ts"
+    "fig:measure": "tsx scripts/fig-measure.ts",
+    "fig:f3-measure": "tsx scripts/fig-f3-measure.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.115.0",
@@ -30,6 +31,9 @@
     "@fastify/static": "^7.0.4",
     "@fastify/under-pressure": "^8.5.2",
     "@modelcontextprotocol/sdk": "^1.29.0",
+    "@open-pencil/fig": "0.17.0",
+    "@open-pencil/kiwi": "0.17.0",
+    "@open-pencil/scene-graph": "0.17.0",
     "@prisma/client": "^5.16.2",
     "@sentry/node": "^10.63.0",
     "@supabase/supabase-js": "^2.108.2",
