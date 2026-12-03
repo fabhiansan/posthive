@@ -127,6 +127,7 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
                       onChange={editor.setRequest}
                       onDirtyChange={editor.setBriefDirty}
                       disabled={locked || disabledB !== null}
+                      adminNote={job?.approvalStatus === "rejected" ? (job.reviewNote ?? null) : null}
                     />
                   }
                 />

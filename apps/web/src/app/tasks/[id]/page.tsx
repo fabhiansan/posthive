@@ -29,7 +29,7 @@ export default function TaskDetailPage() {
         <TemplatesHeader
           crumbs={[{ label: "Design workspace", href: "/tasks" }, { label: "Task detail" }]}
           title="Design task"
-          subtitle={task ? `Assigned by ${whoAssigned(task)} · ${deadline ? `Due ${deadline.day}, ${deadline.time}` : "No deadline"}` : undefined}
+          subtitle={task ? `${task.revision > 0 ? (task.revision > 1 ? `Revision ${task.revision} · ` : "Revision · ") : ""}Assigned by ${whoAssigned(task)} · ${deadline ? `Due ${deadline.day}, ${deadline.time}` : "No deadline"}` : undefined}
         />
 
         {!task && loading && <Skeleton aria-busy="true" aria-label="Loading the task" className="h-96 rounded-2xl" />}

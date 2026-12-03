@@ -240,7 +240,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
                     <InfoTile label="Designer note">{post.designInfo?.designerNote || "No submitted note yet"}</InfoTile>
                     {post.designInfo?.revisionNote && <InfoTile label="Requested design changes">{post.designInfo.revisionNote}</InfoTile>}
                   </dl>
-                  {canEditPost && post.designRequest?.status === "done" && unsent && <DesignRevisionButton postId={post.id} onChanged={() => setVersion((n) => n + 1)} />}
+                  {canEditPost && post.designRequest?.status === "done" && unsent && <DesignRevisionButton postId={post.id} adminNote={post.approvalStatus === "rejected" ? post.reviewNote : null} onChanged={() => setVersion((n) => n + 1)} />}
                 </Card>
                 <Card className="p-4 sm:p-5"><DesignSection key={post.id} post={post} template={template} category={category} /></Card>
                 <Card className="p-4 sm:p-5"><ActivitySection post={post} /></Card>

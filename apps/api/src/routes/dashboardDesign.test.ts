@@ -171,6 +171,7 @@ describe("GET /dashboard/design: the open tasks", () => {
         scheduledFor: "2026-11-21T02:00:00.000Z",
         channels: ["linkedin"],
         brief: "5 slides, serious tone",
+        revision: 0,
       },
     ]);
     expect(JSON.stringify(body)).not.toContain("a long secret paragraph");

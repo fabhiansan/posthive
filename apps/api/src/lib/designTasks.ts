@@ -4,6 +4,7 @@
 // fields: the content JSON never does.
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { channelsOf, safeLink } from "./contentList.js";
+import { designHistory, type AdminNote } from "./designHistory.js";
 import { contentOf, images, pillarOf, plainDraft, realDate, text, titleOf } from "./dashboardData.js";
 
 /** Rows in a page of the My Task table, as the design draws it. */
@@ -123,6 +124,8 @@ export interface TaskItem {
   channels: string[];
   /** The start of the brief. */
   brief: string;
+  /** How many times Marketing sent this design back: 0 for a first request. */
+  revision: number;
 }
 
 export function toTaskItem(row: TaskRow): TaskItem {
@@ -142,6 +145,7 @@ export function toTaskItem(row: TaskRow): TaskItem {
     scheduledFor: realDate(row.postJob.scheduledFor)?.toISOString() ?? null,
     channels: channelsOf(content, row.postJob.targets),
     brief: row.brief.slice(0, BRIEF_PREVIEW),
+    revision: designHistory(row.history).filter((e) => e.kind === "revision").length,
   };
 }
 
@@ -153,6 +157,8 @@ function linkOrText(value: unknown): { link: string | null; text: string } {
 
 export interface TaskDetail extends TaskItem {
   revisionNote?: string | null;
+  /** What the Admin said, when Marketing forwarded it with the open revision. */
+  revisionAdmin: AdminNote | null;
   /** The whole caption (cut at a few thousand characters) and its length. */
   caption: string;
   captionLength: number;
@@ -186,6 +192,7 @@ export function toTaskDetail(row: TaskRow): TaskDetail {
     brief: row.brief.slice(0, BRIEF_PREVIEW),
     briefFull: row.brief,
     revisionNote: row.revisionNote,
+    revisionAdmin: row.revisionNote ? designHistory(row.history).filter((e) => e.kind === "revision").at(-1)?.admin ?? null : null,
     referenceUrl: safeLink(row.referenceUrl),
     caption: caption.slice(0, CAPTION_MAX),
     captionLength: caption.length,

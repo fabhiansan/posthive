@@ -76,6 +76,25 @@ describe("toTaskDetail", () => {
     expect(toTaskDetail(row({ status: "done", doneAt: new Date("2026-03-03T03:00:00Z") })).history.map((e) => e.kind)).toEqual(["sent", "done"]);
   });
 
+  it("counts the revisions and shows the Admin's words of the open one only", () => {
+    const admin = { note: "Logo too small", by: "Budi", at: "2026-03-03T07:00:00.000Z" };
+    const history = [
+      { kind: "submitted", at: "2026-03-02T01:00:00.000Z", by: "Dewi", figmaUrl: null, note: null },
+      { kind: "revision", at: "2026-03-03T08:00:00.000Z", by: "Putri", figmaUrl: null, note: "Enlarge the logo", admin },
+    ] as unknown as TaskRow["history"];
+    const open = toTaskDetail(row({ history, revisionNote: "Enlarge the logo" } as Partial<TaskRow>));
+    expect(open.revision).toBe(1);
+    expect(open.revisionAdmin).toEqual(admin);
+    // answered: the revision happened, but nothing is open any more
+    const answered = toTaskDetail(row({ history, revisionNote: null, status: "done" } as Partial<TaskRow>));
+    expect(answered.revision).toBe(1);
+    expect(answered.revisionAdmin).toBeNull();
+    // a first request is no revision
+    const first = toTaskDetail(row({ history: [], revisionNote: null } as Partial<TaskRow>));
+    expect(first.revision).toBe(0);
+    expect(first.revisionAdmin).toBeNull();
+  });
+
   it("the assigner is the sender, else the post's author", () => {
     expect(toTaskDetail(row()).assignedBy).toBe("Rina A.");
     expect(toTaskDetail(row({ createdBy: { name: "Putri" } })).assignedBy).toBe("Putri");

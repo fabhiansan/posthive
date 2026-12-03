@@ -27,6 +27,12 @@ export function TaskStatusPill({ status, className }: { status: TaskStatus; clas
   );
 }
 
+/** "Revision" for the first time Marketing sent a design back, "Revision 2" for the next. Nothing for a first request. */
+export function RevisionBadge({ count, className }: { count: number; className?: string }) {
+  if (count < 1) return null;
+  return <span className={cn("inline-flex w-fit items-center rounded-full bg-brand-100 px-2 py-0.5 type-body-sb-xxs whitespace-nowrap text-brand-800", className)}>{count > 1 ? `Revision ${count}` : "Revision"}</span>;
+}
+
 /** The post's first picture. One that cannot be shown (a deleted file) is a quiet olive tile with an icon, not a broken image. */
 export function TaskThumb({ src, className }: { src: string | null; className?: string }) {
   const [broken, setBroken] = useState(false);

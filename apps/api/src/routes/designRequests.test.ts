@@ -102,6 +102,19 @@ describe("design revision", () => {
     expect(call("dr.updateMany")[0].args).toMatchObject({ where: { id: "dr1", status: "done" }, data: { status: "sent", figmaUrl: null, designerNote: null, revisionNote: "Change the map", history: [{ kind: "submitted", note: "First version" }, { kind: "revision", by: "Marketing", note: "Change the map" }] } });
     expect(h.notified).toEqual([expect.objectContaining({ kind: "design_revision", userId: DESIGNER })]);
   });
+  it("forwards the Admin's note with the revision, read from the post and never from the client", async () => {
+    h.job = post({ approvalStatus: "rejected", reviewNote: "Logo too small", reviewedAt: new Date("2030-03-03T07:00:00Z"), reviewedBy: { name: "Budi" }, designRequest: { id: "dr1", status: "done", assigneeId: DESIGNER, doneAt: new Date("2030-03-02"), history: [] } });
+    const res = await app.inject({ method: "POST", url: "/jobs/p1/design-request/revision", payload: { note: "Enlarge the logo", admin: { note: "forged", by: "CEO", at: "2030-01-01T00:00:00.000Z" } } });
+    expect(res.statusCode).toBe(200);
+    const history = (call("dr.updateMany")[0].args as { data: { history: Array<Record<string, unknown>> } }).data.history;
+    expect(history.at(-1)).toMatchObject({ kind: "revision", note: "Enlarge the logo", admin: { note: "Logo too small", by: "Budi", at: "2030-03-03T07:00:00.000Z" } });
+  });
+  it("adds no Admin note when the post was not sent back by the Admin", async () => {
+    h.job = post({ approvalStatus: null, reviewNote: "old note", designRequest: { id: "dr1", status: "done", assigneeId: DESIGNER, doneAt: new Date("2030-03-02"), history: [] } });
+    expect((await revise()).statusCode).toBe(200);
+    const history = (call("dr.updateMany")[0].args as { data: { history: Array<Record<string, unknown>> } }).data.history;
+    expect(history.at(-1)?.admin ?? null).toBeNull();
+  });
   it.each(["pending", "approved"])("refuses a post already %s", async (approvalStatus) => {
     h.job = post({ approvalStatus, designRequest: { status: "done" } });
     expect((await revise()).statusCode).toBe(409);

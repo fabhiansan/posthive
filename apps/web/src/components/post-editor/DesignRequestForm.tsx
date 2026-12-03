@@ -29,6 +29,8 @@ type Props = {
   onDirtyChange: (dirty: boolean) => void;
   /** The post cannot take a request now (in review, scheduled). */
   disabled?: boolean;
+  /** The Admin's note when they sent the post back: it goes to the designer with Marketing's revision. */
+  adminNote?: string | null;
 };
 
 const LABEL = "type-body-sb-xs text-muted";
@@ -38,7 +40,7 @@ const Req = () => <span className="text-red-600" aria-hidden="true"> *</span>;
  * Path B: ask a designer for the design. A saved brief can still change; a sent request is locked until Marketing cancels it;
  * once the designer marks it done it is locked for good and shows the Figma link they sent.
  */
-export function DesignRequestForm({ request, publishAt, ensurePost, onChange, onDirtyChange, disabled }: Props) {
+export function DesignRequestForm({ request, publishAt, ensurePost, onChange, onDirtyChange, disabled, adminNote }: Props) {
   const toast = useToast();
   const sent = request?.status === "sent";
   const answered = request?.status === "done";
@@ -150,7 +152,7 @@ export function DesignRequestForm({ request, publishAt, ensurePost, onChange, on
           <dd className="type-body-r-s whitespace-pre-wrap break-words text-fg">{request.brief}</dd>
         </dl>
         <p className="type-body-r-xs text-muted">The Figma link is saved on this post. Open it to export the design, upload it below, then submit for review. This request is locked.</p>
-        {!disabled && <DesignRevisionButton postId={ensurePost} onChanged={(result) => onChange((result as { request: DesignRequestView }).request)} />}
+        {!disabled && <DesignRevisionButton postId={ensurePost} adminNote={adminNote} onChanged={(result) => onChange((result as { request: DesignRequestView }).request)} />}
       </div>
     );
   }

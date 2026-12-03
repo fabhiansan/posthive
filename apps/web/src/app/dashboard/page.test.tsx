@@ -833,6 +833,7 @@ describe("dashboard page: the design team's dashboard", () => {
     scheduledFor: "2026-11-21T02:00:00.000Z",
     channels: ["linkedin"],
     brief: "Carousel 5 slides",
+    revision: 0,
     ...patch,
   });
 

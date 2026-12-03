@@ -40,6 +40,8 @@ export interface TaskItem {
   scheduledFor: string | null;
   channels: string[];
   brief: string;
+  /** How many times Marketing sent this design back: 0 for a first request. */
+  revision: number;
 }
 
 export interface TaskList {
@@ -59,6 +61,8 @@ export interface TaskLink {
 
 export interface TaskDetail extends TaskItem {
   revisionNote?: string | null;
+  /** What the Admin said, when Marketing forwarded it with the open revision. */
+  revisionAdmin?: { note: string; by: string | null; at: string } | null;
   caption: string;
   captionLength: number;
   category: string | null;

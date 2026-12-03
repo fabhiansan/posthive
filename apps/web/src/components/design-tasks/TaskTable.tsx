@@ -7,7 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { PlatformIcon } from "@/components/PlatformIcon";
 import { cn } from "@/lib/cn";
 import { dueIn, dueParts, formatOf, type TaskItem } from "@/lib/design-tasks";
-import { Person, TaskStatusPill, TaskThumb } from "./TaskParts";
+import { Person, RevisionBadge, TaskStatusPill, TaskThumb } from "./TaskParts";
 
 type Props = {
   tasks: TaskItem[];
@@ -73,6 +73,7 @@ export function TaskTable({ tasks, now, label, empty }: Props) {
                       <PlatformIcon key={p} platform={p} size={12} />
                     ))}
                     <span className="truncate">{t.pillar ?? "No pillar"}</span>
+                    <RevisionBadge count={t.revision} />
                   </div>
                 </TableCell>
                 <TableCell className="py-3 whitespace-nowrap text-neutral-950">{formatOf(t)}</TableCell>

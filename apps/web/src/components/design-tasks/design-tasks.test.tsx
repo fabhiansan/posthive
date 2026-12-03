@@ -27,7 +27,7 @@ const LINK = "https://www.figma.com/design/Xk3aPq/env-enforcement";
 
 const task = (patch: Partial<TaskDetail> = {}): TaskDetail => ({
   postId: "p1", title: "Env data", thumbnail: null, pillar: "Educational", format: "carousel", status: "assigned", assignedBy: "Rina Anggraini",
-  deadline: "2030-03-04T10:00:00.000Z", sentAt: "2030-03-01T03:00:00.000Z", doneAt: null, scheduledFor: "2030-03-07T01:00:00.000Z", channels: ["linkedin"], brief: "Carousel 5 slides",
+  deadline: "2030-03-04T10:00:00.000Z", sentAt: "2030-03-01T03:00:00.000Z", doneAt: null, scheduledFor: "2030-03-07T01:00:00.000Z", channels: ["linkedin"], brief: "Carousel 5 slides", revision: 0,
   caption: "Most regional monitoring fails", captionLength: 30, category: "Case Study", briefFull: "Carousel 5 slides, serious tone", referenceUrl: null, postStatus: "draft", approvalStatus: null,
   accounts: [{ platform: "linkedin", displayName: "Braga LinkedIn" }], copywriting: { link: "https://docs.google.com/x", text: "" }, assets: { link: null, text: "ask Rina" },
   figmaUrl: null, designerNote: null, history: [{ kind: "sent", at: "2030-03-01T03:00:00.000Z" }], ...patch,
@@ -251,10 +251,27 @@ describe("My Task: the task page", () => {
   });
 });
 
+describe("a design revision on the task page", () => {
+  it("shows what the Admin said and what Marketing added, in two blocks", async () => {
+    current = task({ revision: 1, revisionNote: "Enlarge the logo to 120px", revisionAdmin: { note: "Logo too small", by: "Budi", at: "2030-03-03T07:00:00.000Z" } });
+    render(<TaskDetailPage />);
+    expect(await screen.findByText("From Admin · Budi, Sun, 3 Mar 2030, 14:00 WIB")).toBeTruthy();
+    expect(screen.getByText("Logo too small")).toBeTruthy();
+    expect(screen.getByText("From Marketing")).toBeTruthy();
+    expect(screen.getByText("Enlarge the logo to 120px")).toBeTruthy();
+  });
+
+  it("a revision with no Admin note (Marketing's own) shows only Marketing's block", () => {
+    render(<SendDesignCard task={task({ revision: 1, revisionNote: "Change the map" })} onChanged={vi.fn()} />);
+    expect(screen.queryByText(/From Admin/)).toBeNull();
+    expect(screen.getByText("Change the map")).toBeTruthy();
+  });
+});
+
 describe("My Task: the list", () => {
   const item = (patch: Record<string, unknown> = {}) => ({
     postId: "p1", title: "Env data", thumbnail: null, pillar: "Educational", format: "carousel", status: "assigned", assignedBy: "Rina Anggraini", deadline: "2030-03-04T10:00:00.000Z",
-    sentAt: null, doneAt: null, scheduledFor: null, channels: ["linkedin"], brief: "b", ...patch,
+    sentAt: null, doneAt: null, scheduledFor: null, channels: ["linkedin"], brief: "b", revision: 0, ...patch,
   });
   const answer = (patch: Record<string, unknown> = {}) => ({
     counts: { assigned: 2, progress: 1, done: 3, waiting: 2 }, tab: "all", total: 6, page: 1, pageCount: 1, pageSize: 10, items: [item(), item({ postId: "p2", title: "Backcasting", status: "progress" })], ...patch,
@@ -276,7 +293,17 @@ describe("My Task: the list", () => {
     expect(screen.getByText(/Only Admin approves content/)).toBeTruthy();
   });
 
-  it("there is no Revision tab and no approval: that loop is not built", async () => {
+  it("a task Marketing sent back says so on its row: Revision, then Revision 2", async () => {
+    serveList(() => answer({ items: [item({ revision: 1 }), item({ postId: "p2", title: "Backcasting", revision: 2 }), item({ postId: "p3", title: "Plain" })] }));
+    render(<MyTasksPage />);
+    const row = (name: string) => within(screen.getByRole("row", { name }));
+    expect(await screen.findByRole("row", { name: "Open Env data" })).toBeTruthy();
+    expect(row("Open Env data").getByText("Revision")).toBeTruthy();
+    expect(row("Open Backcasting").getByText("Revision 2")).toBeTruthy();
+    expect(within(screen.getByRole("row", { name: "Open Plain" })).queryByText(/Revision/)).toBeNull();
+  });
+
+  it("there is no Revision tab: a revision is a badge on the row, not a list of its own", async () => {
     serveList();
     render(<MyTasksPage />);
     await screen.findByRole("row", { name: "Open Env data" });
