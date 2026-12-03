@@ -14,6 +14,7 @@ import type {
   FigIrPaint,
   FigIrStroke,
   FigIrText,
+  FigIrTransform,
   FigIrVector,
   FrameSummary,
 } from "./types.js";
@@ -193,15 +194,27 @@ function colour(value: { r?: unknown; g?: unknown; b?: unknown; a?: unknown } | 
   return { r: channel(value.r), g: channel(value.g), b: channel(value.b), a: channel(value.a ?? 1) };
 }
 
+function transform(value: Fill["gradientTransform"]): FigIrTransform | null {
+  if (!value) return null;
+  const keys = ["m00", "m01", "m02", "m10", "m11", "m12"] as const;
+  if (!keys.every((key) => typeof value[key] === "number" && Number.isFinite(value[key]))) return null;
+  return { m00: value.m00, m01: value.m01, m02: value.m02, m10: value.m10, m11: value.m11, m12: value.m12 };
+}
+
 function paint(fill: Fill): FigIrPaint {
   return {
     type: String(fill.type),
     visible: fill.visible !== false,
     opacity: Math.min(1, Math.max(0, finite(fill.opacity ?? 1))),
     color: colour(fill.color),
+    // Pair first, then drop: filtering colours alone would shift every later position.
     stops: Array.isArray(fill.gradientStops)
-      ? fill.gradientStops.map((stop) => colour(stop.color)).filter((stop): stop is FigIrColor => stop !== null)
+      ? fill.gradientStops.flatMap((stop) => {
+          const color = colour(stop.color);
+          return color ? [{ position: Math.min(1, Math.max(0, finite(stop.position))), color, opacity: color.a }] : [];
+        })
       : [],
+    gradientTransform: transform(fill.gradientTransform),
     blendMode: fill.blendMode ? String(fill.blendMode) : null,
     imageHash: typeof fill.imageHash === "string" && fill.imageHash.length > 0 ? fill.imageHash : null,
     imageScaleMode: fill.imageScaleMode ? String(fill.imageScaleMode) : null,

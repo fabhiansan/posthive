@@ -7,9 +7,15 @@ import { figImportReportKey, type FigImportReport as FigReport } from "@/lib/can
 const count = (n: number) => n.toLocaleString();
 
 const WARNING_LABELS: Record<string, string> = {
-  "unsupported-fill-fallback": "Gradients approximated by a solid colour",
+  "unsupported-fill-fallback": "Unsupported paints approximated by a solid colour",
+  "unsupported-fill": "Unsupported fills not imported",
+  "unsupported-stroke": "Inside and outside strokes drawn centred",
+  "container-paint-dropped": "Group and frame fills and strokes not imported",
+  "mixed-image-fill": "Image fills that cover other fills imported alone",
   mask: "Unsupported masks left unclipped",
-  "blend-mode": "Blend modes not applied",
+  "blend-mode": "Unsupported blend modes not applied",
+  "blend-mode-approximated": "Blend modes approximated",
+  "paint-blend-mode": "Per-paint blend modes ignored",
   "component-link": "Component links not preserved",
   "clipping-not-supported": "Clipping not applied",
   "frame-clipping-not-supported": "Clipping not applied",
@@ -72,6 +78,7 @@ export function FigImportReport({ designId }: { designId: string }) {
   const warnings = report.counts.warningCount;
   const masks = report.counts.maskNodes ?? 0;
   const clips = report.counts.clippedContainers ?? 0;
+  const gradients = report.counts.gradientPaints ?? 0;
   const kinds = warningKinds(report);
   const shownKinds = kinds.slice(0, 4);
   const moreKinds = kinds.length - shownKinds.length;
@@ -87,6 +94,7 @@ export function FigImportReport({ designId }: { designId: string }) {
           {" · "}{count(report.assets.saved)} {report.assets.saved === 1 ? "image" : "images"} saved
           {masks > 0 && <> · {count(masks)} {masks === 1 ? "mask" : "masks"} applied</>}
           {clips > 0 && <> · {count(clips)} {clips === 1 ? "clip" : "clips"} applied</>}
+          {gradients > 0 && <> · {count(gradients)} {gradients === 1 ? "gradient" : "gradients"} imported natively</>}
           {warnings > 0 && <> · {count(warnings)} {warnings === 1 ? "warning" : "warnings"}</>}
         </p>
         {unsupported.length > 0 && (

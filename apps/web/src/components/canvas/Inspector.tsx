@@ -1,16 +1,17 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { ImagePlusIcon, MousePointerClickIcon, PlusIcon, RotateCcwIcon, Trash2Icon, XIcon } from "lucide-react";
-import type { CanvasDocument, CanvasNode, Limits, NodePatch, Permission, TextNode } from "posthive-canvas";
+import type { BlendMode, CanvasDocument, CanvasNode, Limits, NodePatch, Permission, TextNode } from "posthive-canvas";
 import { fontWeights } from "posthive-canvas/fonts";
 import { Spinner } from "@/components/Spinner";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { ColorField, NumberField } from "./InspectorFields";
+import { PaintsSection } from "./PaintsSection";
 
 const WEIGHT_LABEL: Readonly<Record<string, string>> = { "400": "Regular", "500": "Medium", "600": "Semibold", "700": "Bold" };
 
@@ -29,6 +30,12 @@ interface InspectorProps {
   onDelete?(): void;
   /** Offers the Marketing access control. False for Marketing: the design team's setting is authoritative and hidden there. */
   showPermission?: boolean;
+  /**
+   * Offers the node blend mode and the Fill / Stroke paint lists (gradients, several paints). The design team's alone: only the
+   * designer's editor sets it. Without it the layer keeps the plain colour fields, and a layer that already has paint lists
+   * gets no colour field at all (the server refuses any change Marketing makes to them).
+   */
+  paintEditable?: boolean;
   /** Takes the selected layer back to the revision's own properties. Omitted when there is nothing to reset. */
   onReset?(): void;
   /** Replaces the selected image. */
@@ -44,78 +51,7 @@ interface InspectorProps {
   textRoom: number;
 }
 
-function NumberField({
-  testId,
-  label,
-  value,
-  min,
-  max,
-  step = 1,
-  disabled,
-  onChange,
-  onSeal,
-}: {
-  testId?: string;
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  disabled?: boolean;
-  onChange(value: number): void;
-  onSeal(): void;
-}) {
-  const id = useId();
-  // The text being typed may not be a number yet ("", "-", "1."), so it is kept apart from the layer's value.
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <Label htmlFor={id}>{label}</Label>
-      <Input
-        id={id}
-        data-testid={testId}
-        type="number"
-        inputMode="decimal"
-        value={draft ?? String(Math.round(value * 100) / 100)}
-        min={min}
-        max={max}
-        step={step}
-        disabled={disabled}
-        className="h-8 rounded-lg px-2 py-0"
-        onChange={(e) => {
-          setDraft(e.target.value);
-          const n = e.target.valueAsNumber;
-          if (Number.isFinite(n)) onChange(Math.min(max, Math.max(min, n)));
-        }}
-        onBlur={() => {
-          setDraft(null);
-          onSeal();
-        }}
-      />
-    </div>
-  );
-}
-
-function ColorField({ label, value, onChange, onSeal }: { label: string; value: string; onChange(value: string): void; onSeal(): void }) {
-  const id = useId();
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <Label htmlFor={id}>{label}</Label>
-      <div className="flex h-8 items-center gap-2 rounded-lg border border-border bg-bg px-2">
-        {/* The browser's own colour picker: it returns #rrggbb, which is what the document stores. */}
-        <input
-          id={id}
-          type="color"
-          value={/^#[0-9a-f]{6}$/i.test(value) ? value : "#000000"}
-          onChange={(e) => onChange(e.target.value.toUpperCase())}
-          onBlur={onSeal}
-          className="size-5 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
-        />
-        <span className="truncate type-mono-r-xs text-muted">{value}</span>
-      </div>
-    </div>
-  );
-}
+const blendLabel = (mode: string) => mode.charAt(0).toUpperCase() + mode.slice(1).replace(/-/g, " ");
 
 export function Inspector({
   doc,
@@ -125,6 +61,7 @@ export function Inspector({
   onSeal,
   onDelete,
   showPermission = true,
+  paintEditable = false,
   onReset,
   onReplaceImage,
   uploading = false,
@@ -335,15 +272,47 @@ export function Inspector({
             onChange={(v) => onPatch({ opacity: Math.round(v) / 100 }, key("opacity"))}
             onSeal={onSeal}
           />
+          {paintEditable && (
+            <div className="flex min-w-0 flex-col gap-1">
+              <Label>Blend</Label>
+              {/* Absence means normal: the document never stores "normal". */}
+              <NativeSelect
+                size="sm"
+                data-testid="inspector-node-blend"
+                aria-label="Blend mode"
+                value={n.blendMode ?? ""}
+                onChange={(e) => {
+                  onPatch({ blendMode: (e.target.value || undefined) as BlendMode | undefined }, key("blend"));
+                  onSeal();
+                }}
+              >
+                <NativeSelectOption value="">Normal</NativeSelectOption>
+                {limits.blendModes.map((mode) => (
+                  <NativeSelectOption key={mode} value={mode}>{blendLabel(mode)}</NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </div>
+          )}
         </div>
       </section>
 
-      {(hasFill || hasStroke) && (
+      {paintEditable && n.type === "rect" && (
+        <section className="flex flex-col gap-2">
+          <h3 className="section-label">Appearance</h3>
+          {num("cornerRadius", n.cornerRadius ?? 0, limits.cornerRadius, { label: "Corner radius" })}
+        </section>
+      )}
+      {paintEditable && hasFill && <PaintsSection key={`${n.id}:fill`} kind="fill" node={n} doc={doc} limits={limits} onPatch={onPatch} onSeal={onSeal} />}
+      {paintEditable && hasStroke && <PaintsSection key={`${n.id}:stroke`} kind="stroke" node={n} doc={doc} limits={limits} onPatch={onPatch} onSeal={onSeal} />}
+
+      {!paintEditable && (hasFill || hasStroke) && (
         <section className="flex flex-col gap-2">
           <h3 className="section-label">Style</h3>
-          {hasFill && <ColorField label={text ? "Text colour" : "Fill"} value={n.fill ?? "#000000"} onChange={(c) => onPatch({ fill: c }, key("fill"))} onSeal={onSeal} />}
+          {/* Paint lists are the design team's: a layer that has one keeps its colours here, never rewritten by a plain colour. */}
+          {hasFill && n.fills === undefined && <ColorField label={text ? "Text colour" : "Fill"} value={n.fill ?? "#000000"} onChange={(c) => onPatch({ fill: c }, key("fill"))} onSeal={onSeal} />}
           {n.type === "rect" && num("cornerRadius", n.cornerRadius ?? 0, limits.cornerRadius, { label: "Corner radius" })}
-          {hasStroke &&
+          {((hasFill && n.fills !== undefined) || (hasStroke && n.strokes !== undefined)) && <p className="type-body-r-xs text-muted">This layer's fills and strokes are set by the design team.</p>}
+          {hasStroke && n.strokes === undefined &&
             (n.stroke ? (
               <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
                 <ColorField label="Stroke" value={n.stroke} onChange={(c) => onPatch({ stroke: c }, key("stroke"))} onSeal={onSeal} />

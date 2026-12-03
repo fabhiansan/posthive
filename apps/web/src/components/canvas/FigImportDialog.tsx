@@ -282,7 +282,7 @@ export function FigImportDialog({ open, onClose }: FigImportDialogProps) {
             )}
             {chosen && (
               <p className="type-body-r-xs text-muted">
-                Only this frame is imported. Nested frames become groups. Basic shapes, text and simple vectors become native layers. Masks and frame clipping are applied when they are representable; unsupported masks, gradients, advanced vector features and effects are reported. The unsupported count is an estimate; conversion can report a few more.
+                Only this frame is imported. Nested frames become groups. Basic shapes, text and simple vectors become native layers. Masks and frame clipping are applied when they are representable. Linear gradients, several fills and strokes per layer and the supported blend modes are imported; a radial gradient only when it is circular. Any other paint becomes its first visible colour, with a warning. Unsupported masks, advanced vector features and effects are reported. The unsupported count is an estimate; conversion can report a few more.
               </p>
             )}
           </div>

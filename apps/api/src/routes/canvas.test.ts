@@ -1035,7 +1035,7 @@ const groupLayer = (id: string, change: Record<string, unknown> = {}) => ({
   id, name: `Layer ${id}`, parentId: null, x: 0, y: 0, width: 50, height: 50, rotation: 0, opacity: 1, visible: true, permission: "protected", type: "group", ...change,
 });
 const docOf = (...nodes: unknown[]) => ({ ...BLANK_DOCUMENT, nodes });
-const put = (id: string, payload: unknown) => app.inject({ method: "PUT", url: `/canvas/designs/${id}`, payload: payload as object });
+const put = (id: string, payload: unknown) => app.inject({ method: "PUT", url: `/canvas/designs/${id}`, headers: { "x-canvas-paint": "1" }, payload: payload as object });
 const publish = (id: string, payload: unknown = { version: 1 }) => app.inject({ method: "POST", url: `/canvas/designs/${id}/publish`, payload: payload as object });
 const attach = (templateId: string, designId: string) => app.inject({ method: "PUT", url: `/canvas/templates/${templateId}/design`, payload: { designId } });
 const detach = (templateId: string) => app.inject({ method: "DELETE", url: `/canvas/templates/${templateId}/design` });
@@ -1339,6 +1339,38 @@ describe("PUT /canvas/designs/:id", () => {
     expect((await put("d1", { version: 1, document: edited })).json()).toEqual({ version: 2 });
     expect((await put("d1", { version: 2, document: BLANK_DOCUMENT })).json()).toEqual({ version: 3 });
     expect(h.designs[0]).toMatchObject({ version: 3, document: BLANK_DOCUMENT });
+  });
+
+  it("refuses a stale client that would drop stored paint settings", async () => {
+    const gradient = { type: "linear-gradient", stops: [{ position: 0, color: "#FF0000", opacity: 1 }, { position: 1, color: "#0000FF", opacity: 1 }], start: { x: 0, y: 0.5 }, end: { x: 1, y: 0.5 } };
+    const painted = textLayer("t1", { permission: "text", fills: [gradient], blendMode: "multiply" });
+    const stored = docOf(painted);
+    seedDesign({ id: "d1", document: stored });
+    const res = await app.inject({ method: "PUT", url: "/canvas/designs/d1", payload: { version: 1, document: docOf(textLayer("t1", { permission: "text" })) } });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: "PAINT_CLIENT_STALE" });
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+    expect(h.designs[0]).toMatchObject({ version: 1, document: stored });
+  });
+
+  it("lets the paint-capable editor remove paints", async () => {
+    const gradient = { type: "linear-gradient", stops: [{ position: 0, color: "#FF0000", opacity: 1 }, { position: 1, color: "#0000FF", opacity: 1 }], start: { x: 0, y: 0.5 }, end: { x: 1, y: 0.5 } };
+    seedDesign({ id: "d1", document: docOf(textLayer("t1", { permission: "text", fills: [gradient], blendMode: "multiply" })) });
+    const plain = docOf(textLayer("t1", { permission: "text" }));
+    const res = await put("d1", { version: 1, document: plain });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ version: 2 });
+    expect(h.designs[0]).toMatchObject({ version: 2, document: plain });
+  });
+
+  it("lets a stale client save when the paint settings are preserved", async () => {
+    const gradient = { type: "linear-gradient", stops: [{ position: 0, color: "#FF0000", opacity: 1 }, { position: 1, color: "#0000FF", opacity: 1 }], start: { x: 0, y: 0.5 }, end: { x: 1, y: 0.5 } };
+    const stored = docOf(textLayer("t1", { permission: "text", fills: [gradient], blendMode: "multiply" }));
+    seedDesign({ id: "d1", document: stored });
+    const changed = { ...stored, background: { color: "#000000" } };
+    const res = await app.inject({ method: "PUT", url: "/canvas/designs/d1", payload: { version: 1, document: changed } });
+    expect(res.statusCode).toBe(200);
+    expect(h.designs[0]).toMatchObject({ version: 2, document: changed });
   });
 
   it("answers 409 VERSION_CONFLICT for a stale version, and writes nothing", async () => {

@@ -50,6 +50,35 @@ export const LIMITS = {
   fits: ["cover", "contain"],
   /** SVG path data of a path layer, absolute-friendly commands in a 0..1000 box (no arcs). */
   path: { length: 20_000, rules: ["nonzero", "evenodd"] },
+  /** Fills per layer, strokes per layer, and the stops of one gradient (at least 2). */
+  paints: 8,
+  strokes: 4,
+  gradientStops: range(2, 16),
+  /** A gradient point (a start, an end or a centre), normalized to the layer's box: x by width, y by height. May lie outside the box. */
+  gradientPoint: range(-10, 10),
+  /** A radial gradient's radius, normalized to the layer's longer side. */
+  radialRadius: range(0.001, 10),
+  /** Across the whole design (fills + strokes, and all stops), so a document inside every per-layer limit stays well under 1 MB. */
+  totalPaints: 1024,
+  totalGradientStops: 2048,
+  /** Node blend modes; absence means normal. Canvas composite operation names, none of them destructive. */
+  blendModes: [
+    "multiply",
+    "screen",
+    "overlay",
+    "darken",
+    "lighten",
+    "color-dodge",
+    "color-burn",
+    "hard-light",
+    "soft-light",
+    "difference",
+    "exclusion",
+    "hue",
+    "saturation",
+    "color",
+    "luminosity",
+  ],
   /** Metadata for future import adapters. Never fetched or followed. */
   source: { kind: 40, ref: 200, importedAt: 40 },
 } as const;

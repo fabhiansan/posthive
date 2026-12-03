@@ -106,6 +106,8 @@ export interface ConversionCounts {
   groupNodes: number;
   maskNodes: number;
   clippedContainers: number;
+  /** Fills and strokes stored as real gradients (not solid fallbacks). */
+  gradientPaints: number;
   warningCount: number;
 }
 
@@ -128,13 +130,32 @@ export interface FigIrColor {
   a: number;
 }
 
+/** One gradient stop: its place on the gradient line (0..1), its colour and its alpha (`color.a`, clamped). */
+export interface FigIrStop {
+  position: number;
+  color: FigIrColor;
+  opacity: number;
+}
+
+/** Figma's paint transform: maps the node's unit box to gradient space (a linear gradient runs (0,.5) to (1,.5)). */
+export interface FigIrTransform {
+  m00: number;
+  m01: number;
+  m02: number;
+  m10: number;
+  m11: number;
+  m12: number;
+}
+
 export interface FigIrPaint {
   type: string;
   visible: boolean;
   opacity: number;
   color: FigIrColor | null;
-  /** Gradient stops, in paint order. Only the first stop is used as an F3 fallback colour. */
-  stops: FigIrColor[];
+  /** Gradient stops in source order, positions and alpha kept. */
+  stops: FigIrStop[];
+  /** Null when the file has none (read as the identity, left to right). */
+  gradientTransform?: FigIrTransform | null;
   blendMode: string | null;
   imageHash: string | null;
   imageScaleMode: string | null;
@@ -228,6 +249,40 @@ export interface FigIrFrame {
   imageHashes: string[];
 }
 
+export type CanvasBlendMode =
+  | "multiply"
+  | "screen"
+  | "overlay"
+  | "darken"
+  | "lighten"
+  | "color-dodge"
+  | "color-burn"
+  | "hard-light"
+  | "soft-light"
+  | "difference"
+  | "exclusion"
+  | "hue"
+  | "saturation"
+  | "color"
+  | "luminosity";
+
+export interface CanvasGradientStop {
+  position: number;
+  color: string;
+  opacity: number;
+}
+
+export type CanvasPaint =
+  | { type: "solid"; color: string; opacity?: number }
+  | { type: "linear-gradient"; stops: CanvasGradientStop[]; start: { x: number; y: number }; end: { x: number; y: number }; opacity?: number }
+  | { type: "radial-gradient"; stops: CanvasGradientStop[]; center: { x: number; y: number }; radius: number; opacity?: number };
+
+export interface CanvasStrokePaint {
+  paint: CanvasPaint;
+  width: number;
+  align?: "center";
+}
+
 export interface FigDraftNode {
   id: string;
   name: string;
@@ -244,6 +299,10 @@ export interface FigDraftNode {
   fill?: string;
   stroke?: string;
   strokeWidth?: number;
+  /** Canvas paints (F4.3). Never together with `fill`; never together with `stroke`/`strokeWidth` for `strokes`. */
+  fills?: CanvasPaint[];
+  strokes?: CanvasStrokePaint[];
+  blendMode?: CanvasBlendMode;
   cornerRadius?: number;
   shadow?: { color: string; blur: number; offsetX: number; offsetY: number; opacity: number };
   text?: string;

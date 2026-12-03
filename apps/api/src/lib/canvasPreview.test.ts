@@ -112,3 +112,42 @@ describe("clipped previews", () => {
     expect(png.equals(ref)).toBe(true);
   });
 });
+
+describe("F4.3 paint previews", () => {
+  const box = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, name: id, type: "rect", parentId: null, x: 0, y: 0, width: 100, height: 80, rotation: 0, opacity: 1, visible: true, permission: "protected", fill: undefined, ...extra }) as CanvasDocumentJson["nodes"][number];
+  const pixel = async (d: CanvasDocumentJson, x: number, y: number) => {
+    const [png] = await renderCanvasPreviews([d], new Map());
+    const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+    const i = (y * info.width + x) * info.channels;
+    return [data[i], data[i + 1], data[i + 2]];
+  };
+  const solid = (color: string, extra: Record<string, unknown> = {}) => ({ type: "solid", color, ...extra });
+
+  it("draws a native linear gradient from its stored points", async () => {
+    const g = { type: "linear-gradient", stops: [{ position: 0, color: "#FF0000", opacity: 1 }, { position: 1, color: "#0000FF", opacity: 1 }], start: { x: 0, y: 0.5 }, end: { x: 1, y: 0.5 } };
+    const d = doc("#ffffff", [box("g", { fills: [g] })]);
+    const left = await pixel(d, 4, 40);
+    const right = await pixel(d, 96, 40);
+    expect(left[0]).toBeGreaterThan(180);
+    expect(left[2]).toBeLessThan(70);
+    expect(right[2]).toBeGreaterThan(180);
+    expect(right[0]).toBeLessThan(70);
+  });
+
+  it("stacks several fills bottom to top", async () => {
+    const d = doc("#ffffff", [box("g", { fills: [solid("#FF0000"), solid("#0000FF", { opacity: 0.5 })] })]);
+    const px = await pixel(d, 50, 40);
+    expect(px[1]).toBeLessThan(20);
+    expect(px[0]).toBeGreaterThan(90);
+    expect(px[2]).toBeGreaterThan(90);
+  });
+
+  it("applies a supported node blend mode to the finished layer", async () => {
+    const d = doc("#ffffff", [box("under", { fills: [solid("#FF0000")] }), box("over", { fills: [solid("#0000FF")], blendMode: "multiply" })]);
+    const px = await pixel(d, 50, 40);
+    expect(px[0]).toBeLessThan(20);
+    expect(px[1]).toBeLessThan(20);
+    expect(px[2]).toBeLessThan(20);
+  });
+});

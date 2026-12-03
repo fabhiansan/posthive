@@ -13,6 +13,10 @@
 
 import { LIMITS } from "./limits";
 
+// Render helpers live beside the schema so the web's SVG preview shares them through the package entry (index.ts exports this file).
+export * from "./paint";
+export * from "./pathData";
+
 export const SCHEMA_VERSION = 1;
 export const MIN_ZOOM = 0.05;
 export const MAX_ZOOM = 8;
@@ -28,6 +32,49 @@ export interface Shadow {
   opacity: number;
 }
 
+/** A node blend mode; absence means normal. */
+export type BlendMode = (typeof LIMITS.blendModes)[number];
+
+export interface GradientStop {
+  /** 0..1, non-decreasing along the list (duplicates allowed). */
+  position: number;
+  color: string;
+  /** 0..1, multiplied with the paint's opacity at render. */
+  opacity: number;
+}
+/** A point in a layer's box: x by width, y by height. May lie outside 0..1. */
+export interface PaintPoint {
+  x: number;
+  y: number;
+}
+export interface SolidPaint {
+  type: "solid";
+  color: string;
+  opacity?: number;
+}
+export interface LinearGradientPaint {
+  type: "linear-gradient";
+  stops: GradientStop[];
+  start: PaintPoint;
+  end: PaintPoint;
+  opacity?: number;
+}
+export interface RadialGradientPaint {
+  type: "radial-gradient";
+  stops: GradientStop[];
+  center: PaintPoint;
+  /** Normalized to the layer's longer side. */
+  radius: number;
+  opacity?: number;
+}
+export type Paint = SolidPaint | LinearGradientPaint | RadialGradientPaint;
+export interface StrokePaint {
+  paint: Paint;
+  width: number;
+  /** Only the centre is drawn; inside and outside are not supported. */
+  align?: "center";
+}
+
 interface NodeBase {
   id: string;
   name: string;
@@ -40,9 +87,17 @@ interface NodeBase {
   opacity: number;
   visible: boolean;
   permission: Permission;
+  /**
+   * Legacy single solid paint. `fill` and `fills` are never both present (nor `stroke`/`strokeWidth` and `strokes`); limitPatch
+   * keeps that, and stores one opaque solid as the legacy field. `fills: []` / `strokes: []` mean "explicitly nothing".
+   * Image and group layers carry no fills or strokes arrays. Paint order is array order (first = bottom): fills, then strokes.
+   */
   fill?: string;
   stroke?: string;
   strokeWidth?: number;
+  fills?: Paint[];
+  strokes?: StrokePaint[];
+  blendMode?: BlendMode;
   cornerRadius?: number;
   shadow?: Shadow;
 }
@@ -248,6 +303,9 @@ const sameValue = (a: unknown, b: unknown): boolean => {
   return keys.length === Object.keys(b).length && keys.every((k) => sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 };
 
+/** Paints and blend mode are the design team's: a whole-layer override of Marketing must leave them exactly as published. */
+const samePaints = (a: CanvasNode, b: CanvasNode): boolean => a.blendMode === b.blendMode && sameValue(a.fills, b.fills) && sameValue(a.strokes, b.strokes);
+
 const sameEntry = (a: OverrideEntry, b: OverrideEntry): boolean =>
   a.nodeId === b.nodeId &&
   ("text" in a ? "text" in b && a.text === b.text : "assetId" in a ? "assetId" in b && a.assetId === b.assetId : "node" in b && sameValue(a.node, b.node));
@@ -280,7 +338,7 @@ export function applyOverrides(base: CanvasDocument, manifest: FieldManifest, ov
       changed = true;
       return { ...n, assetId: o.assetId };
     }
-    if ("node" in o && o.node.id === n.id && o.node.type === n.type) {
+    if ("node" in o && o.node.id === n.id && o.node.type === n.type && samePaints(o.node, n)) {
       changed = true;
       return o.node;
     }
@@ -306,7 +364,7 @@ export function normalizeOverrides(base: CanvasDocument, manifest: FieldManifest
       if (n.type === "text" && o.text !== n.text) out.push({ nodeId: n.id, text: o.text });
     } else if ("assetId" in o) {
       if (n.type === "image" && o.assetId !== n.assetId) out.push({ nodeId: n.id, assetId: o.assetId });
-    } else if (o.node.id === n.id && o.node.type === n.type && !sameValue(o.node, n)) out.push(o);
+    } else if (o.node.id === n.id && o.node.type === n.type && samePaints(o.node, n) && !sameValue(o.node, n)) out.push(o);
   }
   return out;
 }
@@ -415,7 +473,22 @@ export function createImage(doc: CanvasDocument, asset: { id: string; width: num
 export function canAdd(doc: CanvasDocument, node: CanvasNode): string | null {
   if (doc.nodes.length >= LIMITS.nodes) return `A design can have up to ${LIMITS.nodes} layers.`;
   if (node.type === "text" && textTotal(doc) + node.text.length > LIMITS.totalText) return "This design has reached its text limit.";
+  const have = paintTotals(doc.nodes);
+  const add = paintTotals([node]);
+  if (have.paints + add.paints > LIMITS.totalPaints || have.stops + add.stops > LIMITS.totalGradientStops) return "This design has reached its paint limit.";
   return null;
+}
+
+/** Fills + strokes, and gradient stops, across layers: what the document budget (LIMITS.totalPaints, totalGradientStops) counts. A legacy fill/stroke is one paint. */
+export function paintTotals(nodes: readonly CanvasNode[]): { paints: number; stops: number } {
+  let paints = 0;
+  let stops = 0;
+  for (const n of nodes) {
+    paints += (n.fills !== undefined ? n.fills.length : n.fill !== undefined ? 1 : 0) + (n.strokes !== undefined ? n.strokes.length : n.stroke !== undefined ? 1 : 0);
+    const all = [...(n.fills ?? []), ...(n.strokes ?? []).map((s) => s.paint)];
+    for (const p of all) if (p.type !== "solid") stops += p.stops.length;
+  }
+  return { paints, stops };
 }
 
 export function addNode(doc: CanvasDocument, node: CanvasNode): CanvasDocument {
@@ -450,6 +523,67 @@ const shadow: Rule = (v) => {
   return { color, blur, offsetX, offsetY, opacity };
 };
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const point: Rule = (v) => {
+  if (!isRecord(v)) return SKIP;
+  const x = range(LIMITS.gradientPoint)(v.x);
+  const y = range(LIMITS.gradientPoint)(v.y);
+  return x === SKIP || y === SKIP ? SKIP : { x, y };
+};
+// Stops are sorted by position (stable), never resampled; a missing stop opacity is 1.
+const stops: Rule = (v) => {
+  if (!Array.isArray(v) || v.length < LIMITS.gradientStops.min || v.length > LIMITS.gradientStops.max) return SKIP;
+  const out: GradientStop[] = [];
+  for (const s of v) {
+    if (!isRecord(s)) return SKIP;
+    const position = range({ min: 0, max: 1 })(s.position);
+    const color = colour(s.color);
+    const opacity = s.opacity === undefined ? 1 : range(LIMITS.opacity)(s.opacity);
+    if (position === SKIP || color === SKIP || opacity === SKIP) return SKIP;
+    out.push({ position, color, opacity } as GradientStop);
+  }
+  return out.sort((a, b) => a.position - b.position);
+};
+// A paint as given, held to LIMITS; anything invalid (a degenerate linear gradient too) refuses the paint, and so the whole list.
+const paint: Rule = (v) => {
+  if (!isRecord(v)) return SKIP;
+  const opacity = v.opacity === undefined ? undefined : range(LIMITS.opacity)(v.opacity);
+  if (opacity === SKIP) return SKIP;
+  const o = opacity === undefined ? {} : { opacity };
+  if (v.type === "solid") {
+    const color = colour(v.color);
+    return color === SKIP ? SKIP : { type: "solid", color, ...o };
+  }
+  const list = stops(v.stops);
+  if (list === SKIP) return SKIP;
+  if (v.type === "linear-gradient") {
+    const start = point(v.start) as PaintPoint | typeof SKIP;
+    const end = point(v.end) as PaintPoint | typeof SKIP;
+    if (start === SKIP || end === SKIP || Math.hypot(start.x - end.x, start.y - end.y) < 1e-6) return SKIP;
+    return { type: "linear-gradient", stops: list, start, end, ...o };
+  }
+  if (v.type === "radial-gradient") {
+    const center = point(v.center);
+    const radius = range(LIMITS.radialRadius)(v.radius);
+    return center === SKIP || radius === SKIP ? SKIP : { type: "radial-gradient", stops: list, center, radius, ...o };
+  }
+  return SKIP;
+};
+const list =
+  (max: number, item: Rule): Rule =>
+  (v) => {
+    if (!Array.isArray(v) || v.length > max) return SKIP;
+    const out = v.map(item);
+    return out.includes(SKIP) ? SKIP : out;
+  };
+const strokePaint: Rule = (v) => {
+  if (!isRecord(v)) return SKIP;
+  const p = paint(v.paint);
+  const width = range(LIMITS.strokeWidth)(v.width);
+  if (p === SKIP || width === SKIP || (v.align !== undefined && v.align !== "center")) return SKIP;
+  return { paint: p, width, ...(v.align === "center" && { align: "center" }) };
+};
+
 // Maps, not objects: a key like "__proto__" must find no rule rather than a prototype.
 const COMMON = new Map<string, Rule>(
   Object.entries({
@@ -467,6 +601,9 @@ const COMMON = new Map<string, Rule>(
     fill: optional(colour),
     stroke: optional(colour),
     strokeWidth: optional(range(LIMITS.strokeWidth)),
+    fills: optional(list(LIMITS.paints, paint)),
+    strokes: optional(list(LIMITS.strokes, strokePaint)),
+    blendMode: optional(oneOf(LIMITS.blendModes)),
     cornerRadius: optional(range(LIMITS.cornerRadius)),
     shadow: optional(shadow),
   }),
@@ -495,7 +632,9 @@ export function limitPatch(node: CanvasNode, patch: NodePatch, textMax: number =
   const out: Record<string, unknown> = {};
   for (const [key, raw] of Object.entries(patch)) {
     let value: unknown = SKIP;
-    if (key === "text") {
+    if ((key === "fills" || key === "strokes") && (node.type === "image" || node.type === "group")) {
+      // an image or a group has no paint arrays
+    } else if (key === "text") {
       if (node.type === "text" && typeof raw === "string") value = cleanText(raw, textMax);
     } else if (key === "permission") {
       // "text" only on a text layer and "image" only on an image layer (the Inspector's "Marketing access" sets it, and offers only what fits).
@@ -506,7 +645,43 @@ export function limitPatch(node: CanvasNode, patch: NodePatch, textMax: number =
     }
     if (value !== SKIP) out[key] = value;
   }
+  keepPaintsExclusive(node, out);
   return out as NodePatch;
+}
+
+const isOpaqueSolid = (p: Paint): p is SolidPaint => p.type === "solid" && (p.opacity ?? 1) === 1;
+
+/**
+ * Keeps a layer's paints in their canonical, exclusive form (`fill` XOR `fills`, `stroke`/`strokeWidth` XOR `strokes`) after
+ * a patch: a patched array that is one opaque solid (a centred one, for strokes) is stored as the legacy field; any other
+ * array clears the legacy fields; writing a legacy field clears the arrays; an array patch wins over a legacy one in the same patch.
+ * A bare `strokeWidth` cannot be applied to a layer that has `strokes` (it would drop them) and is refused.
+ */
+function keepPaintsExclusive(node: CanvasNode, out: Record<string, unknown>): void {
+  const fills = out.fills as Paint[] | undefined;
+  if (fills !== undefined) {
+    const one = fills.length === 1 && isOpaqueSolid(fills[0]);
+    if (one) {
+      out.fill = (fills[0] as SolidPaint).color;
+      out.fills = undefined;
+    } else if (node.fill !== undefined || "fill" in out) out.fill = undefined;
+  } else if ("fill" in out && node.fills !== undefined) out.fills = undefined; // a legacy write (a colour or a clear) replaces the array
+
+  const strokes = out.strokes as StrokePaint[] | undefined;
+  if (strokes !== undefined) {
+    const one = strokes.length === 1 && isOpaqueSolid(strokes[0].paint);
+    if (one) {
+      out.stroke = (strokes[0].paint as SolidPaint).color;
+      out.strokeWidth = strokes[0].width;
+      out.strokes = undefined;
+    } else {
+      if (node.stroke !== undefined || "stroke" in out) out.stroke = undefined;
+      if (node.strokeWidth !== undefined || "strokeWidth" in out) out.strokeWidth = undefined;
+    }
+  } else if (!("strokes" in out) && node.strokes !== undefined) {
+    if ("stroke" in out) out.strokes = undefined;
+    else delete out.strokeWidth;
+  }
 }
 
 /** Returns the same document when the patch changes nothing, so a no-op never becomes an undo step. */
@@ -516,11 +691,19 @@ export function updateNode(doc: CanvasDocument, id: string, patch: NodePatch): C
   const clean = limitPatch(current, patch, textRoom(doc, id));
   const stored = current as unknown as Record<string, unknown>;
   const keys = Object.keys(clean) as Array<keyof NodePatch>;
-  if (!keys.some((k) => stored[k] !== clean[k])) return doc;
+  // Deep, so a paint list sent back unchanged is no edit (and no undo step).
+  if (!keys.some((k) => !sameValue(stored[k], clean[k]))) return doc;
 
   const next = { ...current, ...clean } as CanvasNode;
   for (const k of keys) if (clean[k] === undefined) delete (next as unknown as Record<string, unknown>)[k];
   if (next.type === "text" && ("text" in clean || "fontSize" in clean || "lineHeight" in clean)) next.height = estimateTextHeight(next);
+  if ("fills" in clean || "strokes" in clean) {
+    // A paint edit that would grow the design past its paint budget is refused whole.
+    const before = paintTotals(doc.nodes);
+    const after = paintTotals(doc.nodes.map((n) => (n.id === id ? next : n)));
+    const over = after.paints > LIMITS.totalPaints || after.stops > LIMITS.totalGradientStops;
+    if (over && (after.paints > before.paints || after.stops > before.stops)) return doc;
+  }
   return { ...doc, nodes: doc.nodes.map((n) => (n.id === id ? next : n)) };
 }
 
@@ -570,10 +753,6 @@ const finiteOr1 = (scale: number): number => (Number.isFinite(scale) ? scale : 1
 export function foldScale(node: CanvasNode, scaleX: number, scaleY: number): NodePatch {
   const sx = finiteOr1(scaleX);
   const sy = finiteOr1(scaleY);
-  // A path is drawn at scale width/1000, so Konva's scale is already absolute: the new size is scale * 1000, not width * scale.
-  if (node.type === "path") {
-    return { width: clamp(round2(sx * 1000), LIMITS.size.min, LIMITS.size.max), height: clamp(round2(sy * 1000), LIMITS.size.min, LIMITS.size.max) };
-  }
   const width = clamp(round2(node.width * sx), LIMITS.size.min, LIMITS.size.max);
   if (node.type === "text") {
     return { width, fontSize: clamp(round2(node.fontSize * sy), LIMITS.text.fontSize.min, LIMITS.text.fontSize.max) };

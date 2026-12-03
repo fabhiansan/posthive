@@ -80,6 +80,9 @@ describe("Figma import dialog", () => {
     expect(note).not.toContain("gradients, masks, advanced vector features and effects are reported as unsupported");
     expect(note).toContain("simple vectors become native layers");
     expect(note).toContain("Masks and frame clipping are applied when they are representable");
+    expect(note).toContain("Linear gradients, several fills and strokes per layer and the supported blend modes are imported; a radial gradient only when it is circular.");
+    expect(note).toContain("Any other paint becomes its first visible colour, with a warning.");
+    expect(note).not.toContain("unsupported masks, gradients");
     expect(note).toContain("advanced vector features");
     expect(note).toContain("The unsupported count is an estimate; conversion can report a few more.");
     expect(screen.getByTitle(/An estimate/)).toBeTruthy();

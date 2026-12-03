@@ -45,7 +45,22 @@ withSample("designer-sample-01.fig vectors", () => {
       expect(ids.has("31_38")).toBe(true);
       expect(ids.has("31_44")).toBe(true);
       const gradientPath = plan.document.nodes.find((n) => n.id === "31_38");
-      expect(gradientPath).toMatchObject({ type: "path", fill: "#00A1DC" });
+      expect(gradientPath).toMatchObject({
+        type: "path",
+        fills: [
+          {
+            type: "linear-gradient",
+            stops: [
+              { position: 0, color: "#00FFFB", opacity: 0 },
+              { position: 0.5, color: "#00A1DC", opacity: 1 },
+            ],
+            start: { x: 0.737548, y: 0 },
+            end: { x: 0.324517, y: 0 },
+          },
+        ],
+      });
+      expect(gradientPath && "fill" in gradientPath ? gradientPath.fill : undefined).toBeUndefined();
+      expect(paths.filter((n) => n.fills?.some((p) => p.type === "linear-gradient"))).toHaveLength(5);
       // The masks became clips: neither the mask nodes nor the consumed shape are layers, nothing is unsupported.
       for (const gone of ["31_37", "31_43", "0_6", "0_7"]) expect(ids.has(gone), gone).toBe(false);
       expect(plan.unsupported).toEqual([]);
@@ -55,11 +70,10 @@ withSample("designer-sample-01.fig vectors", () => {
 
       const summary = listed.frames.find((f) => f.id === "31:34")!;
       expect(summary.unsupportedEstimate).toBe(0);
-      expect(plan.counts).toMatchObject({ sourceNodes: 45, convertedNodes: 40, unsupportedNodes: 0, maskNodes: 4, clippedContainers: 4, warningCount: 11 });
+      expect(plan.counts).toMatchObject({ sourceNodes: 45, convertedNodes: 40, unsupportedNodes: 0, maskNodes: 4, clippedContainers: 4, gradientPaints: 6, warningCount: 2 });
       // The fixture's vertices carry only handleMirroring and default cap/join, so no vector warning may appear.
       expect(plan.warningSummary.countByCode).toEqual({
-        "blend-mode": 4,
-        "unsupported-fill-fallback": 6,
+        "blend-mode-approximated": 1,
         "component-link": 1,
       });
       expect(plan.warnings.some((w) => w.code === "vector-vertex-props" || w.code === "stroke-dash")).toBe(false);

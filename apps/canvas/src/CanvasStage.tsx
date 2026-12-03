@@ -2,7 +2,25 @@ import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import type Konva from "konva";
 import type { KonvaEventObject } from "konva/lib/Node";
 import { Ellipse, Group as KonvaGroup, Image as KonvaImage, Layer, Path, Rect, Stage, Text, Transformer } from "react-konva";
-import { clamp, foldScale, imageShapeProps, limitPatch, MAX_ZOOM, MIN_ZOOM, round2, type CanvasDocument, type CanvasNode, type ClipShape, type NodePatch } from "./document";
+import {
+  clamp,
+  foldScale,
+  imageShapeProps,
+  isContainer,
+  konvaFill,
+  konvaStroke,
+  limitPatch,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  normalizePathData,
+  paintPlan,
+  round2,
+  scalePath,
+  type CanvasDocument,
+  type CanvasNode,
+  type ClipShape,
+  type NodePatch,
+} from "./document";
 import { exportStage, type ExportOptions } from "./exportImage";
 import { handleRules, layerRules, type StageMode } from "./stageMode";
 
@@ -211,6 +229,7 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
     onSelect(id);
   };
 
+  // What every layer (a shape, or the group of a multi-paint layer) answers to: its id, place, pointer rules and move/resize.
   const shared = (n: CanvasNode) => ({
     id: n.id,
     name: "node",
@@ -223,7 +242,6 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
     // Read-only: no layer listens. (stageMode.ts)
     draggable: !panning && layerRules(mode, selectable, n.id, movable).draggable,
     listening: layerRules(mode, selectable, n.id, movable).listening,
-    perfectDrawEnabled: false,
     onMouseDown: pick(n.id),
     onTouchStart: pick(n.id),
     onDragEnd: (e: KonvaEventObject<DragEvent>) => {
@@ -236,8 +254,8 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
       onChange(n.id, patch);
     },
     onTransformEnd: (e: KonvaEventObject<Event>) => {
-      // Konva leaves the resize as a scale on the node. Fold it into the size and reset it, so the
-      // document never stores a scaled node. Position and rotation are held to the limits and written back
+      // Konva leaves the resize as a scale on the node (the shape, or the group of a multi-paint layer). Fold it into the size
+      // and reset it, so the document never stores a scaled node. Position and rotation are held to the limits and written back
       // for the reason above; the size is drawn from the document, whose width and height are what is stored.
       const node = e.target;
       const sx = node.scaleX();
@@ -245,41 +263,33 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
       node.scaleX(1);
       node.scaleY(1);
       const patch = limitPatch(n, { x: round2(node.x()), y: round2(node.y()), rotation: round2(node.rotation()), ...foldScale(n, sx, sy) });
-      // A path's scale is derived (width / 1000), not 1: put it back in case a clamp leaves the document unchanged and nothing re-renders.
-      if (n.type === "path") {
-        node.scaleX((patch.width ?? n.width) / 1000);
-        node.scaleY((patch.height ?? n.height) / 1000);
-      }
       node.position({ x: patch.x ?? n.x, y: patch.y ?? n.y });
       node.rotation(patch.rotation ?? n.rotation);
       onChange(n.id, patch);
     },
-    ...(n.shadow && {
-      shadowColor: n.shadow.color,
-      shadowBlur: n.shadow.blur,
-      shadowOffsetX: n.shadow.offsetX,
-      shadowOffsetY: n.shadow.offsetY,
-      shadowOpacity: n.shadow.opacity,
-    }),
   });
 
-  const paint = (n: CanvasNode) => ({ fill: n.fill, stroke: n.stroke, strokeWidth: n.stroke ? (n.strokeWidth ?? 1) : 0 });
+  const shadowOf = (n: CanvasNode): Konva.ShapeConfig =>
+    n.shadow
+      ? { shadowColor: n.shadow.color, shadowBlur: n.shadow.blur, shadowOffsetX: n.shadow.offsetX, shadowOffsetY: n.shadow.offsetY, shadowOpacity: n.shadow.opacity }
+      : {};
 
-  function renderNode(n: CanvasNode) {
+  const editText = (n: CanvasNode) => (mode === "readonly" ? {} : { onDblClick: () => onEditText?.(n.id), onDblTap: () => onEditText?.(n.id) });
+
+  // The geometry of a rect, ellipse, text or path, drawn with whatever paint props it is given. One call per shape: a layer with
+  // several paints draws the same geometry once per paint.
+  const geometry = (n: CanvasNode, key: string, props: Konva.ShapeConfig) => {
     switch (n.type) {
       case "rect":
-        return <Rect key={n.id} {...shared(n)} {...paint(n)} width={n.width} height={n.height} cornerRadius={n.cornerRadius ?? 0} />;
+        return <Rect key={key} {...props} width={n.width} height={n.height} cornerRadius={n.cornerRadius ?? 0} />;
       case "ellipse":
         // Konva draws an ellipse from its centre; the offset puts its top-left corner at (x, y) like every other layer.
-        return (
-          <Ellipse key={n.id} {...shared(n)} {...paint(n)} radiusX={n.width / 2} radiusY={n.height / 2} offsetX={-n.width / 2} offsetY={-n.height / 2} />
-        );
+        return <Ellipse key={key} {...props} radiusX={n.width / 2} radiusY={n.height / 2} offsetX={-n.width / 2} offsetY={-n.height / 2} />;
       case "text":
         return (
           <Text
-            key={n.id}
-            {...shared(n)}
-            {...paint(n)}
+            key={key}
+            {...props}
             text={n.text}
             width={n.width}
             fontFamily={fonts?.[n.fontFamily] ?? n.fontFamily}
@@ -288,38 +298,49 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
             align={n.align}
             lineHeight={n.lineHeight}
             letterSpacing={n.letterSpacing}
-            onDblClick={mode === "readonly" ? undefined : () => onEditText?.(n.id)}
-            onDblTap={mode === "readonly" ? undefined : () => onEditText?.(n.id)}
           />
         );
-      case "image": {
-        const img = images.get(n.assetId);
-        if (!img) return <Rect key={n.id} {...shared(n)} width={n.width} height={n.height} cornerRadius={n.cornerRadius ?? 0} fill="#D6D2C0" />;
-        return (
-          <KonvaImage
-            key={n.id}
-            {...shared(n)}
-            {...imageShapeProps(n, img)}
-          />
-        );
-      }
       case "path":
-        // Data lives in a 0..1000 box and is stretched by a derived scale; the stroke is divided by it so it stays n.strokeWidth px.
-        return (
-          <Path
-            key={n.id}
-            {...shared(n)}
-            {...paint(n)}
-            data={n.path}
-            fillRule={n.fillRule}
-            scaleX={n.width / 1000}
-            scaleY={n.height / 1000}
-            strokeWidth={n.stroke ? ((n.strokeWidth ?? 1) * 1000) / n.width : 0}
-          />
-        );
-      case "group":
-        return null; // a group draws nothing itself; a clipped one is built by renderOwned
+        // Drawn in pixels (the 0..1000 data scaled to the box), so a stroke is n.strokeWidth px and a gradient is in pixels too.
+        return <Path key={key} {...props} data={scalePath(normalizePathData(n.path), n.width / 1000, n.height / 1000)} fillRule={n.fillRule} />;
+      default:
+        return null;
     }
+  };
+
+  function renderNode(n: CanvasNode) {
+    if (n.type === "group") return null; // a group draws nothing itself; a clipped or blended one is a container (renderOwned)
+    if (n.type === "image") {
+      const img = images.get(n.assetId);
+      const props = { ...shared(n), ...shadowOf(n), perfectDrawEnabled: false, globalCompositeOperation: n.blendMode };
+      if (!img) return <Rect key={n.id} {...props} width={n.width} height={n.height} cornerRadius={n.cornerRadius ?? 0} fill="#D6D2C0" />;
+      return <KonvaImage key={n.id} {...props} {...imageShapeProps(n, img)} />;
+    }
+
+    const { fills, strokes, grouped, isolated } = paintPlan(n);
+    // The paint box: an ellipse's local space has its centre at the origin, everything else its top-left corner.
+    const box = { width: n.width, height: n.height, ...(n.type === "ellipse" && { offsetX: n.width / 2, offsetY: n.height / 2 }) };
+    const blend = n.blendMode;
+
+    // One fill and one stroke (or fewer): one shape. A paint's opacity is in its colour, so the shape's opacity stays the node's.
+    // Konva paints text black when it has no fill, so a text meant to have none (explicit `fills: []`, or a stroke-only layer of a group)
+    // gets a clear fill: it draws nothing but keeps the text's hit area. A stroke-only shape is filled clear too, so a paint that
+    // used to be a fill cannot leave its colour behind on a reused Konva node.
+    const noFill: Konva.ShapeConfig = { fill: "rgba(0,0,0,0)" };
+    if (!grouped) {
+      const props = { ...shared(n), ...shadowOf(n), perfectDrawEnabled: false, globalCompositeOperation: blend, ...konvaFill(fills[0], box), ...konvaStroke(strokes[0], box), ...(n.type === "text" && fills.length === 0 ? noFill : {}) };
+      return geometry(n, n.id, { ...props, ...(n.type === "text" && editText(n)) });
+    }
+
+    // Several paints: one group that carries the layer's identity (id, position, pointer rules, selection), and one shape per paint,
+    // fills then strokes, bottom first. Only the bottom shape listens (a click or drag on it bubbles to the group) and casts the shadow.
+    // The group is composited as one image only when the node blends or is see-through; otherwise its paints just stack.
+    const layers: Konva.ShapeConfig[] = [...fills.map((f) => ({ ...konvaFill(f, box), strokeWidth: 0 })), ...strokes.map((s) => ({ ...noFill, ...konvaStroke(s, box) }))];
+    return (
+      <KonvaGroup key={n.id} {...shared(n)} isolated={isolated} globalCompositeOperation={blend} {...(n.type === "text" && editText(n))}>
+        {layers.map((l, i) => geometry(n, `${n.id}:${i}`, { ...l, listening: i === 0, perfectDrawEnabled: false, ...(i === 0 ? shadowOf(n) : { shadowEnabled: false }) }))}
+      </KonvaGroup>
+    );
   }
 
   // A layer is drawn inside its nearest clipped ancestor group (null: at the top). Children keep absolute coordinates and document order.
@@ -327,16 +348,27 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
   const ownerOf = (n: CanvasNode): string | null => {
     const seen = new Set([n.id]);
     for (let p = n.parentId === null ? undefined : byId.get(n.parentId); p && !seen.has(p.id); p = p.parentId === null ? undefined : byId.get(p.parentId)) {
-      if (p.type === "group" && p.clip) return p.id;
+      if (isContainer(p)) return p.id;
       seen.add(p.id);
     }
     return null;
   };
   const owners = new Map(doc.nodes.map((n) => [n.id, ownerOf(n)]));
+  // A clipping or blending group is a container with no id (so selection never finds it). Its own opacity is not applied again:
+  // the children carry the inherited one. A blending one is isolated, so its children blend inside it and it blends once; the clip
+  // is applied before the blend.
   const renderOwned = (owner: string | null): React.ReactNode[] =>
     doc.nodes
       .filter((n) => owners.get(n.id) === owner)
-      .map((n) => (n.type === "group" && n.clip ? <KonvaGroup key={n.id} clipFunc={() => clipPath2D(n.clip!)}>{renderOwned(n.id)}</KonvaGroup> : renderNode(n)));
+      .map((n) =>
+        n.type === "group" && isContainer(n) ? (
+          <KonvaGroup key={n.id} clipFunc={n.clip ? () => clipPath2D(n.clip!) : undefined} isolated={n.blendMode !== undefined} globalCompositeOperation={n.blendMode}>
+            {renderOwned(n.id)}
+          </KonvaGroup>
+        ) : (
+          renderNode(n)
+        ),
+      );
   const docClip = doc.clip;
 
   const keepRatio = selected?.type === "text" || selected?.type === "image";

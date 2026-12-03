@@ -2,6 +2,10 @@
 
 import type { CanvasDocument, CanvasNode, OverrideEntry as EngineOverrideEntry } from "posthive-canvas"; // types only: Konva must stay out of server rendering
 import { CANVAS_FONTS, googleFontQuery, type CanvasFont } from "posthive-canvas/fonts"; // the data-only entry point: no Konva on the server
+
+// Paints and blend modes are the engine's own types (apps/canvas/src/document.ts), so the two can never drift. A node's `fills`,
+// `strokes` and `blendMode` are optional there: a document saved before gradients (only `fill` / `stroke` / `strokeWidth`) is still valid.
+export type { BlendMode, GradientStop, Paint, StrokePaint } from "posthive-canvas";
 import { API_BASE, apiFetch } from "./api";
 
 const FONT_TIMEOUT_MS = 10_000;
@@ -356,7 +360,11 @@ export const createDesign = (name?: string) => apiFetch<{ design: DesignSummary 
 export const getDesign = (id: string) => apiFetch<{ design: Design }>(designPath(id));
 /** Saves the document (and the name, when it changed) on top of `version`. Answers with the new version, or 409 when `version` is no longer the stored one. */
 export const saveDesign = (id: string, body: { version: number; document: CanvasDocument | CanvasDeck; name?: string }) =>
-  apiFetch<{ version: number }>(designPath(id), { method: "PUT", body: JSON.stringify(body) });
+  apiFetch<{ version: number }>(designPath(id), {
+    method: "PUT",
+    body: JSON.stringify(body),
+    headers: { "X-Canvas-Paint": "1" },
+  });
 export const deleteDesign = (id: string) => apiFetch<{ ok: true }>(designPath(id), { method: "DELETE" });
 
 // ── Figma (.fig) import ─────────────────────────────────────────────────────
@@ -414,6 +422,8 @@ export interface FigImportCounts {
   groupNodes: number;
   maskNodes?: number;
   clippedContainers?: number;
+  /** Gradient paints imported as real gradients (the API does not send this yet; the banner shows it only when present). */
+  gradientPaints?: number;
   warningCount: number;
 }
 

@@ -15,12 +15,21 @@ import {
   editableLayers,
   foldScale,
   imageShapeProps,
+  isContainer,
+  konvaFill,
+  konvaStroke,
   limitPatch,
   moveNode,
   nodeById,
+  nodeFills,
+  nodeStrokes,
   normalizeOverrides,
+  normalizePathData,
+  paintPlan,
+  paintTotals,
   removeNode,
   sameOverrides,
+  scalePath,
   setOverride,
   textRoom,
   textTotal,
@@ -30,6 +39,8 @@ import {
   type FieldManifest,
   type NodePatch,
   type OverrideEntry,
+  type Paint,
+  type StrokePaint,
 } from "./document";
 import { canUndo, canRedo, commit, createHistory, MAX_HISTORY, redo, seal, undo } from "./history";
 import { LIMITS } from "./limits";
@@ -236,12 +247,11 @@ describe("document operations", () => {
       expect(nodeById(doc, "p")).toMatchObject({ type: "path", x: 5, rotation: 30, opacity: 0.5, fill: "#112233", fillRule: "evenodd", path: "M0 0L1000 0L1000 1000Z" });
     });
 
-    it("foldScale reads the resize scale as absolute: width = scaleX * 1000", () => {
-      // Konva leaves width/1000 = 0.2 on an untouched path; a resize to 400 x 50 leaves 0.4 and 0.5
-      expect(foldScale(pathNode(), 0.4, 0.5)).toEqual({ width: 400, height: 500 });
-      expect(foldScale(pathNode(), 0.2, 0.1)).toEqual({ width: 200, height: 100 }); // unchanged
+    it("foldScale is relative like every layer: a path is drawn in pixels, so Konva leaves scale 1 on an untouched one", () => {
+      expect(foldScale(pathNode(), 2, 0.5)).toEqual({ width: 400, height: 50 });
+      expect(foldScale(pathNode(), 1, 1)).toEqual({ width: 200, height: 100 }); // unchanged
       expect(foldScale(pathNode(), 1e9, 0)).toEqual({ width: LIMITS.size.max, height: LIMITS.size.min });
-      expect(foldScale(pathNode(), Number.NaN, 0.0004)).toEqual({ width: 1000, height: 1 });
+      expect(foldScale(pathNode(), Number.NaN, 0.0004)).toEqual({ width: 200, height: 1 });
     });
 
     it("limitPatch accepts valid path data and a fill rule, and drops the rest", () => {
@@ -975,5 +985,249 @@ describe("clip metadata (protected, never edited)", () => {
     expect("clip" in createDocument()).toBe(false);
     const doc = addNode(createDocument(), { ...createShape(createDocument(), "rect"), id: "r" });
     expect(updateNode(doc, "r", { x: 3 })).not.toHaveProperty("clip");
+  });
+});
+
+// ── F4.3: gradients, several paints, blend modes ───────────────────────────
+const stops2 = [
+  { position: 0, color: "#FF0000", opacity: 1 },
+  { position: 1, color: "#0000FF", opacity: 0.5 },
+];
+const linear = (extra: Record<string, unknown> = {}): Paint => ({ type: "linear-gradient", stops: stops2, start: { x: 0, y: 0 }, end: { x: 1, y: 1 }, ...extra }) as Paint;
+const radial = (extra: Record<string, unknown> = {}): Paint => ({ type: "radial-gradient", stops: stops2, center: { x: 0.5, y: 0.5 }, radius: 0.5, ...extra }) as Paint;
+const solid = (color = "#112233", opacity?: number): Paint => ({ type: "solid", color, ...(opacity !== undefined && { opacity }) });
+const typed = (type: CanvasNode["type"], extra: Record<string, unknown> = {}) =>
+  addNode(createDocument(), { ...createShape(createDocument(), "rect"), id: "n", type, ...(type === "text" ? { text: "hi", fontFamily: "Inter", fontSize: 20, fontStyle: "600", align: "left", lineHeight: 1.2, letterSpacing: 0 } : {}), ...(type === "image" ? { assetId: "a", fit: "cover" } : {}), ...(type === "path" ? { path: "M0 0L1000 1000" } : {}), ...extra } as unknown as CanvasNode);
+const node = (doc: CanvasDocument) => nodeById(doc, "r")!;
+
+describe("paints in the document", () => {
+  it("an old document keeps its legacy fields and gains none", () => {
+    const doc = updateNode(rectDoc(), "r", { stroke: "#000000", strokeWidth: 3, x: 9 });
+    const n = node(doc);
+    expect(n).toMatchObject({ fill: "#FFD43B", stroke: "#000000", strokeWidth: 3 });
+    for (const k of ["fills", "strokes", "blendMode"]) expect(k in n).toBe(false);
+  });
+
+  it("one opaque solid is stored as `fill`, anything else as `fills`, and the two never coexist", () => {
+    let doc = updateNode(rectDoc(), "r", { fills: [linear()] });
+    expect(node(doc)).toMatchObject({ fills: [linear()] });
+    expect("fill" in node(doc)).toBe(false);
+    doc = updateNode(doc, "r", { fills: [solid("#abcdef")] }); // back to one opaque solid
+    expect(node(doc)).toMatchObject({ fill: "#abcdef" });
+    expect("fills" in node(doc)).toBe(false);
+    doc = updateNode(doc, "r", { fills: [solid("#abcdef", 0.5)] }); // see-through: stays an array
+    expect(node(doc)).toMatchObject({ fills: [{ type: "solid", color: "#abcdef", opacity: 0.5 }] });
+    expect("fill" in node(doc)).toBe(false);
+    doc = updateNode(doc, "r", { fill: "#000000" }); // a legacy write replaces the array
+    expect(node(doc)).toMatchObject({ fill: "#000000" });
+    expect("fills" in node(doc)).toBe(false);
+  });
+
+  it("an empty list is its own state and a no-op patch is no change", () => {
+    const empty = updateNode(rectDoc(), "r", { fills: [], strokes: [] });
+    expect(node(empty)).toMatchObject({ fills: [], strokes: [] });
+    expect("fill" in node(empty)).toBe(false);
+    expect(updateNode(empty, "r", { fills: [], strokes: [] })).toBe(empty);
+    const doc = updateNode(rectDoc(), "r", { fills: [linear(), solid()] });
+    expect(updateNode(doc, "r", { fills: JSON.parse(JSON.stringify(node(doc).fills)) })).toBe(doc); // deep equality
+    expect(updateNode(doc, "r", { fills: [linear(), solid("#112234")] })).not.toBe(doc);
+  });
+
+  it("a paint list is refused whole when any paint is wrong, and held to its limits", () => {
+    const n = node(rectDoc());
+    const bad: unknown[] = [
+      [solid(), { type: "solid", color: "red" }],
+      [{ type: "conic", stops: stops2 }],
+      [linear({ stops: [stops2[0]] })], // too few stops
+      [linear({ stops: Array.from({ length: 17 }, (_, i) => ({ position: i / 16, color: "#000000", opacity: 1 })) })],
+      [linear({ start: { x: 0.3, y: 0.3 }, end: { x: 0.3, y: 0.3 } })], // degenerate
+      [linear({ start: { x: Number.NaN, y: 0 } })],
+      [radial({ radius: Number.NaN })],
+      [solid("#000000", Number.NaN)],
+      Array.from({ length: LIMITS.paints + 1 }, () => solid()),
+      "nope",
+      null,
+    ];
+    for (const fills of bad) expect(limitPatch(n, { fills } as unknown as NodePatch), JSON.stringify(fills).slice(0, 60)).toEqual({});
+    expect(limitPatch(n, { fills: Array.from({ length: LIMITS.paints }, () => solid("#000000", 0.5)) }).fills).toHaveLength(LIMITS.paints);
+    const clamped = limitPatch(n, { fills: [linear({ start: { x: -99, y: 99 }, end: { x: 0, y: 0 }, opacity: 7 }), radial({ radius: 0 })] }).fills as Paint[];
+    expect(clamped[0]).toMatchObject({ start: { x: -LIMITS.gradientPoint.max, y: LIMITS.gradientPoint.max }, opacity: 1 });
+    expect(clamped[1]).toMatchObject({ radius: LIMITS.radialRadius.min });
+  });
+
+  it("sorts stops by position without resampling and keeps duplicate positions", () => {
+    const unsorted = [
+      { position: 1, color: "#0000FF", opacity: 1 },
+      { position: 0.5, color: "#00FF00", opacity: 1 },
+      { position: 0.5, color: "#FFFF00", opacity: 1 },
+      { position: 0, color: "#FF0000", opacity: 1 },
+    ];
+    const out = limitPatch(node(rectDoc()), { fills: [linear({ stops: unsorted })] }).fills as Array<{ stops: Array<{ position: number; color: string }> }>;
+    expect(out[0].stops.map((s) => s.color)).toEqual(["#FF0000", "#00FF00", "#FFFF00", "#0000FF"]);
+  });
+
+  it("strokes: one opaque centred solid is `stroke` + `strokeWidth`, the rest `strokes`; a bare strokeWidth cannot drop them", () => {
+    let doc = updateNode(rectDoc(), "r", { strokes: [{ paint: solid("#101010"), width: 4, align: "center" }] });
+    expect(node(doc)).toMatchObject({ stroke: "#101010", strokeWidth: 4 });
+    expect("strokes" in node(doc)).toBe(false);
+    doc = updateNode(doc, "r", { strokes: [{ paint: linear(), width: 6 }, { paint: solid(), width: 2 }] });
+    expect(node(doc)).toMatchObject({ strokes: [{ width: 6 }, { width: 2 }] });
+    expect("stroke" in node(doc) || "strokeWidth" in node(doc)).toBe(false);
+    expect(updateNode(doc, "r", { strokeWidth: 9 })).toBe(doc);
+    expect("strokes" in node(updateNode(doc, "r", { stroke: "#ffffff", strokeWidth: 9 }))).toBe(false);
+    for (const strokes of [[{ paint: solid(), width: 1, align: "inside" }], Array.from({ length: LIMITS.strokes + 1 }, () => ({ paint: solid(), width: 1 }))]) {
+      expect(limitPatch(node(doc), { strokes } as unknown as NodePatch)).toEqual({});
+    }
+    expect(limitPatch(node(doc), { strokes: [{ paint: solid(), width: 501 }] }).strokeWidth).toBe(LIMITS.strokeWidth.max); // clamped
+  });
+
+  it("blend mode: the schema list only, no normal, on every layer type; paint arrays only on shapes and text", () => {
+    expect(node(updateNode(rectDoc(), "r", { blendMode: "multiply" })).blendMode).toBe("multiply");
+    expect("blendMode" in node(updateNode(updateNode(rectDoc(), "r", { blendMode: "screen" }), "r", { blendMode: undefined }))).toBe(false);
+    for (const bad of ["normal", "linear-burn", "linear-dodge", "pass-through", "lighter", "destination-out", "copy", "xor", "", 3]) {
+      expect(limitPatch(node(rectDoc()), { blendMode: bad } as unknown as NodePatch), String(bad)).toEqual({});
+    }
+    for (const mode of LIMITS.blendModes) expect(limitPatch(node(rectDoc()), { blendMode: mode })).toEqual({ blendMode: mode });
+    for (const type of ["image", "group"] as const) {
+      const n = nodeById(typed(type), "n")!;
+      expect(limitPatch(n, { blendMode: "overlay" })).toEqual({ blendMode: "overlay" });
+      expect(limitPatch(n, { fills: [linear()], strokes: [] })).toEqual({});
+    }
+    for (const type of ["rect", "ellipse", "text", "path"] as const) expect(limitPatch(nodeById(typed(type), "n")!, { fills: [linear()] })).toHaveProperty("fills");
+  });
+
+  it("the document budget counts fills, strokes and stops, and refuses what would go past it", () => {
+    expect(paintTotals([])).toEqual({ paints: 0, stops: 0 });
+    let doc = createDocument();
+    const full = Array.from({ length: LIMITS.paints }, () => linear({ stops: stops2 }));
+    for (let i = 0; i < LIMITS.totalPaints / LIMITS.paints; i++) {
+      doc = addNode(doc, { ...createShape(doc, "rect"), id: `r${i}` });
+      doc = updateNode(doc, `r${i}`, { fills: full });
+    }
+    expect(paintTotals(doc.nodes)).toEqual({ paints: LIMITS.totalPaints, stops: LIMITS.totalPaints * 2 });
+    expect(JSON.stringify(doc).length).toBeLessThan(1_000_000);
+    const more = addNode(doc, { ...createShape(doc, "rect"), id: "extra" });
+    expect(canAdd(doc, { ...createShape(doc, "rect"), id: "x", fills: [solid("#000000", 0.5)] })).toMatch(/paint limit/);
+    expect(updateNode(more, "extra", { fills: [solid("#000000", 0.5)] })).toBe(more); // one paint too many
+    expect(updateNode(more, "extra", { fills: [solid("#000000")] })).toBe(more); // a legacy fill also counts
+    expect(updateNode(doc, "r0", { fill: "#000000" })).not.toBe(doc); // one layer with fewer paints is fine
+    expect(updateNode(doc, "r0", { fills: full.slice(1) })).not.toBe(doc); // fewer is always fine
+    const stopsHeavy = { ...doc, nodes: doc.nodes.slice(0, 1) };
+    expect(updateNode(stopsHeavy, "r0", { fills: [linear({ stops: Array.from({ length: 16 }, (_, i) => ({ position: i / 15, color: "#000000", opacity: 1 })) })] })).not.toBe(stopsHeavy);
+  });
+
+  it("Marketing cannot change paints or blend with a whole-layer override", () => {
+    const t = nodeById(typed("text", { fills: [linear()], blendMode: "screen", permission: "text" }), "n")!;
+    const doc = { ...createDocument(), nodes: [t] };
+    const m: FieldManifest = { schemaVersion: 1, fields: [{ nodeId: "n", kind: "text" }] };
+    const ok = [{ nodeId: "n", node: { ...t, x: 5 } }] as OverrideEntry[];
+    expect(normalizeOverrides(doc, m, ok)).toEqual(ok);
+    for (const tamper of [{ fills: [solid()] }, { fills: undefined }, { strokes: [{ paint: solid(), width: 3 }] }, { blendMode: undefined }, { blendMode: "multiply" }]) {
+      const entries = [{ nodeId: "n", node: { ...t, ...tamper, x: 5 } }] as unknown as OverrideEntry[];
+      expect(normalizeOverrides(doc, m, entries)).toEqual([]);
+      expect(applyOverrides(doc, m, entries)).toBe(doc);
+    }
+    expect(nodeById(applyOverrides(doc, m, ok), "n")).toMatchObject({ x: 5, fills: [linear()] });
+  });
+});
+
+describe("how paints become Konva props", () => {
+  const box = { width: 200, height: 100 };
+
+  it("plans one shape for one fill and one stroke, a group for more, isolated only when the node blends or is see-through", () => {
+    const rect = (extra: Record<string, unknown>) => ({ ...createShape(createDocument(), "rect"), ...extra }) as CanvasNode;
+    expect(paintPlan(rect({}))).toMatchObject({ grouped: false, isolated: false });
+    expect(paintPlan(rect({ fills: [linear()], strokes: [{ paint: radial(), width: 2 }] }))).toMatchObject({ grouped: false });
+    expect(paintPlan(rect({ fills: [], strokes: [] }))).toMatchObject({ grouped: false });
+    expect(paintPlan(rect({ fills: [solid(), linear()] }))).toMatchObject({ grouped: true, isolated: false });
+    expect(paintPlan(rect({ fills: [solid(), linear()], blendMode: "multiply" }))).toMatchObject({ grouped: true, isolated: true });
+    expect(paintPlan(rect({ fills: [solid(), linear()], opacity: 0.5 }))).toMatchObject({ grouped: true, isolated: true });
+    expect(paintPlan(rect({ strokes: [{ paint: solid(), width: 1 }, { paint: solid(), width: 2 }] }))).toMatchObject({ grouped: true });
+    // a stroke of width 0 draws nothing and does not make a group
+    expect(paintPlan(rect({ stroke: "#000000", strokeWidth: 0 })).strokes).toEqual([]);
+    expect(paintPlan(rect({ strokes: [{ paint: solid(), width: 0 }, { paint: solid(), width: 2 }] }))).toMatchObject({ grouped: false });
+    // single and blended: still one shape (the node's blend goes on it)
+    expect(paintPlan(rect({ blendMode: "screen" }))).toMatchObject({ grouped: false, isolated: false });
+  });
+
+  it("legacy fill and stroke read as one paint each (stroke width defaults to 1)", () => {
+    const rect = { ...createShape(createDocument(), "rect"), fill: "#102030", stroke: "#405060" } as CanvasNode;
+    expect(nodeFills(rect)).toEqual([{ type: "solid", color: "#102030" }]);
+    expect(nodeStrokes(rect)).toEqual<StrokePaint[]>([{ paint: { type: "solid", color: "#405060" }, width: 1 }]);
+    expect(nodeFills({ ...rect, fills: [] } as CanvasNode)).toEqual([]);
+  });
+
+  it("a container is a group that clips or blends", () => {
+    const g = { ...createShape(createDocument(), "rect"), type: "group" } as unknown as CanvasNode;
+    expect(isContainer(g)).toBe(false);
+    expect(isContainer({ ...g, blendMode: "multiply" } as CanvasNode)).toBe(true);
+    expect(isContainer({ ...g, clip: { x: 0, y: 0, width: 1, height: 1 } } as CanvasNode)).toBe(true);
+    expect(isContainer({ ...g, type: "rect", blendMode: "multiply" } as CanvasNode)).toBe(false);
+  });
+
+  it("solid: paint opacity is in the colour, never the shape's opacity", () => {
+    expect(konvaFill(solid("#FF8000"), box)).toEqual({ fill: "#FF8000", fillPriority: "color" });
+    expect(konvaFill(solid("#FF8000", 0.5), box)).toEqual({ fill: "rgba(255,128,0,0.5)", fillPriority: "color" });
+    expect(konvaFill(undefined, box)).toMatchObject({ fill: undefined, fillPriority: "color" });
+    expect(konvaStroke(undefined, box)).toMatchObject({ stroke: undefined, strokeWidth: 0 });
+    expect(konvaStroke({ paint: solid("#000000", 0.25), width: 3 }, box)).toEqual({ stroke: "rgba(0,0,0,0.25)", strokeWidth: 3 });
+  });
+
+  it("linear fill: points are normalized to the box; stop and paint opacity multiply", () => {
+    const p = konvaFill(linear({ start: { x: 0, y: 0.5 }, end: { x: 1.5, y: 0.5 }, opacity: 0.5 }), box);
+    expect(p).toMatchObject({
+      fillPriority: "linear-gradient",
+      fillLinearGradientStartPoint: { x: 0, y: 50 },
+      fillLinearGradientEndPoint: { x: 300, y: 50 },
+      fillLinearGradientColorStops: [0, "rgba(255,0,0,0.5)", 1, "rgba(0,0,255,0.25)"],
+    });
+    expect(p.fill).toBeUndefined();
+  });
+
+  it("an ellipse draws from its centre, so its gradient points move by (width / 2, height / 2); a rect does not", () => {
+    const centre = { x: 0.5, y: 0.5 };
+    const l = konvaFill(linear({ start: { x: 0, y: 0 }, end: centre }), { ...box, offsetX: 100, offsetY: 50 });
+    expect(l).toMatchObject({ fillLinearGradientStartPoint: { x: -100, y: -50 }, fillLinearGradientEndPoint: { x: 0, y: 0 } });
+    const r = konvaFill(radial({ center: centre, radius: 0.5 }), { ...box, offsetX: 100, offsetY: 50 });
+    expect(r).toMatchObject({ fillRadialGradientStartPoint: { x: 0, y: 0 }, fillRadialGradientEndPoint: { x: 0, y: 0 }, fillRadialGradientStartRadius: 0, fillRadialGradientEndRadius: 100 });
+    expect(konvaFill(radial({ center: centre }), box)).toMatchObject({ fillRadialGradientStartPoint: { x: 100, y: 50 } });
+  });
+
+  it("strokes: a linear gradient is native; a radial one is a CanvasGradient (Konva has none)", () => {
+    const l = konvaStroke({ paint: linear(), width: 4 }, box);
+    expect(l).toMatchObject({ strokeWidth: 4, strokeLinearGradientStartPoint: { x: 0, y: 0 }, strokeLinearGradientEndPoint: { x: 200, y: 100 } });
+    expect(l.stroke).toBeUndefined();
+    const calls: unknown[][] = [];
+    const made = {} as CanvasGradient;
+    const r = konvaStroke({ paint: radial({ opacity: 0.5 }), width: 2 }, { ...box, offsetX: 100, offsetY: 50 }, (...a) => (calls.push(a), made));
+    expect(r).toEqual({ strokeWidth: 2, stroke: made });
+    expect(calls).toEqual([[0, 0, 100, [0, "rgba(255,0,0,0.5)", 1, "rgba(0,0,255,0.25)"]]]);
+  });
+});
+
+describe("path data", () => {
+  const nums = (d: string) => d.match(/-?\d*\.?\d+(?:e-?\d+)?/gi)!.map(Number);
+
+  it("normalizes to one explicit command per segment", () => {
+    expect(normalizePathData("M0 0L10 10 20 20z")).toBe("M 0 0 L 10 10 L 20 20 z");
+    expect(normalizePathData("m1.5.5-2,3 4 5")).toBe("m 1.5 0.5 l -2 3 l 4 5");
+    expect(normalizePathData("M0 0 C1 2 3 4 5 6 7 8")).toBe("M 0 0 C 1 2 3 4 5 6"); // a short trailing group is dropped
+    expect(normalizePathData("M1e2 0H5V6")).toBe("M 100 0 H 5 V 6");
+    expect(normalizePathData(normalizePathData("M0 0Q1 2 3 4T5 6S7 8 9 10Z"))).toBe(normalizePathData("M0 0Q1 2 3 4T5 6S7 8 9 10Z"));
+  });
+
+  it("scalePath(normalizePathData(d), 1, 1) draws the same numbers", () => {
+    for (const d of ["M0 0L1000 0L1000 1000Z", "M10.25 20.5 C 20,20 30,30 40,40 Z", "M0 0h10v20l-5 5q1 2 3 4t2 2s1 2 3 4z", "M-5 -6L7 8"]) {
+      const a = nums(scalePath(normalizePathData(d), 1, 1));
+      const b = nums(d);
+      expect(a).toHaveLength(b.length);
+      a.forEach((v, i) => expect(v).toBeCloseTo(b[i], 5));
+    }
+  });
+
+  it("scales x by sx and y by sy, H by sx, V by sy, relative commands too; a non-finite scale counts as 1", () => {
+    expect(scalePath("M0 0H1000V500L1000 1000", 0.2, 0.1)).toBe("M 0 0 H 200 V 50 L 200 100");
+    expect(scalePath("M10 10 l 100 200 c 10 20 30 40 50 60", 2, 0.5)).toBe("M 20 5 l 200 100 c 20 10 60 20 100 30");
+    expect(scalePath("M10 10", Number.NaN, Infinity)).toBe("M 10 10");
   });
 });

@@ -74,8 +74,42 @@ export const LIMITS = {
   },
   fits: ["cover", "contain"],
   path: { length: 20_000, rules: ["nonzero", "evenodd"] },
+  /** Fills per layer, strokes per layer, and the stops of one gradient (at least 2). */
+  paints: 8,
+  strokes: 4,
+  gradientStops: range(2, 16),
+  /** A gradient point (a start, an end or a centre), normalized to the layer's box: x by width, y by height. May lie outside the box. */
+  gradientPoint: range(-10, 10),
+  /** A radial gradient's radius, normalized to the layer's longer side. */
+  radialRadius: range(0.001, 10),
+  /** Across the whole design (fills + strokes, and all stops). */
+  totalPaints: 1024,
+  totalGradientStops: 2048,
+  /** Node blend modes; absence means normal. Canvas composite operation names, none of them destructive. */
+  blendModes: [
+    "multiply",
+    "screen",
+    "overlay",
+    "darken",
+    "lighten",
+    "color-dodge",
+    "color-burn",
+    "hard-light",
+    "soft-light",
+    "difference",
+    "exclusion",
+    "hue",
+    "saturation",
+    "color",
+    "luminosity",
+  ],
   source: { kind: 40, ref: 200, importedAt: 40 },
 } as const;
+
+export const BLEND_MODES = LIMITS.blendModes;
+export type BlendModeJson = (typeof BLEND_MODES)[number];
+
+const POINT_EPSILON = 1e-6;
 
 // What cannot be stored: NUL (PostgreSQL jsonb refuses it) and unpaired surrogates (not valid UTF-8). Without this
 // check the database would fail the save with a 500.
@@ -105,6 +139,36 @@ const shadow = z
   })
   .strict();
 
+// ── Paints (F4.3) ───────────────────────────────────────────────────────────
+// Additive to v1: a layer keeps its singular `fill` / `stroke` + `strokeWidth` (what every older document has) OR has
+// `fills` / `strokes`, never both (checked per node below). Gradient geometry is normalized to the layer's own box.
+const gradientStop = z
+  .object({ position: number(range(0, 1)), color: colour, opacity: number(LIMITS.opacity) })
+  .strict();
+const stops = z
+  .array(gradientStop)
+  .min(LIMITS.gradientStops.min)
+  .max(LIMITS.gradientStops.max)
+  .refine((list) => list.every((s, i) => i === 0 || s.position >= list[i - 1].position), "Gradient stops must be sorted by position.");
+const point = z
+  .object({ x: number(LIMITS.gradientPoint), y: number(LIMITS.gradientPoint) })
+  .strict();
+const paintOpacity = number(LIMITS.opacity).optional();
+const solidPaint = z.object({ type: z.literal("solid"), color: colour, opacity: paintOpacity }).strict();
+const linearPaint = z
+  .object({ type: z.literal("linear-gradient"), stops, start: point, end: point, opacity: paintOpacity })
+  .strict()
+  .refine((p) => Math.abs(p.start.x - p.end.x) > POINT_EPSILON || Math.abs(p.start.y - p.end.y) > POINT_EPSILON, "A linear gradient needs two different points.");
+const radialPaint = z
+  .object({ type: z.literal("radial-gradient"), stops, center: point, radius: number(LIMITS.radialRadius), opacity: paintOpacity })
+  .strict();
+const paintSchema = z.union([solidPaint, linearPaint, radialPaint]);
+const strokePaint = z.object({ paint: paintSchema, width: number(LIMITS.strokeWidth), align: z.literal("center").optional() }).strict();
+export type PaintJson = z.infer<typeof paintSchema>;
+export type StrokePaintJson = z.infer<typeof strokePaint>;
+
+const stopCount = (p: PaintJson): number => (p.type === "solid" ? 0 : p.stops.length);
+
 const shape = {
   id: identifier,
   name: nodeName,
@@ -119,6 +183,9 @@ const shape = {
   fill: colour.optional(),
   stroke: colour.optional(),
   strokeWidth: number(LIMITS.strokeWidth).optional(),
+  fills: z.array(paintSchema).max(LIMITS.paints).optional(),
+  strokes: z.array(strokePaint).max(LIMITS.strokes).optional(),
+  blendMode: z.enum(BLEND_MODES).optional(),
   cornerRadius: number(LIMITS.cornerRadius).optional(),
   shadow: shadow.optional(),
 };
@@ -171,8 +238,27 @@ const pathNode = z
   })
   .strict();
 
-const node = z.discriminatedUnion("type", [rect, ellipse, group, textNode, imageNode, pathNode]);
+const node = z.discriminatedUnion("type", [rect, ellipse, group, textNode, imageNode, pathNode]).superRefine((n, ctx) => {
+  const issue = (key: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message });
+  if (n.fill !== undefined && n.fills !== undefined) issue("fills", "A layer has either fill or fills, not both.");
+  if ((n.stroke !== undefined || n.strokeWidth !== undefined) && n.strokes !== undefined) issue("strokes", "A layer has either stroke and strokeWidth or strokes, not both.");
+  if ((n.type === "image" || n.type === "group") && (n.fills !== undefined || n.strokes !== undefined)) {
+    issue("fills", "An image or group layer has no fill or stroke lists.");
+  }
+});
 export type CanvasNodeJson = z.infer<typeof node>;
+
+/** F4.3: paints and blend modes are the design team's. Marketing's layers and overrides may not carry or change them. */
+const hasPaintStyle = (n: { fills?: unknown; strokes?: unknown; blendMode?: unknown }): boolean => n.fills !== undefined || n.strokes !== undefined || n.blendMode !== undefined;
+
+/** Fills + strokes and gradient stops a layer holds, counting an older singular paint as one. */
+const paintTotals = (n: { fills?: PaintJson[]; strokes?: StrokePaintJson[]; fill?: string; stroke?: string }) => {
+  const paints =
+    (n.fills !== undefined ? n.fills.length : n.fill !== undefined ? 1 : 0) +
+    (n.strokes !== undefined ? n.strokes.length : n.stroke !== undefined ? 1 : 0);
+  const stops = [...(n.fills ?? []), ...(n.strokes ?? []).map((s) => s.paint)].reduce((sum, p) => sum + stopCount(p), 0);
+  return { paints, stops };
+};
 
 export const canvasDocument = z
   .object({
@@ -191,11 +277,18 @@ export const canvasDocument = z
   .superRefine((doc, ctx) => {
     const byId = new Map<string, (typeof doc.nodes)[number]>();
     let text = 0;
+    let paints = 0;
+    let gradientStops = 0;
     doc.nodes.forEach((n, i) => {
       if (byId.has(n.id)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["nodes", i, "id"], message: "Layer ids must be unique." });
       byId.set(n.id, n);
       if (n.type === "text") text += n.text.length;
+      const totals = paintTotals(n);
+      paints += totals.paints;
+      gradientStops += totals.stops;
     });
+    if (paints > LIMITS.totalPaints) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["nodes"], message: `A design can hold up to ${LIMITS.totalPaints} fills and strokes in all.` });
+    if (gradientStops > LIMITS.totalGradientStops) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["nodes"], message: `A design can hold up to ${LIMITS.totalGradientStops} gradient stops in all.` });
     if (text > LIMITS.totalText) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["nodes"], message: `A design can hold up to ${LIMITS.totalText} characters of text in all.` });
 
     doc.nodes.forEach((n, i) => {
@@ -428,7 +521,9 @@ const overrideList = z.array(overrideEntry).max(LIMITS.nodes);
  * A layer Marketing added to its own design. It is a plain top-level layer whose permission is `protected`, so the
  * revision's manifest can never list it, and it can never be nested inside one of the revision's groups.
  */
-const addedNode = node.refine((n) => n.permission === "protected" && n.parentId === null, "A layer added to a design is a plain top-level layer, never an editable field.");
+const addedNode = node
+  .refine((n) => n.permission === "protected" && n.parentId === null, "A layer added to a design is a plain top-level layer, never an editable field.")
+  .refine((n) => !hasPaintStyle(n), "A layer added to a design cannot carry fills, strokes or a blend mode.");
 export type AddedLayer = z.infer<typeof addedNode>;
 const addedLayers = z.array(addedNode).max(LIMITS.nodes);
 
@@ -638,6 +733,9 @@ export function validateOverrides(
       if (next.id !== entry.nodeId || next.type !== was.type || next.name !== was.name || next.parentId !== was.parentId || next.permission !== was.permission) {
         return { ok: false, code: "INVALID_LAYER", error: `overrides.${at}: a layer's name, place and Marketing access cannot be changed.` };
       }
+      for (const key of ["fills", "strokes", "blendMode"] as const) {
+        if (!isDeepStrictEqual(next[key], was.node[key])) return { ok: false, code: "INVALID_LAYER", error: `overrides.${at}: fills, strokes and blend mode belong to the design team.` };
+      }
       if (!isDeepStrictEqual(next, was.node)) kept.push({ entry, i: field.i, was });
       continue;
     }
@@ -676,6 +774,7 @@ export function validateAdded(
   for (const [at, n] of added.entries()) {
     if (seen.has(n.id)) return { ok: false, code: "DUPLICATE_NODE", error: `added.${at}: this layer id is already used in the design.` };
     seen.add(n.id);
+    if (hasPaintStyle(n)) return { ok: false, code: "INVALID_LAYER", error: `added.${at}: an added layer cannot carry fills, strokes or a blend mode.` };
     if (n.type === "text") text += n.text.length;
   }
   if (seen.size > LIMITS.nodes) return { ok: false, code: "TOO_MANY_LAYERS", error: `A design can hold up to ${LIMITS.nodes} layers.` };
@@ -776,6 +875,50 @@ export function decodeCursor(raw: unknown): PageBoundary | null {
   if (typeof t !== "number" || !Number.isSafeInteger(t) || t < 0 || t > LAST_CURSOR_MS || typeof i !== "string" || !LIMITS.id.test(i)) return null;
   const canonical = encodeCursor({ createdAt: new Date(t), id: i });
   return canonical === raw ? { t, i } : null; // a lenient base64 spelling of the same value is refused too
+}
+
+// ── Paint compatibility ────────────────────────────────────────────────────
+
+/**
+ * A save from an editor that predates F4.3 does not know `fills`, `strokes` or `blendMode`: it can read them and
+ * write the document back without them. The columns cannot prevent that, so a save that does not claim paint support
+ * is compared with the stored document first. Legacy `fill`/`stroke` are not part of this: those editors already
+ * understand them.
+ */
+const PAINT_KEYS = ["fills", "strokes", "blendMode"] as const;
+
+function paintRecords(document: unknown): Map<string, string> {
+  const records = new Map<string, string>();
+  if (typeof document !== "object" || document === null) return records;
+  const collect = (nodes: unknown, prefix: string) => {
+    if (!Array.isArray(nodes)) return;
+    for (const value of nodes) {
+      if (typeof value !== "object" || value === null) continue;
+      const node = value as Record<string, unknown>;
+      if (typeof node.id !== "string") continue;
+      const paint: Record<string, unknown> = {};
+      for (const key of PAINT_KEYS) if (Object.prototype.hasOwnProperty.call(node, key)) paint[key] = node[key];
+      if (Object.keys(paint).length > 0) records.set(prefix + node.id, JSON.stringify(paint));
+    }
+  };
+  const doc = document as { nodes?: unknown; slides?: unknown };
+  if (Array.isArray(doc.slides)) {
+    doc.slides.forEach((slide, index) => {
+      if (typeof slide === "object" && slide !== null) collect((slide as { nodes?: unknown }).nodes, `${index}:`);
+    });
+  } else {
+    collect(doc.nodes, "");
+  }
+  return records;
+}
+
+/** True when an incoming document would lose or change a paint setting that the stored one has. */
+export function paintStateWouldChange(stored: unknown, incoming: unknown): boolean {
+  const before = paintRecords(stored);
+  if (before.size === 0) return false;
+  const after = paintRecords(incoming);
+  for (const [key, value] of before) if (after.get(key) !== value) return true;
+  return false;
 }
 
 // ── Design name ─────────────────────────────────────────────────────────────

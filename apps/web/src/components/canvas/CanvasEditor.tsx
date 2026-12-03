@@ -356,6 +356,7 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
             onBackground={(color) => edit((d) => ({ ...d, background: { color } }), "background")}
             onSeal={() => setHistory(seal)}
             onDelete={remove}
+            paintEditable
             focusTextSignal={textSignal}
             fonts={Object.keys(fonts)}
             limits={LIMITS}

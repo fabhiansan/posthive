@@ -25,6 +25,7 @@ import {
   firstIssue,
   hasAdded,
   hiddenMessage,
+  paintStateWouldChange,
   parseLimit,
   publishBody,
   readCanvasDeck,
@@ -1289,5 +1290,84 @@ describe("clip metadata", () => {
     expect(accepts(docWithClip({ ...clip, rotation: 3601 }))).toBe(false);
     expect(accepts(docWithClip({ ...clip, radius: -1 }))).toBe(false);
     expect(accepts(withNode("r", { clip }))).toBe(false); // a rect cannot carry one
+  });
+});
+
+describe("F4.3 paints", () => {
+  const solid = { type: "solid", color: "#112233" } as const;
+  const gradient = {
+    type: "linear-gradient",
+    stops: [
+      { position: 0, color: "#FFFFFF", opacity: 1 },
+      { position: 1, color: "#000000", opacity: 0 },
+    ],
+    start: { x: 0, y: 0.5 },
+    end: { x: 1, y: 0.5 },
+  } as const;
+
+  it("accepts native gradients, several paints, a blend mode and old singular paints", () => {
+    expect(accepts(design(["r", "rect", { fill: undefined, fills: [gradient], blendMode: "overlay", strokes: [{ paint: solid, width: 2 }] }]))).toBe(true);
+    expect(accepts(design(["r", "rect", { fill: undefined, fills: [solid, gradient] }]))).toBe(true);
+    expect(accepts(design(["r", "rect"]))).toBe(true);
+  });
+
+  it("refuses both the singular and the array form on one layer, and paints on image/group", () => {
+    expect(accepts(design(["r", "rect", { fills: [gradient] }]))).toBe(false); // createShape's fill is still there
+    expect(accepts(design(["r", "rect", { fill: undefined, fills: [gradient], stroke: "#000000" }]))).toBe(true);
+    expect(accepts(design(["r", "rect", { fill: undefined, strokes: [{ paint: solid, width: 1 }], stroke: "#000000" }]))).toBe(false);
+    for (const type of ["image", "group"] as const) expect(accepts(design([type, type, { fills: [gradient] }])), type).toBe(false);
+  });
+
+  it("holds stops, geometry and blend modes to the limits", () => {
+    const bad = (change: Record<string, unknown>) => design(["r", "rect", { fill: undefined, fills: [{ ...gradient, ...change }] }]);
+    expect(accepts(bad({ stops: [{ position: 0.5, color: "#FFFFFF", opacity: 1 }, { position: 0, color: "#000000", opacity: 0 }] }))).toBe(false);
+    expect(accepts(bad({ stops: [{ position: 0, color: "#FFFFFF", opacity: 1 }] }))).toBe(false);
+    expect(accepts(bad({ start: { x: 0.5, y: 0.5 }, end: { x: 0.5, y: 0.5 } }))).toBe(false);
+    expect(accepts(bad({ start: { x: 11, y: 0.5 } }))).toBe(false);
+    expect(accepts(design(["r", "rect", { fill: undefined, fills: [{ type: "radial-gradient", stops: gradient.stops, center: { x: 0.5, y: 0.5 }, radius: 0 }] }]))).toBe(false);
+    for (const mode of ["normal", "copy", "destination-out", "pass-through"] as const) expect(accepts(design(["r", "rect", { blendMode: mode as never }])), mode).toBe(false);
+  });
+
+  it("counts paints, including the legacy one, and refuses a document over budget", () => {
+    const full = Array.from({ length: 8 }, () => solid);
+    const nodes = Array.from({ length: 129 }, (_, i) => ({ ...createShape(blank, "rect"), id: `r${i}`, fill: undefined, fills: full }));
+    expect(accepts({ ...blank, nodes })).toBe(false);
+  });
+
+  it("keeps Marketing from changing paints or a blend mode", () => {
+    const t = { ...createText(blank), id: "t", permission: "text" as const, fill: undefined, fills: [gradient], blendMode: "multiply" as const };
+    const revision = { document: { ...blank, nodes: [t] }, manifest: { schemaVersion: 1, fields: [{ nodeId: "t", kind: "text" }] } };
+    const tampered = { nodeId: "t", node: { ...t, x: 2, fills: [solid], blendMode: undefined } };
+    expect(validateOverrides(revision, [tampered as OverrideEntry]).ok).toBe(false);
+    const added = { ...createShape(blank, "rect"), id: "a", fill: undefined, fills: [gradient] };
+    expect(validateAdded(blank, [added as never]).ok).toBe(false);
+  });
+});
+
+describe("F4.3 paint compatibility", () => {
+  const painted = { ...createShape(blank, "rect"), id: "r", fills: [{ type: "solid", color: "#112233" }], blendMode: "multiply" as const };
+  const stored = { ...blank, nodes: [painted] };
+
+  it("ignores documents that only have the legacy singular paint", () => {
+    const legacy = { ...blank, nodes: [{ ...createShape(blank, "rect"), id: "r", fill: "#112233" }] };
+    expect(paintStateWouldChange(legacy, blank)).toBe(false);
+  });
+
+  it("allows a save that keeps every stored paint setting", () => {
+    expect(paintStateWouldChange(stored, { ...stored, background: { color: "#000000" } })).toBe(false);
+  });
+
+  it("refuses a save that removes, changes or empties a stored paint setting", () => {
+    expect(paintStateWouldChange(stored, blank)).toBe(true);
+    expect(paintStateWouldChange(stored, { ...stored, nodes: [{ ...painted, fills: [] }] })).toBe(true);
+    expect(paintStateWouldChange(stored, { ...stored, nodes: [{ ...painted, blendMode: "screen" }] })).toBe(true);
+    expect(paintStateWouldChange({ ...stored, nodes: [{ ...painted, fills: [] }] }, blank)).toBe(true); // [] is a setting too
+  });
+
+  it("tracks slide position in a carousel, not only the node id", () => {
+    const deck = (second: unknown[]) => ({ schemaVersion: 2, format: "carousel", width: 100, height: 100, background: { color: "#FFFFFF" }, slides: [{ id: "one", nodes: [] }, { id: "two", nodes: second }] });
+    expect(paintStateWouldChange(deck([painted]), deck([painted]))).toBe(false);
+    expect(paintStateWouldChange(deck([painted]), deck([]))).toBe(true);
+    expect(paintStateWouldChange(deck([painted]), { ...blank, nodes: [painted] })).toBe(true);
   });
 });

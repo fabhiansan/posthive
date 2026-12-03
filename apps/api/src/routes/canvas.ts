@@ -36,6 +36,7 @@ import {
   instanceOverrides,
   isCanvasDeck,
   overrideAssetIds,
+  paintStateWouldChange,
   parseLimit,
   publishBody,
   readCanvasDeck,
@@ -411,6 +412,15 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     if (assetIds.length > 0) {
       const owned = await prisma.designAsset.count({ where: { id: { in: assetIds }, workspaceId } });
       if (owned !== assetIds.length) return reply.status(400).send({ error: "An image in this design is not available in this workspace.", code: "UNKNOWN_ASSET" });
+    }
+
+    // An editor from before paint arrays can read a design and save it without the arrays it does not know. Claiming
+    // the capability skips this read; a stale client that would drop existing paint is refused instead of losing it.
+    if (req.headers["x-canvas-paint"] !== "1") {
+      const stored = await prisma.design.findFirst({ where: { id, workspaceId, kind: KIND }, select: { document: true } });
+      if (stored && paintStateWouldChange(stored.document, document)) {
+        return reply.status(409).send({ error: "This design has paint settings from a newer editor. Reload the page before saving so they are not lost.", code: "PAINT_CLIENT_STALE" });
+      }
     }
 
     const { count } = await prisma.$transaction(async (tx) => {

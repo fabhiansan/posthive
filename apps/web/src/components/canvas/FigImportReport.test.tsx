@@ -36,7 +36,8 @@ describe("Figma import report", () => {
     expect(text).toContain("4 clips applied");
     expect(text).toContain("10 warnings");
     expect(text).toContain("clippath (GROUP) ×2");
-    expect(text).toContain("Gradients approximated by a solid colour (6), Unsupported masks left unclipped (4)");
+    expect(text).toContain("Unsupported paints approximated by a solid colour (6), Unsupported masks left unclipped (4)");
+    expect(text).not.toContain("Gradients approximated");
     expect(text).toContain("3 more warning rows not listed.");
     expect(text).toContain("approximations are listed above");
     expect(text).not.toContain("nothing was approximated silently");
@@ -55,8 +56,32 @@ describe("Figma import report", () => {
 
     const text = document.body.textContent ?? "";
     expect(text).toContain("Odd new code (5)");
-    expect(text).toContain("Blend modes not applied (2)");
+    expect(text).toContain("Unsupported blend modes not applied (2)");
     expect(text).not.toContain("more warning rows not listed");
+  });
+
+  it("names the paint and blend warnings and counts native gradients when the API sends them", () => {
+    const codes = {
+      "blend-mode-approximated": 7,
+      "paint-blend-mode": 6,
+      "unsupported-stroke": 5,
+      "container-paint-dropped": 4,
+      "unsupported-fill": 3,
+      "mixed-image-fill": 2,
+    };
+    seed({ ...base, counts: { ...base.counts, gradientPaints: 7 }, warnings: [], warningSummary: { countByCode: codes, omittedWarnings: 0 } });
+    render(<FigImportReport designId="d1" />);
+
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("7 gradients imported natively");
+    expect(text).toContain("Blend modes approximated (7), Per-paint blend modes ignored (6), Inside and outside strokes drawn centred (5), Group and frame fills and strokes not imported (4)");
+    expect(text).toContain("and 2 more kinds");
+  });
+
+  it("shows no gradient count for a report that has none", () => {
+    seed({ ...base, warnings: [], warningSummary: { countByCode: {}, omittedWarnings: 0 } });
+    render(<FigImportReport designId="d1" />);
+    expect(document.body.textContent).not.toContain("imported natively");
   });
 
   it("handles a report with nothing unsupported and no warnings", () => {

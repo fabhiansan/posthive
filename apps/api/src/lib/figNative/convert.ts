@@ -1,6 +1,10 @@
-import { LIMITS } from "../canvas.js";
+import { BLEND_MODES, LIMITS } from "../canvas.js";
 import { FigNativeError } from "./types.js";
 import type {
+  CanvasBlendMode,
+  CanvasGradientStop,
+  CanvasPaint,
+  CanvasStrokePaint,
   ClipShape,
   ConversionPlan,
   FigCanvasDraft,
@@ -11,6 +15,7 @@ import type {
   FigIrNode,
   FigIrPaint,
   FigIrStroke,
+  FigIrTransform,
   FrameSummary,
   ImportWarning,
   UnsupportedRecord,
@@ -86,18 +91,17 @@ function makeId(raw: string, used: Set<string>): string {
   return id;
 }
 
+type Warn = (code: string, message: string) => void;
+
 function visibleFills(node: FigIrNode): FigIrPaint[] {
   return node.fills.filter((fill) => fill.visible);
-}
-
-function bottomSolid(node: FigIrNode): FigIrPaint | null {
-  return visibleFills(node).find((fill) => fill.type === "SOLID" && fill.color) ?? null;
 }
 
 function visibleStrokes(node: FigIrNode): FigIrStroke[] {
   return node.strokes.filter((stroke) => stroke.visible);
 }
 
+/** An image layer keeps one plain solid stroke (it has no paint arrays). */
 function solidStroke(node: FigIrNode): FigIrStroke | null {
   return visibleStrokes(node).find((stroke) => stroke.type === "SOLID" && stroke.color) ?? null;
 }
@@ -106,27 +110,131 @@ function colourAlpha(fill: FigIrPaint | FigIrStroke): number {
   return clamp((fill.color?.a ?? 1) * fill.opacity, 0, 1);
 }
 
-/** A solid keeps its colour; any other paint's `color` is an opaque base, so use its first visible stop. */
-function paintColour(paint: FigIrPaint): FigIrColor | null {
-  if (paint.type === "SOLID") return paint.color ?? paint.stops[0] ?? null;
-  const visible = paint.stops.find((stop) => Number.isFinite(stop.a) && stop.a > 0);
-  return visible ?? paint.stops[0] ?? paint.color;
+const APPROXIMATED_BLEND: Record<string, CanvasBlendMode> = { LINEAR_BURN: "multiply", LINEAR_DODGE: "screen" };
+
+/** Figma's blend mode as a Canvas one: same name, a close one (warned), or none (warned). Normal and pass-through store nothing. */
+export function blendOf(mode: string | null, warn: Warn): CanvasBlendMode | undefined {
+  if (!mode || mode === "NORMAL" || mode === "PASS_THROUGH") return undefined;
+  const same = mode.toLowerCase().replaceAll("_", "-");
+  if ((BLEND_MODES as readonly string[]).includes(same)) return same as CanvasBlendMode;
+  const near = APPROXIMATED_BLEND[mode];
+  if (near) {
+    warn("blend-mode-approximated", `Blend mode ${mode} was approximated by ${near}.`);
+    return near;
+  }
+  warn("blend-mode", `Blend mode ${mode} is not supported.`);
+  return undefined;
 }
 
-function fallbackMessage(paint: FigIrPaint, what: string): string {
-  const first = paint.type.startsWith("GRADIENT_") ? "first visible stop" : "first colour";
-  return `A ${paint.type} ${what}was approximated by its ${first} ${hex(paintColour(paint))}.`;
+// `+ 0` turns -0 into 0.
+const unit6 = (value: number) => Math.round(value * 1e6) / 1e6 + 0;
+const IDENTITY: FigIrTransform = { m00: 1, m01: 0, m02: 0, m10: 0, m11: 1, m12: 0 };
+const pointOk = (value: number) => Number.isFinite(value) && value >= LIMITS.gradientPoint.min && value <= LIMITS.gradientPoint.max;
+
+/**
+ * Figma's paint transform maps the layer's unit box to gradient space, where a linear gradient's parameter is the first
+ * coordinate: t = m00·u + m01·v + m02 with (u, v) = (x/w, y/h). Its t=0 and t=1 points, in the layer's pixels and then
+ * normalized to the box, are the stored start and end (any skew only changes the perpendicular, which a linear gradient ignores).
+ */
+export function linearGeometry(t: FigIrTransform, w: number, h: number): { start: { x: number; y: number }; end: { x: number; y: number } } | null {
+  const gx = t.m00 / w;
+  const gy = t.m01 / h;
+  const n = gx * gx + gy * gy;
+  if (!(n > 0)) return null;
+  const ax = (-t.m02 * gx) / n;
+  const ay = (-t.m02 * gy) / n;
+  const [sx, sy, ex, ey] = [ax / w, ay / h, (ax + gx / n) / w, (ay + gy / n) / h].map(unit6);
+  if (![sx, sy, ex, ey].every(pointOk) || (Math.abs(sx - ex) <= 1e-6 && Math.abs(sy - ey) <= 1e-6)) return null;
+  return { start: { x: sx, y: sy }, end: { x: ex, y: ey } };
 }
 
-function paintAlpha(paint: FigIrPaint): number {
-  return clamp((paintColour(paint)?.a ?? 1) * paint.opacity, 0, 1);
+/** A radial gradient is a circle in the layer's pixels only when the transform keeps both axes perpendicular and equal (1%). */
+export function radialGeometry(t: FigIrTransform, w: number, h: number): { center: { x: number; y: number }; radius: number } | null {
+  const c1x = t.m00 / w;
+  const c1y = t.m10 / w;
+  const c2x = t.m01 / h;
+  const c2y = t.m11 / h;
+  const l1 = Math.hypot(c1x, c1y);
+  const l2 = Math.hypot(c2x, c2y);
+  if (!(l1 > 0) || !(l2 > 0)) return null;
+  if (Math.abs(l1 - l2) > 0.01 * Math.max(l1, l2) || Math.abs(c1x * c2x + c1y * c2y) > 0.01 * l1 * l2) return null;
+  const det = c1x * c2y - c2x * c1y;
+  const bx = 0.5 - t.m02;
+  const by = 0.5 - t.m12;
+  const px = (bx * c2y - c2x * by) / det;
+  const py = (c1x * by - c1y * bx) / det;
+  const x = unit6(px / w);
+  const y = unit6(py / h);
+  const radius = unit6(0.5 / ((l1 + l2) / 2) / Math.max(w, h));
+  if (!pointOk(x) || !pointOk(y) || !(radius >= LIMITS.radialRadius.min && radius <= LIMITS.radialRadius.max)) return null;
+  return { center: { x, y }, radius };
 }
 
-/** A gradient's first stop, so a layer with no solid paint is visible instead of disappearing. */
-function gradientFallback(fills: FigIrPaint[]): FigIrPaint | null {
-  const gradient = fills.find((fill) => fill.type.startsWith("GRADIENT_") && fill.stops.length > 0);
-  if (gradient) return gradient;
-  return fills.find((fill) => fill.type !== "SOLID" && fill.type !== "IMAGE" && fill.stops.length > 0) ?? null;
+function solidPaint(color: FigIrColor, alpha: number): CanvasPaint {
+  const opacity = round(clamp(alpha, 0, 1), 4);
+  return { type: "solid", color: hex(color), ...(opacity < 1 ? { opacity } : {}) };
+}
+
+/**
+ * One visible Figma paint as a Canvas paint. Solid and linear gradients are exact; a radial one only when it is a circle;
+ * any other gradient (or one whose geometry does not fit) becomes a solid of its first visible stop with a warning. An
+ * image paint is never a paint here, and a paint with no stop to borrow a colour from is dropped (warned). Never black, never silent.
+ */
+function convertPaint(p: FigIrPaint, w: number, h: number, what: string, node: FigIrNode, warn: Warn): CanvasPaint | null {
+  const opacity = round(clamp(p.opacity, 0, 1), 4);
+  if (p.blendMode && p.blendMode !== "NORMAL" && p.blendMode !== "PASS_THROUGH") {
+    warn("paint-blend-mode", `A ${what} blend mode (${p.blendMode}) was ignored; the paint was drawn normally.`);
+  }
+  if (p.type === "SOLID") return p.color ? solidPaint(p.color, p.color.a * opacity) : null;
+  if (p.type === "IMAGE") {
+    warn("unsupported-fill", `Not imported: an image ${what} on this layer.`);
+    return null;
+  }
+  if (p.stops.length > LIMITS.gradientStops.max) {
+    throw new FigNativeError("FIG_LIMIT", 422, `The layer “${node.name || node.id}” has a gradient with ${p.stops.length} stops; the limit is ${LIMITS.gradientStops.max}.`, {
+      nodeId: node.id,
+      nodeName: node.name,
+      kind: "gradientStops",
+      count: p.stops.length,
+      limit: LIMITS.gradientStops.max,
+    });
+  }
+  const linear = p.type === "GRADIENT_LINEAR";
+  if ((linear || p.type === "GRADIENT_RADIAL") && p.stops.length >= LIMITS.gradientStops.min) {
+    const stops: CanvasGradientStop[] = p.stops
+      .map((s) => ({ position: unit6(clamp(s.position, 0, 1)), color: hex(s.color), opacity: round(clamp(s.opacity, 0, 1), 4) }))
+      .sort((a, b) => a.position - b.position);
+    const t = p.gradientTransform ?? IDENTITY;
+    const extra = opacity < 1 ? { opacity } : {};
+    if (linear) {
+      const g = linearGeometry(t, w, h);
+      if (g) return { type: "linear-gradient", stops, ...g, ...extra };
+    } else {
+      const g = radialGeometry(t, w, h);
+      if (g) return { type: "radial-gradient", stops, ...g, ...extra };
+    }
+  }
+  const stop = p.stops.find((s) => s.opacity > 0) ?? p.stops[0];
+  if (!stop) {
+    warn("unsupported-fill", `Not imported: ${p.type} ${what}.`);
+    return null;
+  }
+  warn("unsupported-fill-fallback", `A ${p.type} ${what} was approximated by its first visible stop ${hex(stop.color)}.`);
+  return solidPaint(stop.color, stop.opacity * opacity);
+}
+
+/** The canonical stored form: exactly one opaque solid fill is `fill`, exactly one opaque centred solid stroke is `stroke` + `strokeWidth`; all else is the arrays. */
+function storePaints(fills: CanvasPaint[], strokes: CanvasStrokePaint[]): Pick<FigDraftNode, "fill" | "fills" | "stroke" | "strokeWidth" | "strokes"> {
+  const out: Pick<FigDraftNode, "fill" | "fills" | "stroke" | "strokeWidth" | "strokes"> = {};
+  const [first] = fills;
+  if (fills.length === 1 && first.type === "solid" && (first.opacity ?? 1) === 1) out.fill = first.color;
+  else if (fills.length > 0) out.fills = fills;
+  const [only] = strokes;
+  if (strokes.length === 1 && only.paint.type === "solid" && (only.paint.opacity ?? 1) === 1) {
+    out.stroke = only.paint.color;
+    out.strokeWidth = only.width;
+  } else if (strokes.length > 0) out.strokes = strokes;
+  return out;
 }
 
 /**
@@ -366,49 +474,58 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
     return value || undefined;
   };
 
-  const paintOf = (
-    node: FigIrNode,
-    opacity: number,
-  ): { fill?: string; stroke?: string; strokeWidth?: number; opacity: number } => {
-    const fills = visibleFills(node);
-    const solids = fills.filter((fill) => fill.type === "SOLID" && fill.color);
-    if (solids.length > 1) warn("multiple-fills", "Only the bottom solid fill was imported.", node);
-    const nonSolids = fills.filter((fill) => fill.type !== "SOLID" && fill.type !== "IMAGE");
-    const solid = solids.at(0) ?? null;
-    const fallback = solid ? null : gradientFallback(nonSolids);
-    if (!fallback && nonSolids.length > 0) warn("unsupported-fill", `Not imported: ${[...new Set(nonSolids.map((fill) => fill.type))].join(", ")} fill.`, node);
-    if (fallback) warn("unsupported-fill-fallback", fallbackMessage(fallback, "fill "), node);
-    const fill = solid ?? fallback;
-    const strokes = visibleStrokes(node);
-    if (strokes.length > 1) warn("multiple-strokes", "Only one stroke was imported.", node);
-    const stroke = strokes.find((item) => item.type === "SOLID" && item.color) ?? null;
-    if (!stroke && strokes.length > 0) warn("unsupported-stroke", "A non-solid stroke was not imported.", node);
-    if (stroke) {
-      if (stroke.align && stroke.align !== "CENTER") warn("stroke-align", "Stroke alignment is not supported.", node);
+  let totalPaints = 0;
+  let totalStops = 0;
+  let gradientPaints = 0;
+  const tooMany = (node: FigIrNode, kind: string, count: number, limit: number): never => {
+    throw new FigNativeError("FIG_LIMIT", 422, `The layer “${node.name || node.id}” has ${count} ${kind}; the limit is ${limit}.`, {
+      nodeId: node.id,
+      nodeName: node.name,
+      kind,
+      count,
+      limit,
+    });
+  };
+
+  /**
+   * Every visible fill and stroke in source order (first = bottom), in the stored form. Over a cap or the document budget the
+   * import is refused with the counts, never cut. Alpha stays on the paint: nothing is folded into the layer's opacity.
+   */
+  const paintsOf = (node: FigIrNode, box: { width: number; height: number }, opts: { text?: boolean; skipImage?: boolean } = {}) => {
+    const nodeWarn = (code: string, message: string) => warn(code, message, node);
+    const fills: CanvasPaint[] = [];
+    for (const fill of visibleFills(node)) {
+      if (fill.type === "IMAGE" && opts.skipImage) continue;
+      const converted = convertPaint(fill, box.width, box.height, opts.text ? "text fill" : "fill", node, nodeWarn);
+      if (converted) {
+        fills.push(converted);
+        if (converted.type !== "solid") gradientPaints++;
+      }
+    }
+    const strokes: CanvasStrokePaint[] = [];
+    for (const stroke of visibleStrokes(node)) {
+      const converted = convertPaint(stroke, box.width, box.height, "stroke", node, nodeWarn);
+      if (!converted) continue;
+      if (converted.type !== "solid") gradientPaints++;
+      if (stroke.align && stroke.align !== "CENTER") warn("unsupported-stroke", "Inside and outside strokes are not supported; the stroke was drawn centred.", node);
       if (stroke.dash.length > 0) warn("stroke-dash", "A dashed stroke was imported as solid.", node);
-      if ((stroke.color?.a ?? 1) * stroke.opacity < 0.999) warn("stroke-alpha", "Stroke transparency was not imported.", node);
+      const width = round(clamp(stroke.weight, LIMITS.strokeWidth.min, LIMITS.strokeWidth.max));
+      if (width !== round(stroke.weight)) warn("stroke-width-clamped", `Stroke width ${stroke.weight} was clamped to ${width}.`, node);
+      strokes.push({ paint: converted, width });
     }
-
-    let resultOpacity = opacity;
-    if (fill && paintAlpha(fill) < 0.999) {
-      if (stroke) warn("fill-alpha", "Fill transparency also faded the stroke.", node);
-      resultOpacity = round(clamp(opacity * paintAlpha(fill), 0, 1), 4);
+    if (fills.length > LIMITS.paints) tooMany(node, "fills", fills.length, LIMITS.paints);
+    if (strokes.length > LIMITS.strokes) tooMany(node, "strokes", strokes.length, LIMITS.strokes);
+    const stored = storePaints(fills, strokes);
+    totalPaints += (stored.fills?.length ?? 0) + (stored.strokes?.length ?? 0) + (stored.fill !== undefined ? 1 : 0) + (stored.stroke !== undefined ? 1 : 0);
+    const listed = [...(stored.fills ?? []), ...(stored.strokes ?? []).map((s) => s.paint)];
+    for (const p of listed) if (p.type !== "solid") totalStops += p.stops.length;
+    if (totalPaints > LIMITS.totalPaints) {
+      throw new FigNativeError("FIG_LIMIT", 422, `This frame has ${totalPaints} fills and strokes; the limit is ${LIMITS.totalPaints}.`, { kind: "totalPaints", count: totalPaints, limit: LIMITS.totalPaints });
     }
-
-    let strokeWidth: number | undefined;
-    if (stroke) {
-      const raw = stroke.weight;
-      const value = round(clamp(raw, LIMITS.strokeWidth.min, LIMITS.strokeWidth.max));
-      if (value !== round(raw)) warn("stroke-width-clamped", `Stroke width ${raw} was clamped to ${value}.`, node);
-      strokeWidth = value;
+    if (totalStops > LIMITS.totalGradientStops) {
+      throw new FigNativeError("FIG_LIMIT", 422, `This frame has ${totalStops} gradient stops; the limit is ${LIMITS.totalGradientStops}.`, { kind: "totalGradientStops", count: totalStops, limit: LIMITS.totalGradientStops });
     }
-
-    return {
-      fill: fill ? hex(paintColour(fill)) : undefined,
-      stroke: stroke ? hex(stroke.color) : undefined,
-      strokeWidth,
-      opacity: resultOpacity,
-    };
+    return stored;
   };
 
   /** The node's box as a clip: place() gives the rotated top-left, a clip wants the unrotated box rotating about its centre. */
@@ -480,7 +597,8 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
       recordUnsupported(node, "vector-no-network", sizeOf(node.id));
       return;
     }
-    if (node.blendMode && node.blendMode !== "NORMAL" && node.blendMode !== "PASS_THROUGH") warn("blend-mode", `Blend mode ${node.blendMode} is not supported.`, node);
+    const blendMode = blendOf(node.blendMode, (code, message) => warn(code, message, node));
+    const blend = blendMode ? { blendMode } : {};
     if (node.clipsContent && !CONTAINER_TYPES.has(node.type)) warn("clipping-not-supported", "Clipping is not supported.", node);
 
     if (node.type === "VECTOR" && node.vector) {
@@ -504,27 +622,25 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
       if (vector.vertexProps) warn("vector-vertex-props", "Per-vertex stroke caps, joins or handle settings were not imported.", node);
       if (vector.arc) warn("vector-arc", "Arc data was not imported; the traced outline was.", node);
       const dashBefore = countByCode["stroke-dash"] ?? 0;
-      const paint = paintOf(node, opacity);
-      // paintOf already warns for the stroke it imports; add the node's own dash pattern or a dashed stroke it did not pick.
-      const dashed = vector.dash || node.strokes.some((s) => s.visible && s.dash.length > 0);
-      if (dashed && (countByCode["stroke-dash"] ?? 0) === dashBefore) warn("stroke-dash", "A dashed stroke was imported as solid.", node);
+      const paint = paintsOf(node, geometry);
+      // paintsOf already warns for each stroke it imports; add the node's own dash pattern when none did.
+      if (vector.dash && (countByCode["stroke-dash"] ?? 0) === dashBefore) warn("stroke-dash", "A dashed stroke was imported as solid.", node);
       // shortcut: open sub-paths are drawn with the layer's fill too (Figma only strokes them), upgrade with a per-subpath fill flag if it shows.
       draft.push({
         ...base,
         type: "path",
-        opacity: paint.opacity,
         path: d,
         ...(vector.evenOdd ? { fillRule: "evenodd" as const } : {}),
-        fill: paint.fill,
-        stroke: paint.stroke,
-        strokeWidth: paint.strokeWidth,
+        ...paint,
+        ...blend,
         shadow: shadowOf(node, (code, message) => warn(code, message, node)),
       });
       return;
     }
 
     if (CONTAINER_TYPES.has(node.type)) {
-      const group: FigDraftNode = { ...base, type: "group" };
+      // A blended container is drawn isolated, so its children carry the inherited opacity and the container's own stays 1 (never twice).
+      const group: FigDraftNode = { ...base, ...(blendMode ? { opacity: 1 } : {}), ...blend, type: "group" };
       draft.push(group);
       groupNodes++;
       const mask = maskOf(node);
@@ -574,22 +690,12 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
       if (text.hasList) warn("text-list", "List formatting was imported as plain text.", node);
       if (text.hasTextPicture) warn("text-picture", "A text picture was not imported.", node);
       if (text.align === "JUSTIFIED") warn("text-justified", "Justified text was imported left-aligned.", node);
-      const solidFill = bottomSolid(node);
-      const otherFills = visibleFills(node).filter((item) => item.type !== "SOLID");
-      const fallback = solidFill ? null : gradientFallback(otherFills);
-      const fill = solidFill ?? fallback;
-      if (visibleFills(node).filter((item) => item.type === "SOLID").length > 1) warn("multiple-fills", "Only the bottom solid fill was imported.", node);
-      let nodeOpacity = opacity;
-      if (fill) nodeOpacity = round(clamp(opacity * paintAlpha(fill), 0, 1), 4);
-      if (!fallback && otherFills.length > 0) warn("unsupported-fill", "A non-solid text fill was not imported.", node);
-      if (fallback) warn("unsupported-fill-fallback", fallbackMessage(fallback, "text fill "), node);
+      const paint = paintsOf(node, geometry, { text: true });
       draft.push({
         ...base,
         type: "text",
-        opacity: nodeOpacity,
-        fill: fill ? hex(paintColour(fill)) : undefined,
-        stroke: solidStroke(node) ? hex(solidStroke(node)!.color) : undefined,
-        strokeWidth: solidStroke(node) ? round(clamp(solidStroke(node)!.weight, LIMITS.strokeWidth.min, LIMITS.strokeWidth.max)) : undefined,
+        ...paint,
+        ...blend,
         shadow: shadowOf(node, (code, message) => warn(code, message, node)),
         text: clean.text,
         fontFamily,
@@ -618,9 +724,10 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
       if (image.scaleMode === "CROP" || image.scaleMode === "TILE") {
         warn("image-scale-mode", `Image scale mode ${image.scaleMode} was imported as cover.`, node);
       }
-      if (visibleFills(node).some((fill) => fill.type !== "IMAGE")) warn("multiple-fills", "An image covers the other fills of this layer.", node);
+      if (visibleFills(node).some((fill) => fill.type !== "IMAGE")) warn("mixed-image-fill", "An image covers the other fills of this layer; only the image was imported.", node);
       draft.push({
         ...base,
+        ...blend,
         type: "image",
         imageHash: image.hash,
         fit: image.scaleMode === "FIT" ? "contain" : "cover",
@@ -642,14 +749,12 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
     }
 
     if (isRect || isEllipse) {
-      const paint = paintOf(node, opacity);
+      const paint = paintsOf(node, geometry, { skipImage: true });
       draft.push({
         ...base,
         type: isRect ? "rect" : "ellipse",
-        opacity: paint.opacity,
-        fill: paint.fill,
-        stroke: paint.stroke,
-        strokeWidth: paint.strokeWidth,
+        ...paint,
+        ...blend,
         cornerRadius: isRect ? radiusOf(node) : undefined,
         shadow: shadowOf(node, (code, message) => warn(code, message, node)),
       });
@@ -707,6 +812,7 @@ export function convertFrameIr(ir: FigIrFrame, sha256: string): ConversionPlan {
       groupNodes,
       maskNodes,
       clippedContainers,
+      gradientPaints,
       warningCount,
     },
     timings: { loadPageMs: 0, buildIrMs: 0, convertMs: round(performance.now() - started, 1) },
