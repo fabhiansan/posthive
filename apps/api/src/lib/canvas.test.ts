@@ -24,8 +24,11 @@ import {
   encodeCursor,
   firstIssue,
   hasAdded,
+  hasPaintArrays,
   hiddenMessage,
   paintStateWouldChange,
+  paintWriteEnabled,
+  deckWriteEnabled,
   parseLimit,
   publishBody,
   readCanvasDeck,
@@ -1369,5 +1372,34 @@ describe("F4.3 paint compatibility", () => {
     expect(paintStateWouldChange(deck([painted]), deck([painted]))).toBe(false);
     expect(paintStateWouldChange(deck([painted]), deck([]))).toBe(true);
     expect(paintStateWouldChange(deck([painted]), { ...blank, nodes: [painted] })).toBe(true);
+  });
+
+  it("hasPaintArrays: true for the paint arrays and blend modes, false for the legacy singular paints", () => {
+    expect(hasPaintArrays(stored)).toBe(true);
+    expect(hasPaintArrays(blank)).toBe(false);
+    expect(hasPaintArrays({ ...blank, nodes: [{ ...createShape(blank, "rect"), id: "r", fill: "#112233", stroke: "#000000" }] })).toBe(false);
+    const deck = (first: unknown[]) => ({ schemaVersion: 2, format: "carousel", width: 100, height: 100, background: { color: "#FFFFFF" }, slides: [{ id: "one", nodes: first }, { id: "two", nodes: [] }] });
+    expect(hasPaintArrays(deck([painted]))).toBe(true);
+    expect(hasPaintArrays(deck([{ ...createShape(blank, "rect"), id: "r", fill: "#112233" }]))).toBe(false);
+  });
+
+  it("paintWriteEnabled reads CANVAS_PAINT_WRITE per call: on only for exactly \"1\"", () => {
+    delete process.env.CANVAS_PAINT_WRITE;
+    expect(paintWriteEnabled()).toBe(false);
+    for (const value of ["0", "true", "1 ", "01"]) {
+      process.env.CANVAS_PAINT_WRITE = value;
+      expect(paintWriteEnabled()).toBe(false);
+    }
+    process.env.CANVAS_PAINT_WRITE = "1";
+    expect(paintWriteEnabled()).toBe(true);
+    delete process.env.CANVAS_PAINT_WRITE;
+  });
+
+  it("deckWriteEnabled keeps CANVAS_DECK_WRITE default on", () => {
+    delete process.env.CANVAS_DECK_WRITE;
+    expect(deckWriteEnabled()).toBe(true);
+    process.env.CANVAS_DECK_WRITE = "0";
+    expect(deckWriteEnabled()).toBe(false);
+    delete process.env.CANVAS_DECK_WRITE;
   });
 });

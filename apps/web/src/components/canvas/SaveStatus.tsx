@@ -6,6 +6,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/Spinner";
 import type { AutosaveInfo } from "@/lib/autosave";
+import { PAINT_CLIENT_STALE_MESSAGE, PAINT_WRITE_DISABLED_MESSAGE } from "@/lib/autosave";
 import { cn } from "@/lib/cn";
 
 // On a narrow screen the words give way to their icon (the text stays for screen readers), so the state never disappears.
@@ -80,14 +81,23 @@ export function SaveStatus({ info, onRetry }: { info: AutosaveInfo; onRetry(): v
 export const needsBanner = (state: AutosaveInfo["state"]): boolean => state === "conflict" || state === "deleted" || state === "archived" || state === "forbidden" || state === "session";
 
 /** What the person must know when saving has stopped for good: a notice under the top bar, with the way out. */
-export function SaveBanner({ state, onReload, onRetry }: { state: AutosaveInfo["state"]; onReload(): void; onRetry(): void }) {
+export function SaveBanner({ state, message, onReload, onRetry }: { state: AutosaveInfo["state"]; message?: string; onReload(): void; onRetry(): void }) {
   if (state === "conflict") {
+    // A 409 with a paint-gate code has its own words; anything else is the generic conflict copy.
+    const stale = message === PAINT_CLIENT_STALE_MESSAGE;
+    const paintOff = message === PAINT_WRITE_DISABLED_MESSAGE;
     return (
       <Alert variant="warning">
         <TriangleAlertIcon />
-        <AlertTitle>This design was changed somewhere else</AlertTitle>
+        <AlertTitle>{stale ? "This design was changed by a newer version" : paintOff ? "Paint editing is temporarily read-only" : "This design was changed somewhere else"}</AlertTitle>
         <AlertDescription>
-          <p>Your changes here are not saved, and saving is paused so that nothing is overwritten. Reload to see the latest version: your unsaved changes here are discarded. You can still export this one.</p>
+          {stale ? (
+            <p>Reload before saving. Your unsaved changes here are discarded.</p>
+          ) : paintOff ? (
+            <p>Saving is paused while the new version rolls out. Reload for the current version.</p>
+          ) : (
+            <p>Your changes here are not saved, and saving is paused so that nothing is overwritten. Reload to see the latest version: your unsaved changes here are discarded. You can still export this one.</p>
+          )}
           <Button size="sm" variant="secondary" onClick={onReload}>
             Reload latest
           </Button>

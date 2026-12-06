@@ -679,6 +679,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await app.close();
   fs.rmSync(dir, { recursive: true, force: true });
+  delete process.env.CANVAS_PAINT_WRITE;
 });
 beforeEach(() => {
   h.authed = true;
@@ -702,6 +703,8 @@ beforeEach(() => {
   h.clock = 0;
   h.createFails = false;
   h.decidedPost = null;
+  // F4.3 paint writes are on for these tests: the paint tests below save paint arrays as the enabled editor does.
+  process.env.CANVAS_PAINT_WRITE = "1";
   for (const fn of [...Object.values(db.design), ...Object.values(db.template), ...Object.values(db.designRevision), ...Object.values(db.designSubmission), ...Object.values(db.designReviewRequest), db.workspaceMember.count, db.user.findMany, db.$transaction, db.$queryRaw]) fn.mockClear();
   db.designAsset.count.mockClear();
   db.designAsset.findFirst.mockClear();
@@ -1508,6 +1511,61 @@ describe("PUT /canvas/designs/:id", () => {
     const res = await put("d1", { version: 1, document: { ...BLANK_DOCUMENT, source: { kind: "x".repeat(1_100_000) } } });
     expect(res.statusCode).toBe(413);
     expect(db.design.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+// F4.3 paint write gate: while CANVAS_PAINT_WRITE is off, only a save that carries the new paint arrays is refused;
+// a legacy document (only fill/stroke) still saves, and nothing is written when the answer is no.
+describe("F4.3 paint write gate (CANVAS_PAINT_WRITE)", () => {
+  const solid = { type: "solid" as const, color: "#112233" };
+  const painted = () => docOf(textLayer("t1", { permission: "text", fills: [solid], blendMode: "multiply" }));
+  const legacy = () => docOf(textLayer("t1", { permission: "text", fill: "#112233" }));
+
+  it("refuses a paint write with 409 PAINT_WRITE_DISABLED when the flag is unset, and writes nothing", async () => {
+    delete process.env.CANVAS_PAINT_WRITE;
+    seedDesign({ id: "d1", version: 3, document: BLANK_DOCUMENT });
+    const res = await put("d1", { version: 3, document: painted() });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: "PAINT_WRITE_DISABLED" });
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+    expect(db.design.findFirst).not.toHaveBeenCalled(); // refused before any read
+    expect(h.designs[0]).toMatchObject({ version: 3, document: BLANK_DOCUMENT });
+  });
+
+  it("refuses with the flag at 0 and saves the same document with it at 1", async () => {
+    process.env.CANVAS_PAINT_WRITE = "0";
+    seedDesign({ id: "d1" });
+    expect((await put("d1", { version: 1, document: painted() })).statusCode).toBe(409);
+    expect(h.designs[0].version).toBe(1);
+    process.env.CANVAS_PAINT_WRITE = "1";
+    expect((await put("d1", { version: 1, document: painted() })).statusCode).toBe(200);
+    expect(h.designs[0]).toMatchObject({ version: 2, document: painted() });
+  });
+
+  it("still saves a legacy document (only fill) with the flag off", async () => {
+    delete process.env.CANVAS_PAINT_WRITE;
+    seedDesign({ id: "d1" });
+    const res = await put("d1", { version: 1, document: legacy() });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ version: 2 });
+    expect(h.designs[0]).toMatchObject({ version: 2, document: legacy() });
+  });
+
+  it("refuses paint arrays on a carousel slide with the flag off, and lets a legacy deck save", async () => {
+    delete process.env.CANVAS_PAINT_WRITE;
+    seedDesign({ id: "d1" });
+    const deck = (nodes: unknown[]) => ({ schemaVersion: 2, format: "carousel", slideIds: ["s1", "s2"], slides: [{ ...BLANK_DOCUMENT, nodes }, { ...BLANK_DOCUMENT, nodes: [] }] });
+    expect((await put("d1", { version: 1, document: deck([textLayer("t1", { permission: "text", fills: [solid], blendMode: "multiply" })]) })).json()).toMatchObject({ code: "PAINT_WRITE_DISABLED" });
+    expect((await put("d1", { version: 1, document: deck([textLayer("t1", { permission: "text", fill: "#112233" })]) })).statusCode).toBe(200);
+  });
+
+  it("publishing a legacy design freezes a document with no paint arrays, with the flag off", async () => {
+    delete process.env.CANVAS_PAINT_WRITE;
+    seedDesign({ id: "d1", version: 1, document: legacy() });
+    const res = await publish("d1", { version: 1 });
+    expect(res.statusCode).toBe(201);
+    const document = h.revisions[0].document as { nodes: Array<Record<string, unknown>> };
+    for (const node of document.nodes) expect(Object.keys(node)).toEqual(expect.not.arrayContaining(["fills", "strokes", "blendMode"]));
   });
 });
 

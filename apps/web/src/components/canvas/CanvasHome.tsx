@@ -10,6 +10,7 @@ import { useToast } from "@/components/Toast";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { canvasProblem, createDesign, deleteDesign, DESIGN_LIST_MAX, listDesigns, type DesignSummary } from "@/lib/canvas";
+import { useCapabilities } from "@/lib/capabilities";
 import { useBootNone } from "./CanvasBoot";
 import { FigImportDialog } from "./FigImportDialog";
 import { ReviewIndicator } from "./ReviewIndicator";
@@ -28,6 +29,8 @@ export function CanvasHome() {
   const [creating, setCreating] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [doomed, setDoomed] = useState<DesignSummary | null>(null);
+  // A read-only paint rollout hides the import (F4.3): the capabilities are frozen at the tab's first /health answer.
+  const { paintWrite } = useCapabilities();
 
   useEffect(() => {
     let live = true;
@@ -73,9 +76,11 @@ export function CanvasHome() {
         <h1 className="type-body-sb-m text-fg">Canvas</h1>
         <div className="ml-auto flex items-center gap-2">
           <ReviewIndicator />
-          <Button size="sm" variant="secondary" onClick={() => setImportOpen(true)}>
-            <FileUpIcon /> Import from Figma
-          </Button>
+          {paintWrite && (
+            <Button size="sm" variant="secondary" onClick={() => setImportOpen(true)}>
+              <FileUpIcon /> Import from Figma
+            </Button>
+          )}
           <Button size="sm" onClick={create} disabled={creating}>
             {creating ? <Spinner size="sm" label="Creating" /> : <PlusIcon />} New design
           </Button>

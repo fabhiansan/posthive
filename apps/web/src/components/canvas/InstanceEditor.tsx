@@ -551,7 +551,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
         onRename={rename}
         nameMaxLength={LIMITS.designName.max}
         status={<SaveStatus info={autosave.info} onRetry={autosave.retry} />}
-        banner={needsBanner(autosave.info.state) ? <SaveBanner state={autosave.info.state} onReload={autosave.reload} onRetry={autosave.retry} /> : undefined}
+        banner={needsBanner(autosave.info.state) ? <SaveBanner state={autosave.info.state} message={autosave.info.message} onReload={autosave.reload} onRetry={autosave.retry} /> : undefined}
         onBeforeLeave={beforeLeave}
         propertiesSignal={textSignal}
         toolbar={

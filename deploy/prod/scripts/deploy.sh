@@ -32,6 +32,7 @@ git diff --quiet && git diff --cached --quiet \
 git fetch --quiet origin "$BRANCH"
 CURRENT="$(git rev-parse HEAD)"
 TARGET="$(git rev-parse "origin/$BRANCH")"
+export GIT_SHA="$TARGET"
 if [ "$TARGET" = "$CURRENT" ]; then
   echo "already at $BRANCH ${CURRENT:0:7}; nothing to deploy"
   exit 0

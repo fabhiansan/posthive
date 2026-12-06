@@ -23,6 +23,8 @@ import { WorkspaceProvider } from "../context/WorkspaceContext";
 import { AppShell } from "../components/AppShell";
 import { Toaster } from "@/components/ui/sonner";
 import { TrackingProvider } from "../components/TrackingProvider";
+import { CapabilitiesProvider } from "@/lib/capabilities";
+import { ReloadBanner } from "@/components/ReloadBanner";
 
 const OG_BASE = process.env.NEXT_PUBLIC_WEB_URL || "https://posthive.co";
 
@@ -124,14 +126,17 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
       </head>
       <body className="h-full font-sans antialiased">
-        <AuthProvider>
-          <WorkspaceProvider>
-            <TrackingProvider>
-              <AppShell>{children}</AppShell>
-            </TrackingProvider>
-          </WorkspaceProvider>
-        </AuthProvider>
-        <Toaster />
+        <CapabilitiesProvider>
+          <AuthProvider>
+            <WorkspaceProvider>
+              <TrackingProvider>
+                <AppShell>{children}</AppShell>
+              </TrackingProvider>
+            </WorkspaceProvider>
+          </AuthProvider>
+          <ReloadBanner />
+          <Toaster />
+        </CapabilitiesProvider>
         <Analytics />
         <Script id="posthive-console" strategy="afterInteractive">{`
           console.log('%c Lilt ','background:#5b63d3;color:#fff;font-size:16px;font-weight:700;padding:6px 14px;border-radius:6px;font-family:sans-serif;');

@@ -67,6 +67,7 @@ import { feedbackRoutes } from "./routes/feedback.js";
 import { aiRoutes } from "./routes/ai.js";
 import { accountGroupRoutes } from "./routes/accountGroups.js";
 import { canvasRoutes } from "./routes/canvas.js";
+import { deckWriteEnabled, paintWriteEnabled } from "./lib/canvas.js";
 import { designExportRoutes } from "./routes/designExport.js";
 import { publicUploadsStatic } from "./lib/canvasAssets.js";
 import { withAuth } from "./lib/auth/withAuth.js";
@@ -222,7 +223,7 @@ async function main() {
   await app.register(accountGroupRoutes);
   await app.register(canvasRoutes, { storage });
 
-  app.get("/health", async () => ({ ok: true }));
+  app.get("/health", async () => ({ ok: true, build: process.env.GIT_SHA ?? null, paintWrite: paintWriteEnabled(), deckWrite: deckWriteEnabled() }));
 
   // Admin — manually trigger cleanup (dev + admin only)
   app.post("/admin/run-cleanup", async (req, reply) => {

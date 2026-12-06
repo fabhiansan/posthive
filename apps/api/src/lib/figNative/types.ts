@@ -17,6 +17,8 @@ export type FigNativeErrorCode =
   | "FIG_FRAME_LIMIT"
   | "FIG_TEXT_LIMIT"
   | "FIG_FRAME_TOO_LARGE"
+  // The F4.3 paint gate, raised by the convert route: not a Figma failure, but it flows through the same refusal path.
+  | "PAINT_WRITE_DISABLED"
   | "FIG_CONVERT_FAILED";
 
 export class FigNativeError extends Error {

@@ -12,8 +12,10 @@ RUN pnpm install --frozen-lockfile --filter web...
 # NEXT_PUBLIC_* vars are baked at build time
 ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_WEB_URL
+ARG GIT_SHA
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 ENV NEXT_PUBLIC_WEB_URL=$NEXT_PUBLIC_WEB_URL
+ENV NEXT_PUBLIC_BUILD_ID=$GIT_SHA
 
 COPY apps/canvas ./apps/canvas
 COPY apps/web ./apps/web

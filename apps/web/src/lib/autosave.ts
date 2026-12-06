@@ -90,13 +90,27 @@ const HALT_MESSAGE: Record<Halt, string> = {
   session: "Your session ended, so this could not be saved.",
 };
 
+/** A 409 that says the stored design was written by a newer version of the app (the paint rollout gate). */
+export const PAINT_CLIENT_STALE_CODE = "PAINT_CLIENT_STALE";
+export const PAINT_CLIENT_STALE_MESSAGE = "This design was changed by a newer version. Reload before saving.";
+/** A 409 that says paint writes are closed (Stage 1, or an old tab the server refuses). */
+export const PAINT_WRITE_DISABLED_CODE = "PAINT_WRITE_DISABLED";
+export const PAINT_WRITE_DISABLED_MESSAGE = "Paint editing is temporarily read-only while the new version rolls out.";
+
+/** A 409 conflict code's own words; anything unmapped keeps the generic conflict copy. */
+const CONFLICT_MESSAGE: Record<string, string> = {
+  [PAINT_CLIENT_STALE_CODE]: PAINT_CLIENT_STALE_MESSAGE,
+  [PAINT_WRITE_DISABLED_CODE]: PAINT_WRITE_DISABLED_MESSAGE,
+};
+
 /** What an error from the save request means. No status at all is a network failure. */
 function judge(err: unknown): Verdict {
   const status = (err as { status?: number } | null)?.status;
   const sent = (err as { data?: { error?: string } } | null)?.data?.error;
   const code = (err as { data?: { code?: string } } | null)?.data?.code;
   if (status === undefined) return { kind: "transient", message: "Couldn't reach the server." };
-  if (status === 409) return { kind: "conflict", message: HALT_MESSAGE.conflict };
+  if (status === 409)
+    return { kind: "conflict", message: (code !== undefined && CONFLICT_MESSAGE[code]) || HALT_MESSAGE.conflict };
   // A 404 is "gone" unless the server says it is archived: the design is still there, but frozen (phase 6).
   if (status === 404) return code === "DESIGN_ARCHIVED" ? { kind: "archived", message: HALT_MESSAGE.archived } : { kind: "deleted", message: HALT_MESSAGE.deleted };
   if (status === 403) return { kind: "forbidden", message: HALT_MESSAGE.forbidden };
@@ -114,6 +128,8 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
   let disposed = false;
   let busy = false; // a request (or the lookup after a 409) is in flight
   let halted: Halt | null = null;
+  /** An override of HALT_MESSAGE[halted]: a conflict whose words come from the server's error code. */
+  let haltMessage: string | undefined;
   let failure: { kind: "retrying" | "failed" | "rejected"; message: string } | null = null;
   let latest: Saved<D> | null = null;
   // Snapshots whose request got no answer (a network error, a 5xx): the server may have stored any of them. A 409
@@ -130,7 +146,7 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
 
   const isDirty = () => current.doc !== saved.doc || current.name !== saved.name;
   const stateNow = (): SaveState => halted ?? (busy ? "saving" : (failure?.kind ?? (isDirty() ? "dirty" : "saved")));
-  const infoNow = (): AutosaveInfo => ({ state: stateNow(), dirty: isDirty(), message: halted ? HALT_MESSAGE[halted] : failure?.message });
+  const infoNow = (): AutosaveInfo => ({ state: stateNow(), dirty: isDirty(), message: halted ? (haltMessage ?? HALT_MESSAGE[halted]) : failure?.message });
 
   function emit() {
     if (disposed) return; // never a state update (or a React render) after the editor is gone
@@ -161,13 +177,14 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
     deps.onAbandon?.(reason, { doc: current.doc, name: current.name }, message);
   }
 
-  function halt(kind: Halt) {
+  function halt(kind: Halt, message = HALT_MESSAGE[kind]) {
     halted = kind;
+    haltMessage = message;
     busy = false;
     clearTimers();
     emit();
     settle();
-    abandon(kind, HALT_MESSAGE[kind]);
+    abandon(kind, message);
   }
 
   function schedule() {
@@ -258,7 +275,7 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
         return;
       }
       latest = server;
-      halt("conflict");
+      halt("conflict", verdict.message);
       return;
     }
 
@@ -345,8 +362,10 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
 
     retry() {
       if (disposed) return;
-      if (halted === "session") halted = null;
-      else if (halted) return;
+      if (halted === "session") {
+        halted = null;
+        haltMessage = undefined;
+      } else if (halted) return;
       failure = null;
       retryCount = 0;
       pump();
@@ -365,6 +384,7 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
       abandoned = false;
       saved = next;
       current = { doc: next.doc, name: next.name };
+      haltMessage = undefined;
       emit();
       settle();
     },
@@ -380,7 +400,7 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
         clearTimers();
         return;
       }
-      if (halted) return abandon(halted, HALT_MESSAGE[halted]);
+      if (halted) return abandon(halted, haltMessage ?? HALT_MESSAGE[halted]);
       if (failure && failure.kind !== "retrying") return abandon(failure.kind === "failed" ? "network" : "rejected", failure.message);
       if (retryTimer === undefined) pump(); // dirty and idle: send the newest now (a waiting retry carries on by itself)
     },

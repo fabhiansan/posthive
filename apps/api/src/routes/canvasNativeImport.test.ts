@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   framesError: null as unknown,
   convertError: null as unknown,
   releaseError: null as unknown,
+  // A test replaces the conversion plan (null = the default one below).
+  plan: null as unknown,
   openInput: null as unknown,
   framesInput: null as unknown,
   convertInput: null as unknown,
@@ -55,7 +57,7 @@ vi.mock("../lib/figNative/session.js", () => ({
   convertImportFrame: async (id: string, scope: unknown, frameId: string) => {
     h.convertInput = { id, scope, frameId };
     if (h.convertError) throw h.convertError;
-    return plan;
+    return h.plan ?? plan;
   },
   releaseFigImport: async (id: string, scope: unknown) => {
     h.releaseInput = { id, scope };
@@ -163,6 +165,13 @@ beforeEach(() => {
   h.convertInput = null;
   h.persistInput = null;
   h.releaseInput = null;
+  h.plan = null;
+  // F4.3 paint writes are on by default here; the gate test unsets the flag for its own request.
+  process.env.CANVAS_PAINT_WRITE = "1";
+});
+
+afterAll(() => {
+  delete process.env.CANVAS_PAINT_WRITE;
 });
 
 describe("POST /canvas/imports", () => {
@@ -266,6 +275,22 @@ describe("POST /canvas/imports/:id/convert", () => {
     expect(response.json().code).toBe("INVALID_REQUEST");
     expect(h.convertInput).toBeNull();
     expect(h.releaseInput).toBeNull();
+  });
+
+  it("refuses a converted frame that carries paint arrays when CANVAS_PAINT_WRITE is off, and creates nothing", async () => {
+    delete process.env.CANVAS_PAINT_WRITE;
+    h.plan = {
+      ...plan,
+      document: {
+        ...plan.document,
+        nodes: [{ ...plan.document.nodes[0], fills: [{ type: "solid", color: "#112233" }], blendMode: "multiply" as never }],
+      },
+    };
+    const response = await app.inject({ method: "POST", url: "/canvas/imports/import-1/convert", payload: { frameId: "1:1" } });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ code: "PAINT_WRITE_DISABLED" });
+    expect(h.persistInput).toBeNull(); // no Design row, no assets
+    expect(h.releaseInput).not.toBeNull(); // the one-shot session still ends
   });
 });
 

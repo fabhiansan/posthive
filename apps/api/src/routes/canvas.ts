@@ -26,6 +26,7 @@ import {
   createInstanceBody,
   decodeCursor,
   deckManifestSchema,
+  deckWriteEnabled,
   designName,
   documentAssetIds,
   deriveSlideIds,
@@ -33,10 +34,12 @@ import {
   firstIssue,
   hiddenMessage,
   hasAdded,
+  hasPaintArrays,
   instanceOverrides,
   isCanvasDeck,
   overrideAssetIds,
   paintStateWouldChange,
+  paintWriteEnabled,
   parseLimit,
   publishBody,
   readCanvasDeck,
@@ -74,9 +77,13 @@ const STORAGE_UNSUPPORTED = {
 const DESIGN_LIST_MAX = 200;
 
 // Rolling out a new stored shape: readers in this build accept v1 and v2, so a v2 writer is safe once every instance runs
-// this build. Set CANVAS_DECK_WRITE=0 to keep carousel decks read-only while older instances are still being replaced.
-const DECK_WRITE = process.env.CANVAS_DECK_WRITE !== "0";
+// this build. deckWriteEnabled() reads CANVAS_DECK_WRITE per request; set CANVAS_DECK_WRITE=0 to keep carousel decks
+// read-only while older instances are still being replaced.
 const DECK_WRITE_OFF = refuse(409, "Carousel decks are read-only during this deployment. Try again once the rollout finishes.", "DECK_WRITE_DISABLED");
+// F4.3 paint arrays: while CANVAS_PAINT_WRITE is off, a write that carries fills/strokes/blendMode is refused, so an
+// instance whose readers predate F4.3 never stores a document they cannot render. A legacy document (only fill/stroke)
+// still passes. Revisions and submissions are composed on the server and are never gated.
+const PAINT_WRITE_OFF = refuse(409, "Paint settings (fills, strokes, blend modes) are read-only during this deployment. Try again once the rollout finishes.", "PAINT_WRITE_DISABLED");
 
 // A design as the editor and the designer's list read it (never the document, except GET one): which template it is
 // attached to, and its latest published revision, so the page can say whether Marketing could use it.
@@ -249,6 +256,13 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       const scope = { userId: getUser(req).id, workspaceId: getWorkspaceId(req) };
       try {
         const plan = await convertImportFrame(id, scope, body.frameId);
+        // The one write that bypasses the save gate: refuse before persistImportedDesign, so no Design row and no
+        // asset is created. The plan's document is a superset of the finalized one in paint keys (finalize only swaps
+        // an image hash for an asset id or drops the node), so this is the conservative check, and it covers the
+        // converted shape whatever the frame holds.
+        if (!paintWriteEnabled() && hasPaintArrays(plan.document)) {
+          throw new FigNativeError("PAINT_WRITE_DISABLED", 409, PAINT_WRITE_OFF.body.error);
+        }
         const saved = await persistImportedDesign({ workspaceId: scope.workspaceId, userId: scope.userId, plan, storage });
         return {
           designId: saved.designId,
@@ -405,7 +419,9 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     const parsed = saveBody.safeParse(req.body);
     if (!parsed.success) return reply.status(400).send(invalidBody(parsed.error));
     const { version, document, name } = parsed.data;
-    if (document.schemaVersion === 2 && !DECK_WRITE) return reply.status(DECK_WRITE_OFF.status).send(DECK_WRITE_OFF.body);
+    if (document.schemaVersion === 2 && !deckWriteEnabled()) return reply.status(DECK_WRITE_OFF.status).send(DECK_WRITE_OFF.body);
+    // Refused before any read or write, so nothing changes when the answer is no.
+    if (!paintWriteEnabled() && hasPaintArrays(document)) return reply.status(PAINT_WRITE_OFF.status).send(PAINT_WRITE_OFF.body);
 
     // Every save, not only a publish: an image layer may only point at an asset of this workspace.
     const assetIds = canvasAssetIds(document);
@@ -512,7 +528,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
           let manifest: unknown;
           let hidden: ReturnType<typeof buildManifest>["hidden"];
           if (carousel) {
-            if (!DECK_WRITE) return DECK_WRITE_OFF;
+            if (!deckWriteEnabled()) return DECK_WRITE_OFF;
             const deck = readCanvasDeck(design.document, template.slides ?? MIN_SLIDES);
             if (!deck) return refuse(400, "The saved design is not a valid carousel deck.", "INVALID_DOCUMENT");
             const expected = Math.min(MAX_SLIDES, Math.max(MIN_SLIDES, template.slides ?? MIN_SLIDES));

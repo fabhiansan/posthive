@@ -921,6 +921,17 @@ export function paintStateWouldChange(stored: unknown, incoming: unknown): boole
   return false;
 }
 
+/** True when a document carries any paint-array or blend-mode setting (`fills`, `strokes`, `blendMode`) — what the F4.3 paint gate refuses to write while CANVAS_PAINT_WRITE is off. Legacy `fill`/`stroke` are not part of this. */
+export function hasPaintArrays(document: unknown): boolean {
+  return paintRecords(document).size > 0;
+}
+
+// Feature flags are read per call, not once at startup: tests set and unset them, and a rollout flip needs no restart.
+/** CANVAS_PAINT_WRITE: exactly "1" turns the F4.3 paint writes on; unset or anything else keeps them off. */
+export const paintWriteEnabled = () => process.env.CANVAS_PAINT_WRITE === "1";
+/** CANVAS_DECK_WRITE: everything but "0" keeps carousel deck writes on. */
+export const deckWriteEnabled = () => process.env.CANVAS_DECK_WRITE !== "0";
+
 // ── Design name ─────────────────────────────────────────────────────────────
 
 export const DEFAULT_DESIGN_NAME = "Untitled design";

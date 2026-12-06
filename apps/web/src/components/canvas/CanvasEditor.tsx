@@ -4,7 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CanvasDocument, CanvasNode, CanvasStageHandle, ExportOptions, History, MoveTo, NodePatch } from "posthive-canvas";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useToast } from "@/components/Toast";
+import { InlineAlert } from "@/components/InlineAlert";
 import type { Saved } from "@/lib/autosave";
+import { useCapabilities } from "@/lib/capabilities";
 import { STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, canvasProblem, deleteSlideAt, designDeck, documentFonts, editorFonts, ensureFonts, getDesign, loadAsset, moveSlideBy, saveDesign, storedArt, uploadCanvasAsset, type CanvasDeck } from "@/lib/canvas";
 import type { CanvasEngine, LoadedDesign } from "./useCanvasBootstrap";
 import { CanvasShell } from "./CanvasShell";
@@ -50,6 +52,9 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
   const { CanvasStage, createDocument, createShape, createText, createImage, addNode, updateNode, removeNode, moveNode, nodeById, canAdd, cleanName, textRoom, editableLayers, groupBounds, moveSubtree, reorderSubtree, LIMITS } = engine;
   const { createHistory, commit, seal, undo, redo, canUndo, canRedo, ExportError } = engine;
   const toast = useToast();
+  // The paint capability of this tab's first /health answer: it never flips mid-session, so the editor keeps
+  // whatever it started with until the person reloads (the API gate is the authority either way).
+  const paintEditable = useCapabilities().paintWrite !== false;
 
   const carousel = design?.template?.format === "carousel";
   // A v1 design is one slide; a legacy carousel repeats that document for its template's slide count until it is edited.
@@ -304,7 +309,12 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
         banner={design ? (
           <>
             <FigImportReport designId={design.id} />
-            {needsBanner(autosave.info.state) && <SaveBanner state={autosave.info.state} onReload={autosave.reload} onRetry={autosave.retry} />}
+            {!paintEditable && (
+              <InlineAlert tone="warning" role="status">
+                Paint editing is temporarily read-only while the new version rolls out.
+              </InlineAlert>
+            )}
+            {needsBanner(autosave.info.state) && <SaveBanner state={autosave.info.state} message={autosave.info.message} onReload={autosave.reload} onRetry={autosave.retry} />}
           </>
         ) : undefined}
         onBeforeLeave={design ? beforeLeave : undefined}
@@ -368,7 +378,7 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
             onBackground={(color) => edit((d) => ({ ...d, background: { color } }), "background")}
             onSeal={() => setHistory(seal)}
             onDelete={remove}
-            paintEditable
+            paintEditable={paintEditable}
             focusTextSignal={textSignal}
             fonts={Object.keys(fonts)}
             limits={LIMITS}

@@ -1,12 +1,12 @@
 // The autosave controller, with fake timers and a request the test answers by hand. No DOM, no network.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createAutosave, sameJson, type AbandonReason, type AutosaveInfo, type Saved, type Snapshot } from "./autosave";
+import { createAutosave, PAINT_CLIENT_STALE_CODE, PAINT_CLIENT_STALE_MESSAGE, PAINT_WRITE_DISABLED_CODE, PAINT_WRITE_DISABLED_MESSAGE, sameJson, type AbandonReason, type AutosaveInfo, type Saved, type Snapshot } from "./autosave";
 
 type Doc = Record<string, unknown>;
 const D0: Doc = { n: 0 };
 const doc = (n: number): Doc => ({ n });
 
-const http = (status: number, error?: string) => Object.assign(new Error(error ?? `${status} error`), { status, data: { error } });
+const http = (status: number, error?: string, code?: string) => Object.assign(new Error(error ?? `${status} error`), { status, data: { error, code } });
 const offline = () => new TypeError("Failed to fetch");
 /** Lets answered promises run their handlers. */
 const settle = () => vi.advanceTimersByTimeAsync(0);
@@ -252,6 +252,38 @@ describe("a conflict (409)", () => {
     a.update(doc(3), "A");
     await vi.advanceTimersByTimeAsync(1500);
     expect(save).toHaveBeenLastCalledWith(7, { doc: doc(3), name: "A" });
+  });
+
+  it("a 409 that says the server was written by a newer build (PAINT_CLIENT_STALE) halts like a conflict, but with its own words", async () => {
+    const { a, requests, setServer, abandoned } = setup();
+    const theirs: Saved<Doc> = { version: 7, doc: doc(77), name: "A" };
+    setServer(theirs);
+    a.update(doc(1), "A");
+    await vi.advanceTimersByTimeAsync(1500);
+    requests[0].fail(http(409, "Newer build.", PAINT_CLIENT_STALE_CODE));
+    await settle();
+    expect(a.info.state).toBe("conflict"); // the conflict action is kept: no save, the server's version offered
+    expect(a.info.message).toBe(PAINT_CLIENT_STALE_MESSAGE); // never the generic conflict copy
+    expect(a.conflict).toBe(theirs);
+    a.reset(a.conflict!);
+    expect(a.info).toEqual({ state: "saved", dirty: false }); // the words clear with the halt
+    expect(abandoned).toEqual([]); // the editor is still here, so nothing was abandoned with the stale words
+  });
+
+  it("a 409 that says paint writes are closed (PAINT_WRITE_DISABLED) halts like a conflict, but with its own words", async () => {
+    const { a, requests, setServer, abandoned } = setup();
+    const theirs: Saved<Doc> = { version: 7, doc: doc(77), name: "A" };
+    setServer(theirs);
+    a.update(doc(1), "A");
+    await vi.advanceTimersByTimeAsync(1500);
+    requests[0].fail(http(409, "Paint writes are disabled.", PAINT_WRITE_DISABLED_CODE));
+    await settle();
+    expect(a.info.state).toBe("conflict"); // the conflict action is kept: no save, the server's version offered
+    expect(a.info.message).toBe(PAINT_WRITE_DISABLED_MESSAGE); // never the generic conflict copy
+    expect(a.conflict).toBe(theirs);
+    a.reset(a.conflict!);
+    expect(a.info).toEqual({ state: "saved", dirty: false }); // the words clear with the halt
+    expect(abandoned).toEqual([]);
   });
 
   it("is not a conflict when the earlier request did land and only its answer was lost", async () => {
