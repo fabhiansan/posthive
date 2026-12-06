@@ -19,6 +19,11 @@ interface InspectorProps {
   doc: CanvasDocument;
   selected: CanvasNode | undefined;
   /**
+   * The selected group's derived bounds (engine groupBounds), read-only: a group draws nothing itself, so its stored
+   * box, rotation and opacity are decorative and the editable controls are withheld. Undefined: nothing is shown.
+   */
+  groupBounds?: { x: number; y: number; width: number; height: number } | null;
+  /**
    * Changes the selected layer. Edits that share a `key` (typing, dragging a colour) undo as one step;
    * onSeal ends that run (a field lost focus).
    */
@@ -56,6 +61,7 @@ const blendLabel = (mode: string) => mode.charAt(0).toUpperCase() + mode.slice(1
 export function Inspector({
   doc,
   selected,
+  groupBounds: bounds,
   onPatch,
   onBackground,
   onSeal,
@@ -130,6 +136,29 @@ export function Inspector({
   };
   const hasFill = n.type === "rect" || n.type === "ellipse" || n.type === "text" || n.type === "path";
   const hasStroke = n.type === "rect" || n.type === "ellipse" || n.type === "path";
+  // A group blends only as a clipped or blended container (the renderer composites one); a plain group's blend does nothing.
+  const groupContainer = n.type === "group" && (n.clip !== undefined || n.blendMode !== undefined);
+  const blendField = (
+    <div className="flex min-w-0 flex-col gap-1">
+      <Label>Blend</Label>
+      {/* Absence means normal: the document never stores "normal". */}
+      <NativeSelect
+        size="sm"
+        data-testid="inspector-node-blend"
+        aria-label="Blend mode"
+        value={n.blendMode ?? ""}
+        onChange={(e) => {
+          onPatch({ blendMode: (e.target.value || undefined) as BlendMode | undefined }, key("blend"));
+          onSeal();
+        }}
+      >
+        <NativeSelectOption value="">Normal</NativeSelectOption>
+        {limits.blendModes.map((mode) => (
+          <NativeSelectOption key={mode} value={mode}>{blendLabel(mode)}</NativeSelectOption>
+        ))}
+      </NativeSelect>
+    </div>
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 p-4">
@@ -255,46 +284,42 @@ export function Inspector({
         </section>
       )}
 
-      <section className="flex flex-col gap-2">
-        <h3 className="section-label">Position and size</h3>
-        <div className="grid grid-cols-2 gap-2">
-          {num("x", n.x, limits.position, { label: "X" })}
-          {num("y", n.y, limits.position, { label: "Y" })}
-          {num("width", n.width, limits.size, { label: "Width" })}
-          {/* A text layer's height follows its text, so it is not a setting. */}
-          {text ? null : num("height", n.height, limits.size, { label: "Height" })}
-          {num("rotation", n.rotation, limits.rotation, { label: "Rotation" })}
-          <NumberField
-            label="Opacity %"
-            value={n.opacity * 100}
-            min={limits.opacity.min * 100}
-            max={limits.opacity.max * 100}
-            onChange={(v) => onPatch({ opacity: Math.round(v) / 100 }, key("opacity"))}
-            onSeal={onSeal}
-          />
-          {paintEditable && (
-            <div className="flex min-w-0 flex-col gap-1">
-              <Label>Blend</Label>
-              {/* Absence means normal: the document never stores "normal". */}
-              <NativeSelect
-                size="sm"
-                data-testid="inspector-node-blend"
-                aria-label="Blend mode"
-                value={n.blendMode ?? ""}
-                onChange={(e) => {
-                  onPatch({ blendMode: (e.target.value || undefined) as BlendMode | undefined }, key("blend"));
-                  onSeal();
-                }}
-              >
-                <NativeSelectOption value="">Normal</NativeSelectOption>
-                {limits.blendModes.map((mode) => (
-                  <NativeSelectOption key={mode} value={mode}>{blendLabel(mode)}</NativeSelectOption>
-                ))}
-              </NativeSelect>
+      {n.type === "group" ? (
+        <section className="flex flex-col gap-2">
+          <h3 className="section-label">Group bounds</h3>
+          {bounds && (
+            <div className="grid grid-cols-2 gap-2">
+              {/* Read-only: a group's descendants keep absolute coordinates, so the group is moved and resized on the canvas or in the layer list. */}
+              <NumberField label="X" value={bounds.x} min={limits.position.min} max={limits.position.max} disabled onChange={() => {}} onSeal={() => {}} />
+              <NumberField label="Y" value={bounds.y} min={limits.position.min} max={limits.position.max} disabled onChange={() => {}} onSeal={() => {}} />
+              <NumberField label="Width" value={bounds.width} min={limits.size.min} max={limits.size.max} disabled onChange={() => {}} onSeal={() => {}} />
+              <NumberField label="Height" value={bounds.height} min={limits.size.min} max={limits.size.max} disabled onChange={() => {}} onSeal={() => {}} />
             </div>
           )}
-        </div>
-      </section>
+          {paintEditable && groupContainer && blendField}
+        </section>
+      ) : (
+        <section className="flex flex-col gap-2">
+          <h3 className="section-label">Position and size</h3>
+          <div className="grid grid-cols-2 gap-2">
+            {num("x", n.x, limits.position, { label: "X" })}
+            {num("y", n.y, limits.position, { label: "Y" })}
+            {num("width", n.width, limits.size, { label: "Width" })}
+            {/* A text layer's height follows its text, so it is not a setting. */}
+            {text ? null : num("height", n.height, limits.size, { label: "Height" })}
+            {num("rotation", n.rotation, limits.rotation, { label: "Rotation" })}
+            <NumberField
+              label="Opacity %"
+              value={n.opacity * 100}
+              min={limits.opacity.min * 100}
+              max={limits.opacity.max * 100}
+              onChange={(v) => onPatch({ opacity: Math.round(v) / 100 }, key("opacity"))}
+              onSeal={onSeal}
+            />
+            {paintEditable && blendField}
+          </div>
+        </section>
+      )}
 
       {paintEditable && n.type === "rect" && (
         <section className="flex flex-col gap-2">

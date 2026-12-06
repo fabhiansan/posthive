@@ -47,7 +47,7 @@ export const slugOf = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}
  * browser only; everything runtime is taken from it, never imported. Mount it once per design (key it by id).
  */
 export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngine; design?: LoadedDesign; backHref?: string }) {
-  const { CanvasStage, createDocument, createShape, createText, createImage, addNode, updateNode, removeNode, moveNode, nodeById, canAdd, cleanName, textRoom, editableLayers, LIMITS } = engine;
+  const { CanvasStage, createDocument, createShape, createText, createImage, addNode, updateNode, removeNode, moveNode, nodeById, canAdd, cleanName, textRoom, editableLayers, groupBounds, moveSubtree, reorderSubtree, LIMITS } = engine;
   const { createHistory, commit, seal, undo, redo, canUndo, canRedo, ExportError } = engine;
   const toast = useToast();
 
@@ -273,7 +273,15 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
         const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
         const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
         // Holding a key repeats it; the run is one undo step, sealed when the key comes up.
-        patch(selected.id, { x: selected.x + dx, y: selected.y + dy }, `nudge:${selected.id}`);
+        if (selected.type === "group") {
+          // A group is nudged as one subtree (engine moveSubtree), one commit per run.
+          edit((d) => {
+            const out = moveSubtree(d, selected.id, dx, dy);
+            return "error" in out ? d : out;
+          }, `nudge:${selected.id}`);
+        } else {
+          patch(selected.id, { x: selected.x + dx, y: selected.y + dy }, `nudge:${selected.id}`);
+        }
       }
     };
     const up = (e: KeyboardEvent) => e.key.startsWith("Arrow") && setHistory(seal);
@@ -343,7 +351,10 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
             selectedId={selectedId}
             onSelect={setSelection}
             onToggleVisible={(id) => edit((d) => updateNode(d, id, { visible: !nodeById(d, id)?.visible }))}
-            onMove={(id: string, to: MoveTo) => edit((d) => moveNode(d, id, to))}
+            onMove={(id: string, to: MoveTo) =>
+              // A group is reordered with its descendants as one block (up/down only; top/bottom stay per-layer).
+              edit((d) => (to === "up" || to === "down" ? reorderSubtree(d, id, to) : moveNode(d, id, to)))
+            }
             onRename={(id, layerName) => patch(id, { name: layerName })}
             nameMaxLength={LIMITS.nodeName.max}
           />
@@ -352,6 +363,7 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
           <Inspector
             doc={doc}
             selected={selected}
+            groupBounds={selected?.type === "group" ? groupBounds(doc, selected.id) : undefined}
             onPatch={(p, key) => selected && patch(selected.id, p, key)}
             onBackground={(color) => edit((d) => ({ ...d, background: { color } }), "background")}
             onSeal={() => setHistory(seal)}
@@ -375,6 +387,7 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
               loadFonts={ensureFonts}
               onSelect={setSelection}
               onChange={(id, p) => patch(id, p)}
+              onDocumentChange={(next) => edit(() => next)}
               onEditText={(id) => {
                 setSelection(id);
                 setTextSignal((n) => n + 1);

@@ -25,6 +25,14 @@ export const layerRules = (mode: StageMode, selectable: ReadonlySet<string> | un
   return { draggable: moves, listening: moves || (mode === "marketing" && (selectable?.has(id) ?? false)) };
 };
 
+/** Only the designer may drag, resize or rotate a group: Marketing's drag would move locked published layers, and a read-only stage moves nothing. */
+export const canTransformGroup = (mode: StageMode): boolean => mode === "designer";
+
+/** What a canvas press on layer `id` selects: the designer reaches the leaf's OUTERMOST group ancestor (groups nest) —
+ * unless that leaf is already the selection, so its own drag is not cancelled by the re-render. Other modes pick the leaf. */
+export const pickTarget = (mode: StageMode, id: string, selectedId: string | null, outermost: (id: string) => string): string =>
+  mode === "designer" && selectedId !== id ? outermost(id) : id;
+
 export interface HandleRules {
   /** The Transformer shows resize and rotate handles. */
   handles: boolean;

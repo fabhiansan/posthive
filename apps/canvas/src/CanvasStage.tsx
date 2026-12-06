@@ -22,7 +22,18 @@ import {
   type NodePatch,
 } from "./document";
 import { exportStage, type ExportOptions } from "./exportImage";
-import { handleRules, layerRules, type StageMode } from "./stageMode";
+import { groupBounds, subtreeHasRotation, transformSubtree, type Bounds } from "./groups";
+import { canTransformGroup, handleRules, layerRules, pickTarget, type StageMode } from "./stageMode";
+
+// Dev-only E2E hook on window (see the effect in CanvasStage): never present in a production bundle.
+declare global {
+  interface Window {
+    __liltCanvas?: { stage: Konva.Stage; transformer: Konva.Transformer } | undefined;
+  }
+}
+// apps/canvas has no node types; this shadows the global only inside this module. Next's DefinePlugin still
+// statically replaces process.env.NODE_ENV in the client bundle, so the guard below compiles away in production.
+declare const process: { env: { NODE_ENV?: string } };
 
 export interface CanvasStageHandle {
   zoomBy(factor: number): void;
@@ -55,6 +66,11 @@ export interface CanvasStageProps {
   onSelect(id: string | null): void;
   /** One finished drag or resize: position, rotation and size of a layer. */
   onChange(id: string, patch: NodePatch): void;
+  /**
+   * One finished group gesture (drag, resize, rotate): the whole next document, already transformed by the engine
+   * (groups.ts). The host commits it as ONE undo step and autosaves it. Omitted: group gestures are refused.
+   */
+  onDocumentChange?(next: CanvasDocument): void;
   onEditText?(id: string): void;
   onZoomChange?(scale: number): void;
   /** Styles the host element, which fills the space the editor may use. It shows data-panning while Space is held. */
@@ -73,7 +89,11 @@ const MIN_BOX = 8;
 const ALL_ANCHORS = ["top-left", "top-center", "top-right", "middle-right", "bottom-right", "bottom-center", "bottom-left", "middle-left"];
 // Text grows by its width (side handles) or proportionally (corners); never by height alone.
 const TEXT_ANCHORS = ["top-left", "top-right", "bottom-right", "bottom-left", "middle-right", "middle-left"];
+// A group whose content is turned scales uniformly, through its corners only (a side handle would shear it).
+const CORNER_ANCHORS = ["top-left", "top-right", "bottom-right", "bottom-left"];
 const SELECTION = "#876114";
+// The draggable stand-in Konva node a selected group is moved and transformed through (in the UI layer, so exports hide it).
+const GROUP_PROXY = "group-proxy";
 
 /**
  * What a clip keeps, in absolute artboard coordinates, as a Path2D (so no transform is left active in the context). A path clip is its
@@ -101,7 +121,7 @@ function clipPath2D(c: ClipShape): [Path2D, CanvasFillRule] {
 
 const isTextField = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-export function CanvasStage({ doc, mode = "designer", selectable, movable, selectedId, images, fonts, loadFonts, onSelect, onChange, onEditText, onZoomChange, className, ref }: CanvasStageProps) {
+export function CanvasStage({ doc, mode = "designer", selectable, movable, selectedId, images, fonts, loadFonts, onSelect, onChange, onDocumentChange, onEditText, onZoomChange, className, ref }: CanvasStageProps) {
   const host = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const shadowLayer = useRef<Konva.Layer>(null);
@@ -191,20 +211,77 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
 
   useEffect(() => onZoomChange?.(view.scale), [view.scale, onZoomChange]);
 
+  const byId = new Map(doc.nodes.map((n) => [n.id, n]));
+  const invisible = new Set(doc.nodes.filter((n) => !n.visible).map((n) => n.id));
+  // A node under ANY invisible ancestor group is not drawn (the SVG preview already cascades); a broken or cyclic
+  // parent chain fails closed (not drawn), like editableLayers does.
+  const isHidden = (n: CanvasNode): boolean => {
+    if (invisible.has(n.id)) return true;
+    let at: CanvasNode = n;
+    const seen = new Set([n.id]);
+    for (let steps = 0; at.parentId !== null; steps++) {
+      const p = byId.get(at.parentId);
+      if (!p || steps >= byId.size || seen.has(p.id)) return true;
+      if (invisible.has(p.id)) return true;
+      seen.add(p.id);
+      at = p;
+    }
+    return false;
+  };
+  // Designer picking: a click on a leaf selects its OUTERMOST group ancestor (groups nest), so the group is moved as one.
+  const outermostGroup = (id: string): string => {
+    let at = byId.get(id);
+    let outer = id;
+    const seen = new Set([id]);
+    while (at && at.parentId !== null && !seen.has(at.parentId)) {
+      const p = byId.get(at.parentId);
+      if (!p) break;
+      seen.add(p.id);
+      if (p.type === "group") outer = p.id;
+      at = p;
+    }
+    return outer;
+  };
+
   // A read-only stage has no selection, whatever the host passes: nothing is outlined.
   const outline = mode !== "readonly";
   const selected = outline ? doc.nodes.find((n) => n.id === selectedId) : undefined;
   // Marketing: handles only on the person's own layer; a published field is edited in the side panel, never dragged.
   const { handles } = handleRules(mode, selected ? layerRules(mode, selectable, selected.id, movable).draggable : false);
-  // The Transformer follows the selected Konva node. It is re-attached after every document change
-  // because the node it holds may have been redrawn.
+
+  // Group interaction (designer only, stageMode.ts): a selected group is dragged and transformed through a proxy on the
+  // UI layer, so the absolute coordinates of its descendants are never touched until the gesture commits and the engine
+  // (groups.ts) bakes the transform into them.
+  const groupSel = selected?.type === "group" && canTransformGroup(mode) ? selected : undefined;
+  const groupBox = groupSel ? groupBounds(doc, groupSel.id) : null;
+  const groupTurned = groupSel ? subtreeHasRotation(doc, groupSel.id) : false;
+  const groupHidden = groupSel ? isHidden(groupSel) : false;
+
+  // The Transformer follows the selected Konva node (the group proxy for a selected group). It is re-attached after
+  // every document change because the node it holds may have been redrawn.
   useEffect(() => {
     const tr = transformer.current;
     if (!tr) return;
-    const node = selected ? contentLayer.current?.findOne((n: Konva.Node) => n.id() === selected.id) : null;
+    const node = groupSel
+      ? (uiLayer.current?.findOne((n: Konva.Node) => n.id() === GROUP_PROXY) ?? null)
+      : selected
+        ? (contentLayer.current?.findOne((n: Konva.Node) => n.id() === selected.id) ?? null)
+        : null;
     tr.nodes(node && node.isVisible() ? [node] : []);
     tr.getLayer()?.batchDraw();
-  }, [selected, doc, images]);
+  }, [selected, groupSel, doc, images]);
+
+  // Dev-only E2E hook: browser tests derive handle and proxy positions from the rendered Transformer and Stage instead of
+  // guessing screen coordinates. Inlined out of production bundles; dropped when the stage unmounts. `size` is a dep so the
+  // hook is refreshed the moment the Stage mounts (it renders only once the host has a size).
+  useEffect(() => {
+    if (process.env.NODE_ENV === "production" || typeof window === "undefined") return;
+    if (stageRef.current && transformer.current) window.__liltCanvas = { stage: stageRef.current, transformer: transformer.current };
+    else delete window.__liltCanvas;
+    return () => {
+      delete window.__liltCanvas;
+    };
+  }, [selected, groupSel, doc, images, size]);
 
   const onWheel = (e: KonvaEventObject<WheelEvent>) => {
     e.evt.preventDefault();
@@ -226,48 +303,54 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
     focusCanvas();
     if (panning) return; // let the press reach the stage, which pans
     e.cancelBubble = true;
-    onSelect(id);
+    onSelect(pickTarget(mode, id, selectedId, outermostGroup));
   };
 
   // What every layer (a shape, or the group of a multi-paint layer) answers to: its id, place, pointer rules and move/resize.
-  const shared = (n: CanvasNode) => ({
-    id: n.id,
-    name: "node",
-    x: n.x,
-    y: n.y,
-    rotation: n.rotation,
-    opacity: n.opacity,
-    visible: n.visible,
-    // Marketing: a locked layer does not listen, so a click passes through it to a field beneath, or to the artboard.
-    // Read-only: no layer listens. (stageMode.ts)
-    draggable: !panning && layerRules(mode, selectable, n.id, movable).draggable,
-    listening: layerRules(mode, selectable, n.id, movable).listening,
-    onMouseDown: pick(n.id),
-    onTouchStart: pick(n.id),
-    onDragEnd: (e: KonvaEventObject<DragEvent>) => {
-      e.cancelBubble = true;
-      // A drag can end past the limits (far off the artboard at low zoom). The document keeps the clamped
-      // value, and so must the Konva node: if the clamp leaves the document unchanged nothing re-renders,
-      // and the node would stay where the mouse left it.
-      const patch = limitPatch(n, { x: round2(e.target.x()), y: round2(e.target.y()) });
-      e.target.position({ x: patch.x ?? n.x, y: patch.y ?? n.y });
-      onChange(n.id, patch);
-    },
-    onTransformEnd: (e: KonvaEventObject<Event>) => {
-      // Konva leaves the resize as a scale on the node (the shape, or the group of a multi-paint layer). Fold it into the size
-      // and reset it, so the document never stores a scaled node. Position and rotation are held to the limits and written back
-      // for the reason above; the size is drawn from the document, whose width and height are what is stored.
-      const node = e.target;
-      const sx = node.scaleX();
-      const sy = node.scaleY();
-      node.scaleX(1);
-      node.scaleY(1);
-      const patch = limitPatch(n, { x: round2(node.x()), y: round2(node.y()), rotation: round2(node.rotation()), ...foldScale(n, sx, sy) });
-      node.position({ x: patch.x ?? n.x, y: patch.y ?? n.y });
-      node.rotation(patch.rotation ?? n.rotation);
-      onChange(n.id, patch);
-    },
-  });
+  const shared = (n: CanvasNode) => {
+    const rules = layerRules(mode, selectable, n.id, movable);
+    // Designer: a layer inside a group is not dragged alone — a click selects the group and the proxy moves it as one.
+    // The already-selected leaf is the exception: it is dragged by itself (picked from the Layers panel or double-clicked).
+    const nested = mode === "designer" && outermostGroup(n.id) !== n.id;
+    return {
+      id: n.id,
+      name: "node",
+      x: n.x,
+      y: n.y,
+      rotation: n.rotation,
+      opacity: n.opacity,
+      visible: n.visible,
+      // Marketing: a locked layer does not listen, so a click passes through it to a field beneath, or to the artboard.
+      // Read-only: no layer listens. (stageMode.ts)
+      draggable: !panning && rules.draggable && (!nested || n.id === selectedId),
+      listening: rules.listening,
+      onMouseDown: pick(n.id),
+      onTouchStart: pick(n.id),
+      onDragEnd: (e: KonvaEventObject<DragEvent>) => {
+        e.cancelBubble = true;
+        // A drag can end past the limits (far off the artboard at low zoom). The document keeps the clamped
+        // value, and so must the Konva node: if the clamp leaves the document unchanged nothing re-renders,
+        // and the node would stay where the mouse left it.
+        const patch = limitPatch(n, { x: round2(e.target.x()), y: round2(e.target.y()) });
+        e.target.position({ x: patch.x ?? n.x, y: patch.y ?? n.y });
+        onChange(n.id, patch);
+      },
+      onTransformEnd: (e: KonvaEventObject<Event>) => {
+        // Konva leaves the resize as a scale on the node (the shape, or the group of a multi-paint layer). Fold it into the size
+        // and reset it, so the document never stores a scaled node. Position and rotation are held to the limits and written back
+        // for the reason above; the size is drawn from the document, whose width and height are what is stored.
+        const node = e.target;
+        const sx = node.scaleX();
+        const sy = node.scaleY();
+        node.scaleX(1);
+        node.scaleY(1);
+        const patch = limitPatch(n, { x: round2(node.x()), y: round2(node.y()), rotation: round2(node.rotation()), ...foldScale(n, sx, sy) });
+        node.position({ x: patch.x ?? n.x, y: patch.y ?? n.y });
+        node.rotation(patch.rotation ?? n.rotation);
+        onChange(n.id, patch);
+      },
+    };
+  };
 
   const shadowOf = (n: CanvasNode): Konva.ShapeConfig =>
     n.shadow
@@ -275,6 +358,9 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
       : {};
 
   const editText = (n: CanvasNode) => (mode === "readonly" ? {} : { onDblClick: () => onEditText?.(n.id), onDblTap: () => onEditText?.(n.id) });
+  // Designer only: a double-click on a non-text leaf selects the leaf itself, so a child inside a selected group is reachable.
+  const dblSelect = (n: CanvasNode) =>
+    mode === "designer" && n.type !== "text" ? { onDblClick: () => onSelect(n.id), onDblTap: () => onSelect(n.id) } : {};
 
   // The geometry of a rect, ellipse, text or path, drawn with whatever paint props it is given. One call per shape: a layer with
   // several paints draws the same geometry once per paint.
@@ -310,6 +396,7 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
 
   function renderNode(n: CanvasNode) {
     if (n.type === "group") return null; // a group draws nothing itself; a clipped or blended one is a container (renderOwned)
+    if (isHidden(n)) return null; // a node under any invisible ancestor group is not drawn
     if (n.type === "image") {
       const img = images.get(n.assetId);
       const props = { ...shared(n), ...shadowOf(n), perfectDrawEnabled: false, globalCompositeOperation: n.blendMode };
@@ -329,7 +416,7 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
     const noFill: Konva.ShapeConfig = { fill: "rgba(0,0,0,0)" };
     if (!grouped) {
       const props = { ...shared(n), ...shadowOf(n), perfectDrawEnabled: false, globalCompositeOperation: blend, ...konvaFill(fills[0], box), ...konvaStroke(strokes[0], box), ...(n.type === "text" && fills.length === 0 ? noFill : {}) };
-      return geometry(n, n.id, { ...props, ...(n.type === "text" && editText(n)) });
+      return geometry(n, n.id, { ...props, ...(n.type === "text" && editText(n)), ...dblSelect(n) });
     }
 
     // Several paints: one group that carries the layer's identity (id, position, pointer rules, selection), and one shape per paint,
@@ -337,14 +424,13 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
     // The group is composited as one image only when the node blends or is see-through; otherwise its paints just stack.
     const layers: Konva.ShapeConfig[] = [...fills.map((f) => ({ ...konvaFill(f, box), strokeWidth: 0 })), ...strokes.map((s) => ({ ...noFill, ...konvaStroke(s, box) }))];
     return (
-      <KonvaGroup key={n.id} {...shared(n)} isolated={isolated} globalCompositeOperation={blend} {...(n.type === "text" && editText(n))}>
+      <KonvaGroup key={n.id} {...shared(n)} isolated={isolated} globalCompositeOperation={blend} {...(n.type === "text" && editText(n))} {...dblSelect(n)}>
         {layers.map((l, i) => geometry(n, `${n.id}:${i}`, { ...l, listening: i === 0, perfectDrawEnabled: false, ...(i === 0 ? shadowOf(n) : { shadowEnabled: false }) }))}
       </KonvaGroup>
     );
   }
 
   // A layer is drawn inside its nearest clipped ancestor group (null: at the top). Children keep absolute coordinates and document order.
-  const byId = new Map(doc.nodes.map((n) => [n.id, n]));
   const ownerOf = (n: CanvasNode): string | null => {
     const seen = new Set([n.id]);
     for (let p = n.parentId === null ? undefined : byId.get(n.parentId); p && !seen.has(p.id); p = p.parentId === null ? undefined : byId.get(p.parentId)) {
@@ -362,16 +448,57 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
       .filter((n) => owners.get(n.id) === owner)
       .map((n) =>
         n.type === "group" && isContainer(n) ? (
-          <KonvaGroup key={n.id} clipFunc={n.clip ? () => clipPath2D(n.clip!) : undefined} isolated={n.blendMode !== undefined} globalCompositeOperation={n.blendMode}>
-            {renderOwned(n.id)}
-          </KonvaGroup>
+          isHidden(n) ? null : (
+            <KonvaGroup key={n.id} clipFunc={n.clip ? () => clipPath2D(n.clip!) : undefined} isolated={n.blendMode !== undefined} globalCompositeOperation={n.blendMode}>
+              {renderOwned(n.id)}
+            </KonvaGroup>
+          )
         ) : (
           renderNode(n)
         ),
       );
   const docClip = doc.clip;
 
-  const keepRatio = selected?.type === "text" || selected?.type === "image";
+  const keepRatio = selected?.type === "text" || selected?.type === "image" || groupTurned;
+
+  // A group gesture ends on the proxy: the engine transforms the whole subtree once (groups.ts) and the host commits it
+  // as ONE undo step. The proxy is centre-anchored (offset = half the box), so its position IS the bounds centre and it
+  // pivots about the centre. The group's own stored box is part of the subtree, so it is never translated twice.
+  const centreOf = (b: Bounds) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+  const resetProxy = (node: Konva.Node, at: { x: number; y: number }) => {
+    node.scaleX(1);
+    node.scaleY(1);
+    node.rotation(0);
+    node.position(at);
+  };
+  const onGroupDragEnd = (e: KonvaEventObject<DragEvent>) => {
+    e.cancelBubble = true;
+    if (!groupSel || !groupBox) return;
+    const at = centreOf(groupBox); // the document did not move during the drag, so this is still the old centre
+    const to = e.target.position();
+    const next = transformSubtree(doc, groupSel.id, { pivot: at, translateX: to.x - at.x, translateY: to.y - at.y });
+    // Refused whole (GROUP_LIMIT or worse): put the proxy back and commit nothing. Reset before the re-render either way,
+    // so the proxy is never left holding the gesture.
+    resetProxy(e.target, at);
+    if (!("error" in next)) onDocumentChange?.(next);
+  };
+  const onGroupTransformEnd = (e: KonvaEventObject<Event>) => {
+    e.cancelBubble = true;
+    const node = e.target;
+    if (!groupSel || !groupBox) return;
+    const at = centreOf(groupBox);
+    let sx = node.scaleX();
+    let sy = node.scaleY();
+    // keepRatio can leave a ~1e-12 float drift between sx and sy; the engine's GROUP_SHEAR gate is exact, so turned
+    // content passes the average for both when the two agree to under 1e-6.
+    if (groupTurned && Math.abs(sx - sy) < 1e-6) sx = sy = (sx + sy) / 2;
+    const rot = node.rotation();
+    const to = node.position();
+    // Reset BEFORE applying: the next render draws the proxy from the document and must not double-apply the gesture.
+    resetProxy(node, at);
+    const next = transformSubtree(doc, groupSel.id, { pivot: at, translateX: to.x - at.x, translateY: to.y - at.y, rotate: rot, scaleX: sx, scaleY: sy });
+    if (!("error" in next)) onDocumentChange?.(next);
+  };
 
   return (
     <div ref={host} tabIndex={-1} data-panning={panning || undefined} className={className}>
@@ -400,11 +527,34 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
             {docClip ? <KonvaGroup clipFunc={() => clipPath2D(docClip)}>{renderOwned(null)}</KonvaGroup> : renderOwned(null)}
           </Layer>
           <Layer ref={uiLayer}>
+            {/* The selected group's draggable stand-in: derived bounds, centre-anchored, invisible fill. Only here while a
+              group is selected, so it is out of hit-testing the rest of the time and never reaches the PNG export. */}
+            {groupSel && groupBox && !groupHidden && (
+              <Rect
+                id={GROUP_PROXY}
+                name={GROUP_PROXY}
+                x={groupBox.x + groupBox.width / 2}
+                y={groupBox.y + groupBox.height / 2}
+                offsetX={groupBox.width / 2}
+                offsetY={groupBox.height / 2}
+                width={groupBox.width}
+                height={groupBox.height}
+                draggable={!panning}
+                fill="rgba(0,0,0,0)"
+                stroke={SELECTION}
+                dash={[5, 4]}
+                strokeWidth={1}
+                onMouseDown={focusCanvas}
+                onTouchStart={focusCanvas}
+                onDragEnd={onGroupDragEnd}
+                onTransformEnd={onGroupTransformEnd}
+              />
+            )}
             <Transformer
               ref={transformer}
               flipEnabled={false}
               keepRatio={keepRatio}
-              enabledAnchors={!handles ? [] : selected?.type === "text" ? TEXT_ANCHORS : ALL_ANCHORS}
+              enabledAnchors={!handles ? [] : groupSel ? (groupTurned ? CORNER_ANCHORS : ALL_ANCHORS) : selected?.type === "text" ? TEXT_ANCHORS : ALL_ANCHORS}
               rotateEnabled={handles}
               resizeEnabled={handles}
               rotationSnaps={[0, 90, 180, 270]}

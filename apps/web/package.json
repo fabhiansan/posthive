@@ -10,7 +10,8 @@
     "test": "vitest run",
     "test:e2e": "node e2e/run-canvas-e2e.mjs",
     "test:e2e:clip": "node e2e/canvas-clip.test.mjs",
-    "test:e2e:paint": "node e2e/canvas-paint.test.mjs"
+    "test:e2e:paint": "node e2e/canvas-paint.test.mjs",
+    "test:e2e:group": "node e2e/canvas-group.test.mjs"
   },
   "dependencies": {
     "@fullcalendar/daygrid": "^6.1.21",

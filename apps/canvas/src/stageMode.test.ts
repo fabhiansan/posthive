@@ -1,9 +1,39 @@
 // What each stage mode lets the pointer do (phase 6 adds "readonly"). The stage itself needs a browser; the rules it reads are
 // pure, so they are pinned here. The designer and marketing rows are what the stage did before the rules were extracted.
 import { describe, expect, it } from "vitest";
-import { handleRules, layerRules } from "./stageMode";
+import { canTransformGroup, handleRules, layerRules, pickTarget } from "./stageMode";
 
 const fields = new Set(["head", "photo"]);
+
+describe("pickTarget", () => {
+  const outermost = (id: string) => (id === "child" ? "group" : id);
+
+  it("designer: a press on a leaf inside a group selects the leaf's outermost group", () => {
+    expect(pickTarget("designer", "child", null, outermost)).toBe("group");
+    expect(pickTarget("designer", "child", "other", outermost)).toBe("group");
+    expect(pickTarget("designer", "loose", null, outermost)).toBe("loose"); // not grouped: itself
+  });
+
+  it("designer: the already-selected leaf keeps its selection, so its own drag is not cancelled", () => {
+    expect(pickTarget("designer", "child", "child", outermost)).toBe("child");
+    expect(pickTarget("designer", "loose", "loose", outermost)).toBe("loose");
+  });
+
+  it("marketing and readonly always pick the leaf itself", () => {
+    for (const mode of ["marketing", "readonly"] as const) {
+      expect(pickTarget(mode, "child", null, outermost)).toBe("child");
+      expect(pickTarget(mode, "child", "child", outermost)).toBe("child");
+    }
+  });
+});
+
+describe("canTransformGroup", () => {
+  it("only the designer may move, resize or rotate a group", () => {
+    expect(canTransformGroup("designer")).toBe(true);
+    expect(canTransformGroup("marketing")).toBe(false); // a drag would move locked published layers
+    expect(canTransformGroup("readonly")).toBe(false);
+  });
+});
 
 describe("layerRules", () => {
   it("designer: every layer is draggable and listens, whatever `selectable` says", () => {
