@@ -67,6 +67,8 @@ import { feedbackRoutes } from "./routes/feedback.js";
 import { aiRoutes } from "./routes/ai.js";
 import { accountGroupRoutes } from "./routes/accountGroups.js";
 import { canvasRoutes } from "./routes/canvas.js";
+import { isPrivateAssetStorage } from "./lib/canvasAssets.js";
+import { prewarmFigWorker } from "./lib/figNative/session.js";
 import { deckWriteEnabled, paintWriteEnabled } from "./lib/canvas.js";
 import { designExportRoutes } from "./routes/designExport.js";
 import { publicUploadsStatic } from "./lib/canvasAssets.js";
@@ -300,6 +302,8 @@ async function main() {
   console.log(`API listening on http://localhost:${PORT}`);
 
   startWorker();
+  // Canvas .fig import needs local storage; boot its parser worker once the server has settled, so the first import skips the 3-6 s cold start.
+  if (isPrivateAssetStorage(storage)) prewarmFigWorker(3_000);
   rehydrateQueue().catch((e) => console.error("[rehydrate] error:", e));
   startOrphanCleanup(storage);
   startTokenRefreshCron();

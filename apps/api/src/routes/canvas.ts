@@ -65,7 +65,7 @@ import { canvasDesignRoutes } from "./canvasDesigns.js";
 import { FIG_LIMITS, FigError } from "../lib/figImport/limits.js";
 import { inspectFigWithWorker, tryAcquireFigSlot } from "../lib/figImport/inspect.js";
 import { createFigStaging, deleteFigStaging, saveFigUpload, startFigStagingCleanup } from "../lib/figImport/staging.js";
-import { convertImportFrame, listImportFrames, openFigImport, releaseFigImport, startFigNativeCleanup } from "../lib/figNative/session.js";
+import { beginFigPersist, convertImportFrame, endFigPersist, heartbeatFigImport, listImportFrames, openFigImport, releaseFigImport, startFigNativeCleanup } from "../lib/figNative/session.js";
 import { FigNativeError } from "../lib/figNative/types.js";
 import { persistImportedDesign } from "../lib/figNative/persist.js";
 
@@ -198,6 +198,28 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
   // above is unchanged.
   app.post("/canvas/imports", { preHandler: [needsLocalStorage, withAuth, designerOnly], config: userLimit(10) }, async (req, reply) => {
     let staged: string | undefined;
+    let openedId: string | undefined;
+    let released = false;
+    const scope = { userId: getUser(req).id, workspaceId: getWorkspaceId(req) };
+    const clientGone = new AbortController();
+    const releaseOpened = async () => {
+      if (!openedId || released) return;
+      released = true;
+      try {
+        await releaseFigImport(openedId, scope);
+      } catch (error) {
+        req.log.warn({ code: nativeFailure(error).code }, "Figma import abort cleanup failed");
+      }
+    };
+    const onRequestAborted = () => clientGone.abort();
+    const onResponseClose = () => {
+      if (reply.raw.writableEnded) return;
+      clientGone.abort();
+      void releaseOpened();
+    };
+    req.raw.once("aborted", onRequestAborted);
+    reply.raw.once("close", onResponseClose);
+    const started = performance.now();
     try {
       const file = await req.file({ limits: { fileSize: FIG_LIMITS.uploadBytes, files: 1 } });
       if (!file) return reply.status(400).send({ error: "No file uploaded. Send it as the multipart field 'file'.", code: "FIG_INVALID" });
@@ -206,21 +228,32 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       }
       staged = await createFigStaging();
       await saveFigUpload(file, staged);
+      const stagingMs = Math.round(performance.now() - started);
       const opened = await openFigImport({
-        userId: getUser(req).id,
-        workspaceId: getWorkspaceId(req),
+        userId: scope.userId,
+        workspaceId: scope.workspaceId,
         stagedPath: staged,
         fileName: file.filename ?? "upload.fig",
         sha256: "",
         sizeBytes: 0,
+        signal: clientGone.signal,
       });
+      openedId = opened.importId;
       staged = undefined; // the open session owns the staged file from here; release deletes it
-      return opened;
+      if (clientGone.signal.aborted) {
+        await releaseOpened();
+        throw new FigNativeError("FIG_ABORTED", 499, "The import was cancelled.");
+      }
+      const timings = { ...opened.timings, stagingMs, totalMs: Math.round(performance.now() - started) };
+      req.log.info(timings, "Figma import opened");
+      return { ...opened, timings };
     } catch (error) {
       const failure = nativeFailure(error);
       req.log.warn({ code: failure.code }, "Figma import refused");
       return nativeRefusal(reply, failure);
     } finally {
+      req.raw.off("aborted", onRequestAborted);
+      reply.raw.off("close", onResponseClose);
       if (staged) await deleteFigStaging(staged);
     }
   });
@@ -254,6 +287,15 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
         return reply.status(400).send({ error: "Send the frame to import as { frameId }.", code: "INVALID_REQUEST" });
       }
       const scope = { userId: getUser(req).id, workspaceId: getWorkspaceId(req) };
+      // A client that left before persistence starts gets nothing created; once persistence starts it always finishes,
+      // so the completed design stays discoverable. Either way the finally below releases the session.
+      const clientGone = new AbortController();
+      const onRequestAborted = () => clientGone.abort();
+      const onResponseClose = () => {
+        if (!reply.raw.writableEnded) clientGone.abort();
+      };
+      req.raw.once("aborted", onRequestAborted);
+      reply.raw.once("close", onResponseClose);
       try {
         const plan = await convertImportFrame(id, scope, body.frameId);
         // The one write that bypasses the save gate: refuse before persistImportedDesign, so no Design row and no
@@ -263,7 +305,14 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
         if (!paintWriteEnabled() && hasPaintArrays(plan.document)) {
           throw new FigNativeError("PAINT_WRITE_DISABLED", 409, PAINT_WRITE_OFF.body.error);
         }
-        const saved = await persistImportedDesign({ workspaceId: scope.workspaceId, userId: scope.userId, plan, storage });
+        if (clientGone.signal.aborted) throw new FigNativeError("FIG_ABORTED", 499, "The import was cancelled.");
+        beginFigPersist(id, scope);
+        let saved: Awaited<ReturnType<typeof persistImportedDesign>>;
+        try {
+          saved = await persistImportedDesign({ workspaceId: scope.workspaceId, userId: scope.userId, plan, storage });
+        } finally {
+          endFigPersist(id);
+        }
         return {
           designId: saved.designId,
           warnings: saved.warnings,
@@ -279,6 +328,8 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
         req.log.warn({ code: failure.code }, "Figma frame import refused");
         return nativeRefusal(reply, failure);
       } finally {
+        req.raw.off("aborted", onRequestAborted);
+        reply.raw.off("close", onResponseClose);
         // One-shot: success, refusal and a failed persist all end the session. A cleanup failure is logged,
         // never allowed to replace the answer the caller already earned.
         try {
@@ -289,6 +340,17 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       }
     },
   );
+
+  // Renews the idle lease (never past the hard expiry) without touching the worker. An unknown, foreign or expired id is the same 404.
+  app.post("/canvas/imports/:id/heartbeat", { preHandler: [withAuth, designerOnly], config: userLimit(30) }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!id || id.length > 100) return reply.status(404).send({ error: "Import not found. Start the import again.", code: "FIG_NOT_FOUND" });
+    try {
+      return heartbeatFigImport(id, { userId: getUser(req).id, workspaceId: getWorkspaceId(req) });
+    } catch (error) {
+      return nativeRefusal(reply, nativeFailure(error));
+    }
+  });
 
   app.delete("/canvas/imports/:id", { preHandler: [withAuth, designerOnly], config: userLimit(30) }, async (req, reply) => {
     const { id } = req.params as { id: string };

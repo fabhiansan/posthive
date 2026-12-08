@@ -12,6 +12,7 @@ export type FigNativeErrorCode =
   | "FIG_WORKER_FAILED"
   | "FIG_UNSUPPORTED"
   | "FIG_NOT_FOUND"
+  | "FIG_ABORTED"
   | "FIG_NO_FRAMES"
   | "FIG_NO_PAGES"
   | "FIG_FRAME_LIMIT"
@@ -43,13 +44,39 @@ export interface ImportPage {
   name: string;
 }
 
+/** Stage timings of one open, in ms. `stagingMs` and `totalMs` are added by the route; the rest by the session and worker. */
+export interface OpenTimings {
+  /** Worker: parsing the archive into a session. */
+  sessionMs: number;
+  /** Worker: reading the staged file and hashing it. */
+  readMs?: number;
+  /** Worker: loading the WASM decompressor. */
+  parserInitMs?: number;
+  /** Session: staged-file checks before the worker starts. */
+  validationMs?: number;
+  /** Session: how long this open waited for its worker to be ready (0 when a pre-warmed worker was already ready). */
+  workerBootMs?: number;
+  /** Session: the worker was booted ahead of the request. */
+  warmWorker?: boolean;
+  /** Session: the whole `openFigImport` call. */
+  openMs?: number;
+  /** Route: multipart receive + write to staging. */
+  stagingMs?: number;
+  /** Route: the whole request handler. */
+  totalMs?: number;
+}
+
 export interface OpenedImport {
   importId: string;
   fileName: string;
   sizeBytes: number;
   sha256: string;
   pages: ImportPage[];
-  timings: { sessionMs: number };
+  /** Epoch ms when the idle lease ends (capped by `hardExpiresAt`); `POST …/heartbeat` renews it. */
+  expiresAt: number;
+  /** Epoch ms when the session ends whatever happens. */
+  hardExpiresAt: number;
+  timings: OpenTimings;
 }
 
 export interface FrameSummary {

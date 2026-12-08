@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   framesError: null as unknown,
   convertError: null as unknown,
   releaseError: null as unknown,
+  heartbeatError: null as unknown,
+  heartbeatInput: null as unknown,
   // A test replaces the conversion plan (null = the default one below).
   plan: null as unknown,
   openInput: null as unknown,
@@ -22,13 +24,20 @@ const h = vi.hoisted(() => ({
   convertInput: null as unknown,
   persistInput: null as unknown,
   releaseInput: null as unknown,
+  // Order of the session calls the convert route makes, and the raw request of the latest call (to simulate a client leaving).
+  events: [] as string[],
+  rawReq: null as { emit: (event: string) => boolean } | null,
+  onConvert: null as (() => void) | null,
+  onPersist: null as (() => Promise<void>) | null,
   opened: {
     importId: "import-1",
     fileName: "demo.fig",
     sizeBytes: 5,
     sha256: "a".repeat(64),
     pages: [{ id: "0:1", name: "Page 1" }],
-    timings: { sessionMs: 12 },
+    expiresAt: 1_700_000_120_000,
+    hardExpiresAt: 1_700_001_800_000,
+    timings: { sessionMs: 12, openMs: 30 },
   },
   frames: { page: { id: "0:1", name: "Page 1" }, frames: [], timings: { loadPageMs: 2, countMs: 1 } },
 }));
@@ -57,17 +66,32 @@ vi.mock("../lib/figNative/session.js", () => ({
   convertImportFrame: async (id: string, scope: unknown, frameId: string) => {
     h.convertInput = { id, scope, frameId };
     if (h.convertError) throw h.convertError;
+    h.onConvert?.();
     return h.plan ?? plan;
   },
+  beginFigPersist: () => {
+    h.events.push("begin");
+  },
+  endFigPersist: () => {
+    h.events.push("end");
+  },
   releaseFigImport: async (id: string, scope: unknown) => {
+    h.events.push("release");
     h.releaseInput = { id, scope };
     if (h.releaseError) throw h.releaseError;
+  },
+  heartbeatFigImport: (id: string, scope: unknown) => {
+    h.heartbeatInput = { id, scope };
+    if (h.heartbeatError) throw h.heartbeatError;
+    return { importId: id, expiresAt: 1_700_000_150_000, hardExpiresAt: 1_700_001_800_000 };
   },
   startFigNativeCleanup: () => {},
 }));
 vi.mock("../lib/figNative/persist.js", () => ({
   persistImportedDesign: async (input: unknown) => {
     h.persistInput = input;
+    h.events.push("persist");
+    await h.onPersist?.();
     return {
       designId: "design-1",
       warnings: [{ code: "font-fallback", message: "Inter used instead of Brand Sans." }],
@@ -141,6 +165,9 @@ beforeAll(async () => {
   previous = process.env.FIG_IMPORT_STAGING_DIR;
   process.env.FIG_IMPORT_STAGING_DIR = staging;
   app = Fastify({ logger: false });
+  app.addHook("onRequest", async (req) => {
+    h.rawReq = req.raw;
+  });
   await app.register(multipart);
   await app.register(canvasRoutes, { storage: new LocalDiskStorage(path.join(dir, "uploads")), gate: false } as never);
   await app.ready();
@@ -165,7 +192,13 @@ beforeEach(() => {
   h.convertInput = null;
   h.persistInput = null;
   h.releaseInput = null;
+  h.heartbeatError = null;
+  h.heartbeatInput = null;
   h.plan = null;
+  h.events = [];
+  h.rawReq = null;
+  h.onConvert = null;
+  h.onPersist = null;
   // F4.3 paint writes are on by default here; the gate test unsets the flag for its own request.
   process.env.CANVAS_PAINT_WRITE = "1";
 });
@@ -178,7 +211,17 @@ describe("POST /canvas/imports", () => {
   it("opens the session for the signed-in designer and workspace", async () => {
     const response = await app.inject(upload());
     expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toMatchObject({ importId: "import-1", pages: [{ id: "0:1", name: "Page 1" }] });
+    expect(response.json()).toMatchObject({
+      importId: "import-1",
+      pages: [{ id: "0:1", name: "Page 1" }],
+      expiresAt: 1_700_000_120_000,
+      hardExpiresAt: 1_700_001_800_000,
+      timings: { sessionMs: 12, openMs: 30 },
+    });
+    // the route adds its own stage timings next to the session's
+    const timings = response.json().timings as Record<string, unknown>;
+    expect(timings.stagingMs).toBeTypeOf("number");
+    expect(timings.totalMs).toBeTypeOf("number");
     expect(h.openInput).toMatchObject({ userId: "user-1", workspaceId: "ws-1", fileName: "demo.fig" });
     expect((h.openInput as { stagedPath: string }).stagedPath.endsWith(".fig")).toBe(true);
   });
@@ -291,6 +334,70 @@ describe("POST /canvas/imports/:id/convert", () => {
     expect(response.json()).toMatchObject({ code: "PAINT_WRITE_DISABLED" });
     expect(h.persistInput).toBeNull(); // no Design row, no assets
     expect(h.releaseInput).not.toBeNull(); // the one-shot session still ends
+  });
+
+  it("persists nothing and releases the session when the client is gone before persistence", async () => {
+    h.onConvert = () => void h.rawReq?.emit("aborted");
+    const response = await app.inject({ method: "POST", url: "/canvas/imports/import-1/convert", payload: { frameId: "1:1" } });
+    expect(response.statusCode).toBe(499);
+    expect(response.json()).toMatchObject({ code: "FIG_ABORTED" });
+    expect(h.persistInput).toBeNull();
+    expect(h.events).toEqual(["release"]);
+  });
+
+  it("lets persistence finish when the client leaves during it, and releases only afterwards", async () => {
+    h.onPersist = async () => {
+      h.rawReq?.emit("aborted");
+    };
+    const response = await app.inject({ method: "POST", url: "/canvas/imports/import-1/convert", payload: { frameId: "1:1" } });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({ designId: "design-1" });
+    expect(h.events).toEqual(["begin", "persist", "end", "release"]);
+  });
+
+  it("ends the persisting guard and still releases when persistence throws", async () => {
+    h.onPersist = async () => {
+      throw new Error("design insert failed");
+    };
+    const response = await app.inject({ method: "POST", url: "/canvas/imports/import-1/convert", payload: { frameId: "1:1" } });
+    expect(response.statusCode).toBeGreaterThanOrEqual(500);
+    expect(h.events).toEqual(["begin", "persist", "end", "release"]);
+  });
+});
+
+describe("POST /canvas/imports/:id/heartbeat", () => {
+  const beat = () => app.inject({ method: "POST", url: "/canvas/imports/import-1/heartbeat" });
+
+  it("renews the lease for the session's owner and answers the new expiry", async () => {
+    const response = await beat();
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toEqual({ importId: "import-1", expiresAt: 1_700_000_150_000, hardExpiresAt: 1_700_001_800_000 });
+    expect(h.heartbeatInput).toEqual({ id: "import-1", scope: { userId: "user-1", workspaceId: "ws-1" } });
+  });
+
+  it("maps an unknown, foreign or expired id to the same plain 404", async () => {
+    h.heartbeatError = new FigNativeError("FIG_NOT_FOUND", 404, "This import has expired. Choose the file again.");
+    const response = await beat();
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ error: "This import has expired. Choose the file again.", code: "FIG_NOT_FOUND" });
+  });
+
+  it("refuses an unauthenticated request", async () => {
+    h.authed = false;
+    expect((await beat()).statusCode).toBe(401);
+    expect(h.heartbeatInput).toBeNull();
+  });
+
+  it("refuses a non-designer", async () => {
+    h.role = "member";
+    expect((await beat()).statusCode).toBe(403);
+    expect(h.heartbeatInput).toBeNull();
+  });
+
+  it("answers 404 for an oversized id without asking the session", async () => {
+    const response = await app.inject({ method: "POST", url: `/canvas/imports/${"x".repeat(101)}/heartbeat` });
+    expect(response.statusCode).toBe(404);
+    expect(h.heartbeatInput).toBeNull();
   });
 });
 

@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIMITS } from "../../../canvas/src/limits";
 import { sameOverrides } from "../../../canvas/src/document";
-import { ASSET_ID, AssetLoadError, STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, assetContentUrl, canvasProblem, canvasReturnPath, createDesign, deleteDesign, deleteSlideAt, designDeck, getDesign, isCanvasDeck, listDesigns, loadAsset, moveSlideBy, sameInstanceOverrides, saveDesign, slideIdsOf, storedArt, type InstanceOverrides } from "./canvas";
+import { ASSET_ID, AssetLoadError, STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, assetContentUrl, canvasProblem, canvasReturnPath, createDesign, deleteDesign, deleteSlideAt, designDeck, getDesign, isCanvasDeck, listDesigns, loadAsset, moveSlideBy, sameInstanceOverrides, saveDesign, slideIdsOf, startFigImport, storedArt, type FigUploadEvent, type InstanceOverrides } from "./canvas";
 
 const png = () => new Response(new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" }), { status: 200 });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -297,6 +297,8 @@ describe("design calls", () => {
     await saveDesign("d1", { version: 3, document: { schemaVersion: 1, width: 1, height: 1, background: { color: "#FFFFFF" }, nodes: [] }, name: "A" });
     expect(last()[0]).toBe("http://localhost:3001/canvas/designs/d1");
     expect(last()[1].method).toBe("PUT");
+    // The server answers the paint writes differently per build (F4.3): a save always says it came from a paint client.
+    expect(last()[1].headers).toMatchObject({ "X-Canvas-Paint": "1" });
     expect(JSON.parse(last()[1].body as string)).toEqual({ version: 3, document: { schemaVersion: 1, width: 1, height: 1, background: { color: "#FFFFFF" }, nodes: [] }, name: "A" });
     await deleteDesign("d1");
     expect(last()[1].method).toBe("DELETE");
@@ -718,5 +720,91 @@ describe("canvasReturnPath", () => {
     for (const bad of ["https://evil", "//evil", "\\evil", "/dashboard", "/templates/../x", "/jobs/p1/edit?x=1", "#", "", null, 42]) {
       expect(canvasReturnPath(bad as never, "/canvas")).toBe("/canvas");
     }
+  });
+});
+
+describe("startFigImport: real upload events, apiFetch-shaped errors, 401 fallback", () => {
+  class FakeXhr {
+    static last: FakeXhr;
+    upload: { onprogress?: (e: unknown) => void; onload?: () => void } = {};
+    onload?: () => void;
+    onerror?: () => void;
+    status = 0;
+    responseText = "";
+    withCredentials = false;
+    aborted = false;
+    opened: string[] = [];
+    constructor() {
+      FakeXhr.last = this;
+    }
+    open(method: string, url: string) {
+      this.opened = [method, url];
+    }
+    send() {}
+    abort() {
+      this.aborted = true;
+    }
+    answer(status: number, body: unknown) {
+      this.status = status;
+      this.responseText = typeof body === "string" ? body : JSON.stringify(body);
+      this.onload?.();
+    }
+  }
+  const OPENED = { importId: "imp-1", pages: [], timings: { sessionMs: 1 }, expiresAt: 1, hardExpiresAt: 2 };
+  const file = () => new File(["fig"], "a.fig");
+
+  beforeEach(() => {
+    vi.stubGlobal("XMLHttpRequest", FakeXhr);
+  });
+
+  it("posts with credentials, reports bytes, then parsing once the body is sent, and resolves the opened session", async () => {
+    const events: FigUploadEvent[] = [];
+    const pending = startFigImport(file(), undefined, (e) => events.push(e));
+    const xhr = FakeXhr.last;
+    expect(xhr.opened).toEqual(["POST", "http://localhost:3001/canvas/imports"]);
+    expect(xhr.withCredentials).toBe(true);
+    xhr.upload.onprogress?.({ lengthComputable: true, loaded: 10, total: 40 });
+    xhr.upload.onprogress?.({ lengthComputable: false, loaded: 99, total: 0 }); // not measurable: ignored
+    xhr.upload.onload?.();
+    xhr.answer(200, OPENED);
+    await expect(pending).resolves.toEqual(OPENED);
+    expect(events).toEqual([
+      { stage: "uploading", loaded: 0, total: 3 },
+      { stage: "uploading", loaded: 10, total: 40 },
+      { stage: "parsing" },
+    ]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("throws the server's refusal with status and data, like apiFetch", async () => {
+    const pending = startFigImport(file());
+    FakeXhr.last.answer(503, { error: "Busy.", code: "FIG_BUSY" });
+    await expect(pending).rejects.toMatchObject({ message: "Busy.", status: 503, data: { code: "FIG_BUSY" } });
+  });
+
+  it("falls back once to apiFetch on a 401 and reports the retry as unmeasured", async () => {
+    fetchMock.mockResolvedValueOnce(json(OPENED));
+    const events: FigUploadEvent[] = [];
+    const pending = startFigImport(file(), undefined, (e) => events.push(e));
+    FakeXhr.last.answer(401, { error: "Unauthorized" });
+    await expect(pending).resolves.toEqual(OPENED);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:3001/canvas/imports");
+    expect(events.at(-1)).toEqual({ stage: "uploading", loaded: null, total: null });
+  });
+
+  it("aborts the request with an AbortError, and never sends when already aborted", async () => {
+    const controller = new AbortController();
+    const pending = startFigImport(file(), controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(FakeXhr.last.aborted).toBe(true);
+    await expect(startFigImport(file(), controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("reports a lost connection as a TypeError without a status", async () => {
+    const pending = startFigImport(file());
+    FakeXhr.last.onerror?.();
+    await expect(pending).rejects.toBeInstanceOf(TypeError);
   });
 });

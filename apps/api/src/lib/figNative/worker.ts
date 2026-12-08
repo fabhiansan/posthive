@@ -62,8 +62,10 @@ async function handle(op: string, args: Record<string, unknown>): Promise<unknow
     const filePath = String(args.filePath ?? "");
     const dir = String(args.tempDir ?? "");
     if (!filePath || !dir) throw new FigNativeError("FIG_INVALID", 422, "The staged Figma file is missing.");
+    const readStarted = performance.now();
     const bytes = await fs.readFile(filePath);
     const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+    const initStarted = performance.now();
     await initFigParser();
     const started = performance.now();
     const opened = openParserSession(bytes);
@@ -71,7 +73,16 @@ async function handle(op: string, args: Record<string, unknown>): Promise<unknow
     tempDir = dir;
     await fs.mkdir(dir, { recursive: true });
     if (opened.pages.length === 0) throw new FigNativeError("FIG_NO_PAGES", 422, "This Figma file has no pages.");
-    return { pages: opened.pages, sha256, sizeBytes: bytes.byteLength, timings: { sessionMs: Math.round(performance.now() - started) } };
+    return {
+      pages: opened.pages,
+      sha256,
+      sizeBytes: bytes.byteLength,
+      timings: {
+        sessionMs: Math.round(performance.now() - started),
+        readMs: Math.round(initStarted - readStarted),
+        parserInitMs: Math.round(started - initStarted),
+      },
+    };
   }
 
   if (!session) throw new FigNativeError("FIG_NOT_FOUND", 404, "This import has expired.");

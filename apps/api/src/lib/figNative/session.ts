@@ -11,10 +11,16 @@ import type {
   ImportPage,
   ImportScope,
   OpenedImport,
+  OpenTimings,
 } from "./types.js";
 
 const OP_TIMEOUT_MS = 60_000;
-const IDLE_TTL_MS = 15 * 60_000;
+/** A session with no request for this long is abandoned (the web page heartbeats to keep it). */
+const IDLE_TTL_MS = 2 * 60_000;
+/** Nothing, heartbeat included, keeps a session past this age. */
+const MAX_TTL_MS = 30 * 60_000;
+const SWEEP_MS = 15_000;
+const TEMP_SWEEP_MS = 5 * 60_000;
 const MAX_UPLOAD_BYTES = 50_000_000;
 const RPC_CODES = new Set([
   "FIG_INVALID",
@@ -50,32 +56,116 @@ interface ActiveImport {
   pages: ImportPage[];
   createdAt: number;
   lastUsedAt: number;
+  hardExpiresAt: number;
+  spawnedAt: number;
+  readyAt?: number;
   worker: Worker;
   pending: Map<number, Pending>;
   nextId: number;
   closed: boolean;
+  /** Set while the route persists the plan from the temp dir: nothing may tear the session down under it. */
+  persisting: boolean;
   releaseSlot: () => void;
 }
 
 let active: ActiveImport | null = null;
 let cleanupStarted = false;
 let cleanupTimer: NodeJS.Timeout | null = null;
+let tempCleanupTimer: NodeJS.Timeout | null = null;
 let workerFactory: () => Worker = () => startWorker();
+
+/**
+ * A booted-ahead worker that belongs to no session and holds no import slot. The parser has no close/reset
+ * for a document session, so a worker serves exactly one session and is terminated with it; `discard` then
+ * boots the next one. Only `prewarmFigWorker` turns this on (the API process, never the route tests).
+ */
+interface Warm {
+  worker: Worker;
+  readyAt?: number;
+}
+let warm: Warm | null = null;
+let warmEnabled = false;
+let warmStartTimer: NodeJS.Timeout | null = null;
+
+function spawnWarm(): void {
+  // With a session open its own discard boots the next one: never two workers at once.
+  if (!warmEnabled || warm || active) return;
+  let worker: Worker;
+  try {
+    worker = workerFactory();
+  } catch {
+    return; // the next open spawns on demand
+  }
+  const entry: Warm = { worker };
+  warm = entry;
+  const drop = () => {
+    if (warm !== entry) return; // claimed by a session: it owns the worker's fate now
+    warm = null;
+    void worker.terminate().catch(() => undefined);
+  };
+  worker.on("message", (data: unknown) => {
+    const message = data as { id?: unknown; ready?: unknown } | null;
+    if (!message || message.id !== undefined) return;
+    if (message.ready === true) entry.readyAt = performance.now();
+    else if (message.ready === false) drop();
+  });
+  worker.on("error", drop);
+  worker.on("exit", drop);
+  worker.unref?.();
+}
+
+function takeWarm(): Warm | null {
+  const entry = warm;
+  warm = null;
+  entry?.worker.ref?.();
+  return entry;
+}
+
+function stopWarm(): void {
+  if (warmStartTimer) clearTimeout(warmStartTimer);
+  warmStartTimer = null;
+  const entry = warm;
+  warm = null;
+  if (entry) void entry.worker.terminate().catch(() => undefined);
+}
+
+/** Boots the first warm worker (after `delayMs`, so it does not compete with server start-up) and keeps one ready. */
+export function prewarmFigWorker(delayMs = 0): void {
+  if (process.env.FIG_NATIVE_WARM === "0") return;
+  warmEnabled = true;
+  if (delayMs <= 0) return spawnWarm();
+  warmStartTimer = setTimeout(spawnWarm, delayMs);
+  warmStartTimer.unref();
+}
 
 /** Test seam: a fake worker can answer `open` without parsing a file. */
 export function __setFigWorkerFactoryForTests(factory: (() => Worker) | null): void {
   workerFactory = factory ?? (() => startWorker());
 }
 
-const ttlMs = () => {
-  const configured = Number(process.env.FIG_NATIVE_TTL_MS);
-  return Number.isFinite(configured) && configured > 0 ? configured : IDLE_TTL_MS;
+const envMs = (name: string, fallback: number) => {
+  const configured = Number(process.env[name]);
+  return Number.isFinite(configured) && configured > 0 ? configured : fallback;
 };
+const idleTtlMs = () => envMs("FIG_NATIVE_IDLE_TTL_MS", IDLE_TTL_MS);
+const maxTtlMs = () => envMs("FIG_NATIVE_MAX_TTL_MS", MAX_TTL_MS);
+const opTimeoutMs = () => envMs("FIG_NATIVE_OP_TIMEOUT_MS", OP_TIMEOUT_MS);
+
+const expiresAtOf = (record: ActiveImport) => Math.min(record.lastUsedAt + idleTtlMs(), record.hardExpiresAt);
+const isExpired = (record: ActiveImport, now: number) => now >= expiresAtOf(record);
+
+/** Extends the idle lease after work, never once the session is closed or expired. */
+function refresh(record: ActiveImport): void {
+  const now = Date.now();
+  if (!record.closed && !isExpired(record, now)) record.lastUsedAt = now;
+}
 
 function ownError(error: unknown): FigNativeError {
   if (error instanceof FigNativeError) return error;
   return new FigNativeError("FIG_WORKER_FAILED", 500, "The Figma import failed.");
 }
+
+const abortError = () => new FigNativeError("FIG_ABORTED", 499, "The import was cancelled.");
 
 function rejectPending(record: ActiveImport, error: FigNativeError): void {
   for (const [id, pending] of record.pending) {
@@ -92,10 +182,13 @@ function terminate(record: ActiveImport): void {
   void record.worker.terminate().catch(() => undefined);
 }
 
+/** The one teardown: idempotent, and it only ever clears `active` when the record is still the current session. */
 async function discard(record: ActiveImport): Promise<void> {
+  if (record.persisting) return; // the route's release after endFigPersist tears it down
   if (active?.importId === record.importId) active = null;
   record.releaseSlot();
   terminate(record);
+  spawnWarm(); // the slot is free: boot the next worker while the files are removed
   await deleteFigStaging(record.stagedPath);
   await fs.rm(record.tempDir, { recursive: true, force: true }).catch(() => undefined);
 }
@@ -109,7 +202,7 @@ function rpc<T>(record: ActiveImport, op: string, args: Record<string, unknown>)
       const error = new FigNativeError("FIG_TIMEOUT", 504, "The Figma file took too long to process.");
       reject(error);
       void discard(record);
-    }, OP_TIMEOUT_MS);
+    }, opTimeoutMs());
     timer.unref();
     record.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
     record.worker.postMessage({ id, op, args });
@@ -149,6 +242,7 @@ function wire(record: ActiveImport): void {
       ready?: unknown;
     };
     if (message.id === undefined) {
+      if (message.ready === true) record.readyAt = performance.now();
       if (message.ready === false) {
         const code = typeof message.code === "string" && RPC_CODES.has(message.code) ? (message.code as FigNativeError["code"]) : "FIG_WORKER_FAILED";
         rejectPending(record, new FigNativeError(code, 500, "The Figma import could not start."));
@@ -188,16 +282,17 @@ function scopeMatches(record: ActiveImport, scope: ImportScope): boolean {
 }
 
 function live(importId: string, scope: ImportScope): ActiveImport {
-  if (!active || active.importId !== importId || active.closed || !scopeMatches(active, scope)) {
+  const record = active;
+  if (!record || record.importId !== importId || record.closed || !scopeMatches(record, scope)) {
     throw new FigNativeError("FIG_NOT_FOUND", 404, "This import has expired. Choose the file again.");
   }
-  if (Date.now() - active.lastUsedAt > ttlMs()) {
-    const record = active;
+  const now = Date.now();
+  if (isExpired(record, now)) {
     void discard(record);
     throw new FigNativeError("FIG_NOT_FOUND", 404, "This import has expired. Choose the file again.");
   }
-  active.lastUsedAt = Date.now();
-  return active;
+  record.lastUsedAt = now;
+  return record;
 }
 
 function safeFileName(value: string): string {
@@ -222,15 +317,19 @@ export async function openFigImport(input: {
   fileName: string;
   sha256: string;
   sizeBytes: number;
+  signal?: AbortSignal;
 }): Promise<OpenedImport> {
+  const openStarted = performance.now();
+  if (input.signal?.aborted) throw abortError();
   if (active) {
-    if (Date.now() - active.lastUsedAt > ttlMs()) await discard(active);
+    if (isExpired(active, Date.now()) && !active.persisting) await discard(active);
     else throw new FigNativeError("FIG_BUSY", 503, "Another Figma file is being imported. Try again in a moment.");
   }
   if (!input.userId || !input.workspaceId) throw new FigNativeError("FIG_INVALID", 422, "The import request is incomplete.");
   const filePath = await stagingFile(input.stagedPath);
   const stat = await fs.stat(filePath);
   if (stat.size > MAX_UPLOAD_BYTES) throw new FigNativeError("FIG_TOO_LARGE", 413, "A Figma file can be up to 50 MB.");
+  const validationMs = Math.round(performance.now() - openStarted);
   const importId = crypto.randomUUID();
   const tempDir = path.join(path.dirname(filePath), `f3-${importId}`);
   await fs.mkdir(tempDir, { recursive: true, mode: 0o700 });
@@ -239,9 +338,21 @@ export async function openFigImport(input: {
     await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
     throw new FigNativeError("FIG_BUSY", 503, "Another Figma file is being read. Try again in a moment.");
   }
+  if (input.signal?.aborted) {
+    releaseSlot();
+    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+    throw abortError();
+  }
   let worker: Worker;
+  let readyAt: number | undefined;
+  let warmWorker = false;
+  const createdAt = Date.now();
+  const spawnedAt = performance.now();
   try {
-    worker = workerFactory();
+    const warmed = takeWarm();
+    worker = warmed ? warmed.worker : workerFactory();
+    readyAt = warmed?.readyAt;
+    warmWorker = warmed !== null;
   } catch {
     releaseSlot();
     await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
@@ -256,38 +367,64 @@ export async function openFigImport(input: {
     sha256: "",
     sizeBytes: stat.size,
     pages: [],
-    createdAt: Date.now(),
-    lastUsedAt: Date.now(),
+    createdAt,
+    lastUsedAt: createdAt,
+    hardExpiresAt: createdAt + maxTtlMs(),
+    spawnedAt,
+    readyAt,
     worker,
     pending: new Map(),
     nextId: 1,
     closed: false,
+    persisting: false,
     releaseSlot,
   };
   active = record;
   wire(record);
+  if (input.signal?.aborted) {
+    await discard(record);
+    throw abortError();
+  }
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    if (!input.signal) return;
+    onAbort = () => reject(abortError());
+    input.signal.addEventListener("abort", onAbort, { once: true });
+  });
   try {
-    const result = await rpc<{
-      pages: ImportPage[];
-      sha256: string;
-      sizeBytes: number;
-      timings: { sessionMs: number };
-    }>(record, "open", { filePath, tempDir });
+    const result = await Promise.race([
+      rpc<{
+        pages: ImportPage[];
+        sha256: string;
+        sizeBytes: number;
+        timings: OpenTimings;
+      }>(record, "open", { filePath, tempDir }),
+      aborted,
+    ]);
     record.pages = result.pages;
     record.sha256 = result.sha256;
     record.sizeBytes = result.sizeBytes;
-    record.lastUsedAt = Date.now();
+    refresh(record);
+    const timings: OpenTimings = { ...result.timings, validationMs };
+    // The wait this request paid: a worker that was ready before it was claimed costs 0.
+    if (record.readyAt !== undefined) timings.workerBootMs = Math.max(0, Math.round(record.readyAt - record.spawnedAt));
+    timings.warmWorker = warmWorker;
+    timings.openMs = Math.round(performance.now() - openStarted);
     return {
       importId,
       fileName: record.fileName,
       sizeBytes: result.sizeBytes,
       sha256: result.sha256,
       pages: result.pages,
-      timings: result.timings,
+      expiresAt: expiresAtOf(record),
+      hardExpiresAt: record.hardExpiresAt,
+      timings,
     };
   } catch (error) {
     await discard(record);
     throw ownError(error);
+  } finally {
+    if (onAbort) input.signal?.removeEventListener("abort", onAbort);
   }
 }
 
@@ -298,41 +435,76 @@ export async function listImportFrames(
 ): Promise<{ page: ImportPage; frames: FrameSummary[]; timings: { loadPageMs: number; countMs: number } }> {
   const record = live(importId, scope);
   try {
-    return await rpc(record, "list", { pageId });
+    const result = await rpc<{ page: ImportPage; frames: FrameSummary[]; timings: { loadPageMs: number; countMs: number } }>(record, "list", { pageId });
+    refresh(record);
+    return result;
   } catch (error) {
     throw ownError(error);
   }
+}
+
+/** Refreshes the idle lease without a worker call; it never moves the hard expiry. */
+export function heartbeatFigImport(importId: string, scope: ImportScope): { importId: string; expiresAt: number; hardExpiresAt: number } {
+  const record = live(importId, scope);
+  return { importId, expiresAt: expiresAtOf(record), hardExpiresAt: record.hardExpiresAt };
 }
 
 export async function convertImportFrame(importId: string, scope: ImportScope, frameId: string): Promise<ConversionPlan> {
   const record = live(importId, scope);
   try {
-    return await rpc<ConversionPlan>(record, "convert", { frameId, sha256: record.sha256 });
+    const plan = await rpc<ConversionPlan>(record, "convert", { frameId, sha256: record.sha256 });
+    refresh(record); // the route still persists the plan's assets from the temp dir
+    return plan;
   } catch (error) {
     throw ownError(error);
   }
 }
 
+/** Marks the session as being persisted: release, expiry and the sweep leave it alone until endFigPersist ends it. */
+export function beginFigPersist(importId: string, scope: ImportScope): void {
+  live(importId, scope).persisting = true;
+}
+
+/** Clears the mark (call in a finally); the caller then releases the session. */
+export function endFigPersist(importId: string): void {
+  if (active?.importId === importId) active.persisting = false;
+}
+
 export async function releaseFigImport(importId: string, scope?: ImportScope): Promise<void> {
   if (!active || active.importId !== importId) return;
   if (scope && !scopeMatches(active, scope)) return;
-  const record = active;
-  active = null;
-  record.releaseSlot();
-  terminate(record);
-  await deleteFigStaging(record.stagedPath);
-  await fs.rm(record.tempDir, { recursive: true, force: true }).catch(() => undefined);
+  await discard(active);
 }
 
 export async function sweepFigNative(now = Date.now()): Promise<number> {
-  if (!active || now - active.lastUsedAt <= ttlMs()) return 0;
-  const record = active;
-  active = null;
-  record.releaseSlot();
-  terminate(record);
-  await deleteFigStaging(record.stagedPath);
-  await fs.rm(record.tempDir, { recursive: true, force: true }).catch(() => undefined);
+  if (!active || active.persisting || !isExpired(active, now)) return 0;
+  await discard(active);
   return 1;
+}
+
+/**
+ * Removes `f3-*` temp dirs a crashed process left behind. A live session is younger than the hard maximum and its dir's
+ * mtime is never older than its creation, so only dirs whose mtime is past that maximum are touched.
+ */
+export async function sweepFigTempDirs(now = Date.now()): Promise<number> {
+  const configured = figStagingRoot();
+  const root = await fs.realpath(configured).catch(() => configured);
+  const names = await fs.readdir(root).catch(() => [] as string[]);
+  let removed = 0;
+  for (const name of names) {
+    if (!/^f3-[0-9a-f-]{36}$/.test(name)) continue;
+    const dir = path.join(root, name);
+    if (active?.tempDir === dir) continue;
+    try {
+      const stat = await fs.lstat(dir);
+      if (!stat.isDirectory() || now - stat.mtimeMs <= maxTtlMs()) continue;
+      await fs.rm(dir, { recursive: true, force: true });
+      removed++;
+    } catch {
+      // The next sweep retries.
+    }
+  }
+  return removed;
 }
 
 export function startFigNativeCleanup(): void {
@@ -340,20 +512,23 @@ export function startFigNativeCleanup(): void {
   cleanupStarted = true;
   startFigStagingCleanup();
   void sweepFigNative();
-  cleanupTimer = setInterval(() => void sweepFigNative(), 60_000);
+  void sweepFigTempDirs();
+  cleanupTimer = setInterval(() => void sweepFigNative(), SWEEP_MS);
   cleanupTimer.unref();
+  tempCleanupTimer = setInterval(() => void sweepFigTempDirs(), TEMP_SWEEP_MS);
+  tempCleanupTimer.unref();
 }
 
 export async function __resetFigNativeForTests(): Promise<void> {
   if (cleanupTimer) clearInterval(cleanupTimer);
   cleanupTimer = null;
+  if (tempCleanupTimer) clearInterval(tempCleanupTimer);
+  tempCleanupTimer = null;
   cleanupStarted = false;
-  const record = active;
-  active = null;
-  if (record) {
-    record.releaseSlot();
-    terminate(record);
-    await deleteFigStaging(record.stagedPath);
-    await fs.rm(record.tempDir, { recursive: true, force: true }).catch(() => undefined);
+  warmEnabled = false; // before the discard, so it boots no replacement
+  stopWarm();
+  if (active) {
+    active.persisting = false;
+    await discard(active);
   }
 }

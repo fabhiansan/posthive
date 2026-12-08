@@ -6,7 +6,7 @@ import { CANVAS_FONTS, googleFontQuery, type CanvasFont } from "posthive-canvas/
 // Paints and blend modes are the engine's own types (apps/canvas/src/document.ts), so the two can never drift. A node's `fills`,
 // `strokes` and `blendMode` are optional there: a document saved before gradients (only `fill` / `stroke` / `strokeWidth`) is still valid.
 export type { BlendMode, GradientStop, Paint, StrokePaint } from "posthive-canvas";
-import { API_BASE, apiFetch } from "./api";
+import { API_BASE, apiFetch, errorText } from "./api";
 
 const FONT_TIMEOUT_MS = 10_000;
 // Built-ins are served by next/font; every face they ship is loaded before the editor opens because
@@ -379,8 +379,30 @@ export interface FigImportOpened {
   sizeBytes: number;
   sha256: string;
   pages: FigImportPage[];
-  timings: { sessionMs: number };
+  /** Server times in ms. `sessionMs` always; the rest are sent by newer servers. `openMs` is the importer start (validation, worker boot, parse); `stagingMs` is the server receiving the upload. */
+  timings: {
+    sessionMs: number;
+    readMs?: number;
+    parserInitMs?: number;
+    validationMs?: number;
+    workerBootMs?: number;
+    openMs?: number;
+    stagingMs?: number;
+    totalMs?: number;
+  };
+  /** Inactivity and absolute limits of the server session, epoch milliseconds; a heartbeat moves only the first. */
+  expiresAt?: number;
+  hardExpiresAt?: number;
 }
+
+/** The answer of a heartbeat: the same two limits, epoch milliseconds. */
+export interface FigImportHeartbeat { importId: string; expiresAt: number; hardExpiresAt: number }
+
+/**
+ * What an upload reports while it runs. `uploading` carries real byte counts from the browser (null when they are not
+ * known: the 401 retry cannot measure them); `parsing` means the request body was fully sent and the server is starting the importer.
+ */
+export type FigUploadEvent = { stage: "uploading"; loaded: number | null; total: number | null } | { stage: "parsing" };
 
 export interface FigFrameSummary {
   id: string;
@@ -443,22 +465,83 @@ export const FIG_IMPORT_MAX_BYTES = 50_000_000;
 /** Where the report of a just-finished import waits for the editor page to read it once. */
 export const figImportReportKey = (designId: string) => `posthive:fig-import-report:${designId}`;
 
-export function startFigImport(file: File) {
-  const body = new FormData();
-  body.append("file", file);
-  return apiFetch<FigImportOpened>("/canvas/imports", { method: "POST", body });
+/** One multipart POST by XMLHttpRequest: the only way a browser reports how many request bytes were sent. */
+function postFigFile(body: FormData, signal: AbortSignal | undefined, onEvent: (event: FigUploadEvent) => void) {
+  return new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const aborted = () => new DOMException("The upload was cancelled.", "AbortError");
+    if (signal?.aborted) return reject(aborted());
+    const xhr = new XMLHttpRequest();
+    const onAbort = () => {
+      xhr.abort();
+      reject(aborted());
+    };
+    const done = () => signal?.removeEventListener("abort", onAbort);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    xhr.open("POST", `${API_BASE}/canvas/imports`);
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onEvent({ stage: "uploading", loaded: event.loaded, total: event.total });
+    };
+    xhr.upload.onload = () => onEvent({ stage: "parsing" });
+    xhr.onload = () => {
+      done();
+      resolve({ status: xhr.status, text: xhr.responseText });
+    };
+    xhr.onerror = () => {
+      done();
+      reject(new TypeError("Failed to fetch"));
+    };
+    xhr.send(body);
+  });
 }
 
-export const listFigFrames = (importId: string, pageId: string) =>
+/**
+ * Uploads the .fig and opens the server session. `onEvent` reports real upload progress, then the switch to parsing once
+ * the body is fully sent. A 401 falls back once to `apiFetch` (silent refresh, one retry); that retry cannot measure bytes,
+ * so it reports an unmeasured upload. Errors carry `status` and `data` like `apiFetch` errors.
+ */
+export async function startFigImport(file: File, signal?: AbortSignal, onEvent: (event: FigUploadEvent) => void = () => undefined) {
+  const form = () => {
+    const body = new FormData();
+    body.append("file", file);
+    return body;
+  };
+  onEvent({ stage: "uploading", loaded: 0, total: file.size });
+  const res = await postFigFile(form(), signal, onEvent);
+  if (res.status === 401) {
+    onEvent({ stage: "uploading", loaded: null, total: null });
+    return apiFetch<FigImportOpened>("/canvas/imports", { method: "POST", body: form(), signal });
+  }
+  let json: unknown;
+  try { json = JSON.parse(res.text); } catch {}
+  if (res.status < 200 || res.status >= 300) {
+    const j = json as { error?: unknown; message?: unknown } | undefined;
+    const message = errorText(j?.error) ?? (typeof j?.message === "string" ? j.message : null) ?? `${res.status} error`;
+    throw Object.assign(new Error(message), { status: res.status, data: json });
+  }
+  return json as FigImportOpened;
+}
+
+export const listFigFrames = (importId: string, pageId: string, signal?: AbortSignal) =>
   apiFetch<{ page: FigImportPage; frames: FigFrameSummary[]; timings: { loadPageMs: number; countMs: number } }>(
     `/canvas/imports/${encodeURIComponent(importId)}/pages/${encodeURIComponent(pageId)}/frames`,
+    { signal },
   );
 
-export const convertFigImport = (importId: string, frameId: string) =>
-  apiFetch<FigImportReport>(`/canvas/imports/${encodeURIComponent(importId)}/convert`, { method: "POST", body: JSON.stringify({ frameId }) });
+export const convertFigImport = (importId: string, frameId: string, signal?: AbortSignal) =>
+  apiFetch<FigImportReport>(`/canvas/imports/${encodeURIComponent(importId)}/convert`, { method: "POST", body: JSON.stringify({ frameId }), signal });
 
 export const cancelFigImport = (importId: string) =>
   apiFetch<void>(`/canvas/imports/${encodeURIComponent(importId)}`, { method: "DELETE" });
+
+/** Keeps the open session alive while the dialog is up. A 404 means it expired. */
+export const heartbeatFigImport = (importId: string) =>
+  apiFetch<FigImportHeartbeat>(`/canvas/imports/${encodeURIComponent(importId)}/heartbeat`, { method: "POST" });
+
+/** The same DELETE for a page that is closing (`pagehide`): keepalive lets it outlive the page; no refresh or retry is possible. */
+export function cancelFigImportKeepalive(importId: string) {
+  void fetch(`${API_BASE}/canvas/imports/${encodeURIComponent(importId)}`, { method: "DELETE", keepalive: true, credentials: "include" }).catch(() => undefined);
+}
 
 // ── Revisions and templates (phase 4) ───────────────────────────────────────
 // Publishing a revision freezes the saved design and the layers Marketing may change. It does not make anything visible to
