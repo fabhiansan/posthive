@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { ExternalLinkIcon, EyeOffIcon, GlobeIcon, LayoutTemplateIcon, PencilIcon, Trash2Icon } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
 import { InlineAlert } from "@/components/InlineAlert";
@@ -22,7 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { apiFetch } from "@/lib/api";
 import { publishBlockedReason } from "@/lib/template-library";
-import { isFigmaLink, type DesignTemplate } from "@/lib/templates";
+import { hasFigmaSource, isFigmaLink, type DesignTemplate } from "@/lib/templates";
 import { usePermissions } from "@/lib/usePermissions";
 import { useTemplates } from "@/lib/useTemplates";
 
@@ -32,8 +32,20 @@ import { useTemplates } from "@/lib/useTemplates";
  * Marketing, who is sent published templates only, opens the design and uses the template.
  */
 export default function TemplateDetailPage() {
+  return (
+    <Suspense fallback={null}> {/* useSearchParams needs the boundary */}
+      <TemplateDetail />
+    </Suspense>
+  );
+}
+
+/** `?design=<id>` comes from "Make template": the Canvas design to link once the template is loaded. Anything but a plain id is ignored. */
+const DESIGN_ID = /^[\w-]{1,64}$/;
+
+function TemplateDetail() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const designParam = useSearchParams().get("design");
   const { canManageTemplates: canManage, canEditContent: canUse } = usePermissions();
   const { activeWorkspace } = useWorkspace();
   // The toasts of the Template Library sit under the header's bell and avatar, not in the corner
@@ -47,14 +59,13 @@ export default function TemplateDetailPage() {
 
   const template: DesignTemplate | undefined = data?.templates.find((t) => t.id === id);
 
-  async function setPublished(published: boolean) {
+  // Publishing is the Publish Template page (/templates/[id]/publish); taking a template back to a draft stays here
+  async function unpublish() {
     if (!template) return;
     setSwitching(true);
     try {
-      await apiFetch(`/templates/${template.id}/status`, { method: "PATCH", body: JSON.stringify({ published }) });
-      // Publish is good news (green); Unpublish took the template away from Marketing (red, like the button)
-      if (published) success(`${template.category} published. Marketing can see it now.`);
-      else danger(`${template.category} unpublished. Marketing no longer sees it.`);
+      await apiFetch(`/templates/${template.id}/status`, { method: "PATCH", body: JSON.stringify({ published: false }) });
+      danger(`${template.category} unpublished. Marketing no longer sees it.`); // it took the template away from Marketing: red, like the button
       reload();
     } catch (e) {
       toastError(e instanceof Error && e.message ? e.message : "Couldn't change the status. Try again.");
@@ -77,13 +88,17 @@ export default function TemplateDetailPage() {
   }
 
   const crumbs = [{ label: canManage ? "Design workspace" : "Assets" }, { label: "Template Library", href: "/templates" }, { label: template?.category ?? "Template" }];
-  const blocked = template ? publishBlockedReason(template) : null;
+  // A linked Canvas design is enough: the Publish Template page makes its first revision itself.
+  const blocked = template && !template.designId ? publishBlockedReason(template) : null;
 
   let subtitle: string | undefined;
   if (template) {
     if (!canManage) subtitle = "A reference design from the design team. It is never attached to a post.";
     else if (template.published) subtitle = `Published template · listed under ${template.pillar ?? "no pillar"} in Marketing's Pick from templates. Marketing opens the design from the Figma link or the preview below.`;
     else subtitle = "Draft template · Marketing cannot see it yet. Publish it to list it in Marketing's Pick from templates.";
+    if (canManage && template.designId && !hasFigmaSource(template.linkUrl)) {
+      subtitle += " This template is made in Canvas and is not returned by the public API/MCP unless a valid Figma link is added.";
+    }
   }
 
   return (
@@ -146,7 +161,12 @@ export default function TemplateDetailPage() {
                 <DetailsCard template={template} canManage={canManage} />
                 {canManage && (
                   <Card className="border-0 p-5">
-                    <CanvasDesignBlock template={template} onChanged={reload} />
+                    <CanvasDesignBlock
+                      template={template}
+                      onChanged={reload}
+                      autoLinkDesignId={designParam && DESIGN_ID.test(designParam) ? designParam : null}
+                      onAutoLinkDone={() => router.replace(`/templates/${template.id}`)}
+                    />
                   </Card>
                 )}
                 {canManage && <ChecklistCard template={template} />}
@@ -179,15 +199,18 @@ export default function TemplateDetailPage() {
                         <EyeOffIcon />
                         Unpublish
                       </Button>
-                    ) : (
-                      <Button
-                        disabled={switching || blocked !== null}
-                        title={blocked ?? undefined}
-                        aria-describedby={blocked ? "publish-reason" : undefined}
-                        onClick={() => void setPublished(true).catch(() => {})}
-                      >
+                    ) : blocked ? (
+                      <Button disabled title={blocked} aria-describedby="publish-reason">
                         <GlobeIcon />
                         Publish
+                      </Button>
+                    ) : (
+                      // Publishing has its own page: a last look at the permissions, then a confirmation and the steps
+                      <Button asChild>
+                        <Link href={`/templates/${template.id}/publish`}>
+                          <GlobeIcon />
+                          Publish
+                        </Link>
                       </Button>
                     )}
                     <Button variant={template.published ? "default" : "secondary"} onClick={() => setEditing(true)}>
@@ -228,7 +251,7 @@ export default function TemplateDetailPage() {
         />
       )}
 
-      <UnpublishTemplateDialog template={unpublishing && template ? template : null} onOpenChange={setUnpublishing} onConfirm={() => setPublished(false)} />
+      <UnpublishTemplateDialog template={unpublishing && template ? template : null} onOpenChange={setUnpublishing} onConfirm={unpublish} />
       <DeleteTemplateDialog template={deleting && template ? template : null} onOpenChange={setDeleting} onConfirm={remove} />
     </div>
   );

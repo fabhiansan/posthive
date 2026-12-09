@@ -12,7 +12,9 @@
     "test:e2e:clip": "node e2e/canvas-clip.test.mjs",
     "test:e2e:paint": "node e2e/canvas-paint.test.mjs",
     "test:e2e:group": "node e2e/canvas-group.test.mjs",
-    "test:e2e:import": "node e2e/canvas-import.test.mjs"
+    "test:e2e:import": "node e2e/canvas-import.test.mjs",
+    "test:e2e:f5": "node e2e/canvas-f5.test.mjs",
+    "test:e2e:f5-upload": "node e2e/canvas-f5-upload.test.mjs"
   },
   "dependencies": {
     "@fullcalendar/daygrid": "^6.1.21",

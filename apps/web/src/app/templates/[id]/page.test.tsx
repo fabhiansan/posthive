@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -7,6 +8,8 @@ import type { DesignTemplate } from "@/lib/templates";
 const h = vi.hoisted(() => ({
   apiFetch: vi.fn(),
   push: vi.fn(),
+  replace: vi.fn(),
+  search: "",
   role: "designer" as string,
   approval: true,
   id: "case",
@@ -23,7 +26,12 @@ vi.mock("@/context/WorkspaceContext", () => ({
 }));
 vi.mock("@/components/Toast", () => ({ useToast: (position?: string) => { h.toastPosition(position); return h.toast; } }));
 vi.mock("@/components/TrialUrgentBanner", () => ({ TrialUrgentBanner: () => null }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: h.push }), useParams: () => ({ id: h.id }), usePathname: () => `/templates/${h.id}` }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: h.push, replace: h.replace }),
+  useParams: () => ({ id: h.id }),
+  usePathname: () => `/templates/${h.id}`,
+  useSearchParams: () => new URLSearchParams(h.search),
+}));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
 }));
@@ -57,6 +65,7 @@ beforeEach(() => {
   h.role = "designer";
   h.approval = true;
   h.id = "case";
+  h.search = "";
   h.usage = { created: 0, inReview: 0 };
   list = [{ ...CASE }];
   h.apiFetch.mockImplementation(async (path: string, init?: { method?: string; body?: string }) => {
@@ -93,7 +102,7 @@ describe("Template page: the design team", () => {
     expect(await screen.findByText("This template is a draft")).toBeTruthy();
     expect(screen.getAllByText("Draft").length).toBeGreaterThan(0);
     expect(screen.getByText("Hidden from Marketing", { selector: "span" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Publish" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Publish" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Unpublish" })).toBeNull();
     expect(screen.getByRole("link", { name: "Back to library" }).getAttribute("href")).toBe("/templates");
   });
@@ -105,15 +114,13 @@ describe("Template page: the design team", () => {
     expect(h.toastPosition).not.toHaveBeenCalledWith(undefined);
   });
 
-  it("Publish sends published: true at once (no dialog), says Marketing can see it, and then offers Unpublish", async () => {
+  it("Publish is a link to the Publish Template page: nothing is sent from here", async () => {
     render(<TemplateDetailPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Publish" }));
-    await waitFor(() => expect(statusCalls()).toHaveLength(1));
-    expect(statusCalls()[0][1]).toEqual({ method: "PATCH", body: JSON.stringify({ published: true }) });
+    const publish = await screen.findByRole("link", { name: "Publish" });
+    expect(publish.getAttribute("href")).toBe("/templates/case/publish");
+    expect(statusCalls()).toHaveLength(0);
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Case Study published. Marketing can see it now."));
-    expect(await screen.findByRole("button", { name: "Unpublish" })).toBeTruthy();
-    expect(screen.queryByText("This template is a draft")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
   });
 
   describe("Unpublish asks first", () => {
@@ -142,7 +149,7 @@ describe("Template page: the design team", () => {
       // it took the template away from Marketing: a red toast, not the green one of "published"
       await waitFor(() => expect(h.toast.danger).toHaveBeenCalledWith("Case Study unpublished. Marketing no longer sees it."));
       expect(h.toast.success).not.toHaveBeenCalled();
-      expect(await screen.findByRole("button", { name: "Publish" })).toBeTruthy();
+      expect(await screen.findByRole("link", { name: "Publish" })).toBeTruthy();
     });
 
     it("says how many posts in review are of the category, and only when there are some", async () => {
@@ -195,17 +202,6 @@ describe("Template page: the design team", () => {
       await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("Templates are managed by the design team only."));
       expect(await dialog()).toBeTruthy();
     });
-  });
-
-  it("a status change that fails says why and changes nothing on the page", async () => {
-    h.apiFetch.mockImplementation(async (path: string, init?: unknown) => {
-      if (path === "/templates/case/status") throw new Error("Templates are managed by the design team only.");
-      return init ? { ok: true } : { templates: list };
-    });
-    render(<TemplateDetailPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Publish" }));
-    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("Templates are managed by the design team only."));
-    expect(screen.getByRole("button", { name: "Publish" })).toBeTruthy();
   });
 
   it("Edit template opens the editor with this template", async () => {
@@ -305,7 +301,7 @@ describe("Template page: the design team", () => {
     it("a draft's bar has a red Delete and a yellow Publish", async () => {
       render(<TemplateDetailPage />);
       red(await screen.findByRole("button", { name: "Delete" }));
-      expect(screen.getByRole("button", { name: "Publish" }).className).not.toContain("red");
+      expect(screen.getByRole("link", { name: "Publish" }).className).not.toContain("red");
     });
 
     it("the Unpublish dialog is red: its icon, its box and its confirm button", async () => {
@@ -589,7 +585,9 @@ const withDesigns = (designs: unknown[], answer: unknown = { designId: "d1" }) =
   });
 
 describe("Template page: the Canvas design of a template (the design team)", () => {
+  // a draft that cannot be published has a disabled button; one that can has a link to the Publish Template page
   const publishButton = () => screen.getByRole("button", { name: "Publish" }) as HTMLButtonElement;
+  const publishLink = () => screen.getByRole("link", { name: "Publish" });
 
   it("a draft with no source cannot be published: the button is off and says what to add", async () => {
     list = [{ ...CASE, linkUrl: null }];
@@ -607,7 +605,7 @@ describe("Template page: the Canvas design of a template (the design team)", () 
     render(<TemplateDetailPage />);
     await screen.findByText("This template is a draft");
     expect(document.getElementById("publish-reason")).toBeNull();
-    expect(publishButton().getAttribute("aria-describedby")).toBeNull();
+    expect(publishLink().getAttribute("aria-describedby")).toBeNull();
   });
 
   it.each([["only spaces", "   "], ["not a Figma design", "https://example.com"]])("a link that is %s is not a source: Publish stays off, and the page never calls it a Figma link", async (_label, linkUrl) => {
@@ -621,7 +619,7 @@ describe("Template page: the Canvas design of a template (the design team)", () 
   it("a template with a valid Figma link can still be published, as before", async () => {
     render(<TemplateDetailPage />);
     await screen.findByText("This template is a draft");
-    expect(publishButton().disabled).toBe(false);
+    expect(publishLink().getAttribute("href")).toBe("/templates/case/publish");
   });
 
   it("a Canvas-native template (no link, a design with a revision) can be published, and says which revision it is", async () => {
@@ -629,19 +627,29 @@ describe("Template page: the Canvas design of a template (the design team)", () 
     withDesigns([{ id: "d1", name: "Case design", ...DESIGN_ROW, template: { id: "case", category: "Case Study", published: false }, latestRevision: { number: 2, designVersion: 4, createdAt: "2026-11-14T00:00:00Z" } }]);
     render(<TemplateDetailPage />);
     await screen.findByText("This template is a draft");
-    expect(publishButton().disabled).toBe(false);
+    expect(publishLink().getAttribute("href")).toBe("/templates/case/publish");
     expect(await screen.findByText(/Case design/)).toBeTruthy();
     expect(screen.getAllByText(/Revision 2/).length).toBeGreaterThan(0);
     expect(screen.getByRole("link", { name: /Open in Canvas/ }).getAttribute("href")).toBe("/canvas/d1?returnTo=%2Ftemplates%2Fcase");
   });
 
-  it("a linked design with no revision says so, and does not make the template publishable", async () => {
+  it("a linked design with no revision says so, and still links to Publish Template (that page makes the first revision)", async () => {
     list = [{ ...CASE, linkUrl: null, designId: "d1", canvasRevision: null }];
     withDesigns([]);
     render(<TemplateDetailPage />);
     await screen.findByText("This template is a draft");
-    expect(publishButton().disabled).toBe(true);
+    expect(publishLink().getAttribute("href")).toBe("/templates/case/publish");
+    expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
+    expect(document.getElementById("publish-reason")).toBeNull();
     expect(screen.getAllByText(/no revision yet/i).length).toBeGreaterThan(0);
+  });
+
+  it("a linked design with a link that is not Figma is still publishable through the design", async () => {
+    list = [{ ...CASE, linkUrl: "https://example.com", designId: "d1", canvasRevision: null }];
+    withDesigns([]);
+    render(<TemplateDetailPage />);
+    await screen.findByText("This template is a draft");
+    expect(publishLink().getAttribute("href")).toBe("/templates/case/publish");
   });
 
   it("shows the Canvas block to the design team, with Create and Link when there is no design", async () => {
@@ -766,5 +774,118 @@ describe("Template page: the Canvas design of a template (the design team)", () 
     expect(screen.queryByRole("heading", { name: "Canvas design" })).toBeNull();
     for (const name of [/Create Canvas design/, /Link existing design/, /Remove link/]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(screen.queryByRole("link", { name: /Open in Canvas/ })).toBeNull();
+  });
+});
+
+// ── Make template: ?design= links the design once, as the page opens ─────────────────────────────────────────
+
+describe("Template page: ?design= auto-link and Canvas visibility copy", () => {
+  const READY = { id: "d1", name: "Imported", ...DESIGN_ROW, template: null, latestRevision: { number: 1, designVersion: 2, createdAt: "2026-11-14T00:00:00Z" } };
+  const puts = () => h.apiFetch.mock.calls.filter(([p, i]) => p === "/canvas/templates/case/design" && i?.method === "PUT");
+  /** The API as it is when the PUT works: the template list shows the link afterwards. */
+  const serveLink = (put: () => unknown = () => ({ designId: "d1" })) =>
+    h.apiFetch.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (path === "/templates" && !init) return { templates: list };
+      if (path === "/canvas/designs") return { designs: [READY] };
+      if (path === "/canvas/templates/case/design" && init?.method === "PUT") {
+        const answer = await put();
+        list = [{ ...list[0], designId: "d1", canvasRevision: 1 }];
+        return answer;
+      }
+      return { ok: true };
+    });
+
+  beforeEach(() => {
+    list = [{ ...CASE, linkUrl: null }];
+    h.search = "design=d1";
+  });
+
+  it("links the design once (also under Strict Mode), says so, drops the param, and shows the linked design", async () => {
+    serveLink();
+    render(<StrictMode><TemplateDetailPage /></StrictMode>);
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("“Imported” is now this template's Canvas design."));
+    expect(puts()).toHaveLength(1);
+    expect(puts()[0][1].body).toBe(JSON.stringify({ designId: "d1" }));
+    expect(h.replace).toHaveBeenCalledTimes(1);
+    expect(h.replace).toHaveBeenCalledWith("/templates/case");
+    expect(await screen.findByRole("link", { name: /Open in Canvas/ })).toBeTruthy();
+  });
+
+  it("waits for the template: nothing is sent while the list has not arrived", async () => {
+    h.apiFetch.mockImplementation(() => new Promise(() => {}));
+    render(<TemplateDetailPage />);
+    await Promise.resolve();
+    expect(puts()).toHaveLength(0);
+    expect(h.replace).not.toHaveBeenCalled();
+  });
+
+  it("a 409 is shown, the picker is open so the designer can pick another design, and the param is dropped", async () => {
+    serveLink(() => { throw Object.assign(new Error("This template already has a Canvas design."), { status: 409 }); });
+    render(<TemplateDetailPage />);
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("This template already has a Canvas design."));
+    expect(await screen.findByRole("group", { name: "Choose a design to link" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Link existing design/ })).toBeTruthy();
+    expect(h.replace).toHaveBeenCalledWith("/templates/case");
+    expect(puts()).toHaveLength(1); // no retry loop
+  });
+
+  it("a design that is gone (or not the person's) is told, and the picker opens", async () => {
+    h.search = "design=missing";
+    serveLink();
+    render(<TemplateDetailPage />);
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("That Canvas design was not found. Pick one below."));
+    expect(puts()).toHaveLength(0);
+    expect(await screen.findByRole("group", { name: "Choose a design to link" })).toBeTruthy();
+  });
+
+  it("a published template with no source refuses a design with no revision before asking the API", async () => {
+    list = [{ ...CASE, linkUrl: null, published: true }];
+    h.apiFetch.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (path === "/templates" && !init) return { templates: list };
+      if (path === "/canvas/designs") return { designs: [{ ...READY, latestRevision: null }] };
+      return { ok: true };
+    });
+    render(<TemplateDetailPage />);
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith(expect.stringContaining("published and has no source yet")));
+    expect(puts()).toHaveLength(0);
+  });
+
+  it("a template that already has a design is left alone; the param is only dropped", async () => {
+    list = [{ ...CASE, linkUrl: null, designId: "other", canvasRevision: 1 }];
+    serveLink();
+    render(<TemplateDetailPage />);
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/templates/case"));
+    expect(puts()).toHaveLength(0);
+    expect(h.toast.success).not.toHaveBeenCalled();
+  });
+
+  it.each(["", "design=a%2Fb", "design=" + "x".repeat(65)])("no usable param (%s): nothing is linked", async (search) => {
+    h.search = search;
+    serveLink();
+    render(<TemplateDetailPage />);
+    await screen.findByRole("heading", { name: "Canvas design" });
+    expect(puts()).toHaveLength(0);
+    expect(h.apiFetch.mock.calls.filter(([p]) => p === "/canvas/designs")).toHaveLength(0);
+  });
+
+  it("the subtitle says a Canvas-only template is not returned by the public API/MCP", async () => {
+    list = [{ ...CASE, linkUrl: null, designId: "d1", canvasRevision: 1 }];
+    h.search = "";
+    serveLink();
+    render(<TemplateDetailPage />);
+    expect(await screen.findByText(/made in Canvas and is not returned by the public API\/MCP unless a valid Figma link is added/)).toBeTruthy();
+  });
+
+  it.each([
+    ["a valid Figma link", { linkUrl: "https://www.figma.com/design/AbC/Case-Study", designId: "d1" }, false],
+    ["a link that is not Figma", { linkUrl: "https://example.com", designId: "d1" }, true],
+    ["no Canvas design", { linkUrl: null, designId: null }, false],
+  ])("the subtitle with %s", async (_label, patch, says) => {
+    list = [{ ...CASE, ...patch } as DesignTemplate];
+    h.search = "";
+    serveLink();
+    render(<TemplateDetailPage />);
+    await screen.findByRole("heading", { level: 1, name: "Case Study" });
+    expect(screen.queryByText(/not returned by the public API\/MCP/) !== null).toBe(says);
   });
 });
