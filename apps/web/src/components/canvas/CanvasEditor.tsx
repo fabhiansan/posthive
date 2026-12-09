@@ -7,7 +7,7 @@ import { useToast } from "@/components/Toast";
 import { InlineAlert } from "@/components/InlineAlert";
 import type { Saved } from "@/lib/autosave";
 import { useCapabilities } from "@/lib/capabilities";
-import { STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, canvasProblem, deleteSlideAt, designDeck, documentFonts, editorFonts, ensureFonts, getDesign, loadAsset, moveSlideBy, saveDesign, storedArt, uploadCanvasAsset, type CanvasDeck } from "@/lib/canvas";
+import { STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, canvasProblem, deleteSlideAt, designDeck, documentFonts, editorFonts, ensureFonts, getDesign, isCanvasDeck, loadAsset, moveSlideBy, saveDesign, storedArt, uploadCanvasAsset, type CanvasDeck } from "@/lib/canvas";
 import type { CanvasEngine, LoadedDesign } from "./useCanvasBootstrap";
 import { CanvasShell } from "./CanvasShell";
 import { ExportMenu } from "./ExportMenu";
@@ -56,7 +56,8 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
   // whatever it started with until the person reloads (the API gate is the authority either way).
   const paintEditable = useCapabilities().paintWrite !== false;
 
-  const carousel = design?.template?.format === "carousel";
+  // A carousel by its document (a .fig import has no template yet) or by its template (a legacy v1 carousel).
+  const carousel = design ? isCanvasDeck(design.document) || design.template?.format === "carousel" : false;
   // A v1 design is one slide; a legacy carousel repeats that document for its template's slide count until it is edited.
   const [history, setHistory] = useState<History<CanvasDeck>>(() => createHistory(designDeck(design?.document ?? createDocument(), carousel ? (design?.template?.slides ?? 2) : 1)));
   const initialDeck = useRef(history.present).current;

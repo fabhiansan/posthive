@@ -10,7 +10,7 @@ export type CanvasEngine = typeof import("posthive-canvas");
 let engineLoad: Promise<CanvasEngine> | null = null;
 
 // One import for the whole session; a failed one is forgotten so Retry can try again.
-function loadEngine(): Promise<CanvasEngine> {
+export function loadEngine(): Promise<CanvasEngine> {
   engineLoad ??= import("posthive-canvas").catch((err) => {
     engineLoad = null;
     throw err;

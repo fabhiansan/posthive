@@ -1,10 +1,10 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, type CSSProperties } from "react";
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import type { CanvasDocument } from "posthive-canvas";
 import { Button } from "@/components/ui/button";
-import { editorFonts, ensureFonts } from "@/lib/canvas";
+import { editorFonts, ensureFonts, thumbBox } from "@/lib/canvas";
 import { cn } from "@/lib/cn";
 import type { CanvasEngine } from "./useCanvasBootstrap";
 
@@ -44,21 +44,27 @@ export function SlideNavigator({ engine, slides, active, images, max, onSelect, 
               aria-pressed={i === active}
               onClick={() => onSelect(i)}
               className={cn(
-                "block h-14 w-10 overflow-hidden rounded-md border-2 bg-neutral-100 outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                "block overflow-hidden rounded-md border-2 bg-neutral-100 outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
                 i === active ? "border-brand-500 ring-1 ring-brand-500" : "border-border hover:border-neutral-300",
               )}
             >
-              <CanvasStage
-                mode="readonly"
-                doc={doc}
-                selectedId={null}
-                images={images}
-                fonts={fonts}
-                loadFonts={ensureFonts}
-                onSelect={() => {}}
-                onChange={() => {}}
-                className="pointer-events-none size-full"
-              />
+              {/* The border sits on the button, so this host's content box is exactly the artboard at minimum zoom: nothing is cropped, any aspect keeps its ratio. */}
+              <span
+                className="block h-(--th) w-(--tw)"
+                style={{ "--tw": `${thumbBox(doc, engine.MIN_ZOOM).width}px`, "--th": `${thumbBox(doc, engine.MIN_ZOOM).height}px` } as CSSProperties}
+              >
+                <CanvasStage
+                  mode="readonly"
+                  doc={doc}
+                  selectedId={null}
+                  images={images}
+                  fonts={fonts}
+                  loadFonts={ensureFonts}
+                  onSelect={() => {}}
+                  onChange={() => {}}
+                  className="pointer-events-none size-full"
+                />
+              </span>
             </button>
           </li>
         ))}

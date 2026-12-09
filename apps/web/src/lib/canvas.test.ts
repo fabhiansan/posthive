@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIMITS } from "../../../canvas/src/limits";
 import { sameOverrides } from "../../../canvas/src/document";
-import { ASSET_ID, AssetLoadError, STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, assetContentUrl, canvasProblem, canvasReturnPath, createDesign, deleteDesign, deleteSlideAt, designDeck, getDesign, isCanvasDeck, listDesigns, loadAsset, moveSlideBy, sameInstanceOverrides, saveDesign, slideIdsOf, startFigImport, storedArt, type FigUploadEvent, type InstanceOverrides } from "./canvas";
+import { ASSET_ID, AssetLoadError, STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, assetContentUrl, canvasProblem, canvasReturnPath, createDesign, deleteDesign, deleteSlideAt, designDeck, getDesign, importAssetUrl, isCanvasDeck, listDesigns, loadAsset, loadImportAsset, moveSlideBy, previewFigImport, sameInstanceOverrides, saveDesign, slideIdsOf, startFigImport, storedArt, type FigUploadEvent, type InstanceOverrides } from "./canvas";
 
 const png = () => new Response(new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" }), { status: 200 });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -225,6 +225,64 @@ describe("answers", () => {
     expect(STORAGE_UNSUPPORTED_MESSAGE).not.toMatch(/connection/i);
     // the wording the user chose, and nothing technical in it
     expect(STORAGE_UNSUPPORTED_MESSAGE).toBe("Image previews are unavailable in this environment. You can continue editing, but image layers may appear as placeholders.");
+  });
+});
+
+describe("loadImportAsset: the prepared images of a Figma import preview", () => {
+  const IMPORT = "550e8400-e29b-41d4-a716-446655440000";
+  const HASH = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+
+  it("builds one validated address under the API base and sends one credentialed request", async () => {
+    expect(importAssetUrl(IMPORT, HASH, "https://marketing.playmates.dev/api/")).toBe(`https://marketing.playmates.dev/api/canvas/imports/${IMPORT}/assets/${HASH}`);
+    const img = await loadImportAsset(IMPORT, HASH);
+    expect(img).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(`http://localhost:3001/canvas/imports/${IMPORT}/assets/${HASH}`, { credentials: "include", cache: "no-store" });
+  });
+
+  it.each([
+    ["a path in the import id", "../x", HASH],
+    ["a slash in the import id", "a/b", HASH],
+    ["an empty import id", "", HASH],
+    ["a query in the hash", IMPORT, "a?b"],
+    ["a path in the hash", IMPORT, "../x"],
+    ["an encoded dot in the hash", IMPORT, "a%2e%2e"],
+    ["an empty hash", IMPORT, ""],
+    ["a hash over 64 characters", IMPORT, "a".repeat(65)],
+  ])("refuses %s before any request is made", async (_label, importId, hash) => {
+    expect(await code(loadImportAsset(importId, hash))).toBe("INVALID_ID");
+    expect(() => importAssetUrl(importId, hash)).toThrowError(expect.objectContaining({ code: "INVALID_ID" }));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a bad API base", () => {
+    expect(() => importAssetUrl(IMPORT, HASH, "/api")).toThrowError(expect.objectContaining({ code: "BAD_API_BASE" }));
+  });
+
+  it("shares the 401 retry, the 404 and the decode failure with loadAsset", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 401 })).mockResolvedValueOnce(json({ user: {} })).mockResolvedValueOnce(png());
+    await loadImportAsset(IMPORT, HASH);
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      `http://localhost:3001/canvas/imports/${IMPORT}/assets/${HASH}`,
+      "http://localhost:3001/auth/session",
+      `http://localhost:3001/canvas/imports/${IMPORT}/assets/${HASH}`,
+    ]);
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 404 }));
+    expect(await code(loadImportAsset(IMPORT, HASH))).toBe("NOT_FOUND");
+    decodeFails = true;
+    expect(await code(loadImportAsset(IMPORT, HASH))).toBe("FAILED");
+  });
+});
+
+describe("previewFigImport passes the imported document through", () => {
+  it("returns art and frameIds untouched", async () => {
+    const art = { schemaVersion: 2, format: "carousel", slides: [], slideIds: [] };
+    fetchMock.mockResolvedValueOnce(json({ art, frameIds: ["1:2", "1:3"], warnings: [], counts: { convertedNodes: 1 } }));
+    const res = await previewFigImport("imp", ["1:2", "1:3"]);
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:3001/canvas/imports/imp/preview");
+    expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)).toEqual({ frameIds: ["1:2", "1:3"] });
+    expect(res.art).toEqual(art);
+    expect(res.frameIds).toEqual(["1:2", "1:3"]);
   });
 });
 

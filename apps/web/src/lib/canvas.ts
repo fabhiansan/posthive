@@ -52,6 +52,14 @@ export async function loadEditorFonts(): Promise<void> {
   );
 }
 
+/**
+ * The host of a thumbnail stage in px: exactly the artboard at the stage's minimum zoom. The stage fits the artboard inside its host
+ * minus a 48px margin, which in a host this small always clamps to minZoom, so the whole slide shows centred, uncropped, in its own ratio.
+ */
+export function thumbBox(doc: { width: number; height: number }, minZoom: number): { width: number; height: number } {
+  return { width: doc.width * minZoom, height: doc.height * minZoom };
+}
+
 /** The real font-family behind each name the editor offers, for the Konva stage. */
 export function editorFonts(): Record<string, string> {
   const root = getComputedStyle(document.documentElement);
@@ -209,10 +217,22 @@ export async function uploadCanvasAsset(file: File): Promise<CanvasAsset> {
   return apiFetch<CanvasAsset>("/canvas/assets", { method: "POST", body });
 }
 
-async function fetchAssetBlob(assetId: string): Promise<Blob> {
-  // The id and the API address are checked here, before anything is sent. The address is the API's (which in
+/**
+ * The address of one prepared image of a Figma import session: `<API base>/canvas/imports/<id>/assets/<hash>`. Both parts
+ * must match ASSET_ID (an import id is a UUID, a hash is hex; neither can alter the path, query or host), and the base goes
+ * through the same check as assetContentUrl.
+ */
+export function importAssetUrl(importId: string, hash: string, base: string = API_BASE): string {
+  if (typeof importId !== "string" || !ASSET_ID.test(importId) || typeof hash !== "string" || !ASSET_ID.test(hash)) {
+    throw new AssetLoadError("INVALID_ID", "This image reference is not valid.");
+  }
+  // The base is validated and normalised by assetContentUrl; its fixed tail is replaced.
+  return assetContentUrl("x", base).replace(/\/canvas\/assets\/x\/content$/, `/canvas/imports/${importId}/assets/${hash}`);
+}
+
+async function fetchAssetBlob(url: string): Promise<Blob> {
+  // The caller built `url` with a validated builder, before anything is sent. The address is the API's (which in
   // production sits under /api): a bare relative fetch would reach Next.js and 404.
-  const url = assetContentUrl(assetId);
   const get = () => fetch(url, { credentials: "include", cache: "no-store" });
   let res: Response;
   try {
@@ -243,7 +263,15 @@ async function fetchAssetBlob(assetId: string): Promise<Blob> {
  * design never taints the canvas.
  */
 export async function loadAsset(assetId: string): Promise<HTMLImageElement> {
-  const blob = await fetchAssetBlob(assetId);
+  return decodeBlob(await fetchAssetBlob(assetContentUrl(assetId)));
+}
+
+/** An image prepared for a Figma import preview (designer only, private, `no-store`): same fetch, 401 retry and decode as loadAsset. */
+export async function loadImportAsset(importId: string, hash: string): Promise<HTMLImageElement> {
+  return decodeBlob(await fetchAssetBlob(importAssetUrl(importId, hash)));
+}
+
+async function decodeBlob(blob: Blob): Promise<HTMLImageElement> {
   const objectUrl = URL.createObjectURL(blob);
   try {
     const img = new Image();
@@ -449,9 +477,25 @@ export interface FigImportCounts {
   warningCount: number;
 }
 
+/** One imported frame of the answer (the first one is also `frame`). */
+export interface FigImportedFrame {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  nodeCount: number;
+  textNodes: number;
+  imageNodes: number;
+  warningCount: number;
+}
+
 export interface FigImportReport {
   designId: string;
   frame: { id: string; name: string; width: number; height: number; nodeCount: number; textChars: number };
+  /** Every imported frame in request order. Optional only for a report stored by an older server (sessionStorage). */
+  frames?: FigImportedFrame[];
+  /** The saved deck's `slideIds` (`slide-1`..`slide-N`); [] for one frame. Optional like `frames`. */
+  slides?: string[];
   warnings: FigImportWarning[];
   warningSummary: { countByCode: Record<string, number>; omittedWarnings: number };
   counts: FigImportCounts;
@@ -528,8 +572,40 @@ export const listFigFrames = (importId: string, pageId: string, signal?: AbortSi
     { signal },
   );
 
-export const convertFigImport = (importId: string, frameId: string, signal?: AbortSignal) =>
-  apiFetch<FigImportReport>(`/canvas/imports/${encodeURIComponent(importId)}/convert`, { method: "POST", body: JSON.stringify({ frameId }), signal });
+/**
+ * One request for 1..20 unique frames of ONE page, in slide order: always `{ frameIds }` (never with `frameId`: both is a 400
+ * INVALID_REQUEST); a string is one frame. Refusals: 400 FRAME_NOT_IMPORTABLE, 422 FRAME_SIZE_MISMATCH / DECK_TOO_LARGE,
+ * 409 DECK_WRITE_DISABLED / PAINT_WRITE_DISABLED, 504 IMPORT_TIMEOUT, 499 FIG_ABORTED. Every attempt ends the import session.
+ */
+export const convertFigImport = (importId: string, frameIds: string | string[], signal?: AbortSignal) =>
+  apiFetch<FigImportReport>(`/canvas/imports/${encodeURIComponent(importId)}/convert`, {
+    method: "POST",
+    body: JSON.stringify({ frameIds: typeof frameIds === "string" ? [frameIds] : frameIds }),
+    signal,
+  });
+
+/** What the import would make of the chosen frames, in request order, with the counts and warnings of the conversion. */
+export interface FigPreviewResult {
+  /** The exact imported document (v1 for one frame, v2 deck for several): what Studio would open. Its image ids are import-session hashes. */
+  art?: CanvasDocument | CanvasDeck;
+  /** Slide order of `art`. */
+  frameIds?: string[];
+  warnings: FigImportWarning[];
+  counts: FigImportCounts;
+  /** Unique image files this preview prepared (what convert would store) and those that could not be. Absent in older responses. */
+  assets?: { saved: number; failed: number };
+}
+
+/**
+ * Renders the chosen frames (1..20 of ONE page, in slide order) as the import would save them, without saving anything.
+ * Unlike convert it never ends the session. Same refusals as convert for a bad choice; rate limited (10 a minute).
+ */
+export const previewFigImport = (importId: string, frameIds: string[], signal?: AbortSignal) =>
+  apiFetch<FigPreviewResult>(`/canvas/imports/${encodeURIComponent(importId)}/preview`, {
+    method: "POST",
+    body: JSON.stringify({ frameIds }),
+    signal,
+  });
 
 export const cancelFigImport = (importId: string) =>
   apiFetch<void>(`/canvas/imports/${encodeURIComponent(importId)}`, { method: "DELETE" });
