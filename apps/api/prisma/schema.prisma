@@ -504,6 +504,9 @@ model Template {
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt
 
+  // One template per workspace + category. Both columns are nullable, and PostgreSQL treats NULLs as distinct in a
+  // unique index, so legacy rows without a category (or workspace) never collide; only two real pairs do.
+  @@unique([workspaceId, category])
   @@index([userId])
   @@index([workspaceId])
   @@index([previewUrl])

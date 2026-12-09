@@ -978,7 +978,8 @@ TIKTOK_REDIRECT_URI="https://your-domain.com/auth/tiktok/callback"`}</pre>
               {/* ── Design templates (anchor kept for old links) ── */}
               <h3 className="mt-6 mb-2.5 type-head-sb-5 text-fg" id="post-templates">Design templates</h3>
               <p className="mb-4 type-body-r-m text-muted">
-                A template is the design team&apos;s reference design for one content type: a <strong>content pillar</strong> plus a <strong>content category</strong> (for example Promotional, Case Study). There is one template per category. It holds a Figma link (figma.com/design, file, proto or board), plus an optional preview image.              </p>
+                A template is the design team&apos;s reference design for one content type: a <strong>content pillar</strong> plus a <strong>content category</strong> (for example Promotional, Case Study). There is one template per category. It holds a Figma link (figma.com/design, file, proto or board), plus an optional preview image. A template made in Canvas (a linked Canvas design) is not returned by the public API or MCP unless it also has a valid Figma link.
+              </p>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Managing templates (design team)</h4>
               <ol className="mb-4 list-decimal space-y-1.5 pl-5 type-body-r-m text-muted">
                 <li>Open <strong>Templates</strong>. Each pillar lists its categories; empty ones show <strong>+ Upload</strong>.</li>
@@ -1561,7 +1562,7 @@ return [{ json: { text: $json.text, platforms: $json.platforms } }];`}</CopyCode
                     ["Delete Post", "Action", "Permanently delete a pending or draft post"],
                     ["Approve Draft", "Action", "Approve a draft and schedule it for publishing"],
                     ["Duplicate Post", "Action", "Clone an existing post as a new draft"],
-                    ["List Templates", "Search", "Returns the design templates (pillar, category, Figma file/link)"],
+                    ["List Templates", "Search", "Returns the design templates (pillar, category, Figma file/link). A template made only in Canvas is not returned unless it has a valid Figma link"],
                     ["Create Post from Template", "Action", "Create a draft for a template's pillar + category; returns the design reference"],
                   ].map(([mod, type, desc]) => (
                     <tr key={mod}><td>{mod}</td><td>{type}</td><td>{desc}</td></tr>

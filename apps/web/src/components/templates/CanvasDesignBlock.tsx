@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ExternalLinkIcon, LinkIcon, PaletteIcon, PlusIcon, Unlink2Icon } from "lucide-react";
@@ -19,7 +19,14 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateS
  * The API decides every case (this only says it first), and its message is shown when it refuses; a lost connection or a server
  * fault gets a plain sentence from canvasProblem instead.
  */
-export function CanvasDesignBlock({ template, onChanged }: { template: DesignTemplate; onChanged(): void }) {
+export function CanvasDesignBlock({ template, onChanged, autoLinkDesignId, onAutoLinkDone }: {
+  template: DesignTemplate;
+  onChanged(): void;
+  /** A design to link once, as the page opens (from "Make template"). Ignored when the template already has one. */
+  autoLinkDesignId?: string | null;
+  /** The one-time link was tried (done or not): the page drops `?design=` from the address. */
+  onAutoLinkDone?(): void;
+}) {
   const toast = useToast("top-right");
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -81,6 +88,34 @@ export function CanvasDesignBlock({ template, onChanged }: { template: DesignTem
       setBusy(false);
     }
   }
+
+  // Once per design id, also under React Strict Mode (the ref survives its second run). The API still decides: a refusal opens the picker.
+  const autoTried = useRef<string | null>(null);
+  useEffect(() => {
+    if (!autoLinkDesignId || autoTried.current === autoLinkDesignId) return;
+    autoTried.current = autoLinkDesignId;
+    if (template.designId) return onAutoLinkDone?.();
+    void (async () => {
+      setBusy(true);
+      try {
+        const design = (await listDesigns()).designs.find((d) => d.id === autoLinkDesignId);
+        if (!design) throw new Error("That Canvas design was not found. Pick one below.");
+        const blocked = attachBlockedReason(template, design);
+        if (blocked) throw new Error(blocked);
+        await attachDesign(template.id, design.id);
+        toast.success(`“${design.name}” is now this template's Canvas design.`);
+        onChanged();
+      } catch (err) {
+        fail(err, "The design could not be linked. Pick one below.");
+        void openPicker();
+        onChanged(); // a 409 may mean another tab linked one first
+      } finally {
+        setBusy(false);
+        onAutoLinkDone?.();
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs for the id only; the guard above makes later renders no-ops
+  }, [autoLinkDesignId]);
 
   async function unlink() {
     try {

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { withAuth, withAuthOrToken, getUser, getWorkspaceId, getWorkspaceRole, requireTemplateManagerRole } from "../lib/auth/withAuth.js";
 import { pillarFor } from "../lib/contentTypes.js";
+import { isCanvasDeck } from "../lib/canvas.js";
 import type { StorageAdapter } from "../lib/storage.js";
 import { LIBRARY_SELECT, SOURCE_SELECT, hasCanvasSource, hasFigmaSource, hasUsableSource, isLibraryVisible, lockTemplate, slideColumns, slideImagesOf, sourceOf, toLibraryTemplate, type SlideImage } from "../lib/templates.js";
 import { MediaUnavailable, attachUploads, releaseMedia } from "../lib/mediaDelete.js";
@@ -144,9 +145,13 @@ export async function templateRoutes(
 
     const current = await prisma.template.findFirst({
       where: { id, workspaceId },
-      select: { id: true, category: true, previewUrl: true, slideUrls: true, slideLabels: true, designId: true, slides: true },
+      select: { id: true, category: true, previewUrl: true, slideUrls: true, slideLabels: true, designId: true, slides: true, design: { select: { document: true } } },
     });
     if (!current) return reply.status(404).send({ error: "Not found" });
+    // shortcut: read outside the template's lock, so an attach racing this edit can slip a deck onto a switched template; the attach re-checks the format under its own lock.
+    if (current.design && isCanvasDeck(current.design.document) && parsed.data.format !== "carousel") {
+      return reply.status(409).send({ error: "This template's design is a carousel. Detach the design before changing the format.", code: "CAROUSEL_REQUIRED" });
+    }
 
     // An editor from before slide images (a tab left open across a deploy) sends no list: a carousel keeps its slides, so
     // the edit neither clears them nor deletes their files. A list that is sent, even an empty one, is the new list.

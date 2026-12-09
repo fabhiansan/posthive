@@ -1,5 +1,7 @@
 // The Template Library routes: who sees a draft, that a new template starts as a draft, and who may publish. The
 // routes run against a fake database that keeps the where of every query, so a test can prove the filter is asked for.
+import fs from "node:fs";
+import path from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StorageAdapter } from "../lib/storage.js";
@@ -9,6 +11,8 @@ const h = vi.hoisted(() => ({
   rows: [] as Array<Record<string, unknown>>,
   calls: [] as Array<{ fn: string; args: Record<string, any> }>,
   taken: false,
+  // The friendly pre-check says "free", then the write loses a race and the database's unique index answers P2002.
+  race: false,
   // Changing what a template is made from runs in a transaction that first locks the template's row: the order is logged.
   inTx: false,
   // Files the caller uploaded (every file asked about is theirs), and the template rows that still hold a file (what withoutTemplateMedia finds).
@@ -21,6 +25,9 @@ const h = vi.hoisted(() => ({
   posts: [0, 0] as number[],
 }));
 
+const raceLost = (): never => {
+  throw Object.assign(new Error("Unique constraint failed on the fields: (`workspaceId`,`category`)"), { code: "P2002" });
+};
 const FORBIDDEN = { error: "Templates are managed by the design team only.", code: "FORBIDDEN" };
 
 vi.mock("../lib/prisma.js", () => {
@@ -33,9 +40,9 @@ vi.mock("../lib/prisma.js", () => {
       template: {
         // withoutTemplateMedia asks which templates still hold a file (an OR on the preview and the slides); the library asks for its rows
         findMany: record("findMany", (args) => (args.where?.OR ? h.inUse : h.rows)),
-        findFirst: record("findFirst", (args) => (args.where.category && h.taken ? { id: "other" } : h.rows[0] ?? null)),
-        create: record("create", (args) => ({ id: "t-new", published: false, user: { name: "Dewi Kusuma" }, createdAt: new Date("2026-11-12T03:00:00Z"), updatedAt: new Date("2026-11-12T03:00:00Z"), name: args.data.category, pillar: args.data.pillar, category: args.data.category, linkUrl: args.data.linkUrl, previewUrl: args.data.previewUrl, format: args.data.format, slides: args.data.slides, platforms: args.data.platforms })),
-        update: record("update", () => h.rows[0]),
+        findFirst: record("findFirst", (args) => (args.where.category ? (h.taken ? { id: "other" } : null) : h.rows[0] ?? null)), // a where with a category is the duplicate pre-check
+        create: record("create", (args) => h.race ? raceLost() : ({ id: "t-new", published: false, user: { name: "Dewi Kusuma" }, createdAt: new Date("2026-11-12T03:00:00Z"), updatedAt: new Date("2026-11-12T03:00:00Z"), name: args.data.category, pillar: args.data.pillar, category: args.data.category, linkUrl: args.data.linkUrl, previewUrl: args.data.previewUrl, format: args.data.format, slides: args.data.slides, platforms: args.data.platforms })),
+        update: record("update", () => (h.race ? raceLost() : h.rows[0])),
         updateMany: record("updateMany", (args) => ({ count: args.where.workspaceId === "ws-1" && h.rows.length ? 1 : 0 })),
         delete: record("delete", () => ({})),
       },
@@ -108,6 +115,7 @@ beforeEach(() => {
   h.rows = [];
   h.calls = [];
   h.taken = false;
+  h.race = false;
   h.inTx = false;
   h.owned = false;
   h.inUse = [];
@@ -197,6 +205,59 @@ describe("POST /templates: a new template starts as a draft", () => {
   it("a second template for the same category is a 409", async () => {
     h.taken = true;
     expect((await app.inject({ method: "POST", url: "/templates", payload: body() })).statusCode).toBe(409);
+  });
+});
+
+describe("one template per workspace + category: the database's unique index is the backstop", () => {
+  const DUPLICATE = { error: "A template for Case Study already exists. Edit that template instead." };
+
+  it("the pre-check asks only about the caller's workspace, so another workspace's template of that category is no conflict", async () => {
+    await app.inject({ method: "POST", url: "/templates", payload: body() });
+    expect(call("findFirst")[0].args.where).toEqual({ workspaceId: "ws-1", category: "Case Study" });
+    expect(call("create")).toHaveLength(1);
+  });
+
+  it("POST: a create that loses the race (the pre-check said free, the index says P2002) is the same 409, not a 500", async () => {
+    h.race = true;
+    const res = await app.inject({ method: "POST", url: "/templates", payload: body() });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual(DUPLICATE);
+  });
+
+  it("two creates at the same moment: exactly one wins", async () => {
+    let created = 0;
+    vi.mocked(prisma.template.create).mockImplementationOnce(async () => {
+      created++;
+      return { id: "t-new", published: false, user: { name: "Dewi Kusuma" }, createdAt: new Date(), updatedAt: new Date(), name: "Case Study", pillar: "Promotional", category: "Case Study", linkUrl: null, previewUrl: null, format: null, slides: null, platforms: [] } as never;
+    }).mockImplementationOnce(async () => raceLost());
+    const [a, b] = await Promise.all([1, 2].map(() => app.inject({ method: "POST", url: "/templates", payload: body() })));
+    expect([a.statusCode, b.statusCode].sort()).toEqual([201, 409]);
+    expect(created).toBe(1);
+  });
+
+  it("PATCH: a category change that loses the race is a 409 too, and the edit is not reported as saved", async () => {
+    h.rows = [row({ category: "Ask Me Anything" })];
+    h.race = true;
+    const res = await app.inject({ method: "PATCH", url: "/templates/t1", payload: body() });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual(DUPLICATE);
+    expect(h.storage.delete).not.toHaveBeenCalled(); // the old files stay: nothing was replaced
+  });
+
+  it("PATCH: the pre-check on a category change names the workspace and leaves the template itself out", async () => {
+    h.rows = [row({ category: "Ask Me Anything" })];
+    await app.inject({ method: "PATCH", url: "/templates/t1", payload: body() });
+    expect(call("findFirst").at(-1)!.args.where).toEqual({ workspaceId: "ws-1", category: "Case Study", id: { not: "t1" } });
+    h.taken = true;
+    expect((await app.inject({ method: "PATCH", url: "/templates/t1", payload: body() })).statusCode).toBe(409);
+  });
+
+  it("the schema and the migration both carry the unique index on (workspaceId, category)", () => {
+    const api = path.resolve(import.meta.dirname, "../..");
+    const model = fs.readFileSync(path.join(api, "prisma/schema.prisma"), "utf8").match(/model Template \{[\s\S]*?\n\}/)![0];
+    expect(model).toContain("@@unique([workspaceId, category])");
+    const migration = fs.readFileSync(path.join(api, "prisma/migrations/20261208100000_template_workspace_category_unique/migration.sql"), "utf8");
+    expect(migration).toMatch(/CREATE UNIQUE INDEX[^;]*"Template"\("workspaceId", "category"\)/);
   });
 });
 
@@ -705,6 +766,22 @@ describe("a carousel's slide images: PATCH", () => {
       slideLabels: ["Cover", "", ""],
       slides: 5,
     });
+  });
+
+  it("refuses to switch a template whose design is a carousel deck to another format, and writes nothing", async () => {
+    const slide = { schemaVersion: 1, width: 100, height: 100, background: { color: "#FFFFFF" }, nodes: [] };
+    const deck = { schemaVersion: 2, format: "carousel", slides: [slide, slide], slideIds: ["slide-1", "slide-2"] };
+    h.rows = [stored({ designId: "d1", slides: 2, design: { document: deck, revisions: [] } })];
+    const res = await edit([], { format: "single" });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: "CAROUSEL_REQUIRED" });
+    expect(call("update")).toHaveLength(0);
+    h.owned = true;
+    seedUploads();
+    // Staying a carousel is fine, and so is switching when the design is a single document.
+    expect((await edit([], { format: "carousel" })).statusCode).toBe(200);
+    h.rows = [stored({ designId: "d1", slides: 2, design: { document: slide, revisions: [] } })];
+    expect((await edit([], { format: "single" })).statusCode).toBe(200);
   });
 
   it("an empty list that IS sent clears the slides and removes their files, and a blank guideline clears the guideline", async () => {
