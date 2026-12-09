@@ -65,9 +65,12 @@ import { canvasDesignRoutes } from "./canvasDesigns.js";
 import { FIG_LIMITS, FigError } from "../lib/figImport/limits.js";
 import { inspectFigWithWorker, tryAcquireFigSlot } from "../lib/figImport/inspect.js";
 import { createFigStaging, deleteFigStaging, saveFigUpload, startFigStagingCleanup } from "../lib/figImport/staging.js";
-import { beginFigPersist, convertImportFrame, endFigPersist, heartbeatFigImport, listImportFrames, openFigImport, releaseFigImport, startFigNativeCleanup } from "../lib/figNative/session.js";
-import { FigNativeError } from "../lib/figNative/types.js";
+import { beginFigPersist, convertImportFrame, endFigPersist, heartbeatFigImport, listImportFrames, openFigImport, previewSession, releaseFigImport, startFigNativeCleanup } from "../lib/figNative/session.js";
+import { FIG_IMAGE_HASH, FigNativeError } from "../lib/figNative/types.js";
+import type { ConversionPlan, ExtractedAsset, ImportWarning } from "../lib/figNative/types.js";
 import { persistImportedDesign } from "../lib/figNative/persist.js";
+import { buildImportArt, imageStoreFailed } from "../lib/figNative/art.js";
+import { ensurePreviewAsset, readPreviewAsset } from "../lib/figNative/previewAssets.js";
 
 const STORAGE_UNSUPPORTED = {
   error: "Canvas image assets need local storage (STORAGE_PROVIDER=local). R2 and Supabase private storage is not supported yet.",
@@ -75,6 +78,13 @@ const STORAGE_UNSUPPORTED = {
 } as const;
 
 const DESIGN_LIST_MAX = 200;
+
+// Figma ids look like "12:345" (or "I1:2;3:4" inside instances); a carousel import takes 1..MAX_SLIDES of them.
+const FRAME_ID = /^[A-Za-z0-9:_-]{1,64}$/;
+const IMPORT_ID = /^[A-Za-z0-9_-]{1,100}$/;
+// Each frame has its own 60 s worker timeout; this is the whole request's budget, checked between frames.
+const CONVERT_DEADLINE_MS = 240_000;
+const sum = <T>(items: T[], pick: (item: T) => number) => items.reduce((total, item) => total + pick(item), 0);
 
 // Rolling out a new stored shape: readers in this build accept v1 and v2, so a v2 writer is safe once every instance runs
 // this build. deckWriteEnabled() reads CANVAS_DECK_WRITE per request; set CANVAS_DECK_WRITE=0 to keep carousel decks
@@ -139,6 +149,54 @@ function nativeRefusal(reply: FastifyReply, failure: FigNativeError) {
   if (failure.details) body.details = failure.details;
   if (failure.code === "FIG_BUSY") reply.header("Retry-After", "5");
   return reply.status(failure.status).send(body);
+}
+
+/**
+ * The frames a convert or preview request names. { frameId } is the v1 single-frame request. { frameIds } is 1..20 frames of
+ * one page, in slide order; one id is the same as { frameId }. A refusal is answered as { status, body }.
+ */
+function readFrameIds(raw: unknown): { frameIds: string[] } | { status: 400; body: { error: string; code: string } } {
+  const body = raw as { frameId?: unknown; frameIds?: unknown } | null;
+  const bad = (error: string, code = "INVALID_REQUEST") => ({ status: 400 as const, body: { error, code } });
+  if (body?.frameIds !== undefined) {
+    const list = body.frameIds;
+    if (body.frameId !== undefined || !Array.isArray(list) || list.length === 0) return bad("Send the frames to import as { frameIds: string[] }.");
+    if (list.length > MAX_SLIDES) return bad(`A carousel can have up to ${MAX_SLIDES} frames.`, "FRAME_NOT_IMPORTABLE");
+    if (!list.every((item) => typeof item === "string" && FRAME_ID.test(item))) return bad("Send the frames to import as { frameIds: string[] }.");
+    if (new Set(list).size !== list.length) return bad("Each frame can be chosen once.", "FRAME_NOT_IMPORTABLE");
+    return { frameIds: list as string[] };
+  }
+  if (typeof body?.frameId !== "string" || !body.frameId || body.frameId.length > 200) return bad("Send the frame to import as { frameId }.");
+  return { frameIds: [body.frameId] };
+}
+
+/** The write gates of a Figma import, shared by convert and preview. The size cap and the schema live in `buildImportArt`. */
+function assertDeckWritable(multi: boolean): void {
+  if (multi && !deckWriteEnabled()) throw new FigNativeError("DECK_WRITE_DISABLED", DECK_WRITE_OFF.status, DECK_WRITE_OFF.body.error);
+}
+
+function assertPaintWritable(plan: ConversionPlan): void {
+  if (!paintWriteEnabled() && hasPaintArrays(plan.document)) throw new FigNativeError("PAINT_WRITE_DISABLED", 409, PAINT_WRITE_OFF.body.error);
+}
+
+/** A slide of a carousel must be a real frame on the same page as the first one. */
+function checkDeckFrame(plan: ConversionPlan, first: ConversionPlan | undefined): void {
+  if (plan.frameKind === "SECTION" || plan.frameKind === "COMPONENT_SET") {
+    throw new FigNativeError("FRAME_NOT_IMPORTABLE", 400, `“${plan.frame.name}” is a ${plan.frameKind === "SECTION" ? "section" : "component set"}. Choose frames instead.`);
+  }
+  if (first && plan.pageId !== first.pageId) throw new FigNativeError("FRAME_NOT_IMPORTABLE", 400, "The frames must all be on the same page.");
+}
+
+function checkSameSize(plans: ConversionPlan[]): void {
+  const first = plans[0].document;
+  const odd = plans.filter((p) => Math.round(p.document.width) !== Math.round(first.width) || Math.round(p.document.height) !== Math.round(first.height));
+  if (odd.length > 0) {
+    throw new FigNativeError(
+      "FRAME_SIZE_MISMATCH",
+      422,
+      `Every slide must be ${Math.round(first.width)}×${Math.round(first.height)}, like “${plans[0].frame.name}”. Different size: ${odd.map((p) => `“${p.frame.name}” (${Math.round(p.document.width)}×${Math.round(p.document.height)})`).join(", ")}.`,
+    );
+  }
 }
 
 /** Locks one design's row until the transaction ends. Lock order everywhere: the template first, then the design. */
@@ -282,10 +340,10 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     async (req, reply) => {
       const { id } = req.params as { id: string };
       if (!id || id.length > 100) return reply.status(404).send({ error: "Import not found. Start the import again.", code: "FIG_NOT_FOUND" });
-      const body = req.body as { frameId?: unknown } | null;
-      if (typeof body?.frameId !== "string" || !body.frameId || body.frameId.length > 200) {
-        return reply.status(400).send({ error: "Send the frame to import as { frameId }.", code: "INVALID_REQUEST" });
-      }
+      const parsed = readFrameIds(req.body);
+      if ("status" in parsed) return reply.status(parsed.status).send(parsed.body);
+      const { frameIds } = parsed;
+      const multi = frameIds.length > 1;
       const scope = { userId: getUser(req).id, workspaceId: getWorkspaceId(req) };
       // A client that left before persistence starts gets nothing created; once persistence starts it always finishes,
       // so the completed design stays discoverable. Either way the finally below releases the session.
@@ -297,31 +355,58 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       req.raw.once("aborted", onRequestAborted);
       reply.raw.once("close", onResponseClose);
       try {
-        const plan = await convertImportFrame(id, scope, body.frameId);
-        // The one write that bypasses the save gate: refuse before persistImportedDesign, so no Design row and no
-        // asset is created. The plan's document is a superset of the finalized one in paint keys (finalize only swaps
-        // an image hash for an asset id or drops the node), so this is the conservative check, and it covers the
-        // converted shape whatever the frame holds.
-        if (!paintWriteEnabled() && hasPaintArrays(plan.document)) {
-          throw new FigNativeError("PAINT_WRITE_DISABLED", 409, PAINT_WRITE_OFF.body.error);
+        assertDeckWritable(multi);
+        // One RPC per frame (never one batch): each frame gets its own worker timeout and lease refresh. The deadline is
+        // checked between frames, so a slow selection ends in a 504 with nothing persisted instead of a half deck.
+        const started = Date.now();
+        const plans: ConversionPlan[] = [];
+        for (const frameId of frameIds) {
+          if (clientGone.signal.aborted) throw new FigNativeError("FIG_ABORTED", 499, "The import was cancelled.");
+          if (plans.length > 0 && Date.now() - started > CONVERT_DEADLINE_MS) {
+            throw new FigNativeError("IMPORT_TIMEOUT", 504, "Importing these frames took too long. Select fewer frames and try again.");
+          }
+          const plan = await convertImportFrame(id, scope, frameId);
+          // The one write that bypasses the save gate: refuse before persistImportedDesign, so no Design row and no
+          // asset is created. The plan's document is a superset of the finalized one in paint keys (finalize only swaps
+          // an image hash for an asset id or drops the node), so this is the conservative check, and it covers the
+          // converted shape whatever the frame holds. Every frame of a carousel passes it, not only the first.
+          assertPaintWritable(plan);
+          if (multi) checkDeckFrame(plan, plans[0]);
+          plans.push(plan);
         }
+        if (multi) checkSameSize(plans);
         if (clientGone.signal.aborted) throw new FigNativeError("FIG_ABORTED", 499, "The import was cancelled.");
         beginFigPersist(id, scope);
         let saved: Awaited<ReturnType<typeof persistImportedDesign>>;
         try {
-          saved = await persistImportedDesign({ workspaceId: scope.workspaceId, userId: scope.userId, plan, storage });
+          saved = await persistImportedDesign({ workspaceId: scope.workspaceId, userId: scope.userId, plans, storage });
         } finally {
           endFigPersist(id);
         }
+        const [first] = plans;
         return {
           designId: saved.designId,
           warnings: saved.warnings,
           warningSummary: saved.warningSummary,
           counts: saved.counts,
-          unsupported: plan.unsupported,
+          unsupported: plans.flatMap((p) => p.unsupported),
           assets: saved.assets,
-          timings: plan.timings,
-          frame: plan.frame,
+          timings: multi
+            ? { loadPageMs: sum(plans, (p) => p.timings.loadPageMs), buildIrMs: sum(plans, (p) => p.timings.buildIrMs), convertMs: sum(plans, (p) => p.timings.convertMs) }
+            : first.timings,
+          frame: first.frame,
+          frames: plans.map((p) => ({
+            id: p.frame.id,
+            name: p.frame.name,
+            width: p.frame.width,
+            height: p.frame.height,
+            nodeCount: p.frame.nodeCount,
+            textNodes: p.counts.textNodes,
+            imageNodes: p.counts.imageNodes,
+            warningCount: p.counts.warningCount,
+          })),
+          // The saved deck's slide ids in request order (slide-1..N); [] when one frame was imported (a v1 document has none).
+          slides: saved.slideIds,
         };
       } catch (error) {
         const failure = nativeFailure(error);
@@ -337,6 +422,108 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
         } catch (error) {
           req.log.warn({ code: nativeFailure(error).code }, "Figma import release failed");
         }
+      }
+    },
+  );
+
+  // Renders what the convert would save, without saving it: the same per-frame conversion, then in-memory images and the
+  // thumbnail renderer. It never persists and never releases the session (a refusal here leaves it usable); only the real
+  // convert ends it. shortcut: the images are held in memory for the request (each is capped at 10 MB, one session at a time).
+  app.post(
+    "/canvas/imports/:id/preview",
+    { preHandler: [needsLocalStorage, withAuth, designerOnly, jsonOnly], config: userLimit(10) },
+    async (req, reply) => {
+      const { id } = req.params as { id: string };
+      if (!id || id.length > 100) return reply.status(404).send({ error: "Import not found. Start the import again.", code: "FIG_NOT_FOUND" });
+      const parsed = readFrameIds(req.body);
+      if ("status" in parsed) return reply.status(parsed.status).send(parsed.body);
+      const { frameIds } = parsed;
+      const multi = frameIds.length > 1;
+      const scope = { userId: getUser(req).id, workspaceId: getWorkspaceId(req) };
+      const clientGone = new AbortController();
+      const onRequestAborted = () => clientGone.abort();
+      const onResponseClose = () => {
+        if (!reply.raw.writableEnded) clientGone.abort();
+      };
+      req.raw.once("aborted", onRequestAborted);
+      reply.raw.once("close", onResponseClose);
+      try {
+        // Refuses exactly when convert would, so the preview never shows what cannot be saved.
+        assertDeckWritable(multi);
+        const started = Date.now();
+        const plans: ConversionPlan[] = [];
+        for (const frameId of frameIds) {
+          if (clientGone.signal.aborted) throw new FigNativeError("FIG_ABORTED", 499, "The import was cancelled.");
+          if (plans.length > 0 && Date.now() - started > CONVERT_DEADLINE_MS) {
+            throw new FigNativeError("IMPORT_TIMEOUT", 504, "Importing these frames took too long. Select fewer frames and try again.");
+          }
+          const plan = await convertImportFrame(id, scope, frameId);
+          assertPaintWritable(plan);
+          if (multi) checkDeckFrame(plan, plans[0]);
+          plans.push(plan);
+        }
+        if (multi) checkSameSize(plans);
+
+        // One prepared copy per image, kept on disk in the session folder; the hash doubles as the asset id the art carries,
+        // and GET /canvas/imports/:id/assets/:hash serves it.
+        const session = previewSession(id, scope);
+        const unique = new Map<string, ExtractedAsset>();
+        for (const plan of plans) for (const asset of plan.assets) if (!unique.has(asset.hash)) unique.set(asset.hash, asset);
+        const ready = new Map<string, string>();
+        const storeWarnings: ImportWarning[] = [];
+        for (const asset of unique.values()) {
+          // An image that cannot be read is left out (finalize warns "could not be stored"), as the real import does.
+          if (await ensurePreviewAsset(session.previewAssets, session.dir, asset)) ready.set(asset.hash, asset.hash);
+          else storeWarnings.push(imageStoreFailed(asset.hash));
+        }
+        // The same builder convert uses: the same art, the same refusals (invalid document, DECK_TOO_LARGE).
+        const built = buildImportArt(plans, ready, storeWarnings);
+        if (clientGone.signal.aborted) throw new FigNativeError("FIG_ABORTED", 499, "The import was cancelled.");
+
+        const counts = { ...plans[0].counts };
+        for (const key of Object.keys(counts) as Array<keyof typeof counts>) counts[key] = sum(plans, (p) => p.counts[key] ?? 0);
+        counts.convertedNodes = built.nodeCount;
+        counts.warningCount += built.warnings.length - sum(plans, (p) => p.warnings.length);
+        return {
+          art: built.art,
+          frameIds: plans.map((p) => p.frame.id),
+          warnings: built.warnings.slice(0, 200),
+          counts,
+          // The unique image hashes convert would store (saved) and the ones that could not be prepared (failed).
+          assets: { saved: ready.size, failed: unique.size - ready.size },
+        };
+      } catch (error) {
+        const failure = nativeFailure(error);
+        req.log.warn({ code: failure.code }, "Figma frame preview refused");
+        return nativeRefusal(reply, failure);
+      } finally {
+        req.raw.off("aborted", onRequestAborted);
+        reply.raw.off("close", onResponseClose);
+      }
+    },
+  );
+
+  // One prepared image of the preview, by the hash the art carries as its asset id. Only a hash this session prepared is served,
+  // from a server-named file; every unknown, foreign or expired case is the same 404 and the session is never released here.
+  app.get(
+    "/canvas/imports/:id/assets/:hash",
+    { preHandler: [needsLocalStorage, withAuth, designerOnly], config: userLimit(300) },
+    async (req, reply) => {
+      const { id, hash } = req.params as { id: string; hash: string };
+      const gone = () => reply.status(404).send({ error: "Import not found. Start the import again.", code: "FIG_NOT_FOUND" });
+      if (!IMPORT_ID.test(id) || !FIG_IMAGE_HASH.test(hash)) return gone();
+      try {
+        const session = previewSession(id, { userId: getUser(req).id, workspaceId: getWorkspaceId(req) });
+        const png = await readPreviewAsset(session.previewAssets, session.dir, hash);
+        if (!png) return gone();
+        return reply
+          .header("Content-Type", "image/png")
+          .header("X-Content-Type-Options", "nosniff")
+          .header("Cache-Control", "private, no-store")
+          .header("Content-Disposition", "inline")
+          .send(png);
+      } catch (error) {
+        return nativeRefusal(reply, nativeFailure(error));
       }
     },
   );
@@ -503,7 +690,9 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
 
     const { count } = await prisma.$transaction(async (tx) => {
       const updated = await tx.design.updateMany({
-        where: { id, workspaceId, kind: KIND, version },
+        // A single-document save may only replace a single document: over a stored deck (a tab opened before the design became
+        // a carousel) it would drop slides 2..N. Part of the same conditional UPDATE, so there is no read-then-write gap.
+        where: { id, workspaceId, kind: KIND, version, ...(document.schemaVersion === 1 ? { document: { path: ["schemaVersion"], equals: 1 } } : {}) },
         data: { document: json(document), ...(name === undefined ? {} : { name }), version: { increment: 1 } },
       });
       // The attached template's count is metadata for the same deck Marketing opens. Keep it with the deck, in the same
@@ -514,8 +703,11 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       return updated;
     });
     if (count === 0) {
-      const exists = await prisma.design.findFirst({ where: { id, workspaceId, kind: KIND }, select: { id: true } });
+      const exists = await prisma.design.findFirst({ where: { id, workspaceId, kind: KIND }, select: { document: true } });
       if (!exists) return notFound(reply);
+      if (document.schemaVersion === 1 && isCanvasDeck(exists.document)) {
+        return reply.status(409).send({ error: "This design is a carousel. Reopen it before saving so no slides are lost.", code: "DECK_COLLAPSE" });
+      }
       return reply.status(409).send({ error: "This design was changed somewhere else.", code: "VERSION_CONFLICT" }); // the editor asks for the latest design itself
     }
     // The new version is known without reading it back: the UPDATE only matched the version that was sent. A
@@ -707,15 +899,19 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       outcome = await prisma.$transaction(async (tx) => {
         if (!(await lockTemplate(tx, id, workspaceId))) return refuse(404, "Template not found");
         if (!(await lockDesign(tx, designId, workspaceId))) return refuse(404, "Design not found");
-        const template = await tx.template.findFirst({ where: { id, workspaceId }, select: SOURCE_SELECT });
+        const template = await tx.template.findFirst({ where: { id, workspaceId }, select: { ...SOURCE_SELECT, format: true } });
         if (!template) return refuse(404, "Template not found");
         if (template.designId) return refuse(409, "This template already has a Canvas design. Remove it first to attach another.", "TEMPLATE_HAS_DESIGN");
         // Checked again now that both locks are held: a request that linked this design a moment ago has committed.
         if (await tx.template.findFirst({ where: { designId }, select: { id: true } })) return DESIGN_LINKED;
+        // A deck (an imported carousel) only fits a carousel template, and the template's slide count follows the deck.
+        const stored = await tx.design.findFirst({ where: { id: designId, workspaceId, kind: KIND }, select: { document: true } });
+        const deck = stored && isCanvasDeck(stored.document) ? stored.document : null;
+        if (deck && template.format !== "carousel") return refuse(409, "This design is a carousel. Attach it to a carousel template.", "CAROUSEL_REQUIRED");
         const revision = await tx.designRevision.findFirst({ where: { designId }, select: { id: true } });
         // R4: a published template with nothing to show must not become one that Marketing can no longer see.
         if (template.published && !hasUsableSource(sourceOf(template)) && !revision) return refuse(409, CAN_STRAND, "DESIGN_NEEDS_REVISION");
-        const { count } = await tx.template.updateMany({ where: { id, workspaceId, designId: null }, data: { designId } });
+        const { count } = await tx.template.updateMany({ where: { id, workspaceId, designId: null }, data: { designId, ...(deck ? { slides: deck.slides.length } : {}) } });
         if (count === 0) return refuse(409, "This template already has a Canvas design. Remove it first to attach another.", "TEMPLATE_HAS_DESIGN");
         return { designId };
       });

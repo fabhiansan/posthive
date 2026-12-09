@@ -4,7 +4,7 @@ import { getAbsolutePositionFull } from "@open-pencil/scene-graph/coordinate";
 import { imageHeader } from "@open-pencil/scene-graph/images";
 import { vectorNetworkToSVGPaths } from "@open-pencil/scene-graph/vector-network";
 import type { Effect, Fill, SceneNode, SceneGraph, Stroke } from "@open-pencil/scene-graph";
-import { FigNativeError } from "./types.js";
+import { FIG_IMAGE_HASH, FigNativeError } from "./types.js";
 import type {
   FigIrColor,
   FigIrEffect,
@@ -93,7 +93,9 @@ function childrenOf(graph: SceneGraph, id: string): SceneNode[] {
 const isContainer = (type: string) =>
   type === "FRAME" || type === "SECTION" || type === "GROUP" || type === "COMPONENT" || type === "COMPONENT_SET" || type === "INSTANCE";
 
-const isImageFill = (fill: Fill) => fill.visible !== false && fill.type === "IMAGE" && typeof fill.imageHash === "string" && fill.imageHash.length > 0;
+// The hash names a file in the session folder and a route segment, so a hash of any other shape is a missing image.
+const safeHash = (hash: unknown): hash is string => typeof hash === "string" && FIG_IMAGE_HASH.test(hash);
+const isImageFill = (fill: Fill) => fill.visible !== false && fill.type === "IMAGE" && safeHash(fill.imageHash);
 
 function walk(graph: SceneGraph, rootId: string): SceneNode[] {
   const out: SceneNode[] = [];
@@ -216,7 +218,7 @@ function paint(fill: Fill): FigIrPaint {
       : [],
     gradientTransform: transform(fill.gradientTransform),
     blendMode: fill.blendMode ? String(fill.blendMode) : null,
-    imageHash: typeof fill.imageHash === "string" && fill.imageHash.length > 0 ? fill.imageHash : null,
+    imageHash: safeHash(fill.imageHash) ? fill.imageHash : null,
     imageScaleMode: fill.imageScaleMode ? String(fill.imageScaleMode) : null,
   };
 }
@@ -273,7 +275,7 @@ function text(value: SceneNode): FigIrText {
 
 function image(value: SceneNode, graph: SceneGraph): FigIrImage | null {
   const fill = (value.fills ?? []).filter(isImageFill).at(-1);
-  if (!fill?.imageHash) return null;
+  if (!safeHash(fill?.imageHash)) return null;
   const bytes = graph.images.get(fill.imageHash);
   let header: ReturnType<typeof imageHeader> = null;
   if (bytes) {

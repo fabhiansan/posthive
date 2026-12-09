@@ -20,6 +20,12 @@ export type FigNativeErrorCode =
   | "FIG_FRAME_TOO_LARGE"
   // The F4.3 paint gate, raised by the convert route: not a Figma failure, but it flows through the same refusal path.
   | "PAINT_WRITE_DISABLED"
+  // Multi-frame (carousel) import, raised by the convert route and by persist: same refusal path.
+  | "FRAME_NOT_IMPORTABLE"
+  | "FRAME_SIZE_MISMATCH"
+  | "DECK_TOO_LARGE"
+  | "DECK_WRITE_DISABLED"
+  | "IMPORT_TIMEOUT"
   | "FIG_CONVERT_FAILED";
 
 export class FigNativeError extends Error {
@@ -110,6 +116,9 @@ export interface UnsupportedRecord {
   count: number;
 }
 
+/** An image hash becomes a file name in the session folder and a route segment: only this shape is ever accepted. */
+export const FIG_IMAGE_HASH = /^[A-Za-z0-9_-]{1,64}$/;
+
 export interface ExtractedAsset {
   hash: string;
   format: string;
@@ -150,6 +159,9 @@ export interface ConversionPlan {
   counts: ConversionCounts;
   timings: { loadPageMs: number; buildIrMs: number; convertMs: number };
   sha256: string;
+  /** Set by the worker (not the converter): the frame's Figma type and its page, so a multi-frame import can refuse a SECTION or another page. */
+  frameKind?: string;
+  pageId?: string | null;
 }
 
 export interface FigIrColor {

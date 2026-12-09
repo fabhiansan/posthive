@@ -109,6 +109,8 @@ async function handle(op: string, args: Record<string, unknown>): Promise<unknow
     plan.timings.buildIrMs = Math.round(built - started);
     plan.timings.loadPageMs = 0;
     plan.assets = await extractAssets(ir, tempDir);
+    plan.frameKind = session.graph.getNode(frameId)?.type;
+    plan.pageId = session.graph.pageOf(frameId);
     return plan;
   }
 

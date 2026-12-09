@@ -120,13 +120,14 @@ type Cond = {
   baseRevision?: { designId: string };
   // Phase 6: `null` is "not archived", `{ not: null }` is "archived".
   archivedAt?: null | { not: null };
+  document?: { path: string[]; equals: number };
   AND?: Cond[];
   OR?: Cond[];
 };
 type Where = Cond;
 // A `where` key the double does not understand must FAIL the test, not be ignored: a filter that is silently dropped here (an
 // `archivedAt` forgotten on a route) would pass every test and leak archived rows in production.
-const KNOWN_KEYS = new Set(["id", "workspaceId", "kind", "version", "createdByUserId", "createdAt", "baseRevision", "archivedAt", "AND", "OR"]);
+const KNOWN_KEYS = new Set(["id", "workspaceId", "kind", "version", "createdByUserId", "createdAt", "baseRevision", "archivedAt", "document", "AND", "OR"]);
 const rejectUnknown = (w: object, what: string) => {
   for (const k of Object.keys(w)) if (!KNOWN_KEYS.has(k)) throw new Error(`the test double does not understand \`${k}\` in a ${what} where: add it, or the filter is silently ignored`);
 };
@@ -153,6 +154,8 @@ const matches = (d: DesignRow, w: Cond): boolean => {
     (w.kind === undefined || d.kind === w.kind) &&
     (w.version === undefined || d.version === w.version) &&
     (w.createdByUserId === undefined || d.createdByUserId === w.createdByUserId) &&
+    // Prisma's JSON path filter, the only one the routes use: `document: { path: ["schemaVersion"], equals: n }`.
+    (w.document === undefined || (d.document as { schemaVersion?: unknown } | null | undefined)?.schemaVersion === w.document.equals) &&
     (w.AND === undefined || w.AND.every((c) => matches(d, c))) &&
     (w.OR === undefined || w.OR.some((c) => matches(d, c)))
   );
@@ -505,13 +508,14 @@ vi.mock("../lib/prisma.js", () => {
         );
         return t ? selectTemplate(t, select) : null;
       }),
-      updateMany: vi.fn(async ({ where, data }: { where: { id: string; workspaceId: string; designId?: null }; data: { designId?: string | null; published?: boolean } }) => {
+      updateMany: vi.fn(async ({ where, data }: { where: { id: string; workspaceId: string; designId?: null }; data: { designId?: string | null; published?: boolean; slides?: number } }) => {
         h.log.push("write:template");
         if (h.attachRaces && typeof data.designId === "string") throw Object.assign(new Error("Unique constraint failed on the fields: (`designId`)"), { code: "P2002" });
         const t = h.templates.find((x) => x.id === where.id && x.workspaceId === where.workspaceId && (where.designId === undefined || x.designId === null));
         if (!t) return { count: 0 };
         if ("designId" in data) t.designId = data.designId ?? null;
         if (data.published !== undefined) t.published = data.published;
+        if (data.slides !== undefined) t.slides = data.slides;
         return { count: 1 };
       }),
     },
@@ -630,6 +634,7 @@ vi.mock("../lib/auth/withAuth.js", () => ({
 import { canvasRoutes } from "./canvas.js";
 import { prisma } from "../lib/prisma.js";
 import { BLANK_DOCUMENT } from "../lib/canvas.js";
+import { renderCanvasPreviews } from "../lib/canvasPreview.js";
 import { LocalDiskStorage } from "../lib/storage.js";
 
 type Fn = ReturnType<typeof vi.fn>;
@@ -1806,6 +1811,38 @@ describe("PUT /canvas/templates/:id/design (attach)", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ designId: "d1" });
     expect(h.templates[0].designId).toBe("d1");
+  });
+
+  describe("an imported carousel deck", () => {
+    const slide = { ...BLANK_DOCUMENT };
+    const deck = (n: number) => ({ schemaVersion: 2, format: "carousel", slides: Array.from({ length: n }, () => slide), slideIds: Array.from({ length: n }, (_, i) => `slide-${i + 1}`) });
+
+    it("only attaches to a carousel template (CAROUSEL_REQUIRED), and writes nothing otherwise", async () => {
+      seedDesign({ id: "d1", document: deck(3) });
+      seedTemplate({ id: "t1", format: "single", slides: null });
+      const res = await attach("t1", "d1");
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ code: "CAROUSEL_REQUIRED" });
+      expect(db.template.updateMany).not.toHaveBeenCalled();
+      expect(h.templates[0]).toMatchObject({ designId: null, slides: null });
+    });
+
+    it("sets the template's slide count to the deck's length in the same attach", async () => {
+      seedDesign({ id: "d1", document: deck(3) });
+      seedTemplate({ id: "t1", format: "carousel", slides: 7 });
+      const res = await attach("t1", "d1");
+      expect(res.statusCode).toBe(200);
+      expect(db.template.updateMany).toHaveBeenCalledTimes(1);
+      expect(db.template.updateMany.mock.calls[0][0].data).toEqual({ designId: "d1", slides: 3 });
+      expect(h.templates[0]).toMatchObject({ designId: "d1", slides: 3 });
+    });
+
+    it("leaves a single document's attach (and the template's slide count) as it was", async () => {
+      seedDesign({ id: "d1" });
+      seedTemplate({ id: "t1", format: "carousel", slides: 7 });
+      expect((await attach("t1", "d1")).statusCode).toBe(200);
+      expect(db.template.updateMany.mock.calls[0][0].data).toEqual({ designId: "d1" });
+    });
   });
 
   it("locks the template first and then the design, reads and writes only inside the transaction, and writes last", async () => {
@@ -4509,9 +4546,22 @@ describe("publishing an authored carousel deck", () => {
     const saved = await put("d1", { version: 1, document: deck(2) });
     expect(saved.statusCode).toBe(200);
     expect(h.designs[0].document).toEqual(deck(2));
+    seedDesign({ id: "d2", version: 1 });
     const single = slide("head", "One");
-    expect((await put("d1", { version: 2, document: single })).statusCode).toBe(200);
-    expect(h.designs[0].document).toEqual(single);
+    expect((await put("d2", { version: 1, document: single })).statusCode).toBe(200);
+    expect(h.designs[1].document).toEqual(single);
+  });
+
+  it("refuses to collapse a stored deck into a single document (a stale tab would delete slides 2..N)", async () => {
+    seedDesign({ id: "d1", version: 1, document: deck(3) });
+    const res = await put("d1", { version: 1, document: slide("head", "One") });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: "DECK_COLLAPSE" });
+    expect(h.designs[0]).toMatchObject({ version: 1, document: deck(3) });
+    // A deck over a deck, and a stale version on a single design, keep their own answers.
+    expect((await put("d1", { version: 1, document: deck(2) })).statusCode).toBe(200);
+    seedDesign({ id: "d2", version: 2 });
+    expect((await put("d2", { version: 1, document: slide("head", "One") })).json()).toMatchObject({ code: "VERSION_CONFLICT" });
   });
 
   it("keeps an attached template's slide count in step with the saved deck, and leaves a single image alone", async () => {
@@ -4519,7 +4569,9 @@ describe("publishing an authored carousel deck", () => {
     seedTemplate({ id: "t1", designId: "d1", format: "carousel", slides: 2 });
     expect((await put("d1", { version: 1, document: deck(3) })).statusCode).toBe(200);
     expect(db.template.updateMany).toHaveBeenCalledWith({ where: { designId: "d1", workspaceId: "ws-1" }, data: { slides: 3 } });
-    expect((await put("d1", { version: 2, document: slide("head", "One") })).statusCode).toBe(200);
+    seedDesign({ id: "d2", version: 1 });
+    seedTemplate({ id: "t2", designId: "d2", format: "single", slides: null });
+    expect((await put("d2", { version: 1, document: slide("head", "One") })).statusCode).toBe(200);
     expect(db.template.updateMany).toHaveBeenCalledTimes(1);
   });
 });
@@ -4538,5 +4590,149 @@ describe("reading a saved carousel deck", () => {
     expect(got.json().design.document).toEqual(deck);
     h.designs[0].document = BLANK_DOCUMENT;
     expect((await app.inject({ method: "GET", url: "/canvas/designs/d1" })).json().design.document).toEqual(BLANK_DOCUMENT);
+  });
+});
+
+// ── F5: an imported design, end to end (publish → template → Marketing instance → review) ───────────────────────────────
+
+describe("F5: an imported document (path, clip, gradients, several paints) through the whole chain", () => {
+  const SQUARE = "M0 0L1000 0L1000 1000L0 1000Z";
+  const gradient = { type: "linear-gradient", stops: [{ position: 0, color: "#FF0000", opacity: 1 }, { position: 1, color: "#0000FF", opacity: 1 }], start: { x: 0, y: 0.5 }, end: { x: 1, y: 0.5 } };
+  const radial = { type: "radial-gradient", stops: [{ position: 0, color: "#000000", opacity: 1 }, { position: 1, color: "#FFFFFF", opacity: 0.5 }], center: { x: 0.5, y: 0.5 }, radius: 0.5 };
+  /** What the Figma importer stores: a source mark, a document clip, a clipped group, a path with several paints and a stroke gradient. */
+  const imported = () => ({
+    ...BLANK_DOCUMENT,
+    source: { kind: "figma", ref: "AbC123", importedAt: "2026-12-01T00:00:00.000Z" },
+    clip: { x: 0, y: 0, width: 1080, height: 1000, radius: 24 },
+    nodes: [
+      groupLayer("frame", { x: 100, y: 100, width: 400, height: 400, clip: { x: 100, y: 100, width: 400, height: 400, path: SQUARE, fillRule: "evenodd" } }),
+      { ...groupLayer("blob", { parentId: "frame" }), type: "path", x: 100, y: 100, width: 800, height: 800, path: SQUARE, fillRule: "evenodd", fills: [{ type: "solid", color: "#FFFFFF" }, gradient], strokes: [{ paint: radial, width: 6 }], blendMode: "multiply" },
+      textLayer("head", { permission: "text", text: "Headline", y: 600, fills: [gradient] }),
+      photoLayer({ y: 700 }),
+      textLayer("legal", { text: "Fixed legal text", y: 1000 }),
+      { ...groupLayer("ghost"), type: "rect", visible: false },
+    ],
+  });
+  type Doc = ReturnType<typeof imported>;
+  const nodeOf = (d: unknown, id: string) => (d as Doc).nodes.find((n) => n.id === id) as Record<string, unknown>;
+
+  /** Designer: attach and publish. Template Publish itself is the templates route's (tested there), so the row is flipped. Then Marketing customizes. */
+  async function publishAndCustomize() {
+    h.rows.push({ id: "asset-1", workspaceId: "ws-1", storageRef: "x" }, { id: "asset-2", workspaceId: "ws-1", storageRef: "y" }, { id: "foreign", workspaceId: "ws-2", storageRef: "z" });
+    seedTemplate({ id: "tpl", category: "Case Study" });
+    seedDesign({ id: "imp", version: 1, document: imported() });
+    expect((await attach("tpl", "imp")).statusCode).toBe(200);
+    const published = await publish("imp", { version: 1 });
+    expect(published.statusCode, published.body).toBe(201);
+    h.templates[0].published = true;
+    h.role = "member";
+    const made = await customize("tpl");
+    expect(made.statusCode).toBe(201);
+    return { id: made.json().instance.id as string };
+  }
+
+  it("publishes the document as it was stored, derives a manifest of only the editable layers, and renders the preview with the clip, path and gradient", async () => {
+    await publishAndCustomize();
+    const rev = h.revisions[0];
+    expect(rev.document).toEqual(imported()); // nothing of the import was dropped or rewritten
+    expect(rev.manifest).toMatchObject({ schemaVersion: 1, fields: [{ nodeId: "head", kind: "text" }, { nodeId: "photo", kind: "image" }] });
+    const previews = (rev.manifest as { previews: string[] }).previews;
+    expect(previews).toHaveLength(1);
+    expect(previews[0]).toContain("canvas-previews/");
+    // The same renderer the publish used, on the stored revision: the gradient shows inside the group's clip and not outside it.
+    const [png] = await renderCanvasPreviews([rev.document as never], new Map());
+    const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+    const scale = info.width / 1080; // the thumbnail is smaller than the design: ask in the design's own coordinates
+    const at = (x: number, y: number) => { const i = (Math.round(y * scale) * info.width + Math.round(x * scale)) * info.channels; return [data[i], data[i + 1], data[i + 2]]; };
+    expect(at(110, 300)[0]).toBeGreaterThan(at(110, 300)[2]); // the left of the gradient is red
+    expect(at(490, 300)[2]).toBeGreaterThan(60); // and it runs on towards blue inside the clip
+    expect(at(600, 300)).toEqual([255, 255, 255]); // the path box lies there, but the group's clip ends at x = 500
+  });
+
+  it("pins the instance to that revision: the layers Marketing may change are exactly the manifest's, the path, clip and paints stay the design team's", async () => {
+    const { id } = await publishAndCustomize();
+    const shown = (await getInstance(id)).json().instance;
+    expect(shown.baseRevision).toMatchObject({ number: 1 });
+    expect(shown.document).toEqual(imported());
+    expect(h.designs.find((d) => d.id === id)).toMatchObject({ kind: "instance", baseRevisionId: h.revisions[0].id, workspaceId: "ws-1" });
+
+    const head = nodeOf(imported(), "head");
+    expect((await putInstance(id, { version: 1, overrides: [{ nodeId: "head", node: { ...head, text: "Whole layer" } }, { nodeId: "photo", assetId: "asset-2" }] })).statusCode).toBe(200);
+    expect(stored(h.designs.find((d) => d.id === id)!)).toHaveLength(2);
+
+    const refused: Array<[unknown[], string]> = [
+      [[{ nodeId: "blob", text: "x" }], "LOCKED_NODE"], // the imported path is protected
+      [[{ nodeId: "blob", node: nodeOf(imported(), "blob") }], "LOCKED_NODE"],
+      [[{ nodeId: "frame", text: "x" }], "LOCKED_NODE"], // so is the clipped group
+      [[{ nodeId: "ghost", text: "x" }], "LOCKED_NODE"], // and a hidden layer
+      [[{ nodeId: "legal", text: "x" }], "LOCKED_NODE"],
+      [[{ nodeId: "head", node: { ...head, fills: [{ type: "solid", color: "#00FF00" }] } }], "INVALID_LAYER"], // a paint is the design team's
+      [[{ nodeId: "head", node: { ...head, blendMode: "screen" } }], "INVALID_LAYER"],
+      [[{ nodeId: "head", node: { ...head, fills: undefined } }], "INVALID_LAYER"],
+      [[{ nodeId: "photo", assetId: "foreign" }], "UNKNOWN_ASSET"], // another workspace's image
+    ];
+    for (const [overrides, code] of refused) {
+      const res = await putInstance(id, { version: 2, overrides });
+      expect(res.statusCode, code).toBe(400);
+      expect(res.json(), code).toMatchObject({ code });
+    }
+    expect(h.designs.find((d) => d.id === id)!.version).toBe(2); // none of them wrote anything
+  });
+
+  it.each([
+    ["approve", undefined, "approved"],
+    ["request_changes", "Move the headline", "changes_requested"],
+  ])("submits a server-composed snapshot that keeps every imported node, and the design team's %s decision is recorded", async (decision, comment, status) => {
+    const { id } = await publishAndCustomize();
+    expect((await putInstance(id, { version: 1, overrides: [{ nodeId: "head", text: "Mine" }, { nodeId: "photo", assetId: "asset-2" }] })).statusCode).toBe(200);
+    const res = await submit(id, { version: 2 });
+    expect(res.statusCode, res.body).toBe(201);
+
+    const snapshot = h.submissions[0].document as Doc;
+    const base = h.revisions[0].document as Doc;
+    expect(snapshot.source).toEqual(base.source); // the document's own fields, clip included
+    expect(snapshot.clip).toEqual(base.clip);
+    expect(snapshot.nodes.map((n) => n.id)).toEqual(base.nodes.map((n) => n.id));
+    for (const keep of ["frame", "blob", "legal", "ghost"]) expect(nodeOf(snapshot, keep), keep).toEqual(nodeOf(base, keep)); // path, clip, paints, blend mode, hidden
+    expect(nodeOf(snapshot, "head")).toEqual({ ...nodeOf(base, "head"), text: "Mine" }); // its gradient is untouched
+    expect(nodeOf(snapshot, "photo")).toEqual({ ...nodeOf(base, "photo"), assetId: "asset-2" });
+    expect(h.reviews[0]).toMatchObject({ status: "pending", workspaceId: "ws-1" });
+
+    // Another workspace's designer cannot see or decide it.
+    asDesigner();
+    h.workspace = "ws-2";
+    expect((await reviewOf(h.reviews[0].id)).statusCode).toBe(404);
+    expect((await decide(h.reviews[0].id, { decision: "approve" })).statusCode).toBe(404);
+    expect(h.reviews[0].status).toBe("pending");
+
+    h.workspace = "ws-1";
+    const decided = await decide(h.reviews[0].id, comment ? { decision, comment } : { decision });
+    expect(decided.statusCode).toBe(200);
+    expect(h.reviews[0]).toMatchObject({ status, pendingInstanceId: null, decidedByUserId: "designer-1" });
+    // The decision touches only the review: the revision and the snapshot still hold the whole imported document.
+    expect(h.revisions[0].document).toEqual(imported());
+    expect(h.submissions[0].document).toEqual(snapshot);
+  });
+
+  it("a carousel deck of imported slides is frozen whole, with one manifest per slide and one preview each; its review is the known DECK_REVIEW_PENDING gap", async () => {
+    h.rows.push({ id: "asset-1", workspaceId: "ws-1", storageRef: "x" });
+    const deck = { schemaVersion: 2, format: "carousel", slideIds: ["s1", "s2"], slides: [imported(), docOf(textLayer("head", { permission: "text", text: "Two" }))] };
+    seedTemplate({ id: "tpl", category: "Case Study", format: "carousel", slides: 2 });
+    seedDesign({ id: "imp", version: 1, document: deck });
+    expect((await attach("tpl", "imp")).statusCode).toBe(200);
+    expect((await publish("imp", { version: 1 })).statusCode).toBe(201);
+    const rev = h.revisions[0];
+    expect(rev.document).toEqual(deck);
+    expect(rev.manifest).toMatchObject({ schemaVersion: 2, slideIds: ["s1", "s2"], slides: [{ fields: [{ nodeId: "head", kind: "text" }, { nodeId: "photo", kind: "image" }] }, { fields: [{ nodeId: "head", kind: "text" }] }] });
+    expect((rev.manifest as { previews: string[] }).previews).toHaveLength(2);
+
+    h.templates[0].published = true;
+    h.role = "member";
+    const id = (await customize("tpl")).json().instance.id as string;
+    expect(h.designs.find((d) => d.id === id)!.document).toEqual(deck); // the instance's own frozen clone keeps every slide's nodes
+    const res = await submit(id, { version: 1 });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: "DECK_REVIEW_PENDING" });
+    expect(h.submissions).toHaveLength(0);
   });
 });

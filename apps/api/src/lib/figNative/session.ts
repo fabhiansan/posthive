@@ -5,6 +5,7 @@ import { Worker } from "node:worker_threads";
 import { tryAcquireFigSlot } from "../figImport/inspect.js";
 import { deleteFigStaging, figStagingRoot, startFigStagingCleanup } from "../figImport/staging.js";
 import { FigNativeError } from "./types.js";
+import type { PreviewAssets } from "./previewAssets.js";
 import type {
   ConversionPlan,
   FrameSummary,
@@ -65,6 +66,8 @@ interface ActiveImport {
   closed: boolean;
   /** Set while the route persists the plan from the temp dir: nothing may tear the session down under it. */
   persisting: boolean;
+  /** Prepared PNGs of this session's preview, by image hash; their files live in `tempDir` and go with it. */
+  previewAssets: PreviewAssets;
   releaseSlot: () => void;
 }
 
@@ -377,6 +380,7 @@ export async function openFigImport(input: {
     nextId: 1,
     closed: false,
     persisting: false,
+    previewAssets: new Map(),
     releaseSlot,
   };
   active = record;
@@ -458,6 +462,12 @@ export async function convertImportFrame(importId: string, scope: ImportScope, f
   } catch (error) {
     throw ownError(error);
   }
+}
+
+/** The session's preview image store and its folder, for the owner only (the same 404 as every other session route). */
+export function previewSession(importId: string, scope: ImportScope): { previewAssets: PreviewAssets; dir: string } {
+  const record = live(importId, scope);
+  return { previewAssets: record.previewAssets, dir: record.tempDir };
 }
 
 /** Marks the session as being persisted: release, expiry and the sweep leave it alone until endFigPersist ends it. */
