@@ -1,55 +1,64 @@
 import { CheckIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { STEPS, stepIndex, type ImportStep } from "@/lib/import-file";
+import { STEPS, type ImportStep } from "@/lib/import-file";
+
+type StepInfo = { id: string; title: string; hint?: string };
 
 /**
- * The four steps of the plan import. The step you are on is yellow with its number, finished
+ * The steps of an import. The step you are on is yellow with its number, finished
  * steps are olive with a check, the rest are grey. On a phone only the circles show, with
- * "Step 2 of 4 · Map columns" under them.
+ * "Step 2 of 4 · Map columns" under them. The plan import uses the default four steps;
+ * another wizard passes its own `steps` (and `current` as one of their ids).
  */
-export function ImportStepper({ current }: { current: ImportStep }) {
-  const at = stepIndex(current);
+export function ImportStepper({ current, steps = STEPS, label = "Import progress", finished: done = current === "done" }: {
+  current: ImportStep | string;
+  steps?: ReadonlyArray<StepInfo>;
+  label?: string;
+  /** Every step is complete (default: the current step is "done"). */
+  finished?: boolean;
+}) {
+  const at = Math.max(0, steps.findIndex((s) => s.id === current));
   // On the last step everything is done: the circle shows a check, not a "4" to be reached
-  const finished = current === "done";
+  const finished = done;
 
   return (
-    <nav aria-label="Import progress" className="rounded-2xl border border-border bg-surface px-4 py-4 sm:px-8">
+    <nav aria-label={label} className="rounded-2xl border border-border bg-surface px-4 py-4 sm:px-8">
       <ol className="flex items-start">
-        {STEPS.map((step, i) => {
-          const done = i < at || finished;
+        {steps.map((step, i) => {
+          const isDone = i < at || finished;
           const active = i === at && !finished;
           return (
             <li
               key={step.id}
               aria-current={active ? "step" : undefined}
-              className={cn("flex items-start", i < STEPS.length - 1 ? "flex-1" : "shrink-0")}
+              className={cn("flex min-w-0 items-start", i < steps.length - 1 && "flex-1")}
             >
-              <div className="flex flex-col items-center gap-1.5 text-center">
+              <div className="flex min-w-0 flex-col items-center gap-1.5 text-center">
                 <span
                   className={cn(
                     "flex size-8 items-center justify-center rounded-full type-body-sb-s",
-                    done && "bg-neutral-600 text-white",
+                    isDone && "bg-neutral-600 text-white",
                     active && "bg-brand-500 text-neutral-950",
-                    !done && !active && "bg-neutral-100 text-neutral-600"
+                    !isDone && !active && "bg-neutral-100 text-neutral-600"
                   )}
                 >
-                  {done ? <CheckIcon aria-hidden="true" className="size-4" /> : i + 1}
-                  <span className="sr-only">{done ? " (done)" : active ? " (current)" : ""}</span>
+                  {isDone ? <CheckIcon aria-hidden="true" className="size-4" /> : i + 1}
+                  <span className="sr-only">{isDone ? " (done)" : active ? " (current)" : ""}</span>
                 </span>
-                <span className="hidden sm:block">
-                  <span className={cn("block type-body-sb-s", active || done ? "text-fg" : "text-muted")}>{step.title}</span>
-                  <span className="block type-body-r-xs text-muted">{step.hint}</span>
+                <span className="hidden max-w-full lg:block">
+                  <span className={cn("block truncate type-body-sb-s", active || isDone ? "text-fg" : "text-muted")}>{step.title}</span>
+                  {step.hint && <span className="block truncate type-body-r-xs text-muted">{step.hint}</span>}
                 </span>
               </div>
-              {i < STEPS.length - 1 && (
+              {i < steps.length - 1 && (
                 <span aria-hidden="true" className={cn("mx-3 mt-4 h-0.5 flex-1 rounded-full sm:mx-6", i < at || finished ? "bg-neutral-600" : "bg-neutral-100")} />
               )}
             </li>
           );
         })}
       </ol>
-      <p className="mt-3 text-center type-body-sb-xs text-fg sm:hidden">
-        {finished ? "Done" : `Step ${at + 1} of ${STEPS.length}`} · {STEPS[at].title}
+      <p className="mt-3 text-center type-body-sb-xs text-fg lg:hidden">
+        {finished ? "Done" : `Step ${at + 1} of ${steps.length}`} · {steps[at].title}
       </p>
     </nav>
   );

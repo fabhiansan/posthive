@@ -1,13 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { DownloadIcon, InfoIcon, LayoutTemplateIcon, SearchXIcon, UploadIcon } from "lucide-react";
 import { DesignStat } from "@/components/dashboard/designer/DesignStat";
 import { EmptyState } from "@/components/EmptyState";
 import { InlineAlert } from "@/components/InlineAlert";
 import { Pager } from "@/components/Pager";
-import { TemplateEditor } from "@/components/TemplateEditor";
 import { TemplateCard } from "@/components/templates/TemplateCard";
 import { DeleteTemplateDialog } from "@/components/templates/TemplateDialogs";
 import { TemplateFilters } from "@/components/templates/TemplateFilters";
@@ -37,22 +36,38 @@ const TABS: { value: StatusFilter; label: string }[] = [
  * published ones only (the API sends nothing else), can open one and use it, and gets none of the controls.
  */
 export default function TemplatesPage() {
+  return (
+    <Suspense fallback={null}> {/* useSearchParams needs the boundary */}
+      <TemplateLibrary />
+    </Suspense>
+  );
+}
+
+/** `?design=<id>` is the old "Make template" link from Canvas; anything that is not a plain id is dropped. */
+const DESIGN_ID = /^[\w-]{1,64}$/;
+
+function TemplateLibrary() {
   const router = useRouter();
+  const designParam = useSearchParams().get("design");
   const { canManageTemplates: canManage, canEditContent: canUse } = usePermissions();
   // The toasts of the Template Library sit under the header's bell and avatar, not in the corner
-  const { success, danger, error: toastError } = useToast("top-right");
+  const { danger, error: toastError } = useToast("top-right");
   const { data, loading, error, reload } = useTemplates();
 
   const [filters, setFilters] = useState<LibraryFilters>(NO_FILTERS);
   const [page, setPage] = useState(1);
-  const [uploading, setUploading] = useState(false);
   const [deleting, setDeleting] = useState<DesignTemplate | null>(null);
+
+  // Old links and bookmarks: the upload wizard is its own page (it checks the person's role itself).
+  useEffect(() => {
+    if (!designParam) return;
+    router.replace(DESIGN_ID.test(designParam) ? `/templates/upload?design=${encodeURIComponent(designParam)}` : "/templates");
+  }, [designParam, router]);
 
   const all = useMemo(() => data?.templates ?? [], [data]);
   const counts = useMemo(() => libraryCounts(all), [all]);
   const shown = useMemo(() => filterTemplates(all, filters), [all, filters]);
   const current = pageOf(shown, page);
-  const taken = useMemo(() => new Set(all.map((t) => t.category)), [all]);
 
   function change(next: LibraryFilters) {
     setFilters(next);
@@ -108,7 +123,7 @@ export default function TemplatesPage() {
 
         {data && (
           <>
-            <TemplateFilters filters={filters} onChange={change} canManage={canManage} onUpload={() => setUploading(true)} />
+            <TemplateFilters filters={filters} onChange={change} canManage={canManage} onUpload={() => router.push("/templates/upload")} />
 
             {canManage && (
               <>
@@ -157,7 +172,7 @@ export default function TemplatesPage() {
                   }
                   action={
                     canManage && (
-                      <Button onClick={() => setUploading(true)}>
+                      <Button onClick={() => router.push("/templates/upload")}>
                         <UploadIcon />
                         Upload Template
                       </Button>
@@ -211,19 +226,6 @@ export default function TemplatesPage() {
           </>
         )}
       </div>
-
-      {uploading && (
-        <TemplateEditor
-          template={null}
-          takenCategories={taken}
-          onClose={() => setUploading(false)}
-          onSaved={(t) => {
-            setUploading(false);
-            success(`${t.category} template saved as a draft. Open it to publish.`);
-            reload();
-          }}
-        />
-      )}
 
       <DeleteTemplateDialog template={deleting} onOpenChange={(open) => { if (!open) setDeleting(null); }} onConfirm={remove} />
     </div>

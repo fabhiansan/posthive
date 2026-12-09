@@ -7,6 +7,8 @@ import type { DesignTemplate } from "@/lib/templates";
 const h = vi.hoisted(() => ({
   apiFetch: vi.fn(),
   push: vi.fn(),
+  replace: vi.fn(),
+  search: "",
   role: "designer" as string,
   approval: true,
   toast: { toast: vi.fn(), success: vi.fn(), error: vi.fn(), danger: vi.fn(), warning: vi.fn() },
@@ -22,7 +24,11 @@ vi.mock("@/context/WorkspaceContext", () => ({
 }));
 vi.mock("@/components/Toast", () => ({ useToast: (position?: string) => { h.toastPosition(position); return h.toast; } }));
 vi.mock("@/components/TrialUrgentBanner", () => ({ TrialUrgentBanner: () => null }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: h.push }), usePathname: () => "/templates" }));
+// one router object, as in Next: the page's `?design=` effect depends on it
+vi.mock("next/navigation", () => {
+  const router = { push: h.push, replace: h.replace };
+  return { useRouter: () => router, usePathname: () => "/templates", useSearchParams: () => new URLSearchParams(h.search) };
+});
 vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
 }));
@@ -60,6 +66,7 @@ let list: DesignTemplate[];
 const serve = () =>
   h.apiFetch.mockImplementation(async (path: string, init?: { method?: string }) => {
     if (path === "/templates" && !init) return { templates: list };
+    if (path === "/canvas/designs") return { designs: [] };
     return { ok: true };
   });
 
@@ -67,6 +74,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.role = "designer";
   h.approval = true;
+  h.search = "";
   list = [CASE, BLOG, AMA];
   serve();
 });
@@ -157,12 +165,12 @@ describe("Template Library: the design team", () => {
     expect(cards()).toHaveLength(3);
   });
 
-  it("Upload Template opens the editor, and what it saves is a draft: the list is asked again", async () => {
+  it("Upload Template goes to the upload page, and opens no dialog here", async () => {
     render(<TemplatesPage />);
     await screen.findByText("Case Study", { selector: "h3" });
     await userEvent.click(screen.getByRole("button", { name: "Upload Template" }));
-    expect(await screen.findByRole("dialog", { name: "Upload template" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save as draft" })).toBeTruthy();
+    expect(h.push).toHaveBeenCalledWith("/templates/upload");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("asks for its toasts under the header (top right), not in the corner", async () => {
@@ -221,6 +229,8 @@ describe("Template Library: the design team", () => {
     render(<TemplatesPage />);
     expect(await screen.findByText("No templates yet")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Upload Template" }).length).toBeGreaterThan(0);
+    await userEvent.click(screen.getAllByRole("button", { name: "Upload Template" }).at(-1)!); // the empty state's own button
+    expect(h.push).toHaveBeenCalledWith("/templates/upload");
   });
 
   it("while it loads there is a skeleton; when it fails it says so and offers to try again", async () => {
@@ -383,5 +393,39 @@ describe("Template Library: Customize in Canvas", () => {
     await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas/inst-1"));
     const call = h.apiFetch.mock.calls.find(([p]) => p === "/canvas/instances")!;
     expect(JSON.parse(call[1].body)).toEqual({ templateId: "native" });
+  });
+});
+
+// Make template (old link): ?design=<id> forwards to the upload page --------------------------------------------
+
+describe("Template Library: ?design= (old Make template link)", () => {
+  it("forwards to the upload page with the design, and opens no dialog", async () => {
+    h.search = "design=d1";
+    render(<TemplatesPage />);
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/templates/upload?design=d1"));
+    expect(h.replace).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("forwards for any role: the upload page checks the role itself", async () => {
+    h.role = "member";
+    h.search = "design=d1";
+    list = [CASE];
+    render(<TemplatesPage />);
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/templates/upload?design=d1"));
+  });
+
+  it.each(["design=a%2Fb", "design=" + "x".repeat(65)])("an invalid param (%s) is dropped, not forwarded", async (search) => {
+    h.search = search;
+    render(<TemplatesPage />);
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/templates"));
+    expect(h.replace).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["", "design="])("no design (%s) forwards nowhere", async (search) => {
+    h.search = search;
+    render(<TemplatesPage />);
+    await screen.findByText("Case Study", { selector: "h3" });
+    expect(h.replace).not.toHaveBeenCalled();
   });
 });

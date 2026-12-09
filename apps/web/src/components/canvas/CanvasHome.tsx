@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeftIcon, CircleAlertIcon, FileUpIcon, PaletteIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ArrowLeftIcon, CircleAlertIcon, FileUpIcon, LayoutTemplateIcon, PaletteIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Spinner } from "@/components/Spinner";
 import { useToast } from "@/components/Toast";
@@ -150,6 +150,18 @@ export function CanvasHome() {
                       {d.template ? `Template: ${d.template.category} (${d.template.published ? "published" : "draft"})` : "Not attached to a template"}
                     </p>
                   </Link>
+                  {d.template === null && (
+                    <Button
+                      asChild
+                      variant="secondary"
+                      size="sm"
+                      title="Makes a Canvas-backed template from this design. The public API and MCP return it only once you add a valid Figma link."
+                    >
+                      <Link href={`/templates/upload?design=${encodeURIComponent(d.id)}`} aria-label={`Make template from ${d.name}`}>
+                        <LayoutTemplateIcon /> Make template
+                      </Link>
+                    </Button>
+                  )}
                   <Button variant="ghost" size="icon-sm" aria-label={`Delete ${d.name}`} onClick={() => setDoomed(d)}>
                     <Trash2Icon />
                   </Button>

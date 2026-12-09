@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useMemo, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode, type Ref } from "react";
 import Link from "next/link";
 import { TopbarActions } from "@/components/dashboard/Topbar";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
@@ -13,14 +13,16 @@ type Props = {
   /** Next to the title: the status of a template. */
   badge?: ReactNode;
   subtitle?: string;
+  /** Makes the title focusable by code (a wizard moves focus to it when its step changes). */
+  headingRef?: Ref<HTMLHeadingElement>;
 };
 
 /** The top of the Template Library pages: breadcrumb, title and line on the left, search, date and avatar on the right. */
-export function TemplatesHeader({ crumbs, title, badge, subtitle }: Props) {
+export function TemplatesHeader({ crumbs, title, badge, subtitle, headingRef }: Props) {
   const { user } = useAuth();
   const now = useMemo(() => new Date(), []);
   return (
-    <header className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between xl:gap-6">
+    <header className="flex flex-col gap-4 xl:grid xl:grid-cols-[minmax(0,1fr)_auto] xl:items-start xl:gap-x-6 xl:gap-y-0">
       <div className="min-w-0">
         <Breadcrumb>
           <BreadcrumbList>
@@ -43,12 +45,15 @@ export function TemplatesHeader({ crumbs, title, badge, subtitle }: Props) {
           </BreadcrumbList>
         </Breadcrumb>
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="type-display-m-6 text-fg">{title}</h1>
+          <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className="type-display-m-6 text-fg outline-none">{title}</h1>
           {badge}
         </div>
-        {subtitle && <p className="mt-1 max-w-4xl type-body-r-s text-fg">{subtitle}</p>}
       </div>
-      <TopbarActions fullName={user?.name ?? ""} avatarUrl={user?.avatarUrl} today={now} />
+      {/* From xl the toolbar sits in column 2 of row 1 and the subtitle spans row 2, so it gets the full width. */}
+      {subtitle && <p className="-mt-3 type-body-r-s text-fg xl:col-span-2 xl:row-start-2 xl:mt-1">{subtitle}</p>}
+      <div className="xl:col-start-2 xl:row-start-1">
+        <TopbarActions fullName={user?.name ?? ""} avatarUrl={user?.avatarUrl} today={now} />
+      </div>
     </header>
   );
 }

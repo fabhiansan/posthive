@@ -1,8 +1,20 @@
 "use client";
 
+import type { ReactNode } from "react";
+import { ChevronDownIcon } from "lucide-react";
 import { CATEGORY_INFO, PILLARS, categoriesFor, normalizeCategory, pillarFor, type Category, type Pillar } from "../lib/contentTypes";
 
 export type ContentType = { pillar: Pillar | null; category: Category | null };
+
+/** A select with our own arrow instead of the browser's: put `appearance-none pr-9` on the select inside. */
+export function SelectChevron({ children }: { children: ReactNode }) {
+  return (
+    <span className="relative mt-1.5 block">
+      {children}
+      <ChevronDownIcon aria-hidden className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted" />
+    </span>
+  );
+}
 
 const NO_PILLAR = "__none";
 const UNKNOWN = "__unknown";
@@ -15,7 +27,7 @@ function normalizePillar(raw: string | null | undefined): Pillar | null {
 // Content pillar → category (docs/content-types.md). Picking a pillar narrows the
 // categories; "No pillar" is Ask Me Anything. Stored values may be free text from an
 // import — those show as "(unknown)" until the user picks a real one.
-export function ContentTypeSelects({ pillar, category, onChange, takenCategories, idPrefix = "content-type", disabled }: {
+export function ContentTypeSelects({ pillar, category, onChange, takenCategories, idPrefix = "content-type", disabled, chevron }: {
   pillar: string | null | undefined;
   category: string | null | undefined;
   onChange: (next: ContentType) => void;
@@ -23,7 +35,11 @@ export function ContentTypeSelects({ pillar, category, onChange, takenCategories
   takenCategories?: Set<Category>;
   idPrefix?: string;
   disabled?: boolean;
+  /** Draw our own arrow instead of the browser's (the template-info step). */
+  chevron?: boolean;
 }) {
+  const field = chevron ? "field appearance-none pr-9" : "field mt-1.5";
+  const wrap = (select: ReactNode) => (chevron ? <SelectChevron>{select}</SelectChevron> : select);
   const knownCategory = normalizeCategory(category);
   const knownPillar = knownCategory ? pillarFor(knownCategory) : normalizePillar(pillar);
   const rawCategory = category?.trim() || null;
@@ -56,32 +72,36 @@ export function ContentTypeSelects({ pillar, category, onChange, takenCategories
     <div className="grid gap-3 sm:grid-cols-2">
       <label className="block" htmlFor={`${idPrefix}-pillar`}>
         <span className="type-body-sb-xs text-muted">Content pillar</span>
-        <select id={`${idPrefix}-pillar`} value={pillarValue} disabled={disabled}
-          onChange={(e) => pickPillar(e.target.value)} className="field mt-1.5">
-          <option value="">Choose a pillar</option>
-          {PILLARS.map((p) => <option key={p} value={p}>{p}</option>)}
-          <option value={NO_PILLAR}>No pillar (Ask Me Anything)</option>
-          {pillarValue === UNKNOWN && <option value={UNKNOWN} disabled>{rawPillar} (unknown)</option>}
-        </select>
+        {wrap(
+          <select id={`${idPrefix}-pillar`} value={pillarValue} disabled={disabled}
+            onChange={(e) => pickPillar(e.target.value)} className={field}>
+            <option value="">Choose a pillar</option>
+            {PILLARS.map((p) => <option key={p} value={p}>{p}</option>)}
+            <option value={NO_PILLAR}>No pillar (Ask Me Anything)</option>
+            {pillarValue === UNKNOWN && <option value={UNKNOWN} disabled>{rawPillar} (unknown)</option>}
+          </select>,
+        )}
       </label>
       <label className="block" htmlFor={`${idPrefix}-category`}>
         <span className="type-body-sb-xs text-muted">Content category</span>
-        <select id={`${idPrefix}-category`} value={categoryValue} disabled={disabled}
-          onChange={(e) => pickCategory(e.target.value)} className="field mt-1.5">
-          <option value="">Choose a category</option>
-          {groups.length === 1
-            ? categoriesFor(groups[0]).map((c) => (
-              <option key={c} value={c} disabled={takenCategories?.has(c) && c !== knownCategory}>{label(c)}</option>
-            ))
-            : groups.map((p) => (
-              <optgroup key={p ?? "none"} label={p ?? "No pillar"}>
-                {categoriesFor(p).map((c) => (
-                  <option key={c} value={c} disabled={takenCategories?.has(c) && c !== knownCategory}>{label(c)}</option>
-                ))}
-              </optgroup>
-            ))}
-          {categoryValue === UNKNOWN && <option value={UNKNOWN} disabled>{rawCategory} (unknown)</option>}
-        </select>
+        {wrap(
+          <select id={`${idPrefix}-category`} value={categoryValue} disabled={disabled}
+            onChange={(e) => pickCategory(e.target.value)} className={field}>
+            <option value="">Choose a category</option>
+            {groups.length === 1
+              ? categoriesFor(groups[0]).map((c) => (
+                <option key={c} value={c} disabled={takenCategories?.has(c) && c !== knownCategory}>{label(c)}</option>
+              ))
+              : groups.map((p) => (
+                <optgroup key={p ?? "none"} label={p ?? "No pillar"}>
+                  {categoriesFor(p).map((c) => (
+                    <option key={c} value={c} disabled={takenCategories?.has(c) && c !== knownCategory}>{label(c)}</option>
+                  ))}
+                </optgroup>
+              ))}
+            {categoryValue === UNKNOWN && <option value={UNKNOWN} disabled>{rawCategory} (unknown)</option>}
+          </select>,
+        )}
       </label>
     </div>
   );

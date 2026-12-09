@@ -68,10 +68,10 @@ export function TemplateEditor({ template, takenCategories, onClose, onSaved }: 
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  function close() {
+  function close(then = onClose) {
     // Drop files uploaded in this session that never made it into a saved template
     freshRef.current.forEach(discardUpload);
-    onClose();
+    then();
   }
 
   async function uploadPreview(picked: File | undefined) {
@@ -200,7 +200,7 @@ export function TemplateEditor({ template, takenCategories, onClose, onSaved }: 
                 : "The design for one content type. It starts as a draft: Marketing sees it once you publish it from its page."}
             </p>
           </div>
-          <button type="button" onClick={close} disabled={saving} aria-label="Close"
+          <button type="button" onClick={() => close()} disabled={saving} aria-label="Close"
             className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border border-border text-muted">✕</button>
         </div>
 
@@ -344,7 +344,7 @@ export function TemplateEditor({ template, takenCategories, onClose, onSaved }: 
 
         <div className="flex items-center gap-3 px-6 py-4 shrink-0 border-t border-border">
           <p role="alert" className="flex-1 type-body-r-xs text-red-600">{error}</p>
-          <button type="button" onClick={close} disabled={saving} className="btn-secondary">Cancel</button>
+          <button type="button" onClick={() => close()} disabled={saving} className="btn-secondary">Cancel</button>
           <button type="button" onClick={save} disabled={saving || busy} className="btn-primary">
             {saving ? "Saving…" : template ? "Save changes" : "Save as draft"}
           </button>

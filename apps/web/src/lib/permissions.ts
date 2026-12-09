@@ -99,6 +99,7 @@ const PAGE_ACCESS: Record<string, readonly AppRole[]> = {
   "/dashboard": ["owner", "admin", "designer", "member"],
   "/jobs": ["owner", "admin", "designer", "member"],
   "/templates": ["owner", "admin", "designer", "member"],
+  "/templates/upload": ["designer"],
   "/tasks": ["owner", "admin", "designer", "member"],
   "/compose": ["owner", "admin", "member"],
   "/jobs/import": ["owner", "admin", "member"],

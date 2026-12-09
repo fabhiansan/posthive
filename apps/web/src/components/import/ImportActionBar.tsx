@@ -9,14 +9,14 @@ export function ImportActionBar({ status, children, className }: { status: React
   return (
     <div
       className={cn(
-        "sticky bottom-3 z-10 flex flex-col gap-3 rounded-2xl border border-border bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6 md:bottom-4",
+        "sticky bottom-3 z-10 flex flex-col gap-3 rounded-2xl border border-border bg-surface px-4 py-3 sm:px-6 md:bottom-4 lg:flex-row lg:items-center lg:justify-between",
         className
       )}
     >
       <p role="status" className="min-w-0 type-body-r-xs text-fg">
         {status}
       </p>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">{children}</div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2 lg:justify-end [&>*]:max-w-full">{children}</div>
     </div>
   );
 }
