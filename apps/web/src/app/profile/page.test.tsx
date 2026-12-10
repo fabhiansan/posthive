@@ -219,14 +219,20 @@ describe("My Profile: what it shows", () => {
 
   it("the delete text says what really happens: it names every workspace that goes with the account", async () => {
     const { unmount } = render(<ProfilePage />);
-    expect(screen.getByText(/Other people's posts and plans stay in the Braga Tech workspace/)).toBeTruthy();
+    expect(screen.getByText(/In the Braga Tech workspace, your posts, connected accounts and templates go to the workspace owner/)).toBeTruthy();
     unmount();
     // a Marketing member of Braga Tech who also owns a personal workspace of their own
     h.others = [["Putri's workspace", "owner"]];
     render(<ProfilePage />);
     expect(screen.getByText(/the workspaces you own \(Putri's workspace\) with everything in them/)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Delete account" }));
-    expect((await screen.findByRole("alertdialog")).textContent).toMatch(/workspaces you own, with everything in them: Putri's workspace/);
+    const dialog = (await screen.findByRole("alertdialog")).textContent;
+    expect(dialog).toMatch(/Deleting your account happens immediately/);
+    expect(dialog).toMatch(/workspaces you own, for all members, with everything in them: Putri's workspace/);
+    expect(dialog).toMatch(/go to the workspace owner/);
+    expect(dialog).toMatch(/shown as "Former team member"/);
+    expect(dialog).toMatch(/Personal notes and review comments you wrote are deleted where they can be tied to your account/);
+    expect(dialog).toMatch(/Workspace designs, documents and image files stay with the workspace/);
   });
 
   it("an owner of the active workspace sees it named too", () => {
@@ -357,7 +363,7 @@ describe("My Profile: Save and Cancel", () => {
     h.workspaceName = "";
     render(<ProfilePage />);
     expect(screen.getByText("Marketing Lead")).toBeTruthy();
-    expect(screen.getByText(/stay in your workspace/)).toBeTruthy();
+    expect(screen.getByText(/In your workspace, your posts, connected accounts and templates go to the workspace owner/)).toBeTruthy();
     for (const el of document.querySelectorAll("p, dd")) {
       expect(el.textContent ?? "", el.outerHTML).not.toMatch(/·\s*$/);
       expect(el.textContent ?? "", el.outerHTML).not.toMatch(/ {2}/);

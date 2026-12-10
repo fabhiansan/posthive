@@ -103,11 +103,12 @@ describe("design revision", () => {
     expect(h.notified).toEqual([expect.objectContaining({ kind: "design_revision", userId: DESIGNER })]);
   });
   it("forwards the Admin's note with the revision, read from the post and never from the client", async () => {
-    h.job = post({ approvalStatus: "rejected", reviewNote: "Logo too small", reviewedAt: new Date("2030-03-03T07:00:00Z"), reviewedBy: { name: "Budi" }, designRequest: { id: "dr1", status: "done", assigneeId: DESIGNER, doneAt: new Date("2030-03-02"), history: [] } });
+    h.job = post({ approvalStatus: "rejected", reviewNote: "Logo too small", reviewedAt: new Date("2030-03-03T07:00:00Z"), reviewedBy: { id: "admin-1", name: "Budi" }, designRequest: { id: "dr1", status: "done", assigneeId: DESIGNER, doneAt: new Date("2030-03-02"), history: [{ kind: "submitted", at: "2030-03-02T00:00:00.000Z", by: "Dewi", byUserId: "des-1", note: "v1" }] } });
     const res = await app.inject({ method: "POST", url: "/jobs/p1/design-request/revision", payload: { note: "Enlarge the logo", admin: { note: "forged", by: "CEO", at: "2030-01-01T00:00:00.000Z" } } });
     expect(res.statusCode).toBe(200);
     const history = (call("dr.updateMany")[0].args as { data: { history: Array<Record<string, unknown>> } }).data.history;
-    expect(history.at(-1)).toMatchObject({ kind: "revision", note: "Enlarge the logo", admin: { note: "Logo too small", by: "Budi", at: "2030-03-03T07:00:00.000Z" } });
+    expect(history.at(-1)).toMatchObject({ kind: "revision", note: "Enlarge the logo", admin: { note: "Logo too small", by: "Budi", byUserId: "admin-1", at: "2030-03-03T07:00:00.000Z" }, byUserId: "marketing-1" });
+    expect(history[0]).toMatchObject({ kind: "submitted", byUserId: "des-1" }); // an earlier entry keeps its author id when the history is rewritten
   });
   it("adds no Admin note when the post was not sent back by the Admin", async () => {
     h.job = post({ approvalStatus: null, reviewNote: "old note", designRequest: { id: "dr1", status: "done", assigneeId: DESIGNER, doneAt: new Date("2030-03-02"), history: [] } });

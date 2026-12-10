@@ -46,6 +46,7 @@ import { userRoutes } from "./routes/user.js";
 import { profileSecurityRoutes } from "./routes/profileSecurity.js";
 import { TRUSTED_PROXIES } from "./lib/ipRateLimit.js";
 import { profilePhotoRoutes } from "./routes/profilePhoto.js";
+import { accountDeletionRoutes } from "./routes/accountDeletion.js";
 import { twoStepRoutes } from "./routes/twoStep.js";
 import { billingRoutes } from "./routes/billing.js";
 import { apiKeyRoutes } from "./routes/apiKeys.js";
@@ -194,6 +195,7 @@ async function main() {
   await app.register(userRoutes);
   await app.register(profileSecurityRoutes);
   await app.register(profilePhotoRoutes, { storage });
+  await app.register(accountDeletionRoutes, { storage });
   await app.register(twoStepRoutes);
   await app.register(authRoutes); // Threads OAuth
 

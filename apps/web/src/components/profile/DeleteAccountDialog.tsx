@@ -34,14 +34,24 @@ export function DeleteAccountDialog({ open, onOpenChange, email, owned, hasPassw
       title="Delete your account?"
       description={
         owned.length > 0
-          ? `Your profile, sign-in, the posts you created and the accounts you connected are permanently deleted, and so are the workspaces you own, with everything in them: ${owned.join(", ")}. Cancel a paid plan in Billing first: there are no refunds after deletion.`
-          : "Your profile, sign-in, the posts you created and the accounts you connected are permanently deleted."
+          ? `Deleting your account happens immediately and can't be undone. Your profile and sign-in are removed, and so are the workspaces you own, for all members, with everything in them: ${owned.join(", ")}. Cancel a paid plan in Billing first: there are no refunds after deletion.`
+          : "Deleting your account happens immediately and can't be undone. Your profile and sign-in are removed."
       }
       confirmLabel="Delete forever"
       pendingLabel="Deleting…"
       confirmDisabled={!ready}
       onConfirm={() => onDelete(proof)}
     >
+      <div className="type-body-r-xs text-neutral-600">
+        <p className="type-body-m-xs text-fg">In workspaces owned by someone else</p>
+        <ul className="mt-1 list-disc space-y-1 pl-5">
+          <li>Your posts, the social accounts you connected and your templates go to the workspace owner if there is one, so the team keeps publishing; otherwise they are deleted.</li>
+          <li>Your design submissions and review decisions stay, shown as &quot;Former team member&quot;.</li>
+          <li>Personal notes and review comments you wrote are deleted where they can be tied to your account; older design-request history without an account id may keep a name or note.</li>
+          <li>Workspace designs, documents and image files stay with the workspace.</li>
+        </ul>
+        <p className="mt-2">Your personal Canvas drafts that were never submitted, feedback, unused uploads, pending invites, password reset requests and sign-in requests in progress are removed.</p>
+      </div>
       <FormField label={hasPassword ? "Your password" : `Type ${email} to confirm`}>
         {(c) =>
           hasPassword ? (

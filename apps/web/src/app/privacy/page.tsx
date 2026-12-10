@@ -71,7 +71,18 @@ export default function PrivacyPage() {
 
           <h2>5. Data retention</h2>
           <p>
-            We keep your data for as long as your account is active. When you delete your account, all personal data including social account credentials and scheduled posts is permanently deleted within 30 days. Anonymised aggregate statistics (total post count etc.) may be retained.
+            We keep your data for as long as your account is active. Deleting your account takes effect immediately; there is no waiting period. What happens to your data depends on whether a workspace is yours or shared with a team:
+          </p>
+          <ul>
+            <li><strong>Workspaces you own</strong> - deleted for all members, with everything in them.</li>
+            <li><strong>Shared workspaces</strong> - your posts, the social accounts you connected and your templates are reassigned to the workspace owner if there is one, so the team can keep publishing; otherwise the old delete rules apply.</li>
+            <li><strong>Design submissions and review decisions</strong> - kept, but anonymised. They show as &quot;Former team member&quot;.</li>
+            <li><strong>Personal notes and review comments you wrote</strong> - deleted where they can be tied to your account. Older design-request history that has no account id may keep a display name or note, because it cannot be safely attributed to you.</li>
+            <li><strong>Workspace designs and files</strong> - Canvas designs, documents, edits, published revisions, submissions, image assets, design names and uploads already used in a post stay with the workspace.</li>
+            <li><strong>Removed with your account</strong> - your profile and sign-in, personal Canvas drafts that were never submitted, feedback you sent, uploads that nothing in a workspace uses any more, password reset requests, sign-in requests in progress, pending invites and cancellation feedback.</li>
+          </ul>
+          <p>
+            Anonymised aggregate statistics (total post count etc.) may be retained.
           </p>
 
           <h2>6. Third-party services</h2>
@@ -143,7 +154,7 @@ export default function PrivacyPage() {
 
           <h3>Data retention and deletion — Google data</h3>
           <p>
-            Google OAuth tokens are retained for as long as your YouTube account is connected in Lilt. You can disconnect your YouTube account at any time from the Accounts page — this immediately deletes the stored token from our database. When you delete your Lilt account, all Google OAuth tokens are permanently deleted within 30 days.
+            Google OAuth tokens are retained for as long as your YouTube account is connected in Lilt. You can disconnect your YouTube account at any time from the Accounts page — this immediately deletes the stored token from our database. When you delete your Lilt account, Google OAuth tokens of accounts in workspaces you own are deleted immediately with those workspaces. In a shared workspace, a YouTube account you connected is reassigned to the workspace owner together with its token; disconnect it first if you do not want that.
           </p>
 
           <h3>AI and machine learning restrictions</h3>
@@ -197,7 +208,7 @@ export default function PrivacyPage() {
 
           <h3>Data retention and deletion — Reddit data</h3>
           <p>
-            Your Reddit OAuth tokens are retained only while your Reddit account is connected in Lilt. Scheduled post content (title, text, subreddit) is stored until the post is published, after which it remains in your post history for your reference but is never re-used or re-posted automatically. You can disconnect your Reddit account at any time from the Accounts page — this immediately and permanently deletes your stored Reddit token. When you delete your Lilt account, all Reddit tokens and associated data are permanently deleted within 30 days.
+            Your Reddit OAuth tokens are retained only while your Reddit account is connected in Lilt. Scheduled post content (title, text, subreddit) is stored until the post is published, after which it remains in your post history for your reference but is never re-used or re-posted automatically. You can disconnect your Reddit account at any time from the Accounts page — this immediately and permanently deletes your stored Reddit token. When you delete your Lilt account, Reddit tokens and posts in workspaces you own are deleted immediately with those workspaces. In a shared workspace, a Reddit account you connected and your posts are reassigned to the workspace owner; disconnect the account first if you do not want that.
           </p>
 
           <h2>12. Self-hosted instances</h2>

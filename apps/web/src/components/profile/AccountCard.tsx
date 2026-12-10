@@ -34,8 +34,8 @@ export function AccountCard({ email, workspace, owned, hasPassword, onLogout, on
             <h3 className="type-body-m-s text-red-700">Delete account</h3>
             <p className="mt-0.5 type-body-r-xs text-neutral-600">
               {owned.length > 0
-                ? `Permanently removes your profile, sign-in, the posts you created, the accounts you connected and the workspaces you own (${owned.join(", ")}) with everything in them.`
-                : `Permanently removes your profile, sign-in, the posts you created and the accounts you connected. Other people's posts and plans stay in ${workspace ? `the ${workspace} workspace` : "your workspace"}.`}
+                ? `Immediately removes your profile, sign-in and the workspaces you own (${owned.join(", ")}) with everything in them. In other workspaces, your posts, connected accounts and templates go to the workspace owner.`
+                : `Immediately removes your profile and sign-in. In ${workspace ? `the ${workspace} workspace` : "your workspace"}, your posts, connected accounts and templates go to the workspace owner, and your reviews show as "Former team member".`}
             </p>
             <p className="mt-1 type-body-r-xxs text-red-600">This can&apos;t be undone. You&apos;ll confirm with your {hasPassword ? "password" : "email"} first.</p>
           </div>

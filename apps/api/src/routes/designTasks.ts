@@ -149,8 +149,8 @@ export async function designTaskRoutes(app: FastifyInstance): Promise<void> {
         const current = await tx.designRequest.findFirst({ where: { ...taskBase(who.workspaceId, who.userId), postJobId: postId, status: "sent" }, select: { history: true, revisionNote: true, postJob: { select: { content: true } } } });
         if (!current) return false;
         const actor = await tx.user.findUnique({ where: { id: who.userId }, select: { name: true } });
-        const history = designHistory(current.history);
-        history.push({ kind: "submitted", at: new Date().toISOString(), by: actor?.name ?? null, figmaUrl, note: parsed.data.note || null });
+        const history = designHistory(current.history, true);
+        history.push({ kind: "submitted", at: new Date().toISOString(), by: actor?.name ?? null, byUserId: who.userId, figmaUrl, note: parsed.data.note || null });
         const { count } = await tx.designRequest.updateMany({
           where: { ...taskBase(who.workspaceId, who.userId), postJobId: postId, status: "sent" },
           data: { status: "done", doneAt: new Date(), figmaUrl, designerNote: parsed.data.note || null, revisionNote: null, history: history.map((e) => ({ ...e })) },

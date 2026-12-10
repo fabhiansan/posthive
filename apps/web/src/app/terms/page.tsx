@@ -111,7 +111,7 @@ export default function TermsPage() {
 
           <h2>11. Termination</h2>
           <p>
-            You may close your account at any time from the Settings page. We may suspend or terminate accounts that violate these Terms. Upon termination, your data will be deleted within 30 days in accordance with our <Link href="/privacy">Privacy Policy</Link>.
+            You may close your account at any time from the Settings page. We may suspend or terminate accounts that violate these Terms. When you delete your account, it is deleted immediately, as described in our <Link href="/privacy">Privacy Policy</Link>.
           </p>
 
           <h2>12. Changes to these Terms</h2>

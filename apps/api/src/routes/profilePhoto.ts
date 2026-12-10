@@ -35,21 +35,24 @@ const PHOTO_SHAPE = /\/avatars\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.web
 const PATH_TRICKS = /\.\.|%2e|%2f|%5c|\\/i;
 export const isOurPhoto = (url: string): boolean => PHOTO_SHAPE.test(url) && !PATH_TRICKS.test(url);
 
-export async function profilePhotoRoutes(app: FastifyInstance, { storage }: { storage: StorageAdapter }): Promise<void> {
-  /**
-   * Removes the person's previous photo from storage. Only a file of ours in `avatars` goes: a Google or LinkedIn
-   * picture is somebody else's address, and a file the person did not upload here is not touched.
-   */
-  async function dropFile(url: string | null): Promise<void> {
-    if (!url || !isOurPhoto(url)) return;
-    const path = storedPath(url);
-    if (!storage.ownsUrl(path)) return;
-    try {
-      await storage.delete(path);
-    } catch {
-      // best effort: a file that is already gone is not a reason to fail the request
-    }
+/**
+ * Removes a person's photo from storage. Only a file of ours in `avatars` goes: a Google or LinkedIn
+ * picture is somebody else's address, and a file the person did not upload here is not touched.
+ * Also used by account deletion (routes/accountDeletion.ts).
+ */
+export async function dropProfilePhotoFile(storage: StorageAdapter, url: string | null): Promise<void> {
+  if (!url || !isOurPhoto(url)) return;
+  const path = storedPath(url);
+  if (!storage.ownsUrl(path)) return;
+  try {
+    await storage.delete(path);
+  } catch {
+    // best effort: a file that is already gone is not a reason to fail the request
   }
+}
+
+export async function profilePhotoRoutes(app: FastifyInstance, { storage }: { storage: StorageAdapter }): Promise<void> {
+  const dropFile = (url: string | null) => dropProfilePhotoFile(storage, url);
 
   app.post("/user/avatar", { preHandler: [withAuth], config: { rateLimit: { max: 10, timeWindow: "15 minutes" } } }, async (req, reply) => {
     const { id: userId } = getUser(req);

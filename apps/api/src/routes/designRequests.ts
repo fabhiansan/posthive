@@ -40,7 +40,7 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
     const result = await prisma.$transaction(async (tx) => {
       // Submission locks this same post row, preventing a submit from racing a reopened request.
       await tx.$queryRaw`SELECT id FROM "PostJob" WHERE id = ${id} AND "workspaceId" = ${workspaceId} FOR UPDATE`;
-      const job = await tx.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true, scheduledFor: true, userId: true, designRequest: true, reviewNote: true, reviewedAt: true, reviewedBy: { select: { name: true } } } });
+      const job = await tx.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true, scheduledFor: true, userId: true, designRequest: true, reviewNote: true, reviewedAt: true, reviewedBy: { select: { id: true, name: true } } } });
       if (!job || !isDraftVisibleTo(access.role, userId, job)) return { code: 404, error: "Job not found" };
       if (isPastQuarter(job.scheduledFor)) return { code: 409, error: pastQuarterMessage(job.scheduledFor as Date) };
       const r = job.designRequest;
@@ -48,11 +48,11 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
       const member = r.assigneeId && await tx.workspaceMember.findFirst({ where: { workspaceId, userId: r.assigneeId, role: "designer" }, select: { id: true } });
       if (!member) return { code: 409, error: "The assigned designer is no longer available." };
       const actor = await tx.user.findUnique({ where: { id: userId }, select: { name: true } });
-      const history = designHistory(r.history);
+      const history = designHistory(r.history, true);
       if (!history.some((e) => e.kind === "submitted") && r.doneAt) history.push({ kind: "submitted", at: r.doneAt.toISOString(), by: null, figmaUrl: r.figmaUrl, note: r.designerNote });
       // The Admin's words come from the post, never from the request: Marketing forwards them, it cannot rewrite them
-      const admin = job.approvalStatus === "rejected" && job.reviewNote ? { note: job.reviewNote, by: job.reviewedBy?.name ?? null, at: (job.reviewedAt ?? new Date()).toISOString() } : null;
-      history.push({ kind: "revision", at: new Date().toISOString(), by: actor?.name ?? null, figmaUrl: null, note: body.data.note, admin });
+      const admin = job.approvalStatus === "rejected" && job.reviewNote ? { note: job.reviewNote, by: job.reviewedBy?.name ?? null, byUserId: job.reviewedBy?.id ?? null, at: (job.reviewedAt ?? new Date()).toISOString() } : null;
+      history.push({ kind: "revision", at: new Date().toISOString(), by: actor?.name ?? null, byUserId: userId, figmaUrl: null, note: body.data.note, admin });
       const changed = await tx.designRequest.updateMany({ where: { id: r.id, status: "done" }, data: { status: "sent", revisionNote: body.data.note, figmaUrl: null, designerNote: null, doneAt: null, history: history.map((e) => ({ ...e })) } });
       if (!changed.count) return { code: 409, error: "This design already changed. Reload the post." };
       return { code: 200, assigneeId: r.assigneeId, request: await tx.designRequest.findUnique({ where: { id: r.id }, select: designRequestSelect(workspaceId) }) };

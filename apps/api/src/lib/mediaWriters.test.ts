@@ -62,6 +62,7 @@ describe("every writer of a row that can hold a media address", () => {
       "lib/cleanupCron.ts": "orphaned avatar files in profile-pics/ and avatars/",
       "routes/accounts.ts": "a disconnected account avatar",
       "routes/profilePhoto.ts": "a user profile photo",
+      "routes/accountDeletion.ts": "the avatars of the connected accounts deleted with an account (profile-pics/, never a post or template image)",
       "routes/canvas.ts": "a private Canvas asset whose row was never written",
       "routes/canvasDesigns.ts": "the picture of an approved design, removed only when ITS OWN Upload row could not be written in the same request (nothing can reference it yet)",
       "lib/figNative/persist.ts": "a private imported Canvas asset whose DesignAsset row could not be written; no post or template image can reference it yet",
