@@ -27,7 +27,8 @@ export async function createFigStaging(): Promise<string> {
 }
 
 export interface FigUploadStream {
-  file: AsyncIterable<Uint8Array> & { destroy(error?: Error): unknown };
+  // `truncated`: @fastify/multipart ends the stream normally at its fileSize limit and only sets this flag.
+  file: AsyncIterable<Uint8Array> & { destroy(error?: Error): unknown; truncated?: boolean };
 }
 
 export async function saveFigUpload(upload: FigUploadStream, filePath: string): Promise<void> {
@@ -47,6 +48,7 @@ export async function saveFigUpload(upload: FigUploadStream, filePath: string): 
       await handle.write(chunk);
     }
     if (timedOut) fail("FIG_UPLOAD_TIMEOUT", 408);
+    if (upload.file.truncated) fail("FIG_TOO_LARGE", 413);
   } catch (error) {
     if (timedOut) fail("FIG_UPLOAD_TIMEOUT", 408);
     if (error instanceof FigError) throw error;

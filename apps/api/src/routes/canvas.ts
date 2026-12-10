@@ -62,7 +62,7 @@ import { latestForInstances, latestSubmission } from "../lib/canvasReviewDb.js";
 import { userLimit } from "../lib/userRateLimit.js";
 import { canvasReviewRoutes } from "./canvasReview.js";
 import { canvasDesignRoutes } from "./canvasDesigns.js";
-import { FIG_LIMITS, FigError } from "../lib/figImport/limits.js";
+import { FIG_LIMITS, FIG_MESSAGES, FigError } from "../lib/figImport/limits.js";
 import { inspectFigWithWorker, tryAcquireFigSlot } from "../lib/figImport/inspect.js";
 import { createFigStaging, deleteFigStaging, saveFigUpload, startFigStagingCleanup } from "../lib/figImport/staging.js";
 import { beginFigPersist, convertImportFrame, endFigPersist, heartbeatFigImport, listImportFrames, openFigImport, previewSession, releaseFigImport, startFigNativeCleanup } from "../lib/figNative/session.js";
@@ -116,17 +116,6 @@ const overridesJson = (overrides: InstanceOverrides) => overrides as unknown as 
 const INSTANCE_SUMMARY = { id: true, name: true, version: true, createdAt: true, updatedAt: true, archivedAt: true, overrides: true, baseRevision: { select: { number: true } } } as const;
 
 const DESIGN_LINKED = refuse(409, "This design is already attached to a template.", "DESIGN_LINKED");
-
-const FIG_MESSAGES: Record<FigError["code"], string> = {
-  FIG_INVALID: "The file is not a valid supported .fig archive.",
-  FIG_LIMIT: "The .fig exceeds a safety limit.",
-  FIG_TOO_LARGE: "The .fig is larger than 50 MB.",
-  FIG_BUSY: "Another .fig inspection is running.",
-  FIG_TIMEOUT: "The .fig inspection took too long.",
-  FIG_UPLOAD_TIMEOUT: "The upload took too long.",
-  FIG_WORKER_FAILED: "The .fig inspection worker failed.",
-  FIG_UNSUPPORTED: "This .fig uses an unsupported ZIP compression for canvas.fig.",
-};
 
 function figError(error: unknown): FigError {
   if (error instanceof FigError) return error;

@@ -388,8 +388,14 @@ describe("Figma import dialog", () => {
       }) as typeof setInterval);
     });
 
-    it("beats every 20 s while the session is open and keeps the dialog on success", async () => {
+    // The frame list can paint before React flushes the passive effect that starts the timer: wait for the timer itself.
+    async function reachBeat() {
       await reachFrames();
+      await waitFor(() => expect(beats).toHaveLength(1));
+    }
+
+    it("beats every 20 s while the session is open and keeps the dialog on success", async () => {
+      await reachBeat();
       expect(beats).toHaveLength(1);
       await act(async () => beats[0]());
       expect(heartbeatFigImport).toHaveBeenCalledWith("imp-1");
@@ -399,7 +405,7 @@ describe("Figma import dialog", () => {
 
     it("returns to the upload with a clear message when the server says the session is gone (404)", async () => {
       heartbeatFigImport.mockRejectedValue(Object.assign(new Error("404 error"), { status: 404 }));
-      await reachFrames();
+      await reachBeat();
       await act(async () => beats[0]());
       expect(screen.getByRole("alert").textContent).toContain("That import expired. Choose the file again.");
       expect(screen.getByLabelText("Figma file")).toBeTruthy();
@@ -411,7 +417,7 @@ describe("Figma import dialog", () => {
 
     it("keeps going after a transient heartbeat failure", async () => {
       heartbeatFigImport.mockRejectedValue(Object.assign(new Error("503 error"), { status: 503 }));
-      await reachFrames();
+      await reachBeat();
       await act(async () => beats[0]());
       expect(screen.queryByRole("alert")).toBeNull();
       expect(screen.getByText("Artboard")).toBeTruthy();
@@ -419,11 +425,12 @@ describe("Figma import dialog", () => {
 
     it("stops beating once the conversion has succeeded", async () => {
       const clear = vi.spyOn(globalThis, "clearInterval");
-      await reachFrames();
+      await reachBeat();
       fireEvent.click(screen.getByRole("radio", { name: /Artboard/ }));
       fireEvent.click(screen.getByRole("button", { name: /Import frame/ }));
       await waitFor(() => expect(push).toHaveBeenCalled());
-      expect(clear).toHaveBeenCalledWith(999);
+      // push() runs before React re-renders with phase "complete" (which runs the effect cleanup): wait for it.
+      await waitFor(() => expect(clear).toHaveBeenCalledWith(999));
     });
   });
 

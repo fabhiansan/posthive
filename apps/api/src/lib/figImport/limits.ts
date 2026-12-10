@@ -43,6 +43,17 @@ export type FigErrorCode =
   | "FIG_WORKER_FAILED"
   | "FIG_UNSUPPORTED";
 
+export const FIG_MESSAGES: Record<FigErrorCode, string> = {
+  FIG_INVALID: "The file is not a valid supported .fig archive.",
+  FIG_LIMIT: "The .fig exceeds a safety limit.",
+  FIG_TOO_LARGE: "The .fig is larger than 50 MB.",
+  FIG_BUSY: "Another .fig inspection is running.",
+  FIG_TIMEOUT: "The .fig inspection took too long.",
+  FIG_UPLOAD_TIMEOUT: "The upload took too long.",
+  FIG_WORKER_FAILED: "The .fig inspection worker failed.",
+  FIG_UNSUPPORTED: "This .fig uses an unsupported ZIP compression for canvas.fig.",
+};
+
 export class FigError extends Error {
   constructor(readonly code: FigErrorCode, readonly status = 422) {
     super(code);

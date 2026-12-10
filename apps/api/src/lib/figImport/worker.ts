@@ -27,7 +27,27 @@ async function readBoundedFile(filePath: string): Promise<Buffer> {
   }
 }
 
-function canvasChunks(canvas: Uint8Array): { prelude: string; version: number; chunks: Uint8Array[] } {
+const isZstd = (chunk: Uint8Array) => chunk[0] === 0x28 && chunk[1] === 0xb5 && chunk[2] === 0x2f && chunk[3] === 0xfd;
+
+/**
+ * Decompresses the schema and message chunks of the stored canvas.fig into the inspector's own output caps and discards
+ * them, so a parser that inflates without a limit (the native import's) only ever sees a canvas that fits. Zstd frames are
+ * checked against the cap before fzstd allocates (see `validateZstdFrames`).
+ */
+export function preflightCanvas(archive: ZipArchive): void {
+  const { chunks } = canvasChunks(storedEntry(archive, archive.entries.find((entry) => entry.name === "canvas.fig")!));
+  try {
+    // The schema is always deflate (as inspectFigFile reads it); only the message chunk may be zstd.
+    inflateBounded(chunks[0], FIG_LIMITS.schemaBytes);
+    if (isZstd(chunks[1])) zstdBounded(chunks[1], FIG_LIMITS.messageBytes);
+    else inflateBounded(chunks[1], FIG_LIMITS.messageBytes);
+  } catch (error) {
+    if (error instanceof FigError) throw error;
+    fail("FIG_INVALID"); // fflate/fzstd throw plain errors on corrupt data
+  }
+}
+
+export function canvasChunks(canvas: Uint8Array): { prelude: string; version: number; chunks: Uint8Array[] } {
   if (canvas.length < 16) fail("FIG_INVALID");
   const prelude = String.fromCharCode(...canvas.subarray(0, 8));
   if (!prelude.startsWith("fig-") || /[^\x20-\x7e]/.test(prelude)) fail("FIG_INVALID");
@@ -146,7 +166,7 @@ async function inspectFigFileUnsafe(filePath: string, sourceName: string): Promi
   if (header.chunks.length > 2) warnings.push("Additional Figma chunks were not decoded.");
   const schemaData = inflateBounded(header.chunks[0], FIG_LIMITS.schemaBytes).bytes;
   const messageChunk = header.chunks[1];
-  const messageData = messageChunk[0] === 0x28 && messageChunk[1] === 0xb5 && messageChunk[2] === 0x2f && messageChunk[3] === 0xfd
+  const messageData = isZstd(messageChunk)
     ? zstdBounded(messageChunk, FIG_LIMITS.messageBytes).bytes
     : inflateBounded(messageChunk, FIG_LIMITS.messageBytes).bytes;
   const compiled = compileSchemaSource(schemaData);

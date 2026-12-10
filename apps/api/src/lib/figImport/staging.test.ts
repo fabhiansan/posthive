@@ -57,4 +57,11 @@ describe("private .fig staging", () => {
     }, staged)).rejects.toMatchObject({ code: "FIG_TOO_LARGE" });
     await deleteFigStaging(staged);
   });
+
+  it("answers 413 for a multipart stream that ended normally at its limit with `truncated` set", async () => {
+    const staged = await createFigStaging();
+    const file = Object.assign((async function* () { yield new Uint8Array(1024); })(), { truncated: true, destroy() {} });
+    await expect(saveFigUpload({ file }, staged)).rejects.toMatchObject({ code: "FIG_TOO_LARGE", status: 413 });
+    await deleteFigStaging(staged);
+  });
 });

@@ -36,20 +36,17 @@ function safeName(name: string): void {
 
 /** Reads only the bounded central directory. Nothing from an archive is ever written to a path it names. */
 export function parseZipDirectory(bytes: Uint8Array): ZipArchive {
-  if (bytes.length < 22) fail("FIG_INVALID");
-  let eocd = -1;
-  const first = Math.max(0, bytes.length - 22 - 65_535);
-  for (let at = bytes.length - 22; at >= first; at--) {
-    if (u32(bytes, at) === 0x06054b50 && at + 22 + u16(bytes, at + 20) === bytes.length) {
-      eocd = at;
-      break;
-    }
-  }
-  if (eocd < 0 || u16(bytes, eocd + 4) !== 0 || u16(bytes, eocd + 6) !== 0) fail("FIG_INVALID");
+  // A real archive starts with a local header: this refuses a raw canvas (or any prefix) glued before a ZIP, which the parser would read as raw.
+  if (bytes.length < 22 || u32(bytes, 0) !== 0x04034b50) fail("FIG_INVALID");
+  // Figma writes no archive comment: the end record is exactly the last 22 bytes, so there is no backward scan to disagree with the parser's own.
+  const eocd = bytes.length - 22;
+  if (u32(bytes, eocd) !== 0x06054b50 || u16(bytes, eocd + 20) !== 0 || u16(bytes, eocd + 4) !== 0 || u16(bytes, eocd + 6) !== 0) fail("FIG_INVALID");
   const count = u16(bytes, eocd + 10);
   const centralSize = u32(bytes, eocd + 12);
   const centralOffset = u32(bytes, eocd + 16);
   if (count === 0 || count > FIG_LIMITS.zipEntries || count === 0xffff || centralSize === 0xffffffff || centralOffset === 0xffffffff) fail("FIG_LIMIT");
+  if (u16(bytes, eocd + 8) !== count) fail("FIG_INVALID");
+  if (eocd >= 20 && u32(bytes, eocd - 20) === 0x07064b50) fail("FIG_LIMIT"); // ZIP64 locator
   if (centralOffset + centralSize !== eocd || centralOffset > bytes.length || centralSize > bytes.length) fail("FIG_INVALID");
 
   const entries: ZipEntry[] = [];
@@ -88,8 +85,8 @@ export function parseZipDirectory(bytes: Uint8Array): ZipArchive {
       canvas = entry;
     } else if (name.startsWith("images/") && !name.endsWith("/")) {
       if (++images > FIG_LIMITS.images || uncompressedSize > FIG_LIMITS.imageBytes) fail("FIG_LIMIT");
-      if (method === 0 && compressedSize !== uncompressedSize) fail("FIG_INVALID");
     }
+    if (method === 0 && compressedSize !== uncompressedSize) fail("FIG_INVALID");
     at = end;
   }
   if (at !== eocd || !canvas) fail("FIG_INVALID");

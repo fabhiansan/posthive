@@ -90,6 +90,40 @@ describe("bounded .fig inspection", () => {
     await expect(inspect(patchEntryCount(zipFig({ "canvas.fig": openFigCanvas() }), 2001))).rejects.toMatchObject({ code: "FIG_LIMIT" });
   });
 
+  describe("end-of-central-directory strictness", () => {
+    const zip = () => Buffer.from(zipFig({ "canvas.fig": openFigCanvas() }));
+    const eocdAt = (bytes: Buffer) => bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+
+    it("rejects an end record that is not the last 22 bytes", async () => {
+      await expect(inspect(Buffer.concat([zip(), Buffer.from([0])]))).rejects.toMatchObject({ code: "FIG_INVALID" });
+    });
+
+    it("rejects an archive comment", async () => {
+      const bytes = zip();
+      bytes.writeUInt16LE(2, eocdAt(bytes) + 20);
+      await expect(inspect(Buffer.concat([bytes, Buffer.from("hi")]))).rejects.toMatchObject({ code: "FIG_INVALID" });
+    });
+
+    it("rejects a ZIP64 end-of-central-directory locator", async () => {
+      const bytes = zip();
+      const at = eocdAt(bytes);
+      const locator = Buffer.alloc(20);
+      locator.writeUInt32LE(0x07064b50, 0);
+      await expect(inspect(Buffer.concat([bytes.subarray(0, at), locator, bytes.subarray(at)]))).rejects.toMatchObject({ code: "FIG_LIMIT" });
+    });
+
+    it("rejects a per-disk entry count that disagrees with the total", async () => {
+      const bytes = zip();
+      bytes.writeUInt16LE(2, eocdAt(bytes) + 8);
+      await expect(inspect(bytes)).rejects.toMatchObject({ code: "FIG_INVALID" });
+    });
+  });
+
+  it("rejects a stored entry of any kind whose compressed and uncompressed sizes differ", async () => {
+    const zip = zipFig({ "canvas.fig": openFigCanvas(), "notes.txt": new Uint8Array([1]) });
+    await expect(inspect(patchCentralUncompressedSize(zip, 5, 1))).rejects.toMatchObject({ code: "FIG_INVALID" });
+  });
+
   it("rejects duplicate canvas.fig entries", async () => {
     const zip = zipFig({ "canvas.fig": openFigCanvas(), "canvas.abc": new Uint8Array([1]) });
     await expect(inspect(duplicateCanvas(zip))).rejects.toMatchObject({ code: "FIG_INVALID" });

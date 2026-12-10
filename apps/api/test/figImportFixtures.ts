@@ -83,5 +83,42 @@ export function duplicateCanvas(zip: Uint8Array): Uint8Array {
   return copy;
 }
 
+/** A raw deflate stream that expands to `bytes` zeros. */
+export const zerosDeflate = (bytes: number): Uint8Array => deflateSync(new Uint8Array(bytes), { level: 9 });
+
+/**
+ * One byte string that is BOTH a valid zstd frame (`zstdBounded` accepts it, 4 MB cap) AND, read as deflate, a bomb.
+ * As deflate, 28 = a non-final stored block whose LEN is b5 2f (12213); fflate ignores NLEN (fd, descriptor), copies 12213 bytes
+ * and reads the next block at offset 12218. As zstd, 28 b5 2f fd + descriptor a0 (single segment, 4-byte content size) is a
+ * raw block holding those bytes, so the deflate bomb sits inside the zstd frame's raw data.
+ */
+export function zstdDeflatePolyglot(expandsTo = 41_900_000): Uint8Array {
+  const bomb = zerosDeflate(expandsTo);
+  const bombAt = 5 + 0x2fb5; // where the deflate parser resumes after the stored block
+  const header = 5 + 4 + 3; // magic + descriptor, content size, block header
+  const data = Buffer.concat([Buffer.alloc(bombAt - header), bomb]);
+  const frame = Buffer.alloc(header + data.length);
+  frame.set([0x28, 0xb5, 0x2f, 0xfd, 0xa0], 0);
+  frame.writeUInt32LE(data.length, 5);
+  frame.writeUIntLE(1 | (data.length << 3), 9, 3); // last raw block
+  data.copy(frame, header);
+  return frame;
+}
+
+/** `prefix` glued before a ZIP, with the central directory's and end record's offsets shifted by the prefix length (what an archive tool reading from the end accepts). */
+export function prefixedZip(prefix: Uint8Array, zip: Uint8Array): Uint8Array {
+  const copy = Buffer.from(zip);
+  const eocd = copy.length - 22;
+  const centralOffset = copy.readUInt32LE(eocd + 16);
+  const count = copy.readUInt16LE(eocd + 10);
+  let at = centralOffset;
+  for (let i = 0; i < count; i++) {
+    copy.writeUInt32LE(copy.readUInt32LE(at + 42) + prefix.length, at + 42);
+    at += 46 + copy.readUInt16LE(at + 28) + copy.readUInt16LE(at + 30) + copy.readUInt16LE(at + 32);
+  }
+  copy.writeUInt32LE(centralOffset + prefix.length, eocd + 16);
+  return Buffer.concat([prefix, copy]);
+}
+
 export const PNG_1X1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6nWQAAAAASUVORK5CYII=", "base64");
 export { oracleNodeId };

@@ -11,6 +11,9 @@ import {
   openParserSession,
 } from "./parserAdapter.js";
 import { convertFrameIr } from "./convert.js";
+import { FIG_MESSAGES, FigError } from "../figImport/limits.js";
+import { preflightCanvas } from "../figImport/worker.js";
+import { parseZipDirectory } from "../figImport/zip.js";
 import { FigNativeError } from "./types.js";
 import type { ExtractedAsset, FigIrFrame } from "./types.js";
 
@@ -64,6 +67,8 @@ async function handle(op: string, args: Record<string, unknown>): Promise<unknow
     if (!filePath || !dir) throw new FigNativeError("FIG_INVALID", 422, "The staged Figma file is missing.");
     const readStarted = performance.now();
     const bytes = await fs.readFile(filePath);
+    // The parser's own ZIP and kiwi inflate calls have no output cap: apply the inspector's directory and canvas checks first.
+    preflightCanvas(parseZipDirectory(bytes));
     const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
     const initStarted = performance.now();
     await initFigParser();
@@ -126,6 +131,8 @@ port.on("message", (message: { id?: unknown; op?: unknown; args?: unknown }) => 
     .catch((error: unknown) => {
       if (error instanceof FigNativeError) {
         port.postMessage({ id, ok: false, code: error.code, status: error.status, message: error.message, details: error.details });
+      } else if (error instanceof FigError) {
+        port.postMessage({ id, ok: false, code: error.code, status: error.status, message: FIG_MESSAGES[error.code] });
       } else {
         port.postMessage({ id, ok: false, code: "FIG_WORKER_FAILED", status: 500, message: "The Figma import failed." });
       }

@@ -701,6 +701,45 @@ describe("POST /canvas/imports/:id/preview", () => {
       expect((await get("import-1", hash)).statusCode).toBe(404);
     });
 
+    it("a preview refused after its image was prepared leaves only the file its entry owns, and a failed image leaves none", async () => {
+      const file = path.join(dir, "refused.png");
+      await fs.writeFile(file, await redPng());
+      const previews = async () => (await fs.readdir(h.previewDir)).filter((name) => name.endsWith(".preview"));
+      const heavy = (id: string) =>
+        framePlan(id, {
+          assets: [asset(file)],
+          document: {
+            ...plan.document,
+            nodes: [
+              { ...plan.document.nodes[0], id: "img_1", name: "Photo", type: "image", imageHash: hash, fit: "cover" } as never,
+              ...Array.from({ length: 16 }, (_, i) => ({
+                id: `text_${i}`, name: `Text ${i}`, type: "text", parentId: null, x: 0, y: 0, width: 100, height: 100, rotation: 0, opacity: 1, visible: true,
+                permission: "protected", text: "x".repeat(5000), fontFamily: "Inter", fontSize: 24, fontStyle: "400", align: "left", lineHeight: 1.2, letterSpacing: 0,
+              })) as never[],
+            ],
+          },
+        });
+      const ids = Array.from({ length: 12 }, (_, i) => `${i + 1}:1`);
+      for (const id of ids) h.plansById[id] = heavy(id);
+      const big = await preview({ frameIds: ids });
+      expect(big.statusCode).toBe(422);
+      expect(big.json().code).toBe("DECK_TOO_LARGE");
+      // the refusal came after the image was prepared: its one file is the session's, named by its entry, and still served
+      const entry = await h.previewAssets.get(hash);
+      expect(await previews()).toEqual([entry?.file]);
+      expect((await get("import-1", hash)).statusCode).toBe(200);
+      expect(h.events).toEqual([]);
+      expect(h.releaseInput).toBeNull();
+
+      // an image that cannot be prepared leaves neither an entry nor a file
+      h.previewAssets.clear();
+      await fs.rm(path.join(h.previewDir, entry!.file));
+      h.plansById["1:1"] = withImage(path.join(dir, "gone.png"));
+      expect((await preview({ frameIds: ["1:1"] })).statusCode).toBe(200);
+      expect(h.previewAssets.size).toBe(0);
+      expect(await fs.readdir(h.previewDir)).toEqual([]);
+    });
+
     it("refuses exactly when convert would: deck writes off, paint writes off, a deck over the cap", async () => {
       h.plansById["1:1"] = framePlan("1:1");
       h.plansById["2:1"] = framePlan("2:1");
