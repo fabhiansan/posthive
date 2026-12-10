@@ -110,6 +110,24 @@ containers keep serving whatever is in `git` at that moment, so `git reset --har
 the tree. If you need to change `WEB_URL` or `PUBLIC_API_URL`, edit `.env` first; `NEXT_PUBLIC_*` is
 baked into the web build, so the next deploy picks it up.
 
+### Client IP trust (`TRUSTED_PROXIES`) - read before the first deploy of this change
+
+The API believes `X-Forwarded-For` only from the address in `TRUSTED_PROXIES`. The tracked
+`docker-compose.yml` sets it to Caddy's static address on a dedicated `edge` network
+(`CADDY_EDGE_IP`, default `10.254.254.10`, subnet `EDGE_SUBNET`, default `10.254.254.0/24`); api and
+web are on `default` + `edge`, Caddy is on `edge` only. Unset, the API trusts loopback only.
+
+- **Copy the updated `deploy/prod/server/docker-compose.override.yml` to the server and recreate
+  Caddy before or together with the new API** (`docker compose up -d caddy`; `deploy.sh` only
+  recreates api + web). If Caddy stays on the default network, its address is not trusted, the API
+  ignores its `X-Forwarded-For`, and every visitor shares one rate-limit bucket (10 logins per 15
+  minutes for the whole site).
+- If `10.254.254.0/24` collides with a network on the host, set `EDGE_SUBNET` and `CADDY_EDGE_IP`
+  together in `.env` (the address must lie inside the subnet), otherwise the stack will not start.
+- **Do not roll back only the API after this ships.** An older API image ignores `TRUSTED_PROXIES`
+  and goes back to trusting every private range (any container, or the host behind port 3001, can
+  forge its address). Roll back the checkout, images and override together.
+
 ## Rollback
 
 The checkout is the deployment, so rolling back means moving the checkout back and rebuilding.
@@ -210,9 +228,11 @@ it, run `ALTER USER` in Postgres first.
   Don't paste raw logs anywhere.
 - **Admin endpoints:** `/admin/run-cleanup` and `/admin/sync-stats` require
   `Authorization: Bearer $ADMIN_PIN`. They are open when `ADMIN_PIN` is empty, so never leave it empty.
-- **No reverse-proxy awareness:** Fastify has no `trustProxy`, so behind Caddy every client looks like
-  the proxy IP for rate limiting. The rate-limit key also looks for a cookie named `access_token` while
-  the real one is `ss-access-token`. Fix before real public traffic.
+- **Client IP:** Fastify trusts `X-Forwarded-For` only from Caddy's static edge address (see "Client IP trust" above).
+  Both the API (`3001`) and the web app (`3000`) are still published on all interfaces. Both bypass Caddy
+  (no TLS, no proxy controls). Their peer is not the trusted Caddy address, so a request sent straight to
+  either port cannot spoof a client address: the address it connected from is used. Ports and deployment
+  are unchanged. The cookie part of the rate-limit key is a separate problem, listed below.
 
 ## Preserved problems in the app (not deployment)
 
@@ -229,7 +249,13 @@ These are code-level and tracked here so nobody mistakes them for ops issues:
     "update \"PostJob\" set status = 'failed' where status = 'running'"
   ```
 - `routes/auth.ts` crashes when `INSTAGRAM_APP_*` are undefined.
-- Rate-limit key/cookie mismatch and missing `trustProxy` (see "Security notes").
+- **Rate-limit cookie key (separate from D2, not fixed here).** The global limiter's cookie regex matches
+  `access_token=`, but the real session cookie is `ss-access-token`. Legitimate cookie traffic therefore
+  falls back to the IP key, which is the safer pre-auth key. Do **not** rename the regex to the real cookie
+  name: today a planted or rotating `access_token` cookie can mint a fresh bucket before auth. The safe
+  follow-up is to delete the cookie branch entirely (keep the IP fallback) and add a regression test
+  where four requests with rotating planted `access_token` values yield `[200, 200, 200, 429]`. That is
+  its own rate-limit hardening task.
 
 ## If you rebuild the server from scratch
 

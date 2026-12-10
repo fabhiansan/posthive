@@ -23,6 +23,10 @@ services:
       - "80:80"
       - "443:443"
       - "443:443/udp"
+    # Only on the edge network, so Caddy reaches api and web over it and the API sees this static address as the peer.
+    networks:
+      edge:
+        ipv4_address: ${CADDY_EDGE_IP:-10.254.254.10}
     volumes:
       - ./deploy-local/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

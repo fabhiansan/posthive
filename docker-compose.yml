@@ -42,6 +42,9 @@ services:
       DATABASE_URL: postgresql://posthive:${POSTGRES_PASSWORD}@db:5432/posthive
       REDIS_URL: redis://redis:6379
       GIT_SHA: ${GIT_SHA:-}
+      # Only Caddy's static address on the edge network is believed for X-Forwarded-For (lib/ipRateLimit.ts). Keep in step with the caddy ipv4_address.
+      TRUSTED_PROXIES: ${CADDY_EDGE_IP:-10.254.254.10}
+    networks: [default, edge]
     ports:
       - "3001:3001"
 
@@ -56,8 +59,16 @@ services:
     restart: unless-stopped
     depends_on:
       - api
+    networks: [default, edge]
     ports:
       - "3000:3000"
+
+# Caddy, api and web only. Caddy has a static address here and is the only peer the API trusts for X-Forwarded-For; db, redis and any other container stay on "default" and are not believed.
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-10.254.254.0/24}
 
 volumes:
   postgres_data:

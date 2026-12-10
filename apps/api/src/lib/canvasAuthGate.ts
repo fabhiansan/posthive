@@ -36,10 +36,11 @@ import { byIp } from "./ipRateLimit.js";
  * more than `cohort` simultaneous requests on one credential get a 429 for the excess; counters are per process.
  *
  * PRODUCTION DEPLOYMENT BLOCKER (open, do not deploy the gate behind the production proxy until it is decided): see the failure
- * mode below. `index.ts` now sets `trustProxy: TRUSTED_PROXIES` (lib/ipRateLimit.ts: loopback, link-local, private and 100.64.0.0/10
- * peers only), which makes `req.ip` the visitor IF the production proxy is such a peer and puts the visitor's address in
- * X-Forwarded-For. That has NOT been verified against the real Caddy and network, so the blocker stays open until it is. This file
- * neither reads nor changes that setting, and no Stage B change belongs in the Canvas gate.
+ * mode below. `index.ts` sets `trustProxy: TRUSTED_PROXIES` (lib/ipRateLimit.ts: the TRUSTED_PROXIES variable, default `loopback`;
+ * the compose files set it to Caddy's static address on the Docker `edge` network, a single /32), which makes `req.ip` the visitor IF
+ * the production proxy is that peer and puts the visitor's address in X-Forwarded-For. That was checked on a local Docker Compose stack
+ * only, NOT against the production Caddy and network, so the blocker stays open until it is. This file neither reads nor changes that
+ * setting, and no Stage B change belongs in the Canvas gate.
  *
  * THE FAILURE MODE TO KNOW ABOUT, where `req.ip` is shared by every visitor (behind a proxy the app does not trust, or one whose
  * address is outside TRUSTED_PROXIES): the anonymous and new-failing-handle budgets are then site-wide. A client that sends garbage credentials fast enough (about 5 a second) can make
