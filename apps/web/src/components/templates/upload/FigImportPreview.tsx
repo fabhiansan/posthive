@@ -217,7 +217,7 @@ function MainSlide({ showing, index, label, fonts }: { showing: { engine: Canvas
     <div
       role="img"
       aria-label={label}
-      className="aspect-(--ar) w-full max-w-(--mw) overflow-hidden rounded-sm lg:max-h-[calc(100dvh-44rem)]" // keeps the thumbnail strip above the fold; the stage letterboxes
+      className="aspect-(--ar) w-full max-w-(--mw) overflow-hidden rounded-sm"
       style={{ "--ar": `${boxW} / ${boxH}`, "--mw": `${boxW}px` } as CSSProperties}
     >
       <CanvasStage mode="readonly" doc={doc} selectedId={null} images={showing.images} fonts={fonts} loadFonts={ensureFonts} onSelect={() => {}} onChange={() => {}} className="pointer-events-none size-full" />

@@ -126,11 +126,10 @@ describe("FigImportPreview", () => {
     expect(main().getAttribute("data-width")).toBe("300");
   });
 
-  it("caps only the main preview host to the viewport from lg up, so the strip stays above the fold", async () => {
+  it("gives the thumbnail hosts no height clamp", async () => {
     render(<FigImportPreview importId="imp" art={deck(doc(100), doc(200))} />);
     await waitFor(() => expect(root().getAttribute("data-state")).toBe("ready"));
     await drain();
-    expect(screen.getByRole("img", { name: /^Preview of/ }).className).toContain("lg:max-h-[calc(100dvh-44rem)]");
     const thumbs = within(screen.getByRole("list", { name: "Frames to import" })).getAllByTestId("stage").map((s) => s.parentElement!);
     for (const host of thumbs) expect(host.className).not.toContain("max-h");
   });
