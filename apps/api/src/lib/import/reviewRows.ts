@@ -4,7 +4,8 @@
 import { normalizeCategory, pillarFor, type Category, type Pillar } from "../contentTypes.js";
 import { makeImportKey } from "./planningImport.js";
 
-export const IMPORT_PLATFORMS = ["linkedin", "instagram", "website"] as const;
+/** The channels an import can target. Website is on hold until it can be connected (the file parser sets it aside). */
+export const IMPORT_PLATFORMS = ["linkedin", "instagram"] as const;
 export const MAX_TITLE = 200;
 export const MAX_CAPTION = 10_000;
 export const MAX_CATEGORY = 100;
@@ -49,6 +50,10 @@ export interface PlanningDraft {
   platformLabel?: string;
   /** Why the platform cell could not be read. */
   platformError?: string;
+  /** The row named only Website, which is on hold: it starts out of the batch. */
+  onHold?: "website";
+  /** The key an import from before Website was held gave this row (the file's channels with Website). */
+  legacyImportKey?: string;
 }
 
 export type PlanningEdits = Record<number, Partial<PlanningFields>>;
@@ -100,9 +105,6 @@ export function validatePlanFields(
   if (file.platformError) errors.push({ field: "platforms", message: file.platformError });
   else if (unknown.length > 0) errors.push({ field: "platforms", message: `Unsupported channel: ${unknown.join(", ")}.` });
   else if (fields.platforms.length === 0) errors.push({ field: "platforms", message: "Channel is required." });
-  else if (fields.platforms.includes("website")) {
-    warnings.push("Website isn't supported for publishing yet; the draft is saved without social targets.");
-  }
 
   const rawCategory = fields.category?.trim() ?? "";
   const category = normalizeCategory(rawCategory);
@@ -168,7 +170,9 @@ function evaluate(drafts: PlanningDraft[], options: ReviewOptions) {
     if (row.status === "invalid") return { row, draft, check, fields };
 
     row.importKey = makeImportKey(check.title, fields.postDate.trim(), fields.platforms);
-    if (options.existingKeys?.has(row.importKey)) {
+    // A row the person did not touch may have been imported while Website still counted in the key
+    const legacy = options.edits?.[draft.sourceRow] ? undefined : draft.legacyImportKey;
+    if (options.existingKeys?.has(row.importKey) || (legacy && options.existingKeys?.has(legacy))) {
       row.status = "duplicate";
       row.duplicateReason = "Already imported into this workspace.";
       row.duplicateKind = "workspace";
@@ -209,7 +213,7 @@ export interface ImportRow {
 export interface RowErrors { sourceRow: number; errors: ImportFieldError[] }
 export type CommitPlan = { ok: true; rows: ImportRow[] } | { ok: false; rowErrors: RowErrors[] };
 
-const PLATFORM_NAME: Record<string, string> = { linkedin: "LinkedIn", instagram: "Instagram", website: "Website" };
+const PLATFORM_NAME: Record<string, string> = { linkedin: "LinkedIn", instagram: "Instagram" };
 
 /**
  * Turns the reviewed batch into rows to save. All or nothing: a single row that is

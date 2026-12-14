@@ -2,7 +2,7 @@
 // what to call a row, what to say under its title, which tab it is in, in what order, which
 // dates to suggest for a date that does not exist, and what the success screen counts.
 import { normalizeCategory } from "./contentTypes";
-import { IMPORT_PLATFORMS, duplicateIndex, issuesOf, type FieldIssue, type ReviewRow } from "./importReview";
+import { IMPORT_PLATFORMS, duplicateIndex, isOnHold, issuesOf, type FieldIssue, type ReviewRow } from "./importReview";
 import { platformLabel } from "./platforms";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -67,6 +67,7 @@ export function rowState(
   const { errors } = issuesOf(row, all, serverRowErrors, index);
 
   if (row.removed) {
+    if (isOnHold(row)) return { status: "excluded", label: "Website · On hold", tone: "warning", needsAttention: false, note: "Website isn't connected yet" };
     const duplicate = row.duplicateKind !== null;
     const unsupported = row.serverErrors.some((e) => e.field === "platforms");
     return {
@@ -307,8 +308,7 @@ export function summarizeImport(rows: ReviewRow[], accountCount: Record<string, 
     if (!row.fields.caption.trim()) reasons.push("No caption yet");
     if (!normalizeCategory(row.fields.category ?? "")) reasons.push("No category");
     for (const p of row.fields.platforms) {
-      if (p === "website") reasons.push("Website has no social target");
-      else if (!accountCount[p]) reasons.push(`No ${platformLabel(p)} account connected`);
+      if (!accountCount[p]) reasons.push(`No ${platformLabel(p)} account connected`);
       else if (accountCount[p] > 1) reasons.push(`Choose a ${platformLabel(p)} account`);
     }
     if (row.fields.postDate && row.fields.postDate < todayKey) reasons.push("Date has passed");

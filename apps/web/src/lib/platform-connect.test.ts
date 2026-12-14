@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CONNECT, PLATFORM_META, PLATFORM_ORDER, RECONNECT_URLS, connectBlockedReason, needsReconnectNow, tokenStatus, type PlanStatus } from "./platform-connect";
+import { CONNECT, PLATFORM_META, PLATFORM_ORDER, RECONNECT_URLS, VISIBLE_PLATFORMS, connectBlockedReason, needsReconnectNow, tokenStatus, type PlanStatus } from "./platform-connect";
 
 const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
 const plan = (patch: Partial<PlanStatus> = {}): PlanStatus => ({ plan: "creator", maxAccounts: 3, accountsUsed: 1, planStatus: "active", twitterPostsThisMonth: 0, maxTwitterPostsPerMonth: null, ...patch });
@@ -20,6 +20,11 @@ describe("the platforms", () => {
     expect(CONNECT.bluesky).toEqual({ kind: "dialog", dialog: "bluesky" });
     expect(CONNECT.mastodon).toEqual({ kind: "dialog", dialog: "mastodon" });
     expect(CONNECT.googlebusiness.kind).toBe("unavailable");
+  });
+
+  it("only Instagram and LinkedIn are offered to connect for now, each through its OAuth", () => {
+    expect(VISIBLE_PLATFORMS).toEqual(["instagram", "linkedin"]);
+    for (const p of VISIBLE_PLATFORMS) expect(CONNECT[p], p).toMatchObject({ kind: "oauth", url: expect.stringMatching(new RegExp(`/auth/${p}$`)) });
   });
 
   it("a platform that renews its token has a reconnect address for when it does not", () => {

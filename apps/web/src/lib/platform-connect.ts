@@ -96,6 +96,12 @@ export const PLATFORM_ORDER = [
 ] as const;
 export type PlatformId = (typeof PLATFORM_ORDER)[number];
 
+/**
+ * The platforms a person is offered to connect (Workspace Settings and onboarding). The others stay supported by the API and
+ * an account already connected to one of them still shows, so it can be disconnected; add a platform here to offer it again.
+ */
+export const VISIBLE_PLATFORMS: readonly PlatformId[] = ["instagram", "linkedin"];
+
 export type ConnectDialog = "bluesky" | "telegram" | "lemmy" | "nostr" | "mastodon" | "pixelfed";
 
 /** How a platform connects: a full-page trip through its OAuth, a dialog (a password, a token, an instance), or not yet. */

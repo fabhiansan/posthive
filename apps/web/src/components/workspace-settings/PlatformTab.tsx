@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { CONNECT, PLATFORM_META, PLATFORM_ORDER, PROFILE_REFRESH_PLATFORMS, RECONNECT_URLS, connectBlockedReason, type ConnectDialog, type ConnectedAccount, type PlanStatus } from "@/lib/platform-connect";
+import { CONNECT, PLATFORM_META, VISIBLE_PLATFORMS, PROFILE_REFRESH_PLATFORMS, RECONNECT_URLS, connectBlockedReason, type ConnectDialog, type ConnectedAccount, type PlanStatus } from "@/lib/platform-connect";
 import { NOT_CONNECTED_LINE, accountHandle, groupLine, platformCounts, platformState, reconnectBanner, type AccountGroup } from "@/lib/workspace-settings";
 
 type Props = {
@@ -91,10 +91,10 @@ export function PlatformTab({ accounts, stats, groups, plan, canManage, reload }
   }
   const { discord, closeDiscord } = useOAuthReturn({ onConnected: reload });
 
-  const counts = platformCounts(accounts, PLATFORM_ORDER, groups.length);
+  const counts = platformCounts(accounts, VISIBLE_PLATFORMS, groups.length);
   const banner = reconnectBanner(accounts);
   const connectedPlatforms = new Set(accounts.map((a) => a.platform));
-  const available = PLATFORM_ORDER.filter((p) => !connectedPlatforms.has(p));
+  const available = VISIBLE_PLATFORMS.filter((p) => !connectedPlatforms.has(p));
 
   /** Connect a platform: its dialog, or the trip through its OAuth. A platform that cannot be connected says why. */
   function connect(platform: string) {

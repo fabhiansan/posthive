@@ -278,16 +278,23 @@ describe("summarizeImport", () => {
     ]);
   });
 
-  it("asks for an account when none is connected, and says a website draft has no social target", () => {
-    const only = rowsOf(
-      server(1, {}, { platforms: ["instagram"] }),
-      server(2, {}, { title: "Site post", platforms: ["website"] }),
-    );
-    const t = summarizeImport(only, {}, today);
-    expect(t.needsInfo).toEqual([
-      { sourceRow: 1, title: "Slope stability", detail: "No Instagram account connected" },
-      { sourceRow: 2, title: "Site post", detail: "Website has no social target" },
-    ]);
+  it("asks for an account when none is connected", () => {
+    const t = summarizeImport(rowsOf(server(1, {}, { platforms: ["instagram"] })), {}, today);
+    expect(t.needsInfo).toEqual([{ sourceRow: 1, title: "Slope stability", detail: "No Instagram account connected" }]);
+  });
+
+  it("a row that named only Website starts excluded, on hold, and leaves the batch empty of it", () => {
+    const rows = rowsOf(server(1), server(2, { status: "invalid", errors: [{ field: "platforms", message: "Channel is required." }], details: { onHold: "website" } }, { title: "Site post", platforms: [] }));
+    expect(rows.map((r) => r.removed)).toEqual([false, true]);
+    expect(rowState(rows[1], rows)).toMatchObject({ label: "Website · On hold", needsAttention: false, note: "Website isn't connected yet" });
+    expect(tabCounts(classify(rows))).toMatchObject({ valid: 1, attention: 0, excluded: 1 });
+    expect(summarizeImport(rows, { linkedin: 1 }, today).imported).toBe(1);
+  });
+
+  it("an on-hold row brought back into the batch needs a channel", () => {
+    const [row] = rowsOf(server(2, { status: "invalid", errors: [{ field: "platforms", message: "Channel is required." }], details: { onHold: "website" } }, { platforms: [] }));
+    const back = { ...row, removed: false };
+    expect(rowState(back, [back])).toMatchObject({ needsAttention: true, label: "Missing required info" });
   });
 
   it("an empty batch is all zeroes", () => {

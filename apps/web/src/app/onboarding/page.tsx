@@ -1,6 +1,5 @@
 "use client";
 
-import { PasswordInput } from "../../components/PasswordInput";
 import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch } from "../../lib/api";
@@ -9,9 +8,9 @@ import { Wordmark } from "../../components/Wordmark";
 import { DateTimePicker } from "../../components/DateTimePicker";
 import { fromWibInput, toWibInput, wibDateKey } from "../../lib/datetime";
 import { cn } from "../../lib/cn";
+import { CONNECT, PLATFORM_META, VISIBLE_PLATFORMS } from "../../lib/platform-connect";
 import confetti from "canvas-confetti";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 
 interface Account {
   id: string;
@@ -90,18 +89,14 @@ const PLANS = [
   },
 ];
 
-const OAUTH_PLATFORMS = [
-  { platform: "linkedin",  label: "LinkedIn",   sub: "LinkedIn OAuth",     path: "/auth/linkedin",  proOnly: false },
-  { platform: "youtube",   label: "YouTube",    sub: "Google OAuth",       path: "/auth/youtube",   proOnly: false },
-  { platform: "discord",   label: "Discord",    sub: "Webhook + OAuth",    path: "/auth/discord",   proOnly: false },
-  { platform: "tumblr",    label: "Tumblr",     sub: "Tumblr OAuth",       path: "/auth/tumblr",    proOnly: false },
-];
-
-const WELCOME_PLATFORMS = [
-  "bluesky", "threads", "instagram", "linkedin", "youtube",
-  "facebook", "pinterest", "mastodon", "twitter", "discord",
-  "telegram", "nostr", "tumblr", "lemmy", "pixelfed",
-];
+/** What onboarding offers to connect: every OAuth platform of VISIBLE_PLATFORMS (one list decides here and in Settings). */
+const CONNECT_SUB: Record<string, string> = { instagram: "Business or Creator account" };
+const OAUTH_PLATFORMS = VISIBLE_PLATFORMS.flatMap((platform) => {
+  const method = CONNECT[platform];
+  return method.kind === "oauth"
+    ? [{ platform, label: PLATFORM_META[platform].label, sub: CONNECT_SUB[platform] ?? `${PLATFORM_META[platform].label} OAuth`, url: method.url }]
+    : [];
+});
 
 // ── Step indicator ─────────────────────────────────────────────────────────────
 function StepIndicator({ current, billingEnabled }: { current: number; billingEnabled: boolean }) {
@@ -157,100 +152,6 @@ function StepIndicator({ current, billingEnabled }: { current: number; billingEn
           )}
         </div>
       ))}
-    </div>
-  );
-}
-
-// ── Bluesky inline form ────────────────────────────────────────────────────────
-function BlueskyConnect({ onConnected }: { onConnected: () => void }) {
-  const [open, setOpen] = useState(false);
-  const [handle, setHandle] = useState("");
-  const [appPassword, setAppPassword] = useState("");
-  const [connecting, setConnecting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setConnecting(true);
-    setError(null);
-    try {
-      await apiFetch("/accounts/bluesky", {
-        method: "POST",
-        body: JSON.stringify({ handle: handle.replace(/^@/, ""), appPassword }),
-      });
-      setOpen(false);
-      setHandle("");
-      setAppPassword("");
-      onConnected();
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setConnecting(false);
-    }
-  }
-
-  if (!open) {
-    return (
-      <button
-        onClick={() => setOpen(true)}
-        className="card flex items-center gap-3 w-full p-3.5 rounded-xl text-left transition-all hover:border-neutral-300"
-      >
-        <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 bg-blue-50">
-          <PlatformIcon platform="bluesky" size={18} />
-        </div>
-        <div className="flex-1">
-          <p className="type-body-sb-s text-fg">Bluesky</p>
-          <p className="type-body-r-xs text-muted">App password · free</p>
-        </div>
-        <span className="type-body-sb-xs px-2 py-0.5 rounded-full border border-border bg-bg text-muted">
-          Connect
-        </span>
-      </button>
-    );
-  }
-
-  return (
-    <div className="card rounded-xl p-4 border-brand-300">
-      <div className="flex items-center gap-2.5 mb-3">
-        <div className="w-7 h-7 rounded-lg flex items-center justify-center bg-blue-50">
-          <PlatformIcon platform="bluesky" size={16} />
-        </div>
-        <p className="type-body-sb-s text-fg">Connect Bluesky</p>
-        <button onClick={() => setOpen(false)} className="ml-auto type-body-r-xs text-muted hover:opacity-70">
-          Cancel
-        </button>
-      </div>
-      <form onSubmit={submit} className="space-y-2.5">
-        <input
-          placeholder="Handle — e.g. you.bsky.social"
-          value={handle}
-          onChange={(e) => setHandle(e.target.value)}
-          required
-          autoFocus
-          className="field rounded-lg px-3.5"
-        />
-        <PasswordInput
-          autoComplete="off"
-          aria-label="App password"
-          placeholder="App password"
-          value={appPassword}
-          onChange={(e) => setAppPassword(e.target.value)}
-          required
-          className="rounded-lg px-3.5"
-        />
-        {error && (
-          <p className="type-body-r-xs rounded-lg px-3 py-2 border border-red-200 bg-red-50 text-red-600">
-            {error}
-          </p>
-        )}
-        <button
-          type="submit"
-          disabled={connecting}
-          className="btn-primary w-full rounded-lg"
-        >
-          {connecting ? "Connecting…" : "Connect Bluesky"}
-        </button>
-      </form>
     </div>
   );
 }
@@ -356,12 +257,12 @@ function OnboardingContent() {
             Schedule smarter,<br />post everywhere.
           </h1>
           <p className="type-body-r-m mb-8 max-w-sm text-muted">
-            Write once, publish to multiple social platforms Bluesky, Threads, Instagram, LinkedIn, YouTube, and more.
+            Write once, publish to Instagram and LinkedIn from one place.
           </p>
 
           {/* Platform icons strip */}
           <div className="flex flex-wrap justify-center gap-2.5 mb-8">
-            {WELCOME_PLATFORMS.map((p) => (
+            {VISIBLE_PLATFORMS.map((p) => (
               <div
                 key={p}
                 className="w-10 h-10 rounded-xl flex items-center justify-center border border-border bg-surface"
@@ -468,56 +369,27 @@ function OnboardingContent() {
             </div>
           ) : (
             <>
-              {/* Bluesky inline form */}
-              <div className="mb-3">
-                <BlueskyConnect onConnected={fetchAccounts} />
-              </div>
-
               {/* OAuth platforms 2-column grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-4">
-                {OAUTH_PLATFORMS.map(({ platform, label, sub, path, proOnly }) =>
-                  proOnly && billingEnabled ? (
-                    <div
-                      key={platform}
-                      className="card flex items-center gap-3 p-3.5 rounded-xl opacity-50 cursor-not-allowed"
-                      title="Available on Pro and Team plans"
-                    >
-                      <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 bg-bg">
-                        <PlatformIcon platform={platform} size={18} />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="type-body-sb-s text-fg">{label}</p>
-                        <p className="type-body-r-xs truncate text-muted">{sub}</p>
-                      </div>
-                      <span className="type-body-sb-xs px-2 py-0.5 rounded-full shrink-0 border border-brand-400 bg-brand-100 text-brand-800">
-                        Pro
-                      </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-6">
+                {OAUTH_PLATFORMS.map(({ platform, label, sub, url }) => (
+                  <a
+                    key={platform}
+                    href={`${url}?from=onboarding`}
+                    className="card flex items-center gap-3 p-3.5 rounded-xl transition-all hover:border-neutral-300"
+                  >
+                    <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 bg-bg">
+                      <PlatformIcon platform={platform} size={18} />
                     </div>
-                  ) : (
-                    <a
-                      key={platform}
-                      href={`${API_BASE}${path}?from=onboarding`}
-                      className="card flex items-center gap-3 p-3.5 rounded-xl transition-all hover:border-neutral-300"
-                    >
-                      <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 bg-bg">
-                        <PlatformIcon platform={platform} size={18} />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="type-body-sb-s text-fg">{label}</p>
-                        <p className="type-body-r-xs truncate text-muted">{sub}</p>
-                      </div>
-                      <span className="type-body-sb-xs px-2 py-0.5 rounded-full shrink-0 border border-border bg-bg text-muted">
-                        Connect
-                      </span>
-                    </a>
-                  )
-                )}
+                    <div className="flex-1 min-w-0">
+                      <p className="type-body-sb-s text-fg">{label}</p>
+                      <p className="type-body-r-xs truncate text-muted">{sub}</p>
+                    </div>
+                    <span className="type-body-sb-xs px-2 py-0.5 rounded-full shrink-0 border border-border bg-bg text-muted">
+                      Connect
+                    </span>
+                  </a>
+                ))}
               </div>
-
-              <p className="type-body-r-xs mb-6 text-center text-muted">
-                Instagram, Threads, Facebook, Pinterest, Mastodon, Telegram, Nostr & more →{" "}
-                <span>available after setup in Settings</span>
-              </p>
             </>
           )}
 

@@ -88,6 +88,13 @@ describe("FixRecordsDialog", () => {
     expect(card.getByText("Channel is required.")).toBeTruthy();
   });
 
+  it("offers LinkedIn and Instagram only: Website is on hold", () => {
+    render(<Harness />);
+    const card = within(screen.getByRole("region", { name: "Row 9" }));
+    expect(card.queryByRole("button", { name: "Website" })).toBeNull();
+    expect(within(card.getByLabelText("Channel for row 9")).getAllByRole("button").map((b) => b.textContent)).toEqual(["LinkedIn", "Instagram"]);
+  });
+
   it("Save fixes hands over only what was changed, and closes", async () => {
     const onSave = vi.fn();
     render(<Harness onSave={onSave} />);

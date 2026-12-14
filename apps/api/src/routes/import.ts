@@ -212,8 +212,6 @@ function resolveTargets(platforms: string[], accounts: ImportAccount[]): {
   const warnings: string[] = [];
 
   for (const platform of platforms) {
-    if (platform === "website") continue;
-
     const matches = accounts.filter((account) => account.platform === platform);
     if (matches.length === 1) {
       const account = matches[0];
@@ -252,7 +250,10 @@ async function prepareImport(workspaceId: string, req: FastifyRequest) {
 
 /** Import keys of these rows (after edits) that the workspace already has. */
 async function existingImportKeys(workspaceId: string, drafts: PlanningDraft[], edits: PlanningEdits | undefined) {
-  const keys = reviewDrafts(drafts, { edits }).flatMap((row) => (row.importKey ? [row.importKey] : []));
+  const keys = [
+    ...reviewDrafts(drafts, { edits }).flatMap((row) => (row.importKey ? [row.importKey] : [])),
+    ...drafts.flatMap((draft) => (draft.legacyImportKey ? [draft.legacyImportKey] : [])),
+  ];
   if (keys.length === 0) return new Set<string>();
   const found = await prisma.postJob.findMany({
     where: { workspaceId, importKey: { in: keys } },
@@ -316,6 +317,8 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
               platformLabel: draft.platformLabel ?? "",
               // The date cell as the file had it, when it could not be read (the fix dialog suggests dates from it)
               rawPostDate: draft.rawPostDate ?? null,
+              // "website": the row named only Website, which is on hold, so the table starts it excluded
+              onHold: draft.onHold ?? null,
               pillar: draft.extras.pillar,
               picContent: draft.extras.picContent,
               reviewer: draft.extras.reviewer,

@@ -34,6 +34,7 @@ import {
   buildCommitPayload,
   buildReviewRows,
   canImport,
+  startsRemoved,
   type FieldIssue,
   type ReviewRow,
   type ServerRow,
@@ -61,7 +62,7 @@ interface CommitRefusal {
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong. Try again.");
 
-const edited = (row: ReviewRow) => JSON.stringify(row.fields) !== JSON.stringify(row.original) || row.removed !== (row.duplicateKind === "workspace");
+const edited = (row: ReviewRow) => JSON.stringify(row.fields) !== JSON.stringify(row.original) || row.removed !== startsRemoved(row);
 
 export default function ImportPlanPage() {
   const { user } = useAuth();

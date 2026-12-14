@@ -64,9 +64,12 @@ describe("validatePlanFields", () => {
     expect(r.category).toBeNull();
   });
 
-  it("warns about a past date and a website-only row", () => {
+  it("warns about a past date", () => {
     expect(validatePlanFields(fields({ postDate: "2020-01-01" })).warnings.join(" ")).toMatch(/in the past/);
-    expect(validatePlanFields(fields({ platforms: ["website"] })).warnings.join(" ")).toMatch(/Website/);
+  });
+
+  it("Website is on hold: an edit that sends it is refused like any channel that is not offered", () => {
+    expect(validatePlanFields(fields({ platforms: ["website"] })).errors[0]).toMatchObject({ field: "platforms", message: "Unsupported channel: website." });
   });
 
   it("rejects a title over 200 characters", () => {

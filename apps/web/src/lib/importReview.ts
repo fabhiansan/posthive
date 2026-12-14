@@ -3,7 +3,8 @@
 // The server checks everything again on commit.
 import { normalizeCategory } from "./contentTypes";
 
-export const IMPORT_PLATFORMS = ["linkedin", "instagram", "website"] as const;
+/** The channels an import can target. Website is on hold until it can be connected: the server sets it aside. */
+export const IMPORT_PLATFORMS = ["linkedin", "instagram"] as const;
 export const MAX_TITLE = 200;
 
 export type ImportField = "title" | "postDate" | "platforms" | "category" | "row";
@@ -48,6 +49,12 @@ export interface ReviewRow {
   removed: boolean;
 }
 
+/** A row named only Website, which is on hold (the server's `details.onHold`). */
+export const isOnHold = (row: Pick<ReviewRow, "details">) => row.details.onHold === "website";
+
+/** Rows that start out of the batch: already imported into this workspace, or on hold. */
+export const startsRemoved = (row: Pick<ReviewRow, "duplicateKind" | "details">) => row.duplicateKind === "workspace" || isOnHold(row);
+
 export function buildReviewRows(rows: ServerRow[]): ReviewRow[] {
   return rows.map((r) => ({
     sourceRow: r.sourceRow,
@@ -58,7 +65,7 @@ export function buildReviewRows(rows: ServerRow[]): ReviewRow[] {
     duplicateKind: r.status === "duplicate" ? r.duplicateKind : null,
     warnings: r.warnings,
     details: r.details,
-    removed: r.status === "duplicate" && r.duplicateKind === "workspace",
+    removed: startsRemoved({ duplicateKind: r.status === "duplicate" ? r.duplicateKind : null, details: r.details }),
   }));
 }
 

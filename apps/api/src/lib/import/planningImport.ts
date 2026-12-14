@@ -585,7 +585,12 @@ export function parsePlanningRows(
     }
 
     const parsedPlatforms = parsePlatforms(platformRaw);
+    // Website is on hold: it cannot be connected, so it is never a channel of an import. A row that named only Website is
+    // set aside (onHold); one that also named LinkedIn or Instagram keeps those.
+    const platforms = parsedPlatforms.platforms.filter((p) => p !== "website");
+    const onHold = platforms.length === 0 && parsedPlatforms.platforms.includes("website");
     if (parsedPlatforms.error) errors.push(parsedPlatforms.error);
+    else if (onHold) errors.push("Website isn't connected yet.");
 
     const extraWarnings = options.rowWarnings?.(sourceRow, row) ?? [];
 
@@ -596,7 +601,7 @@ export function parsePlanningRows(
       fields: {
         title,
         postDate: parsedDate?.date ?? "",
-        platforms: parsedPlatforms.platforms,
+        platforms,
         category: nullable(cleanCell(getCell(row, header.columns, "category"))),
         caption: cleanCell(getCell(row, header.columns, "caption")),
       },
@@ -623,6 +628,11 @@ export function parsePlanningRows(
       ...(postDateRaw && !parsedDate ? { rawPostDate: postDateRaw } : {}),
       platformLabel: parsedPlatforms.label,
       ...(parsedPlatforms.error ? { platformError: parsedPlatforms.error } : {}),
+      ...(onHold ? { onHold: "website" as const } : {}),
+      // An import from before Website was held keyed this row WITH Website: kept so it is still found as already imported
+      ...(parsedDate && platforms.length !== parsedPlatforms.platforms.length
+        ? { legacyImportKey: makeImportKey(title, parsedDate.date, parsedPlatforms.platforms) }
+        : {}),
     });
 
     if (errors.length > 0 || !parsedDate) {
@@ -636,9 +646,6 @@ export function parsePlanningRows(
 
     const warnings: string[] = [];
     if (parsedDate.warning) warnings.push(parsedDate.warning);
-    if (parsedPlatforms.platforms.includes("website")) {
-      warnings.push("Website isn't supported for publishing yet; the draft is saved without social targets.");
-    }
     if (parsedDate.value.getTime() < Date.now()) {
       warnings.push("The publish date is in the past; the draft is saved as an archive.");
     }
@@ -654,7 +661,7 @@ export function parsePlanningRows(
     const approvedBy = nullable(cleanCell(getCell(row, header.columns, "approvedBy")));
     const reviewer = approvedBy ?? contentReview ?? nullable(cleanCell(getCell(row, header.columns, "reviewer")));
 
-    const importKey = makeImportKey(title, parsedDate.date, parsedPlatforms.platforms);
+    const importKey = makeImportKey(title, parsedDate.date, platforms);
     const duplicateOf = seenKeys.get(importKey);
     if (duplicateOf !== undefined) {
       duplicates.push({
@@ -673,7 +680,7 @@ export function parsePlanningRows(
       title,
       postDate: parsedDate.date,
       scheduledFor: parsedDate.value,
-      platforms: parsedPlatforms.platforms,
+      platforms,
       platformLabel: parsedPlatforms.label,
       // Preserve the raw cell exactly (including line breaks) for future Figma placeholders.
       designCopy: getCell(row, header.columns, "designCopy"),

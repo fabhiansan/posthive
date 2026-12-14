@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ImportMappingError, parsePlanningCsv } from "./planningImport.js";
+import { ImportMappingError, makeImportKey, parsePlanningCsv } from "./planningImport.js";
 import { commitFromDrafts, reviewDrafts } from "./reviewRows.js";
 
 const csv = [
@@ -143,5 +143,47 @@ describe("a file with the importer's own headers", () => {
     const parsed = parsePlanningCsv(["Plan,Owner,Status", "Content Title,Post Date,Platform", "A,2099-03-10,LinkedIn"].join("\n"));
     expect(parsed.header.headerRow).toBe(2);
     expect(parsed.missingFields).toEqual([]);
+  });
+});
+
+describe("Website is on hold", () => {
+  const parsed = parsePlanningCsv([
+    "Content Title,Post Date,Platform,Content Category,Caption",
+    "Only web,10-03-2099,Website,Case Study,Hello",
+    "Both,11-03-2099,\"LinkedIn, Website\",Case Study,Hello",
+    "Plain,12-03-2099,LinkedIn,Case Study,Hello",
+  ].join("\n"));
+  const [onlyWeb, both, plain] = parsed.drafts;
+
+  it("a row that names only Website has no channel and starts on hold", () => {
+    expect(onlyWeb.fields.platforms).toEqual([]);
+    expect(onlyWeb.onHold).toBe("website");
+    expect(onlyWeb.platformError).toBeUndefined();
+  });
+
+  it("a row that also names LinkedIn keeps LinkedIn and is not on hold", () => {
+    expect(both.fields.platforms).toEqual(["linkedin"]);
+    expect(both.onHold).toBeUndefined();
+  });
+
+  it("only a row that named Website keeps the key an older import gave it", () => {
+    expect(both.legacyImportKey).toBe(makeImportKey("Both", "2099-03-11", ["linkedin", "website"]));
+    expect(plain.legacyImportKey).toBeUndefined();
+  });
+
+  it("a row imported before Website was held is still found as already imported, unless the person edited it", () => {
+    const existingKeys = new Set([both.legacyImportKey as string]);
+    expect(reviewDrafts(parsed.drafts, { existingKeys })[1]).toMatchObject({ status: "duplicate", duplicateKind: "workspace" });
+    expect(reviewDrafts(parsed.drafts, { existingKeys, edits: { 3: { title: "Both, renamed" } } })[1].status).toBe("valid");
+  });
+
+  it("Website never reaches a saved row", () => {
+    const plan = commitFromDrafts(parsed.drafts, { include: [3, 4] });
+    expect(plan.ok && plan.rows.map((r) => r.platforms)).toEqual([["linkedin"], ["linkedin"]]);
+  });
+
+  it("an on-hold row brought back needs a channel before it can be saved", () => {
+    const plan = commitFromDrafts(parsed.drafts, { include: [2] });
+    expect(!plan.ok && plan.rowErrors[0].errors[0]).toMatchObject({ field: "platforms", message: "Channel is required." });
   });
 });

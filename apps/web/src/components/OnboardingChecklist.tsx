@@ -13,7 +13,7 @@ const ALL_STEPS = [
   {
     id: "connect",
     title: "Connect an account",
-    hint: "Link Bluesky, LinkedIn, Instagram and more",
+    hint: "Link Instagram and LinkedIn",
     action: "/settings?tab=platform",
     cta: "Go to Accounts →",
   },
