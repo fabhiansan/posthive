@@ -304,7 +304,7 @@ describe("ReviewStep", () => {
     sourceRow: n, status: "valid", fields: f(fields), errors: [], warnings: [], duplicateReason: null, duplicateKind: null, details: {}, ...patch,
   });
   const file = { name: "q4.csv", size: 48 * 1024, rows: 6, mappedColumns: 9, totalColumns: 10 };
-  const handlers = () => ({ onEditMapping: vi.fn(), onExclude: vi.fn(), onInclude: vi.fn(), onFix: vi.fn() });
+  const handlers = () => ({ onEditMapping: vi.fn(), onExclude: vi.fn(), onInclude: vi.fn(), onSetIncluded: vi.fn(), onFix: vi.fn() });
 
   const many = buildReviewRows([
     server(1, {}, { title: "One" }),
@@ -346,10 +346,35 @@ describe("ReviewStep", () => {
     expect(screen.getByText("Fourteen")).toBeTruthy();
   });
 
-  it("pins what needs attention to the top, then the excluded, then the valid", () => {
+  it("lists the rows in the file's order: an excluded row stays where it was", () => {
     show();
     const first = within(screen.getByRole("table")).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[1].textContent);
-    expect(first).toEqual(["9", "17", "21", "14", "1", "2"]);
+    expect(first).toEqual(["1", "2", "9", "14", "17", "21"]);
+  });
+
+  it("the header checkbox is half-checked when some rows are excluded, and includes every row of the tab", async () => {
+    const h = handlers();
+    show(many, h);
+    const all = screen.getByRole("checkbox", { name: "Include every row in All rows" });
+    expect(all.getAttribute("aria-checked")).toBe("mixed");
+    await userEvent.click(all);
+    expect(h.onSetIncluded).toHaveBeenCalledWith([1, 2, 9, 14, 17, 21], true);
+  });
+
+  it("when every row of the tab is included, the header checkbox excludes them all, on every page", async () => {
+    const h = handlers();
+    const lots = buildReviewRows(Array.from({ length: 12 }, (_, i) => server(i + 1, {}, { title: `Post ${i + 1}` })));
+    show(lots, h);
+    expect(within(screen.getByRole("table")).getAllByRole("row").slice(1)).toHaveLength(10);
+    const all = screen.getByRole("checkbox", { name: "Include every row in All rows" });
+    expect(all.getAttribute("aria-checked")).toBe("true");
+    await userEvent.click(all);
+    expect(h.onSetIncluded).toHaveBeenCalledWith(Array.from({ length: 12 }, (_, i) => i + 1), false);
+  });
+
+  it("the header checkbox waits while the import is saved", () => {
+    show(many, { locked: true });
+    expect(screen.getByRole("checkbox", { name: "Include every row in All rows" }).hasAttribute("disabled")).toBe(true);
   });
 
   it("each problem row says what is wrong, and gets the right action", () => {
@@ -361,14 +386,14 @@ describe("ReviewStep", () => {
     expect(screen.getByRole("button", { name: "Fix row 9" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Include row 14" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Exclude row 1" })).toBeTruthy();
-    expect(screen.getByText("Invalid date")).toBeTruthy();
-    expect(screen.getByText("Unsupported channel")).toBeTruthy();
-    expect(screen.getByText("Duplicate · Excluded")).toBeTruthy();
+    expect(screen.getAllByText("Invalid date")).toHaveLength(2); // its column, and under the title for a narrow table
+    expect(screen.getAllByText("Unsupported channel")).toHaveLength(2); // its column, and under the title for a narrow table
+    expect(screen.getAllByText("Duplicate · Excluded")).toHaveLength(2); // its column, and under the title for a narrow table
   });
 
   it("an unreadable date and channel show the text the file had", () => {
     show();
-    expect(screen.getByText("31/11/2026")).toBeTruthy();
+    expect(screen.getAllByText("31/11/2026")).toHaveLength(2); // its column, and under the title for a narrow table
     expect(screen.getAllByText("Pinterest").length).toBeGreaterThan(0);
   });
 

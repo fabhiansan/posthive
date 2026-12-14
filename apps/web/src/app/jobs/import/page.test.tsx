@@ -201,7 +201,7 @@ describe("import plan: review, fix and confirm", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "30 Nov 2026" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Save fixes" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByText("Valid · Fixed")).toBeTruthy();
+    expect(screen.getAllByText("Valid · Fixed").length).toBeGreaterThan(0);
     expect(screen.getByText("Valid records").previousElementSibling!.textContent).toBe("2");
     expect(screen.getByText("Records requiring attention").previousElementSibling!.textContent).toBe("0");
     expect(screen.getByText(/All records are ready to import/)).toBeTruthy();
@@ -229,6 +229,19 @@ describe("import plan: review, fix and confirm", () => {
     await userEvent.click(screen.getByRole("button", { name: "Include row 4" }));
     expect(screen.getByRole("button", { name: "Fix row 4" })).toBeTruthy();
     expect(screen.getByText("Already imported into this workspace")).toBeTruthy();
+  });
+
+  it("the header checkbox includes every row, then excludes them all, and the rows keep their places", async () => {
+    await toReview();
+    const order = () => within(screen.getByRole("table")).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[1].textContent);
+    const before = order();
+    const all = screen.getByRole("checkbox", { name: "Include every row in All rows" });
+    await userEvent.click(all);
+    expect(screen.getByText("Excluded records").previousElementSibling!.textContent).toBe("0");
+    await userEvent.click(all);
+    expect(screen.getByText("Excluded records").previousElementSibling!.textContent).toBe("3");
+    expect(screen.getByText(/Every row is excluded/)).toBeTruthy();
+    expect(order()).toEqual(before);
   });
 
   async function fixAndConfirm() {

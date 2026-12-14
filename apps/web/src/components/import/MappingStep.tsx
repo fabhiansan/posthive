@@ -78,8 +78,9 @@ export function MappingStep({ fileName, rowCount, columns, overrides, onChange, 
           </Badge>
         </div>
 
-        <div className="mt-3 overflow-hidden rounded-xl border border-border">
-          <div role="row" aria-hidden="true" className="hidden grid-cols-[minmax(7rem,1fr)_minmax(8rem,1.1fr)_minmax(12rem,1.4fr)_5.5rem_8rem] items-center gap-3 bg-bg px-4 py-2.5 type-body-sb-xs text-muted md:grid">
+        {/* @container: the five columns need ~46rem of THIS box (zoom and sidebar shrink it), else each column stacks */}
+        <div className="@container mt-3 overflow-hidden rounded-xl border border-border">
+          <div role="row" aria-hidden="true" className="hidden grid-cols-[minmax(7rem,1fr)_minmax(8rem,1.1fr)_minmax(12rem,1.4fr)_5.5rem_8rem] items-center gap-3 bg-bg px-4 py-2.5 type-body-sb-xs text-muted @min-[46rem]:grid">
             <span>Your column</span>
             <span>Sample value</span>
             <span>{BRAND.name} field</span>
@@ -97,7 +98,7 @@ export function MappingStep({ fileName, rowCount, columns, overrides, onChange, 
                 <li
                   key={column.index}
                   className={cn(
-                    "grid gap-2 border-t border-border px-4 py-3 first:border-t-0 md:grid-cols-[minmax(7rem,1fr)_minmax(8rem,1.1fr)_minmax(12rem,1.4fr)_5.5rem_8rem] md:items-center md:gap-3",
+                    "grid gap-2 border-t border-border px-4 py-3 first:border-t-0 @min-[46rem]:grid-cols-[minmax(7rem,1fr)_minmax(8rem,1.1fr)_minmax(12rem,1.4fr)_5.5rem_8rem] @min-[46rem]:items-center @min-[46rem]:gap-3",
                     status === "needs-mapping" && "bg-brand-50"
                   )}
                 >
@@ -105,7 +106,7 @@ export function MappingStep({ fileName, rowCount, columns, overrides, onChange, 
                     <p id={`${id}-name`} className="truncate type-body-sb-s">{column.label}</p>
                   </div>
                   <p className="min-w-0 truncate type-body-r-xs text-muted" title={column.sample}>
-                    <span className="mr-1 type-body-sb-xs md:hidden">Sample:</span>
+                    <span className="mr-1 type-body-sb-xs @min-[46rem]:hidden">Sample:</span>
                     {column.sample || "—"}
                   </p>
                   <Select
@@ -125,7 +126,7 @@ export function MappingStep({ fileName, rowCount, columns, overrides, onChange, 
                       <SelectItem value={SKIP}>Don&apos;t import</SelectItem>
                     </SelectContent>
                   </Select>
-                  <span className="md:justify-self-start">
+                  <span className="@min-[46rem]:justify-self-start">
                     {required !== undefined ? <Badge variant={required ? "brand" : "default"}>{required ? "Required" : "Optional"}</Badge> : <span aria-hidden="true" className="text-muted">—</span>}
                   </span>
                   <span>

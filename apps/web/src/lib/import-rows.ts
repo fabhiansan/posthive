@@ -138,10 +138,9 @@ export function inTab(item: Classified, tab: RowTab): boolean {
   return !item.row.removed && !item.state.needsAttention;
 }
 
-/** Rows to fix first, then the ones set aside, then the valid ones; by file row inside each group. */
-export function pinIssues(items: Classified[]): Classified[] {
-  const rank = (i: Classified) => (i.state.needsAttention ? 0 : i.row.removed ? 1 : 2);
-  return [...items].sort((a, b) => rank(a) - rank(b) || a.row.sourceRow - b.row.sourceRow);
+/** By file row, always: excluding, including or fixing a row never moves it (the tabs find the problems). */
+export function inFileOrder(items: Classified[]): Classified[] {
+  return [...items].sort((a, b) => a.row.sourceRow - b.row.sourceRow);
 }
 
 export const PAGE_SIZE = 10;

@@ -12,6 +12,9 @@ import { BRAND } from "@/lib/brand";
 import { cn } from "@/lib/cn";
 import { EXAMPLE_ROWS, EXPECTED_COLUMNS, FLEXIBLE_NOTE, MAX_FILE_MB, MAX_ROWS, formatBytes } from "@/lib/import-file";
 
+/** The example's Caption column, shown only when the box has room for it. */
+const EXAMPLE_WIDE_ONLY = "hidden @min-[40rem]:table-cell";
+
 export const TEMPLATE_HREF = "/import-plan-template.xlsx";
 const ACCEPT = ".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -164,12 +167,13 @@ export function UploadStep({ file, checking, error, onFile, onRemove, onDismissE
             </div>
             <Badge variant="plain">{Object.keys(EXAMPLE_ROWS[0]).length} columns</Badge>
           </div>
-          <div className="mt-3 rounded-xl border border-border bg-bg">
-            <Table aria-label="Example plan rows" className="min-w-160">
+          {/* @container: a narrow box (zoom, small laptop) drops the Caption column and lets the cells wrap, so nothing scrolls sideways */}
+          <div className="@container mt-3 rounded-xl border border-border bg-bg">
+            <Table aria-label="Example plan rows">
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
-                  {Object.keys(EXAMPLE_ROWS[0]).map((h) => (
-                    <TableHead key={h}>{h}</TableHead>
+                  {Object.keys(EXAMPLE_ROWS[0]).map((h, i) => (
+                    <TableHead key={h} className={cn("whitespace-normal @min-[40rem]:whitespace-nowrap", i === 4 && EXAMPLE_WIDE_ONLY)}>{h}</TableHead>
                   ))}
                 </TableRow>
               </TableHeader>
@@ -177,7 +181,7 @@ export function UploadStep({ file, checking, error, onFile, onRemove, onDismissE
                 {EXAMPLE_ROWS.map((row) => (
                   <TableRow key={row["Content Title"]}>
                     {Object.values(row).map((value, i) => (
-                      <TableCell key={i} className={cn(i === 0 ? "type-body-m-s" : "text-fg", i > 0 && i < 4 && "whitespace-nowrap")}>{value || <span className="text-muted">—</span>}</TableCell>
+                      <TableCell key={i} className={cn(i === 0 ? "type-body-m-s" : "text-fg", i > 0 && i < 4 && "@min-[40rem]:whitespace-nowrap", i === 4 && EXAMPLE_WIDE_ONLY)}>{value || <span className="text-muted">—</span>}</TableCell>
                     ))}
                   </TableRow>
                 ))}

@@ -17,10 +17,10 @@ import {
   categoryLabel,
   channelCell,
   dateCell,
+  inFileOrder,
   inTab,
   paginate,
   picOf,
-  pinIssues,
   tabCounts,
   type Classified,
   type RowTab,
@@ -35,6 +35,11 @@ const TABS: ReadonlyArray<{ key: RowTab; label: string }> = [
   { key: "attention", label: "Needs attention" },
   { key: "excluded", label: "Excluded" },
 ];
+
+// The table follows the width of its own box (zoom, sidebar, laptop size), never the window. Wide: every column.
+// Under 64rem Category and PIC sit under the title; under 46rem Channel, date and Validation join them there too.
+const WIDE_ONLY = "hidden @min-[64rem]:table-cell";
+const MID_UP = "hidden @min-[46rem]:table-cell";
 
 const BADGE: Record<RowTone, "success" | "danger" | "warning" | "default"> = {
   success: "success",
@@ -54,17 +59,21 @@ type Props = {
   onEditMapping: () => void;
   onExclude: (sourceRow: number) => void;
   onInclude: (sourceRow: number) => void;
+  /** The header checkbox: include (true) or exclude (false) every row of the open tab, on every page. */
+  onSetIncluded: (sourceRows: number[], included: boolean) => void;
   onFix: (sourceRow: number) => void;
 };
 
 /** Step 3: the counts, the tabs, and one row per record with what is wrong with it and what to do. */
-export function ReviewStep({ file, items, locked, fixedCount, onEditMapping, onExclude, onInclude, onFix }: Props) {
+export function ReviewStep({ file, items, locked, fixedCount, onEditMapping, onExclude, onInclude, onSetIncluded, onFix }: Props) {
   const [tab, setTab] = useState<RowTab>("all");
   const [page, setPage] = useState(1);
 
   const counts = tabCounts(items);
-  const shown = useMemo(() => pinIssues(items.filter((i) => inTab(i, tab))), [items, tab]);
+  const shown = useMemo(() => inFileOrder(items.filter((i) => inTab(i, tab))), [items, tab]);
   const view = paginate(shown, page);
+  const includedShown = shown.filter((i) => !i.row.removed).length;
+  const allOn = shown.length > 0 && includedShown === shown.length;
   const excludedNote = counts.excluded;
 
   // Fixing the last row of a page, or switching tab, can leave the page number past the end
@@ -120,8 +129,9 @@ export function ReviewStep({ file, items, locked, fixedCount, onEditMapping, onE
         </h2>
         <Tabs value={tab} onValueChange={(v) => { setTab(v as RowTab); setPage(1); }}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <TabsList aria-label="Row views" className="border-0 bg-transparent p-0">
+            <div className="min-w-0">
+              {/* wraps to a second line on a narrow box: a hidden-scrollbar strip would hide the Excluded tab */}
+              <TabsList aria-label="Row views" className="flex-wrap justify-start border-0 bg-transparent p-0">
                 {TABS.map((t) => (
                   <TabsTrigger key={t.key} value={t.key} className="group-data-[variant=default]/tabs-list:data-[state=active]:bg-bg group-data-[variant=default]/tabs-list:data-[state=active]:text-fg">
                     {t.label}
@@ -139,20 +149,26 @@ export function ReviewStep({ file, items, locked, fixedCount, onEditMapping, onE
           </div>
         </Tabs>
 
-        <div className="mt-3 rounded-xl border border-border">
-          <Table aria-label={TABS.find((t) => t.key === tab)?.label} className="min-w-240">
+        {/* @container: on a narrow box (zoomed in, small laptop) Category and PIC fold under the title and Channel keeps only its icons, so nothing scrolls sideways */}
+        <div className="@container mt-3 rounded-xl border border-border">
+          <Table aria-label={TABS.find((t) => t.key === tab)?.label} className="min-w-80">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-10">
-                  <span className="sr-only">Include</span>
+                  <Checkbox
+                    aria-label={`Include every row in ${TABS.find((t) => t.key === tab)?.label ?? "this view"}`}
+                    checked={allOn ? true : includedShown > 0 ? "indeterminate" : false}
+                    disabled={locked || shown.length === 0}
+                    onCheckedChange={() => onSetIncluded(shown.map((i) => i.row.sourceRow), !allOn)}
+                  />
                 </TableHead>
                 <TableHead className="w-10">#</TableHead>
                 <TableHead>Content title</TableHead>
-                <TableHead>Channel</TableHead>
-                <TableHead>Publish date</TableHead>
-                <TableHead>Category</TableHead>
-                <TableHead>Content PIC</TableHead>
-                <TableHead>Validation</TableHead>
+                <TableHead className={MID_UP}>Channel</TableHead>
+                <TableHead className={MID_UP}>Publish date</TableHead>
+                <TableHead className={WIDE_ONLY}>Category</TableHead>
+                <TableHead className={WIDE_ONLY}>Content PIC</TableHead>
+                <TableHead className={MID_UP}>Validation</TableHead>
                 <TableHead className="text-right">Action</TableHead>
               </TableRow>
             </TableHeader>
@@ -172,7 +188,6 @@ export function ReviewStep({ file, items, locked, fixedCount, onEditMapping, onE
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-1 type-body-r-xs text-muted">
           <p aria-live="polite">
             {view.total === 0 ? "No rows" : `Showing ${view.from}–${view.to} of ${view.total} ${view.total === 1 ? "row" : "rows"}`}
-            {counts.attention > 0 && " · issues pinned to top"}
           </p>
           <Pager page={view.page} pageCount={view.pageCount} onPage={setPage} />
         </div>
@@ -209,23 +224,29 @@ function ReviewRowView({ item, locked, onExclude, onInclude, onFix }: {
         />
       </TableCell>
       <TableCell className="type-mono-r-xs text-muted">{row.sourceRow}</TableCell>
-      <TableCell className="max-w-72">
+      <TableCell className="min-w-40 whitespace-normal @min-[46rem]:max-w-72">
         <p className={cn("type-body-m-s", !title && "text-muted")}>{title || "Untitled"}</p>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 type-body-r-xs text-muted @min-[46rem]:hidden">
+          <ChannelView channel={channel} />
+          <span aria-hidden="true">·</span>
+          <DateView date={date} />
+        </div>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 type-body-r-xs text-muted @min-[64rem]:hidden">
+          <span className="@min-[46rem]:hidden">
+            <ValidationBadge state={state} />
+          </span>
+          <span>{category ?? "No category"} · {pic ?? "Unassigned"}</span>
+        </div>
         {state.note && <p className={cn("type-body-r-xs", state.needsAttention ? (state.tone === "danger" ? "text-red-600" : "text-brand-800") : "text-brand-800")}>{state.note}</p>}
       </TableCell>
-      <TableCell>
-        {channel.names.length === 0 ? (
-          <span className="text-muted">—</span>
-        ) : (
-          <span className={cn("inline-flex items-center gap-2 whitespace-nowrap", channel.unreadable && "text-red-600")}>
-            {channel.platforms.map((p) => <PlatformIcon key={p} platform={p} size={16} />)}
-            {channel.names.join(", ")}
-          </span>
-        )}
+      <TableCell className={MID_UP}>
+        <ChannelView channel={channel} />
       </TableCell>
-      <TableCell className={cn("whitespace-nowrap", date.unreadable && "text-red-600")}>{date.text || <span className="text-muted">—</span>}</TableCell>
-      <TableCell className="whitespace-nowrap">{category ?? <span className="text-muted">—</span>}</TableCell>
-      <TableCell>
+      <TableCell className={cn("whitespace-nowrap", MID_UP)}>
+        <DateView date={date} />
+      </TableCell>
+      <TableCell className={cn("whitespace-nowrap", WIDE_ONLY)}>{category ?? <span className="text-muted">—</span>}</TableCell>
+      <TableCell className={WIDE_ONLY}>
         {pic ? (
           <span className="inline-flex items-center gap-2">
             <Avatar size="sm">
@@ -237,11 +258,8 @@ function ReviewRowView({ item, locked, onExclude, onInclude, onFix }: {
           <span className="text-muted">Unassigned</span>
         )}
       </TableCell>
-      <TableCell>
-        <Badge variant={BADGE[state.tone]} className="gap-1.5">
-          <span aria-hidden="true" className={cn("size-1.5 rounded-full", state.tone === "success" ? "bg-green-600" : state.tone === "danger" ? "bg-red-500" : "bg-brand-600")} />
-          {state.label}
-        </Badge>
+      <TableCell className={MID_UP}>
+        <ValidationBadge state={state} />
       </TableCell>
       <TableCell className="text-right whitespace-nowrap">
         {row.removed ? (
@@ -259,5 +277,29 @@ function ReviewRowView({ item, locked, onExclude, onInclude, onFix }: {
         )}
       </TableCell>
     </TableRow>
+  );
+}
+
+function ChannelView({ channel }: { channel: ReturnType<typeof channelCell> }) {
+  if (channel.names.length === 0) return <span className="text-muted">—</span>;
+  return (
+    <span title={channel.names.join(", ")} className={cn("inline-flex items-center gap-2 whitespace-nowrap", channel.unreadable && "text-red-600")}>
+      {channel.platforms.map((p) => <PlatformIcon key={p} platform={p} size={16} />)}
+      {/* Narrow: the icons say it (the name is the tooltip); a channel with no icon always keeps its text */}
+      <span className={cn(channel.platforms.length > 0 && "sr-only @min-[48rem]:not-sr-only")}>{channel.names.join(", ")}</span>
+    </span>
+  );
+}
+
+function DateView({ date }: { date: ReturnType<typeof dateCell> }) {
+  return <span className={cn("whitespace-nowrap", date.unreadable && "text-red-600")}>{date.text || <span className="text-muted">—</span>}</span>;
+}
+
+function ValidationBadge({ state }: { state: Classified["state"] }) {
+  return (
+    <Badge variant={BADGE[state.tone]} className="gap-1.5">
+      <span aria-hidden="true" className={cn("size-1.5 rounded-full", state.tone === "success" ? "bg-green-600" : state.tone === "danger" ? "bg-red-500" : "bg-brand-600")} />
+      {state.label}
+    </Badge>
   );
 }

@@ -7,7 +7,7 @@ import {
   inTab,
   pageNumbers,
   paginate,
-  pinIssues,
+  inFileOrder,
   rowState,
   suggestDates,
   summarizeImport,
@@ -134,13 +134,13 @@ describe("tabs, order and pages", () => {
     expect(ids("excluded")).toEqual([14]);
   });
 
-  it("pins the rows to fix on top, then the ones set aside, then the valid ones, each by row number", () => {
-    expect(pinIssues(items).map((i) => i.row.sourceRow)).toEqual([9, 17, 14, 1, 2, 3]);
+  it("keeps the file's row order, whatever the row's state", () => {
+    expect(inFileOrder(items).map((i) => i.row.sourceRow)).toEqual([1, 2, 3, 9, 14, 17]);
   });
 
   it("does not change the list it was given", () => {
     const before = items.map((i) => i.row.sourceRow);
-    pinIssues(items);
+    inFileOrder(items);
     expect(items.map((i) => i.row.sourceRow)).toEqual(before);
   });
 

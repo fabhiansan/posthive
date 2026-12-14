@@ -222,8 +222,10 @@ export default function ImportPlanPage() {
     }
   }
 
-  const setRemoved = (sourceRow: number, removed: boolean) =>
-    setRows((current) => current.map((r) => (r.sourceRow === sourceRow ? { ...r, removed } : r)));
+  const setRemoved = (sourceRows: number[], removed: boolean) => {
+    const pick = new Set(sourceRows);
+    setRows((current) => current.map((r) => (pick.has(r.sourceRow) && r.removed !== removed ? { ...r, removed } : r)));
+  };
 
   function applyFixes(fixes: RowFixes, exclude: number[]) {
     setRows((current) =>
@@ -341,8 +343,9 @@ export default function ImportPlanPage() {
               locked={committing}
               fixedCount={fixedCount}
               onEditMapping={() => setStep("map")}
-              onExclude={(n) => setRemoved(n, true)}
-              onInclude={(n) => setRemoved(n, false)}
+              onExclude={(n) => setRemoved([n], true)}
+              onInclude={(n) => setRemoved([n], false)}
+              onSetIncluded={(ns, included) => setRemoved(ns, !included)}
               onFix={openFix}
             />
             <FormField label="Plan name" hint="This is how the plan is listed in Plan Quartal and on the Content List.">
