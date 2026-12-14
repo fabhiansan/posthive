@@ -22,6 +22,8 @@ export interface PersistImportedDesignResult {
   documentNodeCount: number;
   /** The deck's slide ids, in order. Empty for a single frame (a v1 document has no slide ids). */
   slideIds: string[];
+  /** Content format from the selected frame count: one frame is single, two or more is carousel. */
+  format: "single" | "carousel";
 }
 
 /** The plan's summary already counts every plan warning (kept or omitted); add only the rows made after it, by their counts. */
@@ -47,6 +49,7 @@ async function replaceDesign(
   userId: string,
   target: { designId: string; version: number },
   document: Prisma.InputJsonObject,
+  format: "single" | "carousel",
   record?: (tx: Prisma.TransactionClient, row: { designId: string; version: number }) => Promise<void>,
 ): Promise<{ designId: string; version: number }> {
   const conflict = () => new FigNativeError("VERSION_CONFLICT", 409, "This design was changed somewhere else.");
@@ -63,7 +66,7 @@ async function replaceDesign(
     if (row.version !== target.version) throw conflict();
     const { count } = await tx.design.updateMany({
       where: { id: target.designId, workspaceId, kind: "template", version: target.version, createdByUserId: userId },
-      data: { document, version: { increment: 1 } },
+      data: { document, format, version: { increment: 1 } },
     });
     if (count !== 1) throw conflict();
     const saved = { designId: target.designId, version: target.version + 1 };
@@ -157,6 +160,7 @@ export async function persistImportedDesign(input: {
   // Everything the caller reports except the design's identity: known before the write, so `record` can store the full answer.
   const merged = mergePlans(plans);
   const { total, ...warningSummary } = summarize(merged.summary, added, warnings.length);
+  const format = plans.length === 1 ? "single" : "carousel";
   const report = {
     warnings: warnings.slice(0, MAX_WARNING_ROWS),
     warningSummary,
@@ -164,7 +168,8 @@ export async function persistImportedDesign(input: {
     assets: { saved: assetIds.size, failed },
     documentNodeCount: nodeCount,
     slideIds,
-  };
+    format,
+  } as const;
   const { record: callerRecord } = input;
   const record = callerRecord && ((tx: Prisma.TransactionClient, row: { designId: string; version: number }) => callerRecord(tx, { ...row, ...report }));
 
@@ -173,13 +178,14 @@ export async function persistImportedDesign(input: {
   let version = 1;
   try {
     if (input.replace) {
-      ({ designId, version } = await replaceDesign(input.workspaceId, input.userId, input.replace, stored, record));
+      ({ designId, version } = await replaceDesign(input.workspaceId, input.userId, input.replace, stored, format, record));
     } else {
       const data = {
         workspaceId: input.workspaceId,
         kind: "template",
         name: name.success ? name.data : DEFAULT_DESIGN_NAME,
         document: stored,
+        format,
         createdByUserId: input.userId,
       };
       const design = record

@@ -557,6 +557,7 @@ model Design {
   kind            String // template | instance
   name            String
   document        Json? // template document, or a carousel instance's frozen cloned deck; null for a single-image instance
+  format          String? // Figma import only: single | carousel from the selected frame count; null for manual designs
   overrides       Json? // instances only: a v2 deck with optional baseSlideIds, or the older v1 flat list
   baseRevisionId  String? // instances only: the revision this one was made from. NO ACTION: a design with instances cannot be deleted
   baseRevision    DesignRevision? @relation("InstanceBase", fields: [baseRevisionId], references: [id], onDelete: NoAction)

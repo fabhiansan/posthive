@@ -301,6 +301,8 @@ export interface RevisionInfo {
 export interface DesignSummary {
   id: string;
   name: string;
+  /** Figma imports only: single (one frame) or carousel (two or more); null for manual designs. */
+  format?: string | null;
   version: number;
   updatedAt: string;
   /** The template this design is made for (null: not attached to one). */

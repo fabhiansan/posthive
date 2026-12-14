@@ -25,7 +25,7 @@ export interface Info {
  * The template information step: category (the name follows it), format, platforms, cover image, caption guideline and an
  * optional Figma link. A linked deck is a carousel with its own slide count. Everything is locked once the template exists.
  */
-export function TemplateInfoStep({ info, onChange, taken, deckSlides, coverError, locked, onCoverFile }: {
+export function TemplateInfoStep({ info, onChange, taken, deckSlides, coverError, locked, onCoverFile, autoFormat = null }: {
   info: Info;
   onChange(next: Info): void;
   taken: Set<Category>;
@@ -33,6 +33,8 @@ export function TemplateInfoStep({ info, onChange, taken, deckSlides, coverError
   coverError: string | null;
   locked: boolean;
   onCoverFile(file: File | undefined): void;
+  /** Figma imports only: the Content Format from the selected frame count (single: one frame, carousel: two or more); read-only. */
+  autoFormat?: "single" | "carousel" | null;
 }) {
   const [touched, setTouched] = useState(false);
   const coverRef = useRef<HTMLInputElement>(null);
@@ -41,7 +43,7 @@ export function TemplateInfoStep({ info, onChange, taken, deckSlides, coverError
   const linkProblem = info.link.trim() ? figmaLinkError(info.link) : null;
   const set = (patch: Partial<Info>) => onChange({ ...info, ...patch });
   const toggle = (p: TemplatePlatform) => set({ platforms: info.platforms.includes(p) ? info.platforms.filter((x) => x !== p) : [...info.platforms, p] });
-  const format = deckSlides !== null ? "carousel" : info.format;
+  const format = autoFormat ?? (deckSlides !== null ? "carousel" : info.format);
 
   return (
     <fieldset disabled={locked} className="card flex min-w-0 flex-col gap-6 p-5">
@@ -58,13 +60,14 @@ export function TemplateInfoStep({ info, onChange, taken, deckSlides, coverError
 
       <section className="grid gap-3 sm:grid-cols-2">
         <label className="block" htmlFor="upload-format">
-          <span className="type-body-sb-xs text-muted">Content format <span className="type-body-r-xs">Optional</span></span>
+          <span className="type-body-sb-xs text-muted">Content format {autoFormat === null && <span className="type-body-r-xs">Optional</span>}</span>
           <SelectChevron>
-            <select id="upload-format" value={format} disabled={deckSlides !== null} onChange={(e) => set({ format: e.target.value })} className="field appearance-none pr-9">
+            <select id="upload-format" value={format} disabled={deckSlides !== null || autoFormat !== null} onChange={(e) => set({ format: e.target.value })} className="field appearance-none pr-9">
               <option value="">No format yet</option>
               {FORMATS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
             </select>
           </SelectChevron>
+          {autoFormat !== null && <p className="mt-1.5 type-body-r-xs text-muted">Set automatically from the selected Figma frames.</p>}
         </label>
         {deckSlides !== null ? (
           <div>

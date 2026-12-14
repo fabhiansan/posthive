@@ -19,7 +19,7 @@ beforeEach(() => {
 const EMPTY: Info = { type: { pillar: null, category: null }, format: "", slides: "", platforms: [], cover: null, caption: "", link: "" };
 
 // A tiny host, like the page: the chosen file goes into info.cover.
-function Host({ coverError = null }: { coverError?: string | null }) {
+function Host({ coverError = null, autoFormat = null }: { coverError?: string | null; autoFormat?: "single" | "carousel" | null }) {
   const [info, setInfo] = useState<Info>(EMPTY);
   return (
     <TemplateInfoStep
@@ -29,6 +29,7 @@ function Host({ coverError = null }: { coverError?: string | null }) {
       deckSlides={null}
       coverError={coverError}
       locked={false}
+      autoFormat={autoFormat}
       onCoverFile={(file) => file && setInfo((i) => ({ ...i, cover: file }))}
     />
   );
@@ -62,5 +63,36 @@ describe("TemplateInfoStep: cover image", () => {
   it("still shows the cover error", () => {
     render(<Host coverError="That image is over 10 MB." />);
     expect(screen.getByRole("alert").textContent).toBe("That image is over 10 MB.");
+  });
+});
+
+describe("TemplateInfoStep: content format", () => {
+  const formatSelect = () => document.getElementById("upload-format") as HTMLSelectElement;
+
+  it("one Figma frame: Single image, read-only, set automatically", () => {
+    render(<Host autoFormat="single" />);
+    expect(formatSelect().value).toBe("single");
+    expect(formatSelect().disabled).toBe(true);
+    expect(formatSelect().closest("label")!.textContent).not.toMatch(/Optional/);
+    expect(screen.getByText("Set automatically from the selected Figma frames.")).toBeTruthy();
+    expect(formatSelect().selectedOptions[0].textContent).toBe("Single image");
+  });
+
+  it("two or more Figma frames: Carousel, read-only, set automatically", () => {
+    render(<Host autoFormat="carousel" />);
+    expect(formatSelect().value).toBe("carousel");
+    expect(formatSelect().disabled).toBe(true);
+    expect(formatSelect().selectedOptions[0].textContent).toBe("Carousel");
+    expect(screen.getByText("Set automatically from the selected Figma frames.")).toBeTruthy();
+  });
+
+  it("a manual template keeps the optional, editable format", async () => {
+    render(<Host />);
+    expect(formatSelect().disabled).toBe(false);
+    expect(formatSelect().value).toBe("");
+    expect(formatSelect().closest("label")!.textContent).toMatch(/Optional/);
+    expect(screen.queryByText("Set automatically from the selected Figma frames.")).toBeNull();
+    await userEvent.selectOptions(formatSelect(), "single");
+    expect(formatSelect().value).toBe("single");
   });
 });

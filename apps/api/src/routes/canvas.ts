@@ -102,6 +102,7 @@ const PAINT_WRITE_OFF = refuse(409, "Paint settings (fills, strokes, blend modes
 const SUMMARY = {
   id: true,
   name: true,
+  format: true,
   version: true,
   updatedAt: true,
   template: { select: { id: true, category: true, published: true, format: true, slides: true } },
@@ -471,6 +472,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
         const answer = (saved: Awaited<ReturnType<typeof persistImportedDesign>>) => ({
           designId: saved.designId,
           version: saved.version,
+          format: saved.format,
           warnings: saved.warnings,
           warningSummary: saved.warningSummary,
           counts: saved.counts,
@@ -899,7 +901,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
         outcome = await prisma.$transaction(async (tx) => {
           // The design's row stays locked until the end: a second publish waits, and what is read below is what is stored.
           if (!(await lockDesign(tx, id, workspaceId))) return refuse(404, "Design not found");
-          const design = await tx.design.findFirst({ where: { id, workspaceId, kind: KIND }, select: { version: true, document: true } });
+          const design = await tx.design.findFirst({ where: { id, workspaceId, kind: KIND }, select: { version: true, document: true, format: true } });
           if (!design) return refuse(404, "Design not found");
           if (design.version !== parsed.data.version) return refuse(409, "This design changed since the editor last saved it. Wait for the save to finish and try again.", "VERSION_CONFLICT");
 
@@ -907,17 +909,22 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
           // freezes the whole deck (a legacy one-slide carousel is materialized to its slide count first); a single-image
           // template freezes one v1 document, exactly as before.
           const template = await tx.template.findFirst({ where: { designId: id, workspaceId }, select: { format: true, slides: true } });
-          const carousel = template?.format === "carousel";
+          // A linked template's format decides; before the template exists (Publish Revision from Studio), the Figma
+          // import's frame-count format decides. Manual designs carry none, so an unlinked manual deck is still refused.
+          const carousel = template ? template.format === "carousel" : design.format === "carousel";
           let storedDocument: CanvasArtJson;
           let manifest: unknown;
           let hidden: ReturnType<typeof buildManifest>["hidden"];
           if (carousel) {
             if (!deckWriteEnabled()) return DECK_WRITE_OFF;
-            const deck = readCanvasDeck(design.document, template.slides ?? MIN_SLIDES);
+            const deck = readCanvasDeck(design.document, template?.slides ?? MIN_SLIDES);
             if (!deck) return refuse(400, "The saved design is not a valid carousel deck.", "INVALID_DOCUMENT");
-            const expected = Math.min(MAX_SLIDES, Math.max(MIN_SLIDES, template.slides ?? MIN_SLIDES));
-            if (deck.slides.length !== expected) {
-              return refuse(409, `This template has ${expected} slides, but the design has ${deck.slides.length}. Change the slide count in the design first.`, "SLIDE_COUNT");
+            // An unlinked Figma design has no template slide count yet: its own deck decides how many slides it has.
+            if (template) {
+              const expected = Math.min(MAX_SLIDES, Math.max(MIN_SLIDES, template.slides ?? MIN_SLIDES));
+              if (deck.slides.length !== expected) {
+                return refuse(409, `This template has ${expected} slides, but the design has ${deck.slides.length}. Change the slide count in the design first.`, "SLIDE_COUNT");
+              }
             }
             storedDocument = deck;
             ({ manifest, hidden } = buildDeckManifest(deck));

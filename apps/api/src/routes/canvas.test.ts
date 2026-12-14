@@ -14,7 +14,8 @@ interface DesignRow {
   workspaceId: string;
   kind: string;
   name: string;
-  document?: unknown; // null/absent for an instance
+  document?: unknown;
+  format?: string | null; // null/absent for an instance
   version: number;
   createdByUserId: string | null;
   updatedAt: Date;
@@ -4775,6 +4776,37 @@ describe("publishing an authored carousel deck", () => {
     seedTemplate({ id: "t2", designId: "d2", format: "single", slides: null });
     expect((await put("d2", { version: 1, document: slide("head", "One") })).statusCode).toBe(200);
     expect(db.template.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("publishes a two-frame Figma carousel deck before any template is linked", async () => {
+    seedDesign({ id: "figdeck", format: "carousel", document: deck(2) });
+    const res = await publish("figdeck", { version: 1 }, 2);
+    expect(res.statusCode).toBe(201);
+    expect(h.revisions[0].document).toEqual(deck(2));
+    expect(h.previews[0].urls).toEqual(pv("figdeck", 2));
+  });
+
+  it("publishes a one-frame Figma single-image design", async () => {
+    const one = slide("head", "One");
+    seedDesign({ id: "figsingle", format: "single", document: one });
+    const res = await publish("figsingle", { version: 1 }, 1);
+    expect(res.statusCode).toBe(201);
+    expect(h.revisions[0].document).toEqual(one);
+  });
+
+  it("still refuses a deck with no linked template and no Figma-derived format", async () => {
+    seedDesign({ id: "manual", document: deck(2) });
+    const res = await publish("manual", { version: 1 }, 2);
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: "INVALID_DOCUMENT" });
+    expect(res.body).toContain("A carousel deck can only be published for a carousel template.");
+  });
+
+  it("returns the Figma-derived format with the design", async () => {
+    seedDesign({ id: "figsingle", format: "single" });
+    const res = await app.inject({ method: "GET", url: "/canvas/designs/figsingle" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().design).toMatchObject({ id: "figsingle", format: "single" });
   });
 });
 

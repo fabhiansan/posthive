@@ -11,7 +11,7 @@ const h = vi.hoisted(() => ({
   failDesign: false,
   prepared: true,
   // The one design a replace targets (null = no such design); the fake lock and update below read and write it.
-  target: null as null | { id: string; workspaceId: string; createdByUserId: string | null; version: number; name: string; document: unknown; template: { id: string } | null; revisions: number },
+  target: null as null | { id: string; workspaceId: string; createdByUserId: string | null; version: number; name: string; document: unknown; template: { id: string } | null; revisions: number; format?: string | null },
   lockRows: true,
   failUpdateCount: false,
   upload: vi.fn(async () => "/uploads/private/asset.png"),
@@ -41,10 +41,11 @@ vi.mock("../prisma.js", () => {
         if (!t || t.id !== where.id || t.workspaceId !== where.workspaceId || where.kind !== "template") return null;
         return { version: t.version, createdByUserId: t.createdByUserId, template: t.template, _count: { revisions: t.revisions } };
       },
-      updateMany: async ({ where, data }: { where: { id: string; workspaceId: string; kind: string; version: number; createdByUserId: string }; data: { document: unknown; version: { increment: number } } }) => {
+      updateMany: async ({ where, data }: { where: { id: string; workspaceId: string; kind: string; version: number; createdByUserId: string }; data: { document: unknown; format?: string; version: { increment: number } } }) => {
         const t = h.target;
         if (h.failUpdateCount || !t || t.id !== where.id || t.workspaceId !== where.workspaceId || where.kind !== "template" || t.version !== where.version || t.createdByUserId !== where.createdByUserId) return { count: 0 };
         t.document = data.document;
+        if (data.format !== undefined) t.format = data.format;
         t.version += data.version.increment;
         return { count: 1 };
       },
@@ -52,7 +53,7 @@ vi.mock("../prisma.js", () => {
     // The fake transaction rolls back what a design write changed (rows created, the target's document and version) when `fn` throws.
     $transaction: async (fn: (tx: unknown) => unknown) => {
       const designs = h.designs.length;
-      const before = h.target && { document: h.target.document, version: h.target.version };
+      const before = h.target && { document: h.target.document, version: h.target.version, format: h.target.format };
       try {
         return await fn({
           design: prisma.design,
@@ -159,7 +160,8 @@ describe("persistImportedDesign", () => {
     expect(result.assets).toEqual({ saved: 1, failed: 0 });
     expect(result.documentNodeCount).toBe(1);
     expect(h.rows[0]).toMatchObject({ workspaceId: "ws-1", createdByUserId: "user-1", storageRef: "/uploads/private/asset.png" });
-    expect(h.designs[0].data).toMatchObject({ workspaceId: "ws-1", kind: "template", name: "Landing page", createdByUserId: "user-1" });
+    expect(h.designs[0].data).toMatchObject({ workspaceId: "ws-1", kind: "template", name: "Landing page", createdByUserId: "user-1", format: "single" });
+    expect(result.format).toBe("single");
     const document = h.designs[0].data.document as { nodes: Array<Record<string, unknown>> };
     expect(document.nodes[0]).toMatchObject({ assetId: "asset-1" });
     expect(document.nodes[0]).not.toHaveProperty("imageHash");
@@ -248,10 +250,12 @@ describe("persistImportedDesign", () => {
     };
     const many = (n: number) => Array.from({ length: n }, (_, i) => named(i + 1));
 
-    it("one plan stays a v1 document, with no slide ids", async () => {
+    it("one plan stays a v1 document, with no slide ids, and makes a single-image draft", async () => {
       const result = await persistImportedDesign({ workspaceId: "ws-1", userId: "user-1", plans: [named(1)], storage });
       expect(result.slideIds).toEqual([]);
       expect(h.designs[0].data.document).toMatchObject({ schemaVersion: 1 });
+      expect(h.designs[0].data.format).toBe("single");
+      expect(result.format).toBe("single");
     });
 
     for (const count of [2, 20]) {
@@ -259,6 +263,8 @@ describe("persistImportedDesign", () => {
         const result = await persistImportedDesign({ workspaceId: "ws-1", userId: "user-1", plans: many(count), storage });
         const deck = h.designs[0].data.document as { schemaVersion: number; format: string; slides: Array<{ source: { ref: string } }>; slideIds: string[] };
         expect(deck).toMatchObject({ schemaVersion: 2, format: "carousel" });
+    expect(h.designs[0].data.format).toBe("carousel");
+    expect(result.format).toBe("carousel");
         expect(deck.slideIds).toEqual(Array.from({ length: count }, (_, i) => `slide-${i + 1}`));
         expect(result.slideIds).toEqual(deck.slideIds);
         expect(deck.slides.map((s) => s.source.ref)).toEqual(Array.from({ length: count }, (_, i) => `Slide frame ${i + 1}`));
@@ -369,7 +375,7 @@ describe("persistImportedDesign", () => {
   describe("replace: the document of the design an earlier import made", () => {
     const OLD_DOC = { schemaVersion: 1, old: true };
     const target = (overrides: Partial<NonNullable<typeof h.target>> = {}) => {
-      h.target = { id: "design-9", workspaceId: "ws-1", createdByUserId: "user-1", version: 4, name: "My kept name", document: OLD_DOC, template: null, revisions: 0, ...overrides };
+      h.target = { id: "design-9", workspaceId: "ws-1", createdByUserId: "user-1", version: 4, name: "My kept name", document: OLD_DOC, format: null, template: null, revisions: 0, ...overrides };
       return h.target;
     };
     const frameN = (n: number) => {
@@ -391,13 +397,23 @@ describe("persistImportedDesign", () => {
       const t = target();
       const result = await replace();
       expect(result).toMatchObject({ designId: "design-9", version: 5 });
+      expect(result.format).toBe("single");
       expect(h.designs).toHaveLength(0); // no second Design row
       expect(t.version).toBe(5);
       expect(t.name).toBe("My kept name");
+      expect(t.format).toBe("single");
       const document = t.document as { nodes: Array<Record<string, unknown>> };
       expect(document).not.toBe(OLD_DOC);
       expect(document.nodes[0]).toMatchObject({ assetId: "asset-1" });
       expect(h.deleted).toEqual([]);
+    });
+
+    it("recalculates the format from the new selection: one frame replaced by two becomes a carousel", async () => {
+      target({ format: "single" });
+      const result = await replace([frameN(1), frameN(2)]);
+      expect(result).toMatchObject({ designId: "design-9", version: 5, format: "carousel" });
+      expect(h.target?.format).toBe("carousel");
+      expect(h.target?.version).toBe(5);
     });
 
     it("a created design is version 1", async () => {

@@ -59,7 +59,7 @@ import { useToast } from "@/components/Toast";
 const EMPTY_INFO: Info = { type: { pillar: null, category: null }, format: "", slides: "", platforms: [], cover: null, caption: "", link: "" };
 
 /** The design the template will be made from, once it is loaded. */
-interface Linked { id: string; name: string; deckSlides: number | null; template: { id: string } | null; latestRevision: RevisionInfo | null }
+interface Linked { id: string; name: string; format: "single" | "carousel" | null; deckSlides: number | null; template: { id: string } | null; latestRevision: RevisionInfo | null }
 
 const PRIMARY: Record<Entry, string> = { fig: "Continue with upload", choose: "Choose a template", blank: "Start blank" };
 const DESCRIPTION: Record<Entry, string> = {
@@ -125,7 +125,7 @@ function Wizard() {
   const deckSlides = linked?.deckSlides ?? null;
   // The generated default cover: the latest revision's first preview. An uploaded cover (info.cover) only overrides it.
   const revisionCover = linked?.latestRevision?.previewUrls?.[0] ?? null;
-  const draft = { category: info.type.category, format: deckSlides !== null ? "carousel" : info.format, slides: info.slides, linkError: info.link.trim() ? figmaLinkError(info.link) : null, deckSlides, cover: info.cover };
+  const draft = { category: info.type.category, format: linked?.format ?? (deckSlides !== null ? "carousel" : info.format), slides: info.slides, linkError: info.link.trim() ? figmaLinkError(info.link) : null, deckSlides, cover: info.cover };
   const infoOk = canSave(draft);
   const validPick = fig.picked.length > 0 && !isOverCap(fig.picked) && firstMismatch(fig.frames, fig.picked) === null;
   const preview = useFigPreview(fig.opened?.importId ?? null, fig.picked, step === "review" && validPick);
@@ -154,9 +154,11 @@ function Wizard() {
     try {
       const { design } = await getDesign(id);
       if (design.template && design.template.id !== progress.current.templateId) throw new Error("That design already belongs to a template.");
-      const next = { id: design.id, name: design.name, deckSlides: isCanvasDeck(design.document) ? design.document.slides.length : null, template: design.template ? { id: design.template.id } : null, latestRevision: design.latestRevision };
+      const autoFormat: Linked["format"] = design.format === "single" ? "single" : design.format === "carousel" ? "carousel" : null;
+      const next = { id: design.id, name: design.name, format: autoFormat, deckSlides: isCanvasDeck(design.document) ? design.document.slides.length : null, template: design.template ? { id: design.template.id } : null, latestRevision: design.latestRevision };
       setLinked(next);
       if (next.deckSlides !== null) setInfo((i) => ({ ...i, format: "carousel", slides: String(next.deckSlides) }));
+      else if (autoFormat !== null) setInfo((i) => ({ ...i, format: autoFormat }));
       return next;
     } catch (e) {
       setProblem(canvasProblem(e, "The design could not be opened."));
@@ -527,7 +529,7 @@ function Wizard() {
             </div>
           )}
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_26rem]">
-            <TemplateInfoStep info={info} onChange={setInfo} taken={taken} deckSlides={deckSlides} coverError={coverError} locked={createdId !== null || saving} onCoverFile={onCoverFile} />
+            <TemplateInfoStep info={info} onChange={setInfo} taken={taken} deckSlides={deckSlides} coverError={coverError} locked={createdId !== null || saving} onCoverFile={onCoverFile} autoFormat={linked?.format ?? null} />
             <MarketingPreviewCard info={info} deckSlides={deckSlides} revisionCover={revisionCover} />
           </div>
         </>

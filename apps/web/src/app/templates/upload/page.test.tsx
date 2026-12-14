@@ -804,4 +804,58 @@ describe("Upload Template: template information", () => {
     await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas/dz?returnTo=/templates/t1"));
     expect(calls().filter((c) => c.startsWith("POST /"))).toEqual(["POST /templates", "POST /canvas/templates/t1/design"]);
   });
+
+  it("a one-frame Figma design shows Single image read-only and saves format single", async () => {
+    h.routes["GET /canvas/designs/free"] = () => {
+      const d = design("free", "text");
+      return { design: { ...d.design, format: "single" } };
+    };
+    h.search = "design=free";
+    render(<UploadTemplatePage />);
+    await screen.findByRole("heading", { name: "Template Information" });
+    const select = document.getElementById("upload-format") as HTMLSelectElement;
+    expect(select.value).toBe("single");
+    expect(select.disabled).toBe(true);
+    expect(screen.getByText("Set automatically from the selected Figma frames.")).toBeTruthy();
+    expect(select.closest("label")?.textContent).not.toContain("Optional");
+    await pickCategory();
+    await go("Review template");
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/templates/t1"));
+    expect(bodyOf("POST /templates")).toMatchObject({ format: "single" });
+  });
+
+  it("a multi-frame Figma deck shows Carousel read-only and saves format carousel", async () => {
+    const deckDoc = { schemaVersion: 2, format: "carousel", slides: [doc("text"), doc("text")], slideIds: ["slide-1", "slide-2"] };
+    h.routes["GET /canvas/designs/free"] = () => {
+      const d = design("free", "text");
+      return { design: { ...d.design, format: "carousel", document: deckDoc } };
+    };
+    h.search = "design=free";
+    render(<UploadTemplatePage />);
+    await screen.findByRole("heading", { name: "Template Information" });
+    const select = document.getElementById("upload-format") as HTMLSelectElement;
+    expect(select.value).toBe("carousel");
+    expect(select.disabled).toBe(true);
+    expect(screen.getByText("Set automatically from the selected Figma frames.")).toBeTruthy();
+    expect(screen.getByLabelText("Slides").textContent?.trim()).toBe("2");
+    await pickCategory();
+    await go("Review template");
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/templates/t1"));
+    expect(bodyOf("POST /templates")).toMatchObject({ format: "carousel", slides: 2 });
+  });
+
+  it("a manual design keeps the editable Optional format selector", async () => {
+    await toDetails();
+    const select = document.getElementById("upload-format") as HTMLSelectElement;
+    expect(select.disabled).toBe(false);
+    expect(select.value).toBe("");
+    expect(select.closest("label")?.textContent).toContain("Optional");
+    expect(screen.queryByText("Set automatically from the selected Figma frames.")).toBeNull();
+    await userEvent.selectOptions(select, "single");
+    expect(select.value).toBe("single");
+    await pickCategory();
+    await go("Review template");
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/templates/t1"));
+    expect(bodyOf("POST /templates")).toMatchObject({ format: "single" });
+  });
 });
