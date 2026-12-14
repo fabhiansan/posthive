@@ -56,13 +56,20 @@ const LI_VERSION = linkedInVersion();
 interface LinkedInCredentials {
   accessToken: string;
   refreshToken: string;
-  personUrn: string;       // urn:li:person:{id}
+  personUrn: string;       // urn:li:person:{id}; "" for a Company Page account
+  /** A Company Page account (lib/linkedinPages.ts) posts as this organization, through the Page app's client. */
+  organizationUrn?: string;
   expiresAt: number;       // epoch ms
   refreshExpiresAt: number;
 }
 
 interface LinkedInReplyContext {
   postUrn: string;
+}
+
+/** Who a post, its media and its comment belong to: the Company Page, or the person. */
+export function authorOf(creds: Pick<LinkedInCredentials, "personUrn" | "organizationUrn">): string {
+  return creds.organizationUrn || creds.personUrn;
 }
 
 function getCredentials(account: Account): LinkedInCredentials {
@@ -93,8 +100,10 @@ async function liRequest(
 
 async function refreshAccessToken(creds: LinkedInCredentials): Promise<LinkedInCredentials> {
   if (!creds.refreshToken) throw new Error("LinkedIn refresh token missing — reconnect your LinkedIn account");
-  const clientId = process.env.LINKEDIN_CLIENT_ID;
-  const clientSecret = process.env.LINKEDIN_CLIENT_SECRET;
+  // a Page's token was issued by the Page app (Community Management API), so only that app's client can renew it
+  const page = Boolean(creds.organizationUrn);
+  const clientId = page ? process.env.LINKEDIN_ORG_CLIENT_ID : process.env.LINKEDIN_CLIENT_ID;
+  const clientSecret = page ? process.env.LINKEDIN_ORG_CLIENT_SECRET : process.env.LINKEDIN_CLIENT_SECRET;
   if (!clientId || !clientSecret) throw new Error("LinkedIn OAuth credentials not configured");
 
   const res = await fetch("https://www.linkedin.com/oauth/v2/accessToken", {
@@ -219,7 +228,8 @@ export const linkedinAdapter: PlatformAdapter = {
     content: { text: string; mediaUrls: string[]; altTexts?: string[]; linkedinVisibility?: "PUBLIC" | "CONNECTIONS" }
   ): Promise<PostResult> {
     const creds = getCredentials(account);
-    const { accessToken: token, personUrn: author } = creds;
+    const token = creds.accessToken;
+    const author = authorOf(creds);
 
     const isVideo = (u: string) => /\.(mp4|mov|quicktime)$/i.test(u);
     const videoUrls = content.mediaUrls.filter(u => isVideo(u));
@@ -287,7 +297,7 @@ export const linkedinAdapter: PlatformAdapter = {
       "POST",
       `/rest/socialActions/${encodeURIComponent(activityUrn)}/comments`,
       creds.accessToken,
-      { actor: creds.personUrn, message: { text: comment } },
+      { actor: authorOf(creds), message: { text: comment } },
     );
     if (!res.ok) throw new PublishError("LinkedIn comment failed", await res.text(), res.status);
     const data = await res.json() as { id?: string };

@@ -449,6 +449,9 @@ model OAuthState {
   userId    String
   nonce     String   @unique
   expiresAt DateTime
+  /// Encrypted (AES-256-GCM) data a connect flow keeps between its OAuth callback and the person's next step, e.g. the
+  /// LinkedIn Pages to pick from with their token (lib/linkedinPages.ts). Null for a plain CSRF nonce.
+  data      String?
   createdAt DateTime @default(now())
 
   @@index([nonce])

@@ -595,6 +595,9 @@ const FRIENDLY_ERRORS: Record<string, string> = {
   token_exchange_failed: "Connection failed. Please try again.",
   "User is not an Instagram Business Account": "Instagram requires a Creator or Professional account. Go to Instagram → Settings → Account → Switch to Professional Account, then try again.",
   "Invalid OAuth access token": "Connection expired or was revoked. Please try connecting again.",
+  linkedin_pages_not_configured: "LinkedIn Pages are not set up on this server yet. Ask the person who runs Lilt to add the LinkedIn Pages app.",
+  no_linkedin_pages: "You are not an admin of any LinkedIn Page. Ask a Super admin of the Page to give you the Content admin role, then try again.",
+  linkedin_pages_failed: "LinkedIn did not give us your Pages. Please try again in a moment.",
 };
 
 /** The words for an OAuth error the API sent back in `?error=`. */

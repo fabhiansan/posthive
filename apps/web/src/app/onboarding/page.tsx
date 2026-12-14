@@ -9,6 +9,8 @@ import { DateTimePicker } from "../../components/DateTimePicker";
 import { fromWibInput, toWibInput, wibDateKey } from "../../lib/datetime";
 import { cn } from "../../lib/cn";
 import { CONNECT, PLATFORM_META, VISIBLE_PLATFORMS } from "../../lib/platform-connect";
+import { oauthErrorText } from "../../components/accounts/ConnectDialogs";
+import { LinkedInPagesDialog, useLinkedInPick } from "../../components/accounts/LinkedInPagesDialog";
 import confetti from "canvas-confetti";
 
 
@@ -177,6 +179,8 @@ function OnboardingContent() {
 
   const connected = searchParams.get("connected");
   const oauthError = searchParams.get("error");
+  // Several LinkedIn Pages: the API sends the person back here to choose which ones to connect
+  const { linkedinPick, closeLinkedInPick } = useLinkedInPick("/onboarding?step=2");
 
   useEffect(() => {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -304,6 +308,8 @@ function OnboardingContent() {
         </div>
       )}
 
+      {linkedinPick && <LinkedInPagesDialog {...linkedinPick} onClose={closeLinkedInPick} onConnected={fetchAccounts} />}
+
       {/* ── Step 2: Connect accounts ──────────────────────────────────────────── */}
       {step === 2 && (
         <div className="w-full max-w-lg">
@@ -320,7 +326,7 @@ function OnboardingContent() {
 
           {oauthError && (
             <div className="px-4 py-3 rounded-xl mb-5 type-body-r-s border border-red-200 bg-red-50 text-red-600">
-              ⚠️ {decodeURIComponent(oauthError)}
+              ⚠️ {oauthErrorText(decodeURIComponent(oauthError))}
             </div>
           )}
 

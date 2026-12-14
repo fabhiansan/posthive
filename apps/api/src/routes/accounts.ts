@@ -187,6 +187,13 @@ export async function accountRoutes(app: FastifyInstance, opts: { storage: Stora
           if (shortLivedFallback) return { ...a, shortLivedFallback: true };
         } catch { /* fall through */ }
       }
+      // A LinkedIn Company Page reconnects through the Page app; a personal LinkedIn account through the old one
+      if (a.platform === "linkedin") {
+        try {
+          const { organizationUrn } = JSON.parse(decrypt(credentials)) as { organizationUrn?: string };
+          if (organizationUrn) return { ...a, linkedinPage: true };
+        } catch { /* fall through */ }
+      }
       return a;
     }));
   });
@@ -297,6 +304,8 @@ export async function accountRoutes(app: FastifyInstance, opts: { storage: Stora
           break;
         }
         case "linkedin": {
+          // a Company Page has no person profile to read (its token has no openid scope): its name and logo stay as connected
+          if (creds.organizationUrn) return reply.status(400).send({ error: "A LinkedIn Page keeps the name and logo it was connected with. Reconnect it to update them." });
           const res = await fetch("https://api.linkedin.com/v2/userinfo", {
             headers: { Authorization: `Bearer ${creds.accessToken}` },
           });

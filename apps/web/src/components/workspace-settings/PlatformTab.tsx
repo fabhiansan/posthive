@@ -6,6 +6,7 @@ import { PlusIcon } from "lucide-react";
 import { AccountAvatar } from "@/components/AccountAvatar";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ConnectDialogs, DiscordChannelDialog, ThreadsTokenDialog, useOAuthReturn } from "@/components/accounts/ConnectDialogs";
+import { LinkedInPagesDialog, useLinkedInPick } from "@/components/accounts/LinkedInPagesDialog";
 import { DesignStat } from "@/components/dashboard/designer/DesignStat";
 import { InlineAlert } from "@/components/InlineAlert";
 import { PlatformIcon } from "@/components/PlatformIcon";
@@ -14,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { CONNECT, PLATFORM_META, VISIBLE_PLATFORMS, PROFILE_REFRESH_PLATFORMS, RECONNECT_URLS, connectBlockedReason, type ConnectDialog, type ConnectedAccount, type PlanStatus } from "@/lib/platform-connect";
+import { CONNECT, PLATFORM_META, VISIBLE_PLATFORMS, canRefreshProfile, connectBlockedReason, reconnectUrlOf, type ConnectDialog, type ConnectedAccount, type PlanStatus } from "@/lib/platform-connect";
 import { NOT_CONNECTED_LINE, accountHandle, groupLine, platformCounts, platformState, reconnectBanner, type AccountGroup } from "@/lib/workspace-settings";
 
 type Props = {
@@ -90,6 +91,7 @@ export function PlatformTab({ accounts, stats, groups, plan, canManage, reload }
     }
   }
   const { discord, closeDiscord } = useOAuthReturn({ onConnected: reload });
+  const { linkedinPick, closeLinkedInPick } = useLinkedInPick("/settings?tab=platform");
 
   const counts = platformCounts(accounts, VISIBLE_PLATFORMS, groups.length);
   const banner = reconnectBanner(accounts);
@@ -171,7 +173,7 @@ export function PlatformTab({ accounts, stats, groups, plan, canManage, reload }
               const state = platformState(a);
               const line = groupLine(a.id, groups);
               const meta = PLATFORM_META[a.platform];
-              const reconnectUrl = RECONNECT_URLS[a.platform];
+              const reconnectUrl = reconnectUrlOf(a);
               return (
                 <Row
                   key={a.id}
@@ -187,7 +189,7 @@ export function PlatformTab({ accounts, stats, groups, plan, canManage, reload }
                       <ConnectButton platform={a.platform} reconnectUrl={reconnectUrl} />
                     ) : (
                       <div className="flex gap-2">
-                        {(a.platform === "nostr" || PROFILE_REFRESH_PLATFORMS.has(a.platform)) && (
+                        {canRefreshProfile(a) && (
                           <Button variant="ghost" disabled={refreshing === a.id} onClick={() => refreshProfile(a)} aria-label={`Refresh the profile of ${a.displayName}`}>
                             {refreshing === a.id ? "…" : "Refresh"}
                           </Button>
@@ -259,6 +261,7 @@ export function PlatformTab({ accounts, stats, groups, plan, canManage, reload }
       />
       {threadsToken && <ThreadsTokenDialog onClose={() => setThreadsToken(false)} onConnected={reload} />}
       {discord && <DiscordChannelDialog {...discord} onClose={closeDiscord} onConnected={reload} />}
+      {linkedinPick && <LinkedInPagesDialog {...linkedinPick} onClose={closeLinkedInPick} onConnected={reload} />}
       <ConfirmDialog
         open={disconnect !== null}
         onOpenChange={(open) => !open && setDisconnect(null)}

@@ -1,5 +1,6 @@
 ﻿import { randomBytes, createHash, timingSafeEqual } from "crypto";
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import { TwitterApi } from "twitter-api-v2";
 import { encrypt } from "../lib/encryption.js";
 import { prisma } from "../lib/prisma.js";
@@ -12,6 +13,7 @@ import { safeReturnTo } from "../lib/auth/returnTo.js";
 import { getDiscordChannels, encryptDiscordCredentials } from "../adapters/discord.js";
 import { tumblrRequestTokenAuth, tumblrAccessTokenAuth, tumblrApiAuthHeader, encryptTumblrCredentials } from "../adapters/tumblr.js";
 import { downloadAndStoreAvatar } from "../lib/avatarStore.js";
+import { LI_ORG_SCOPES, listPostingPages, orgAppConfig, pageCredentials, pagesOfPick, savePick, takePick, type LinkedInPage, type OrgTokens } from "../lib/linkedinPages.js";
 import { listGBPLocations } from "../adapters/googlebusiness.js";
 import { encryptTikTokCredentials } from "../adapters/tiktok.js";
 import { isSsrfBlocked } from "../lib/ssrf.js";
@@ -547,6 +549,145 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
     console.log(`[linkedin oauth] connected ${displayName} → user ${userId}`);
     return reply.redirect(buildRedirect(redirectBase, { connected: "linkedin" }));
+  });
+
+  // ── LinkedIn Company Pages (Community Management API, its own app: LINKEDIN_ORG_*) ──────────────────────────
+  // Connect → LinkedIn → callback: no Page = an error, one Page = connected at once, several = a pick the person chooses from
+  // in a dialog (GET/POST /auth/linkedin/org/pages). Each Page becomes its own "linkedin" account that posts as the Page.
+
+  /** Saves the chosen Pages as accounts of the workspace; an error text when the role or the plan refuses one. */
+  async function connectLinkedInPages(userId: string, workspaceId: string | null, tokens: OrgTokens, pages: LinkedInPage[]): Promise<string | null> {
+    if (workspaceId) {
+      const roleBlocked = await requireAccountsRole(userId, workspaceId);
+      if (roleBlocked) return roleBlocked.error;
+    }
+    for (const page of pages) {
+      const existing = await prisma.account.findFirst({ where: workspaceId ? { platform: "linkedin", displayName: page.name, workspaceId } : { platform: "linkedin", displayName: page.name, userId } });
+      if (!existing && workspaceId) {
+        const blocked = await enforcePlan(userId, workspaceId, "accounts");
+        if (blocked) return blocked.error;
+      }
+      const credentials = pageCredentials(tokens, page);
+      const expiresAt = new Date(Date.now() + tokens.expiresIn * 1000);
+      const avatarUrl = await downloadAndStoreAvatar(page.logoUrl);
+      await prisma.account.upsert({
+        where: { id: existing?.id ?? "new" },
+        create: { platform: "linkedin", displayName: page.name, credentials, avatarUrl, expiresAt, userId, ...(workspaceId ? { workspaceId } : {}) },
+        update: { credentials, expiresAt, ...(avatarUrl ? { avatarUrl } : {}) },
+      });
+      console.log(`[linkedin pages] connected ${page.urn} → user ${userId}`);
+    }
+    return null;
+  }
+
+  app.get("/auth/linkedin/org", { preHandler: [withAuth] }, async (req, reply) => {
+    const { id: userId } = getUser(req);
+    const { from } = req.query as Record<string, string>;
+    const redirectBase = from === "onboarding" ? `${WEB_URL}/onboarding?step=2` : `${WEB_URL}/accounts`;
+    const config = orgAppConfig();
+    if (!config) return reply.redirect(buildRedirect(redirectBase, { error: "linkedin_pages_not_configured" }));
+    const nonce = randomBytes(32).toString("hex");
+    await prisma.oAuthState.create({ data: { userId, nonce, expiresAt: new Date(Date.now() + 10 * 60 * 1000) } });
+    const state = Buffer.from(JSON.stringify({ userId, from, nonce })).toString("base64url");
+    const url = new URL("https://www.linkedin.com/oauth/v2/authorization");
+    url.searchParams.set("response_type", "code");
+    url.searchParams.set("client_id", config.clientId);
+    url.searchParams.set("redirect_uri", config.redirectUri);
+    url.searchParams.set("scope", LI_ORG_SCOPES);
+    url.searchParams.set("state", state);
+    return reply.redirect(url.toString());
+  });
+
+  app.get("/auth/linkedin/org/callback", async (req, reply) => {
+    const { code, state, error, error_description } = req.query as Record<string, string>;
+    if (error) return reply.redirect(buildRedirect(`${WEB_URL}/accounts`, { error: error_description ?? error }));
+    if (!code || !state) return reply.redirect(buildRedirect(`${WEB_URL}/accounts`, { error: "missing_code_or_state" }));
+    const config = orgAppConfig();
+    if (!config) return reply.redirect(buildRedirect(`${WEB_URL}/accounts`, { error: "linkedin_pages_not_configured" }));
+
+    let userId: string;
+    let from: string | undefined;
+    try {
+      const decoded = JSON.parse(Buffer.from(state, "base64url").toString()) as { userId: string; from?: string; nonce?: string };
+      userId = decoded.userId;
+      from = decoded.from === "onboarding" ? "onboarding" : undefined;
+      const nonce = decoded.nonce;
+      if (!nonce) throw new Error("missing nonce");
+      const storedState = await prisma.oAuthState.findUnique({ where: { nonce } });
+      if (!storedState || storedState.userId !== userId || storedState.expiresAt < new Date()) {
+        return reply.redirect(buildRedirect(`${WEB_URL}/accounts`, { error: "invalid_or_expired_state" }));
+      }
+      await prisma.oAuthState.delete({ where: { nonce } });
+    } catch {
+      return reply.redirect(buildRedirect(`${WEB_URL}/accounts`, { error: "invalid_state" }));
+    }
+    const redirectBase = from === "onboarding" ? `${WEB_URL}/onboarding?step=2` : `${WEB_URL}/accounts`;
+
+    let tokens: OrgTokens;
+    try {
+      const tokenRes = await fetch("https://www.linkedin.com/oauth/v2/accessToken", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: config.redirectUri, client_id: config.clientId, client_secret: config.clientSecret }),
+      });
+      if (!tokenRes.ok) throw new Error(await tokenRes.text());
+      const t = await tokenRes.json() as { access_token: string; expires_in: number; refresh_token?: string; refresh_token_expires_in?: number };
+      tokens = { accessToken: t.access_token, refreshToken: t.refresh_token ?? "", expiresIn: t.expires_in, refreshExpiresIn: t.refresh_token_expires_in ?? 31536000 };
+    } catch (err) {
+      console.error("[linkedin pages] token exchange error:", err);
+      return reply.redirect(buildRedirect(redirectBase, { error: "token_exchange_failed" }));
+    }
+
+    let pages: LinkedInPage[];
+    try {
+      pages = await listPostingPages(tokens.accessToken);
+    } catch (err) {
+      console.error("[linkedin pages] listing pages failed:", err);
+      return reply.redirect(buildRedirect(redirectBase, { error: "linkedin_pages_failed" }));
+    }
+    if (pages.length === 0) return reply.redirect(buildRedirect(redirectBase, { error: "no_linkedin_pages" }));
+
+    const workspaceId = await getUserWorkspaceId(userId);
+    if (pages.length > 1) {
+      // Several Pages: the person picks in a dialog. Refuse a role that cannot connect now, not after the choice.
+      if (workspaceId) {
+        const roleBlocked = await requireAccountsRole(userId, workspaceId);
+        if (roleBlocked) return reply.redirect(buildRedirect(redirectBase, { error: roleBlocked.error }));
+      }
+      const pick = await savePick(userId, { tokens, pages });
+      return reply.redirect(buildRedirect(redirectBase, { linkedin_pick: pick }));
+    }
+    const refused = await connectLinkedInPages(userId, workspaceId, tokens, pages);
+    if (refused) return reply.redirect(buildRedirect(redirectBase, { error: refused }));
+    return reply.redirect(buildRedirect(redirectBase, { connected: "linkedin" }));
+  });
+
+  // The dialog: the Pages of a pick (names and logos only, never the token)
+  app.get("/auth/linkedin/org/pages", { preHandler: [withAuth] }, async (req, reply) => {
+    const { id: userId } = getUser(req);
+    const { pick } = req.query as { pick?: string };
+    const pages = pick ? await pagesOfPick(userId, pick) : null;
+    if (!pages) return reply.status(404).send({ error: "This choice of LinkedIn Pages ran out. Connect LinkedIn again.", code: "PICK_GONE" });
+    return reply.send({ pages: pages.map(({ id, name, logoUrl }) => ({ id, name, logoUrl })) });
+  });
+
+  // The person's choice: connects the ticked Pages, once (the pick is taken out)
+  app.post("/auth/linkedin/org/pages", { preHandler: [withAuth] }, async (req, reply) => {
+    const { id: userId } = getUser(req);
+    const workspaceId = getWorkspaceId(req);
+    const body = z.object({ pick: z.string().min(1).max(200), pageIds: z.array(z.string().regex(/^\d+$/)).min(1).max(50) }).safeParse(req.body);
+    if (!body.success) return reply.status(400).send({ error: "Pick at least one LinkedIn Page." });
+    const roleBlocked = await requireAccountsRole(userId, workspaceId);
+    if (roleBlocked) return reply.status(403).send(roleBlocked);
+
+    const pick = await takePick(userId, body.data.pick);
+    if (!pick) return reply.status(404).send({ error: "This choice of LinkedIn Pages ran out. Connect LinkedIn again.", code: "PICK_GONE" });
+    const chosen = pick.pages.filter((p) => body.data.pageIds.includes(p.id));
+    if (chosen.length === 0) return reply.status(400).send({ error: "Pick at least one LinkedIn Page." });
+
+    const refused = await connectLinkedInPages(userId, workspaceId, pick.tokens, chosen);
+    if (refused) return reply.status(403).send({ error: refused });
+    return reply.send({ connected: chosen.length });
   });
 
   // Manual token — requires auth cookie

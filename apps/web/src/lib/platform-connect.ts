@@ -6,6 +6,8 @@ export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:300
 export const THREADS_AUTH_URL = `${API_BASE}/auth/threads`;
 export const INSTAGRAM_AUTH_URL = `${API_BASE}/auth/instagram`;
 export const LINKEDIN_AUTH_URL = `${API_BASE}/auth/linkedin`;
+/** LinkedIn Company Pages (posts as the organization): what "Connect LinkedIn" opens. The personal flow above stays for old accounts. */
+export const LINKEDIN_PAGES_AUTH_URL = `${API_BASE}/auth/linkedin/org`;
 export const MASTODON_AUTH_URL = `${API_BASE}/auth/mastodon`;
 export const PIXELFED_AUTH_URL = `${API_BASE}/auth/pixelfed`;
 export const YOUTUBE_AUTH_URL = `${API_BASE}/auth/youtube`;
@@ -25,6 +27,7 @@ export interface ConnectedAccount {
   expiresAt: string | null;
   npub?: string; // Nostr only — public key in bech32, safe to expose
   shortLivedFallback?: boolean; // Instagram only — long-lived exchange failed (Meta bug); token expires in ~1h
+  linkedinPage?: boolean; // LinkedIn only — a Company Page (absent: a personal profile, connected before Pages)
 }
 
 export interface PlanStatus {
@@ -59,7 +62,7 @@ export const PLATFORM_META: Record<string, { label: string; brand: string }> = {
 export const RECONNECT_URLS: Record<string, string> = {
   threads:   `${API_BASE}/auth/threads`,
   instagram: `${API_BASE}/auth/instagram`,
-  linkedin:  `${API_BASE}/auth/linkedin`,
+  linkedin:  LINKEDIN_PAGES_AUTH_URL,
   youtube:   `${API_BASE}/auth/youtube`,
   facebook:  `${API_BASE}/auth/facebook`,
   mastodon:  `${API_BASE}/auth/mastodon`,
@@ -68,6 +71,20 @@ export const RECONNECT_URLS: Record<string, string> = {
   tumblr:    `${API_BASE}/auth/tumblr`,
   tiktok:    `${API_BASE}/auth/tiktok`,
 };
+
+/**
+ * Where an account goes to be reconnected. A personal LinkedIn profile keeps its own flow (its token runs out after ~60 days and
+ * "Connect LinkedIn" now opens Company Pages, which would not renew it).
+ */
+export function reconnectUrlOf(a: Pick<ConnectedAccount, "platform" | "linkedinPage">): string | undefined {
+  if (a.platform === "linkedin" && !a.linkedinPage) return LINKEDIN_AUTH_URL;
+  return RECONNECT_URLS[a.platform];
+}
+
+/** Whether the profile (name and photo) can be read again. A LinkedIn Page keeps what it was connected with. */
+export function canRefreshProfile(a: Pick<ConnectedAccount, "platform" | "linkedinPage">): boolean {
+  return a.platform === "nostr" || (PROFILE_REFRESH_PLATFORMS.has(a.platform) && !a.linkedinPage);
+}
 
 // Platforms where the token refresh cron handles silent renewal — no user action needed
 export const AUTO_REFRESH_PLATFORMS = new Set(["threads", "instagram", "facebook", "youtube", "tiktok"]);
@@ -111,7 +128,7 @@ export const CONNECT: Record<PlatformId, ConnectMethod> = {
   bluesky: { kind: "dialog", dialog: "bluesky" },
   threads: { kind: "oauth", url: THREADS_AUTH_URL },
   instagram: { kind: "oauth", url: INSTAGRAM_AUTH_URL },
-  linkedin: { kind: "oauth", url: LINKEDIN_AUTH_URL },
+  linkedin: { kind: "oauth", url: LINKEDIN_PAGES_AUTH_URL },
   youtube: { kind: "oauth", url: YOUTUBE_AUTH_URL },
   facebook: { kind: "oauth", url: FACEBOOK_AUTH_URL },
   mastodon: { kind: "dialog", dialog: "mastodon" },

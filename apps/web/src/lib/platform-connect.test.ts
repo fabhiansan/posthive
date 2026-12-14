@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CONNECT, PLATFORM_META, PLATFORM_ORDER, RECONNECT_URLS, VISIBLE_PLATFORMS, connectBlockedReason, needsReconnectNow, tokenStatus, type PlanStatus } from "./platform-connect";
+import { CONNECT, PLATFORM_META, PLATFORM_ORDER, RECONNECT_URLS, VISIBLE_PLATFORMS, canRefreshProfile, reconnectUrlOf, connectBlockedReason, needsReconnectNow, tokenStatus, type PlanStatus } from "./platform-connect";
 
 const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
 const plan = (patch: Partial<PlanStatus> = {}): PlanStatus => ({ plan: "creator", maxAccounts: 3, accountsUsed: 1, planStatus: "active", twitterPostsThisMonth: 0, maxTwitterPostsPerMonth: null, ...patch });
@@ -16,7 +16,7 @@ describe("the platforms", () => {
   });
 
   it("an OAuth platform goes to its own address; a login or token goes through a dialog", () => {
-    expect(CONNECT.linkedin).toMatchObject({ kind: "oauth", url: expect.stringMatching(/\/auth\/linkedin$/) });
+    expect(CONNECT.linkedin).toMatchObject({ kind: "oauth", url: expect.stringMatching(/\/auth\/linkedin\/org$/) });
     expect(CONNECT.bluesky).toEqual({ kind: "dialog", dialog: "bluesky" });
     expect(CONNECT.mastodon).toEqual({ kind: "dialog", dialog: "mastodon" });
     expect(CONNECT.googlebusiness.kind).toBe("unavailable");
@@ -24,11 +24,30 @@ describe("the platforms", () => {
 
   it("only Instagram and LinkedIn are offered to connect for now, each through its OAuth", () => {
     expect(VISIBLE_PLATFORMS).toEqual(["instagram", "linkedin"]);
-    for (const p of VISIBLE_PLATFORMS) expect(CONNECT[p], p).toMatchObject({ kind: "oauth", url: expect.stringMatching(new RegExp(`/auth/${p}$`)) });
+    expect(CONNECT.instagram).toMatchObject({ kind: "oauth", url: expect.stringMatching(/\/auth\/instagram$/) });
+    expect(CONNECT.linkedin).toMatchObject({ kind: "oauth", url: expect.stringMatching(/\/auth\/linkedin\/org$/) });
   });
 
   it("a platform that renews its token has a reconnect address for when it does not", () => {
-    for (const p of ["instagram", "linkedin", "threads"]) expect(RECONNECT_URLS[p], p).toMatch(new RegExp(`/auth/${p}$`));
+    for (const p of ["instagram", "threads"]) expect(RECONNECT_URLS[p], p).toMatch(new RegExp(`/auth/${p}$`));
+    // LinkedIn connects and reconnects a Company Page
+    expect(RECONNECT_URLS.linkedin).toMatch(/\/auth\/linkedin\/org$/);
+  });
+});
+
+describe("reconnecting a LinkedIn account", () => {
+  it("a Company Page reconnects through the Pages flow, a personal profile through its own", () => {
+    expect(reconnectUrlOf({ platform: "linkedin", linkedinPage: true })).toMatch(/\/auth\/linkedin\/org$/);
+    expect(reconnectUrlOf({ platform: "linkedin" })).toMatch(/\/auth\/linkedin$/);
+    expect(reconnectUrlOf({ platform: "instagram" })).toMatch(/\/auth\/instagram$/);
+    expect(reconnectUrlOf({ platform: "bluesky" })).toBeUndefined();
+  });
+
+  it("a Company Page has no profile to read again; a personal profile does", () => {
+    expect(canRefreshProfile({ platform: "linkedin", linkedinPage: true })).toBe(false);
+    expect(canRefreshProfile({ platform: "linkedin" })).toBe(true);
+    expect(canRefreshProfile({ platform: "nostr" })).toBe(true);
+    expect(canRefreshProfile({ platform: "telegram" })).toBe(false);
   });
 });
 
