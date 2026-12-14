@@ -565,10 +565,24 @@ describe("the library: a draft stays hidden, and a Canvas design shows only what
     expect((await app.inject({ method: "GET", url: "/templates" })).json().templates[0]).toMatchObject({ designId: null, canvasRevision: null });
   });
 
+  it("a revision's preview urls reach both the designer and Marketing (the member row only loses designId)", async () => {
+    const design = { revisions: [{ number: 4, preview: { urls: ["/canvas-previews/rev-1/1.png"] } }] };
+    h.rows = [made({ id: "t1", published: true, linkUrl: null, design }, 4)];
+    const designer = (await app.inject({ method: "GET", url: "/templates" })).json().templates[0];
+    expect(designer.canvasPreviewUrls).toEqual(["/canvas-previews/rev-1/1.png"]);
+    h.role = "member";
+    const member = (await app.inject({ method: "GET", url: "/templates" })).json().templates[0];
+    expect(member.canvasPreviewUrls).toEqual(["/canvas-previews/rev-1/1.png"]);
+    expect(member).not.toHaveProperty("designId");
+    const { designId, ...same } = designer;
+    expect(designId).toBe("d1");
+    expect(member).toEqual(same);
+  });
+
   it("asks for the latest revision with a take of 1 (one indexed read), and puts the design in the library select only", async () => {
     await app.inject({ method: "GET", url: "/templates" });
     const { select } = call("findMany")[0].args;
-    expect(select.design).toEqual({ select: { revisions: { orderBy: { number: "desc" }, take: 1, select: { number: true, manifest: true } } } });
+    expect(select.design).toEqual({ select: { revisions: { orderBy: { number: "desc" }, take: 1, select: { number: true, manifest: true, preview: { select: { urls: true } } } } } });
     expect(select.designId).toBe(true);
   });
 

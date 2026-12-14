@@ -7,16 +7,18 @@ type Props = {
   /** A newer picture to show instead of the template's own (the draft's latest saved Studio design). */
   previewImage?: string;
   className?: string;
+  /** The picture fills the box edge to edge (still whole, never cropped): no padding. */
+  fill?: boolean;
 };
 
 /** The preview image of a template (else its first slide), whole and centred in its box; without either, the category on a plain tile. */
-export function TemplateCover({ template, previewImage, className }: Props) {
-  const image = previewImage ?? template.canvasPreviewUrls?.[0] ?? template.previewUrl ?? template.slideImages?.[0]?.url ?? null;
+export function TemplateCover({ template, previewImage, className, fill }: Props) {
+  const image = previewImage ?? template.previewUrl ?? template.canvasPreviewUrls?.[0] ?? template.slideImages?.[0]?.url ?? null;
   if (image) {
     return (
       <div className={cn("flex items-center justify-center overflow-hidden rounded-xl bg-neutral-50", className)}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={fileHref(image)} alt="" loading="lazy" className="size-full object-contain p-3" />
+        <img src={fileHref(image)} alt="" loading="lazy" className={cn("size-full object-contain", !fill && "p-3")} />
       </div>
     );
   }

@@ -80,8 +80,14 @@ const conflict = (code: string) => Object.assign(new Error("Nothing changed"), {
 let onPublish: () => unknown;
 let onStatus: () => unknown;
 
+let seq = 0;
+const nextImportId = () => `imp-${++seq}`; // releaseFigSession caches one DELETE per id for the page's lifetime
+const seedBundle = (designId: string, importId: string) =>
+  sessionStorage.setItem(`posthive:fig-import-session:${designId}`, JSON.stringify({ designId, importId, opened: { importId, fileName: "deck.fig", pages: [] }, pageId: null, picked: [], version: 1 }));
+
 beforeEach(() => {
   vi.clearAllMocks();
+  sessionStorage.clear();
   h.role = "designer";
   h.id = "case";
   list = [{ ...CASE, designId: "d1", canvasRevision: 1 }];
@@ -156,7 +162,7 @@ describe("Publish Template: the page", () => {
     const version = within(screen.getByRole("region", { name: "Version information" }));
     expect(version.getByText("Revision 3")).toBeTruthy();
     expect(version.getByText("Update")).toBeTruthy();
-    expect(version.getByText(/publishing makes revision 3 from them first/)).toBeTruthy();
+    expect(version.getByText(/Open Canvas Studio and publish revision 3 before publishing the template/)).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "Review checklist" })).getByText("The linked Canvas design is published as revision 3.")).toBeTruthy();
   });
 
@@ -176,7 +182,7 @@ describe("Publish Template: the page", () => {
     expect(h.apiFetch.mock.calls.some(([p]) => String(p).startsWith("/canvas/"))).toBe(false);
   });
 
-  it("a linked design with no revision yet can be published: the page makes the first revision itself", async () => {
+  it("a linked design with no revision yet: the page does not make one (Studio does); the server's TEMPLATE_INCOMPLETE rule decides", async () => {
     list = [{ ...CASE, linkUrl: null, designId: "d1", canvasRevision: null }];
     stored = { ...design(EDITABLE), latestRevision: null } as unknown as ReturnType<typeof design>;
     await open();
@@ -280,10 +286,7 @@ describe("Publish Template: the dialogs", () => {
   });
 
   it("the steps advance with the real calls, the dialog cannot be closed meanwhile, and success opens the template", async () => {
-    stored = design(EDITABLE, 4, 3); // saved changes: a revision is made first
-    let finishPublish!: () => void;
     let finishStatus!: () => void;
-    onPublish = () => new Promise((res) => { finishPublish = () => res({ revision: { number: 2, designVersion: 4, createdAt: "2026-11-15T00:00:00Z" } }); });
     onStatus = () => new Promise((res) => { finishStatus = () => res({ template: {} }); });
     await open();
     await confirm();
@@ -294,10 +297,10 @@ describe("Publish Template: the dialogs", () => {
     expect(within(dialog).getByText(/You'll be notified once publishing finishes\./)).toBeTruthy();
     expect(within(dialog).getByText(/Keep this window open until then\./)).toBeTruthy();
     const bar = () => within(dialog).getByRole("progressbar");
-    await waitFor(() => expect(bar().getAttribute("aria-valuetext")).toBe("1 of 3 steps done"));
+    await waitFor(() => expect(bar().getAttribute("aria-valuetext")).toBe("2 of 3 steps done"));
     expect(within(dialog).getByText("Checking the design").textContent).toContain("done");
-    expect(within(dialog).getByText("Publishing the revision").textContent).toContain("in progress");
-    expect(within(dialog).getByText("Making it visible to Marketing").textContent).toContain("waiting");
+    expect(within(dialog).getByText("Publishing the revision").textContent).toContain("done");
+    expect(within(dialog).getByText("Making it visible to Marketing").textContent).toContain("in progress");
     expect(dialog.querySelector("[role=status]")!.getAttribute("aria-live")).toBe("polite");
 
     await userEvent.keyboard("{Escape}"); // refused while publishing
@@ -307,9 +310,7 @@ describe("Publish Template: the dialogs", () => {
     expect(buttons[0].textContent).toBe("Publishing…");
     expect((buttons[0] as HTMLButtonElement).disabled).toBe(true);
 
-    finishPublish();
-    await waitFor(() => expect(bar().getAttribute("aria-valuetext")).toBe("2 of 3 steps done"));
-    expect(calls("/canvas/designs/d1/publish")[0][1].body).toBe(JSON.stringify({ version: 4 }));
+    expect(calls("/canvas/designs/d1/publish")).toHaveLength(0);
     expect(h.push).not.toHaveBeenCalled();
 
     finishStatus();
@@ -318,20 +319,12 @@ describe("Publish Template: the dialogs", () => {
     expect(h.toast.success).toHaveBeenCalledWith("Case Study published. Marketing can see it now.");
   });
 
-  it("a design with no saved changes publishes no new revision", async () => {
+  it("success flips the status only: no revision publish request, even with saved changes", async () => {
+    stored = design(EDITABLE, 4, 3);
     await open();
     await confirm();
     await waitFor(() => expect(h.push).toHaveBeenCalledWith("/templates/case"));
     expect(calls("/canvas/designs/d1/publish")).toHaveLength(0);
-    expect(calls("/templates/case/status")).toHaveLength(1);
-  });
-
-  it("NO_CHANGES from the revision call counts as done", async () => {
-    stored = design(EDITABLE, 4, 3);
-    onPublish = () => { throw conflict("NO_CHANGES"); };
-    await open();
-    await confirm();
-    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/templates/case"));
     expect(calls("/templates/case/status")).toHaveLength(1);
   });
 
@@ -362,12 +355,93 @@ describe("Publish Template: the dialogs", () => {
     await waitFor(() => expect(h.push).toHaveBeenCalledWith("/templates/case"));
   });
 
-  it("a failed revision never reaches the status call", async () => {
-    stored = design(EDITABLE, 4, 3);
-    onPublish = () => { throw Object.assign(new Error("Show these layers first."), { status: 400, data: { code: "INVALID_PUBLISH" } }); };
+});
+
+describe("Publish Template: Figma import guard", () => {
+  const breadcrumb = () => screen.getByRole("link", { name: "Templates" });
+  const disk = () => sessionStorage.getItem("posthive:fig-import-session:d1");
+
+  it("with a bundle the breadcrumb asks first; Stay sends no DELETE and stays", async () => {
+    const id = nextImportId();
+    seedBundle("d1", id);
+    await open();
+    await userEvent.click(breadcrumb());
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Leave Figma Import?")).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Stay" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(calls(`/canvas/imports/${id}`)).toHaveLength(0);
+    expect(h.push).not.toHaveBeenCalled();
+    expect(disk()).not.toBeNull();
+  });
+
+  it("Leave sends one DELETE, removes the bundle and navigates", async () => {
+    const id = nextImportId();
+    seedBundle("d1", id);
+    await open();
+    await userEvent.click(breadcrumb());
+    const dialog = await screen.findByRole("alertdialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Leave Workflow" }));
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/templates"));
+    expect(calls(`/canvas/imports/${id}`)).toHaveLength(1);
+    expect(calls(`/canvas/imports/${id}`)[0][1]).toEqual({ method: "DELETE" });
+    expect(disk()).toBeNull();
+  });
+
+  it("the link back to Template Information (this template) is internal: no dialog, no DELETE, bundle kept", async () => {
+    const id = nextImportId();
+    seedBundle("d1", id);
+    await open();
+    const stop = (e: MouseEvent) => e.preventDefault(); // jsdom cannot follow a link
+    document.addEventListener("click", stop);
+    try { await userEvent.click(screen.getByRole("link", { name: "Save as Draft" })); } finally { document.removeEventListener("click", stop); }
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(calls(`/canvas/imports/${id}`)).toHaveLength(0);
+    expect(h.push).not.toHaveBeenCalled();
+    expect(disk()).not.toBeNull();
+  });
+
+  it("a successful publish ends the import session once, then opens the template", async () => {
+    const id = nextImportId();
+    seedBundle("d1", id);
     await open();
     await confirm();
-    expect(await screen.findByText(/Show these layers first\./)).toBeTruthy();
-    expect(calls("/templates/case/status")).toHaveLength(0);
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/templates/case"));
+    expect(calls(`/canvas/imports/${id}`)).toHaveLength(1);
+    expect(calls(`/canvas/imports/${id}`)[0][1]).toEqual({ method: "DELETE" });
+    expect(disk()).toBeNull();
+    const order = (pred: (c: unknown[]) => boolean) => h.apiFetch.mock.invocationCallOrder[h.apiFetch.mock.calls.findIndex(pred)];
+    expect(order(([p]) => p === "/templates/case/status")).toBeLessThan(order(([p]) => p === `/canvas/imports/${id}`));
+    expect(order(([p]) => p === `/canvas/imports/${id}`)).toBeLessThan(h.push.mock.invocationCallOrder[0]);
+    expect(h.toast.error).not.toHaveBeenCalled();
+  });
+
+  it("a failed publish releases nothing and keeps the bundle", async () => {
+    const id = nextImportId();
+    seedBundle("d1", id);
+    onStatus = () => { throw new Error("Templates are managed by the design team only."); };
+    await open();
+    await confirm();
+    expect(await screen.findByText(/Templates are managed by the design team only\./)).toBeTruthy();
+    expect(calls(`/canvas/imports/${id}`)).toHaveLength(0);
+    expect(disk()).not.toBeNull();
+    expect(h.push).not.toHaveBeenCalled();
+  });
+
+  it("a release that fails does not block the publish: it still navigates, keeps the bundle and warns in a toast", async () => {
+    const id = nextImportId();
+    seedBundle("d1", id);
+    const base = h.apiFetch.getMockImplementation()!;
+    h.apiFetch.mockImplementation(async (path: string, init?: { method?: string; body?: string }) => {
+      if (path === `/canvas/imports/${id}`) throw Object.assign(new Error("boom"), { status: 500 });
+      return base(path, init);
+    });
+    await open();
+    await confirm();
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/templates/case"));
+    expect(calls(`/canvas/imports/${id}`)).toHaveLength(1);
+    expect(disk()).not.toBeNull();
+    expect(h.toast.error).toHaveBeenCalledWith("The template is published, but the Figma import session could not be ended. It will be retried.");
+    expect(h.toast.success).toHaveBeenCalled();
   });
 });

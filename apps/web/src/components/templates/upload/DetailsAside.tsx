@@ -4,7 +4,7 @@ import { PlatformIcon } from "@/components/PlatformIcon";
 import { cn } from "@/lib/cn";
 import { platformLabel } from "@/lib/platforms";
 import { formatText } from "@/lib/template-library";
-import type { TemplateFormat, TemplatePlatform } from "@/lib/templates";
+import { fileHref, type DesignTemplate, type TemplateFormat, type TemplatePlatform } from "@/lib/templates";
 import type { Info } from "./TemplateInfoStep";
 import { EmptyWell } from "./UploadSummaryCard";
 
@@ -29,14 +29,23 @@ export function TemplateMetaStrip({ source, platforms }: { source: string; platf
 }
 
 /** What Marketing would see in "Choose template": the cover, the name and a line of what it is, under a tab for each platform. */
-export function MarketingPreviewCard({ info, deckSlides }: { info: Info; deckSlides: number | null }) {
+export function MarketingPreviewCard({ info, deckSlides = null, template, revisionCover = null }: { info?: Info; deckSlides?: number | null; template?: DesignTemplate; revisionCover?: string | null }) {
   const [tab, setTab] = useState<TemplatePlatform | null>(null);
-  const active = tab && info.platforms.includes(tab) ? tab : info.platforms[0] ?? null;
-  const cover = useMemo(() => (info.cover ? URL.createObjectURL(info.cover) : null), [info.cover]);
-  useEffect(() => () => { if (cover) URL.revokeObjectURL(cover); }, [cover]);
-  const format = deckSlides !== null ? "carousel" : info.format;
-  const slides = deckSlides ?? (info.slides.trim() ? Number(info.slides) : null);
-  const line = [info.type.pillar, formatText({ format: (format || null) as TemplateFormat | null, slides })].filter(Boolean).join(" · ");
+  const platforms: readonly TemplatePlatform[] = template?.platforms ?? info?.platforms ?? [];
+  const active = tab && platforms.includes(tab) ? tab : platforms[0] ?? null;
+  const file = info?.cover ?? null;
+  const objectUrl = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
+  useEffect(() => () => { if (objectUrl) URL.revokeObjectURL(objectUrl); }, [objectUrl]);
+  // A saved template: an uploaded cover is the override; the latest revision preview is the default under it.
+  const saved = template ? template.previewUrl ?? template.canvasPreviewUrls?.[0] ?? template.slideImages?.[0]?.url ?? null : null;
+  // Wizard: the chosen cover wins (it is the override); the latest revision preview shows when no file is chosen.
+  const cover = template ? (saved ? fileHref(saved) : null) : objectUrl ?? (revisionCover ? fileHref(revisionCover) : null);
+  const format = template ? template.format : deckSlides !== null ? "carousel" : info?.format;
+  const slides = template ? template.slides : deckSlides ?? (info?.slides.trim() ? Number(info.slides) : null);
+  const pillar = template ? template.pillar : info?.type.pillar;
+  const category = template ? template.category : info?.type.category;
+  const caption = template ? template.captionGuideline ?? "" : info?.caption ?? "";
+  const line = [pillar, formatText({ format: (format || null) as TemplateFormat | null, slides })].filter(Boolean).join(" · ");
 
   return (
     <section aria-label="Marketing preview" className="card flex min-w-0 flex-col gap-4 p-5">
@@ -46,7 +55,7 @@ export function MarketingPreviewCard({ info, deckSlides }: { info: Info; deckSli
       </div>
       {active && (
         <div role="tablist" aria-label="Platform" className="flex gap-2">
-          {info.platforms.map((p) => (
+          {platforms.map((p) => (
             <button key={p} role="tab" type="button" aria-selected={p === active} onClick={() => setTab(p)} className={cn("chip", p === active && "chip-active")}>
               {platformLabel(p)}
             </button>
@@ -60,13 +69,13 @@ export function MarketingPreviewCard({ info, deckSlides }: { info: Info; deckSli
             <img src={cover} alt="Cover image" className="size-full object-contain" />
           </div>
         ) : (
-          <EmptyWell>Add a cover image to see it here</EmptyWell>
+          <EmptyWell>{template ? "No cover image yet" : "Add a cover image to see it here"}</EmptyWell>
         )}
         <div>
           {active && <p className="type-body-r-xs text-muted">Shown on {platformLabel(active)}</p>}
-          <p className="break-words type-body-sb-s text-fg">{info.type.category ?? "Untitled template"}</p>
+          <p className="break-words type-body-sb-s text-fg">{category ?? "Untitled template"}</p>
           <p className="type-body-r-xs text-muted">{line || "No pillar or format yet"}</p>
-          {info.caption.trim() && <p className="mt-2 line-clamp-3 type-body-r-xs text-muted">{info.caption}</p>}
+          {caption.trim() && <p className="mt-2 line-clamp-3 type-body-r-xs text-muted">{caption}</p>}
         </div>
       </div>
     </section>

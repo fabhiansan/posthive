@@ -18,7 +18,7 @@ export const TEMPLATE_SELECT = {
 } as const;
 
 /** The latest published Canvas revision of a template's design (none when it has no design or no revision yet). */
-const LATEST_REVISION = { select: { revisions: { orderBy: { number: "desc" }, take: 1, select: { number: true, manifest: true } } } } as const;
+const LATEST_REVISION = { select: { revisions: { orderBy: { number: "desc" }, take: 1, select: { number: true, manifest: true, preview: { select: { urls: true } } } } } } as const;
 
 /**
  * What the Template Library page gets: the select above, the status, the format, the slide images, the caption guideline,
@@ -62,12 +62,15 @@ export function revisionPreviews(manifest: unknown): string[] {
 }
 
 /** A library row as the page reads it: the author's name, not the user record; the Canvas design as its id and latest revision number; the slides as one list. */
-export function toLibraryTemplate<T extends { user: { name: string | null } | null; design?: { revisions: { number: number; manifest?: unknown }[] } | null; slideUrls?: string[]; slideLabels?: string[] }>({ user, design, slideUrls, slideLabels, ...rest }: T) {
+export function toLibraryTemplate<T extends { user: { name: string | null } | null; design?: { revisions: { number: number; manifest?: unknown; preview?: { urls: string[] } | null }[] } | null; slideUrls?: string[]; slideLabels?: string[] }>({ user, design, slideUrls, slideLabels, ...rest }: T) {
+  const revision = design?.revisions[0];
+  const stored = revision?.preview?.urls;
   return {
     ...rest,
     slideImages: slideImagesOf({ slideUrls, slideLabels }),
-    canvasRevision: design?.revisions[0]?.number ?? null,
-    canvasPreviewUrls: revisionPreviews(design?.revisions[0]?.manifest),
+    canvasRevision: revision?.number ?? null,
+    // A preview row is authoritative; an old revision without one still reads its manifest (the pre-repair state).
+    canvasPreviewUrls: stored && stored.length > 0 ? stored : revisionPreviews(revision?.manifest),
     createdBy: user?.name ?? null,
   };
 }

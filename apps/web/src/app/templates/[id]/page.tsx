@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { ExternalLinkIcon, EyeOffIcon, GlobeIcon, LayoutTemplateIcon, PencilIcon, Trash2Icon } from "lucide-react";
@@ -12,6 +12,8 @@ import { CustomizeButton } from "@/components/templates/CustomizeButton";
 import { DeleteTemplateDialog, UnpublishTemplateDialog } from "@/components/templates/TemplateDialogs";
 import { CaptionCard, ChecklistCard, DetailCard, DetailsCard, MetaStrip, SlidesCard } from "@/components/templates/TemplateDetailCards";
 import { TemplateFeedMockup } from "@/components/templates/TemplateFeedMockup";
+import { FigWorkflowGuard } from "@/components/templates/upload/FigWorkflowGuard";
+import { MarketingPreviewCard } from "@/components/templates/upload/DetailsAside";
 import { TemplateStatus } from "@/components/templates/TemplateStatus";
 import { TemplatesHeader } from "@/components/templates/TemplatesHeader";
 import { useToast } from "@/components/Toast";
@@ -21,6 +23,8 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { apiFetch } from "@/lib/api";
+import { figRestore } from "@/lib/figRestore";
+import { completeFigWorkflow, FIG_END_FAILED } from "@/lib/figWorkflow";
 import { publishBlockedReason } from "@/lib/template-library";
 import { hasFigmaSource, isFigmaLink, type DesignTemplate } from "@/lib/templates";
 import { usePermissions } from "@/lib/usePermissions";
@@ -58,6 +62,15 @@ function TemplateDetail() {
   const [switching, setSwitching] = useState(false);
 
   const template: DesignTemplate | undefined = data?.templates.find((t) => t.id === id);
+  // A designer who came from the Figma import keeps a live session through Template Information.
+  const figImportId = template?.designId ? figRestore.read(template.designId)?.importId ?? null : null;
+  // A template the API says is published ends the session itself (no Leave dialog); a failure keeps the bundle for the next visit.
+  const publishedDesignId = template?.published ? template.designId ?? null : null;
+  useEffect(() => {
+    if (!publishedDesignId) return;
+    completeFigWorkflow(publishedDesignId).catch(() => toastError(FIG_END_FAILED));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- toastError is a fresh object each render; the id is the trigger
+  }, [publishedDesignId]);
 
   // Publishing is the Publish Template page (/templates/[id]/publish); taking a template back to a draft stays here
   async function unpublish() {
@@ -153,6 +166,7 @@ function TemplateDetail() {
                 <DetailCard title="Template preview" headingId="preview-heading" hint="Master design · shown in a feed mockup">
                   <TemplateFeedMockup template={template} account={activeWorkspace?.name ?? "Your workspace"} />
                 </DetailCard>
+                <MarketingPreviewCard template={template} />
                 <SlidesCard template={template} />
                 <CaptionCard template={template} canManage={canManage} />
               </div>
@@ -253,6 +267,9 @@ function TemplateDetail() {
 
       <UnpublishTemplateDialog template={unpublishing && template ? template : null} onOpenChange={setUnpublishing} onConfirm={unpublish} />
       <DeleteTemplateDialog template={deleting && template ? template : null} onOpenChange={setDeleting} onConfirm={remove} />
+      {template?.designId && figImportId && !template.published && (
+        <FigWorkflowGuard active designId={template.designId} templateId={template.id} importId={figImportId} onReleased={() => {}} />
+      )}
     </div>
   );
 }

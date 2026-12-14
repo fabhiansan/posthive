@@ -21,8 +21,13 @@ describe("TemplateCover", () => {
     expect(container.querySelector("img")!.getAttribute("src")).toContain("/uploads/saved.jpg");
   });
 
-  it("shows the published revision's first slide over an older manual preview", () => {
+  it("a stored cover (the designer's upload override) beats the published revision's preview", () => {
     const { container } = render(<TemplateCover template={{ category: "Case Study", previewUrl: "/uploads/p.png", slideImages: [{ url: "/uploads/s1.png", label: null }], canvasPreviewUrls: ["/uploads/r1.png", "/uploads/r2.png"] }} />);
+    expect(container.querySelector("img")!.getAttribute("src")).toContain("/uploads/p.png");
+  });
+
+  it("with no stored cover it shows the published revision's first slide over a slide image", () => {
+    const { container } = render(<TemplateCover template={{ category: "Case Study", previewUrl: null, slideImages: [{ url: "/uploads/s1.png", label: null }], canvasPreviewUrls: ["/uploads/r1.png", "/uploads/r2.png"] }} />);
     expect(container.querySelector("img")!.getAttribute("src")).toContain("/uploads/r1.png");
   });
 

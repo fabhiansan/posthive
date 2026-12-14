@@ -241,4 +241,15 @@ describe("a revision's previews", () => {
     expect(out.canvasRevision).toBe(4);
     expect(out.canvasPreviewUrls).toEqual(["/uploads/1.png", "/uploads/2.png"]);
   });
+
+  it("a revision preview row wins over the older manifest previews", () => {
+    const design = { revisions: [{ number: 4, manifest: { previews: ["/uploads/old.png"] }, preview: { urls: ["/uploads/new-1.png", "/uploads/new-2.png"] } }] };
+    expect(toLibraryTemplate({ id: "t", user: null, design }).canvasPreviewUrls).toEqual(["/uploads/new-1.png", "/uploads/new-2.png"]);
+  });
+
+  it("falls back to the manifest when the preview row is absent or empty", () => {
+    const manifest = { previews: ["/uploads/old.png"] };
+    expect(toLibraryTemplate({ id: "t", user: null, design: { revisions: [{ number: 4, manifest }] } }).canvasPreviewUrls).toEqual(["/uploads/old.png"]);
+    expect(toLibraryTemplate({ id: "t", user: null, design: { revisions: [{ number: 4, manifest, preview: { urls: [] } }] } }).canvasPreviewUrls).toEqual(["/uploads/old.png"]);
+  });
 });

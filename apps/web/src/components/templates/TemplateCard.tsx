@@ -5,7 +5,7 @@ import { platformLabel } from "@/lib/platforms";
 import { createdLine, platformsText, sourceLabel, subLine } from "@/lib/template-library";
 import type { DesignTemplate } from "@/lib/templates";
 import { CustomizeButton } from "./CustomizeButton";
-import { TemplateCover } from "./TemplateCover";
+import { TemplateCardCover } from "./TemplateCardCover";
 import { TemplateStatus } from "./TemplateStatus";
 
 type Props = {
@@ -23,7 +23,7 @@ export function TemplateCard({ template: t, canManage, canUse, onDelete, onUse }
   const platforms = platformsText(t.platforms);
   return (
     <li className="flex min-w-0 flex-col gap-3 rounded-2xl bg-neutral-50/50 p-4">
-      <TemplateCover template={t} className="aspect-8/7" />
+      <TemplateCardCover template={t} />
 
       <div className="flex items-center justify-between gap-2">
         <h3 className="min-w-0 truncate type-body-sb-s text-neutral-900" title={t.category}>{t.category}</h3>

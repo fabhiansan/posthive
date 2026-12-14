@@ -10,7 +10,7 @@ import { platformLabel } from "@/lib/platforms";
 import { fileHref, type DesignTemplate, type TemplatePlatform } from "@/lib/templates";
 
 type Props = {
-  template: Pick<DesignTemplate, "category" | "format" | "platforms" | "previewUrl" | "slideImages" | "captionGuideline">;
+  template: Pick<DesignTemplate, "category" | "format" | "platforms" | "previewUrl" | "slideImages" | "captionGuideline"> & { canvasPreviewUrls?: string[] };
   /** Whose feed the post is shown in: the workspace's name. */
   account: string;
 };
@@ -28,8 +28,9 @@ export function TemplateFeedMockup({ template: t, account }: Props) {
   const [platform, setPlatform] = useState<TemplatePlatform>(platforms[0]);
   const [at, setAt] = useState(0);
 
-  // the slides, else the preview, else nothing yet
-  const images = t.slideImages.length > 0 ? t.slideImages.map((s) => s.url) : t.previewUrl ? [t.previewUrl] : [];
+  // the published Canvas render, else the slides, else the preview, else nothing yet (same order as TemplateCover)
+  const canvas = t.canvasPreviewUrls ?? [];
+  const images = canvas.length > 0 ? canvas : t.slideImages.length > 0 ? t.slideImages.map((s) => s.url) : t.previewUrl ? [t.previewUrl] : [];
   const index = Math.min(at, Math.max(0, images.length - 1));
   const shown = platforms.includes(platform) ? platform : platforms[0];
   const many = images.length > 1;

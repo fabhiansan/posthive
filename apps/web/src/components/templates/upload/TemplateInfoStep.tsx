@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LockIcon } from "lucide-react";
 import { ContentTypeSelects, SelectChevron, type ContentType } from "@/components/ContentTypeSelects";
 import { PlatformIcon } from "@/components/PlatformIcon";
@@ -8,7 +8,7 @@ import { cn } from "@/lib/cn";
 import { figmaLinkError } from "@/lib/figmaLink";
 import { platformLabel } from "@/lib/platforms";
 import { FORMATS, MAX_SLIDES, MIN_SLIDES, PLATFORMS } from "@/lib/template-library";
-import type { TemplatePlatform } from "@/lib/templates";
+import { type TemplatePlatform } from "@/lib/templates";
 import { CAPTION_MAX, mb } from "@/lib/template-upload";
 
 export interface Info {
@@ -36,6 +36,8 @@ export function TemplateInfoStep({ info, onChange, taken, deckSlides, coverError
 }) {
   const [touched, setTouched] = useState(false);
   const coverRef = useRef<HTMLInputElement>(null);
+  const objectUrl = useMemo(() => (info.cover ? URL.createObjectURL(info.cover) : null), [info.cover]);
+  useEffect(() => () => { if (objectUrl) URL.revokeObjectURL(objectUrl); }, [objectUrl]);
   const linkProblem = info.link.trim() ? figmaLinkError(info.link) : null;
   const set = (patch: Partial<Info>) => onChange({ ...info, ...patch });
   const toggle = (p: TemplatePlatform) => set({ platforms: info.platforms.includes(p) ? info.platforms.filter((x) => x !== p) : [...info.platforms, p] });
@@ -102,6 +104,14 @@ export function TemplateInfoStep({ info, onChange, taken, deckSlides, coverError
       <section>
         <h2 className="type-body-sb-s text-fg">Cover image <span className="type-body-r-xs text-muted">Optional, up to 10 MB</span></h2>
         <p className="mt-0.5 type-body-r-xs text-muted">Shown in the library and in Compose so Marketing recognises the layout. It is uploaded when you save.</p>
+        <div className="mt-2 flex aspect-video w-full max-w-xs items-center justify-center overflow-hidden rounded-xl border border-border bg-neutral-50">
+          {objectUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={objectUrl} alt="Cover preview" className="size-full object-contain" />
+          ) : (
+            <span className="type-body-r-xs text-muted">No cover image yet</span>
+          )}
+        </div>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <Button variant="secondary" size="sm" onClick={() => coverRef.current?.click()}>{info.cover ? "Replace" : "Choose image"}</Button>
           {info.cover && (

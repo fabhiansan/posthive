@@ -17,9 +17,11 @@ const h = vi.hoisted(() => ({
   // what the page asked useToast for: the Template Library puts its toasts under the header
   toastPosition: vi.fn(),
   usage: { created: 0, inReview: 0 } as { created: number; inReview: number },
+  releaseFigSession: vi.fn(),
 }));
 
 vi.mock("@/lib/api", () => ({ apiFetch: h.apiFetch, assetUrl: (u: string) => u }));
+vi.mock("@/lib/figWorkflow", async (orig) => ({ ...(await orig<typeof import("@/lib/figWorkflow")>()), releaseFigSession: h.releaseFigSession }));
 vi.mock("@/context/AuthContext", () => ({ useAuth: () => ({ user: { name: "Dewi Kusuma", role: h.role } }) }));
 vi.mock("@/context/WorkspaceContext", () => ({
   useWorkspace: () => ({ activeWorkspace: { id: "ws-1", name: "Braga Tech", role: h.role, approvalRequired: h.approval }, loading: false }),
@@ -67,9 +69,11 @@ beforeEach(() => {
   h.id = "case";
   h.search = "";
   h.usage = { created: 0, inReview: 0 };
+  sessionStorage.clear();
   list = [{ ...CASE }];
   h.apiFetch.mockImplementation(async (path: string, init?: { method?: string; body?: string }) => {
     if (path === "/templates" && !init) return { templates: list };
+    if (path === "/canvas/designs") return { designs: [] };
     if (path === "/templates/case/usage") return h.usage;
     if (path === "/templates/case/status") {
       const { published } = JSON.parse(init!.body!);
@@ -571,6 +575,13 @@ describe("Template page: what Marketing sees", () => {
     await screen.findByRole("heading", { level: 1, name: "Case Study" });
     expect(h.apiFetch.mock.calls.filter(([p]) => String(p).endsWith("/usage"))).toHaveLength(0);
   });
+
+  it("the Marketing preview card shows the published revision's first preview", async () => {
+    list = [{ ...CASE, ...full, canvasPreviewUrls: ["/uploads/r1.png"] }];
+    render(<TemplateDetailPage />);
+    const preview = await screen.findByRole("region", { name: "Marketing preview" });
+    expect(within(preview).getByRole("img", { name: "Cover image" }).getAttribute("src")).toBe("http://localhost:3001/uploads/r1.png");
+  });
 });
 
 // ── Canvas designs (phase 4) ───────────────────────────────────────────────────────────────────────────────────
@@ -887,5 +898,108 @@ describe("Template page: ?design= auto-link and Canvas visibility copy", () => {
     render(<TemplateDetailPage />);
     await screen.findByRole("heading", { level: 1, name: "Case Study" });
     expect(screen.queryByText(/not returned by the public API\/MCP/) !== null).toBe(says);
+  });
+});
+
+describe("Template page: the Figma import session", () => {
+  const BUNDLE = "posthive:fig-import-session:d1";
+  const seed = () => sessionStorage.setItem(BUNDLE, JSON.stringify({ designId: "d1", importId: "imp-1", opened: { importId: "imp-1", fileName: "deck.fig", pages: [] }, pageId: null, picked: [], version: 1 }));
+
+  it("stays through Template Information: the library breadcrumb asks first, Stay keeps it and Leave releases it", async () => {
+    list = [{ ...CASE, designId: "d1" }];
+    seed();
+    h.releaseFigSession.mockResolvedValue(undefined);
+    render(<TemplateDetailPage />);
+    await screen.findByRole("heading", { level: 1, name: "Case Study" });
+
+    await userEvent.click(screen.getByRole("link", { name: "Template Library" }));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Stay" }));
+    expect(h.releaseFigSession).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(BUNDLE)).not.toBeNull();
+
+    await userEvent.click(screen.getByRole("link", { name: "Template Library" }));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Leave Workflow" }));
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/templates"));
+    expect(h.releaseFigSession).toHaveBeenCalledWith("imp-1");
+    expect(sessionStorage.getItem(BUNDLE)).toBeNull();
+  });
+
+  describe("a published template ends the session by itself", () => {
+    const seedId = (id: string) => sessionStorage.setItem(BUNDLE, JSON.stringify({ designId: "d1", importId: id, opened: { importId: id, fileName: "deck.fig", pages: [] }, pageId: null, picked: [], version: 1 }));
+    const deletes = (id: string) => h.apiFetch.mock.calls.filter(([p, i]) => p === `/canvas/imports/${id}` && i?.method === "DELETE");
+
+    it("releases once, removes the bundle, and the library breadcrumb shows no dialog", async () => {
+      list = [{ ...CASE, designId: "d1", published: true }];
+      seedId("pub-1");
+      render(<TemplateDetailPage />);
+      await screen.findByRole("heading", { level: 1, name: "Case Study" });
+      await waitFor(() => expect(sessionStorage.getItem(BUNDLE)).toBeNull());
+      expect(deletes("pub-1")).toHaveLength(1);
+      const stop = (e: MouseEvent) => e.preventDefault(); // jsdom cannot follow a link
+      document.addEventListener("click", stop);
+      try { await userEvent.click(screen.getByRole("link", { name: "Template Library" })); } finally { document.removeEventListener("click", stop); }
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(deletes("pub-1")).toHaveLength(1);
+      expect(h.toast.error).not.toHaveBeenCalled();
+    });
+
+    it("a failed release keeps the bundle, warns, shows no dialog, and a new visit retries", async () => {
+      list = [{ ...CASE, designId: "d1", published: true }];
+      seedId("pub-2");
+      const base = h.apiFetch.getMockImplementation()!;
+      let fail = true;
+      h.apiFetch.mockImplementation(async (path: string, init?: { method?: string; body?: string }) => {
+        if (path === "/canvas/imports/pub-2" && fail) throw Object.assign(new Error("boom"), { status: 500 });
+        return base(path, init);
+      });
+      const view = render(<TemplateDetailPage />);
+      await screen.findByRole("heading", { level: 1, name: "Case Study" });
+      await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("The template is published, but the Figma import session could not be ended. It will be retried."));
+      expect(sessionStorage.getItem(BUNDLE)).not.toBeNull();
+      const stop = (e: MouseEvent) => e.preventDefault();
+      document.addEventListener("click", stop);
+      try { await userEvent.click(screen.getByRole("link", { name: "Template Library" })); } finally { document.removeEventListener("click", stop); }
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+
+      fail = false;
+      view.unmount();
+      render(<TemplateDetailPage />);
+      await waitFor(() => expect(sessionStorage.getItem(BUNDLE)).toBeNull());
+      expect(deletes("pub-2")).toHaveLength(2);
+    });
+
+    it("an unpublished template keeps the dialog and sends no release", async () => {
+      list = [{ ...CASE, designId: "d1" }];
+      seedId("pub-3");
+      render(<TemplateDetailPage />);
+      await screen.findByRole("heading", { level: 1, name: "Case Study" });
+      await userEvent.click(screen.getByRole("link", { name: "Template Library" }));
+      expect(await screen.findByRole("alertdialog")).toBeTruthy();
+      expect(deletes("pub-3")).toHaveLength(0);
+      expect(sessionStorage.getItem(BUNDLE)).not.toBeNull();
+    });
+  });
+
+  it("this template's own page and publish step are internal; another template's page asks first", async () => {
+    list = [{ ...CASE, designId: "d1" }];
+    seed();
+    render(<TemplateDetailPage />);
+    await screen.findByRole("heading", { level: 1, name: "Case Study" });
+    const make = (href: string) => { const a = document.createElement("a"); a.href = href; a.textContent = href; document.body.appendChild(a); return a; };
+    const stop = (e: MouseEvent) => e.preventDefault(); // jsdom cannot follow a link
+    document.addEventListener("click", stop);
+    try {
+      await userEvent.click(screen.getByRole("link", { name: "Publish" })); // /templates/case/publish
+      await userEvent.click(make("/templates/case"));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(h.releaseFigSession).not.toHaveBeenCalled();
+
+      await userEvent.click(make("/templates/other"));
+      await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Stay" }));
+      await userEvent.click(make("/templates/other/publish"));
+      await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Stay" }));
+    } finally { document.removeEventListener("click", stop); }
+    expect(h.releaseFigSession).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(BUNDLE)).not.toBeNull();
   });
 });

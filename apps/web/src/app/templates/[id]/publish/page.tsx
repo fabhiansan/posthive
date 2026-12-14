@@ -12,6 +12,7 @@ import { DetailCard } from "@/components/templates/TemplateDetailCards";
 import { TemplateCover } from "@/components/templates/TemplateCover";
 import { TemplatesHeader } from "@/components/templates/TemplatesHeader";
 import { UploadFooter } from "@/components/templates/upload/UploadFooter";
+import { FigWorkflowGuard } from "@/components/templates/upload/FigWorkflowGuard";
 import { useToast } from "@/components/Toast";
 import { TrialUrgentBanner } from "@/components/TrialUrgentBanner";
 import { Badge } from "@/components/ui/badge";
@@ -19,12 +20,13 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { apiFetch } from "@/lib/api";
-import { canvasProblem, getDesign, publishDesign, type Design } from "@/lib/canvas";
+import { canvasProblem, getDesign, type Design } from "@/lib/canvas";
 import { shortName } from "@/lib/dashboard-format";
+import { figRestore } from "@/lib/figRestore";
+import { completeFigWorkflow, FIG_END_FAILED } from "@/lib/figWorkflow";
 import { platformLabel } from "@/lib/platforms";
 import { formatText, publishBlockedReason, sourceLabel } from "@/lib/template-library";
 import { needsRevision, permissionCounts, releaseType, revisionToPublish } from "@/lib/template-publish";
-import { refusalCode } from "@/lib/template-upload";
 import { usePermissions } from "@/lib/usePermissions";
 import { useTemplates } from "@/lib/useTemplates";
 
@@ -70,6 +72,9 @@ export default function PublishTemplatePage() {
 
   const template = data?.templates.find((t) => t.id === id);
   const designId = template?.designId ?? null;
+  // A designer reaching this step from the Figma import wizard still has a live session to finish.
+  const figImportId = designId ? figRestore.read(designId)?.importId ?? null : null;
+  const figGuardActive = figImportId !== null;
 
   useEffect(() => {
     if (!designId || !canManage) return;
@@ -87,20 +92,14 @@ export default function PublishTemplatePage() {
     setDone(0);
     setPhase("publishing");
     try {
-      let fresh: Design | null = null;
-      if (template.designId) fresh = (await getDesign(template.designId)).design; // 1: the saved design, as it is now
-      setDone(1);
-      if (fresh && needsRevision(fresh)) { // 2: freeze it as the revision Marketing gets (a revision of this very version already exists: done)
-        try {
-          const { revision } = await publishDesign(fresh.id, fresh.version);
-          setDesign({ ...fresh, latestRevision: revision });
-        } catch (e) {
-          if (refusalCode(e) !== "NO_CHANGES") throw e;
-        }
-      }
-      setDone(2);
+      // The revision (and its previews) is published from Studio; the server refuses a template with no revision (TEMPLATE_INCOMPLETE).
+      setDone(2); // the dialog's first two steps (read the design, make the revision) happen in Studio now
       await apiFetch(`/templates/${template.id}/status`, { method: "PATCH", body: JSON.stringify({ published: true }) }); // 3
       setDone(3);
+      if (template.designId) {
+        // The template is live: the import session is over. A failure only warns; the bundle stays and Template Information retries.
+        try { await completeFigWorkflow(template.designId); } catch { toast.error(FIG_END_FAILED); }
+      }
       toast.success(`${template.category} published. Marketing can see it now.`);
       router.push(`/templates/${template.id}`);
     } catch (e) {
@@ -274,7 +273,7 @@ export default function PublishTemplatePage() {
                     </div>
                   </dl>
                   {loaded && needsRevision(loaded) && (
-                    <p className="type-body-r-xs text-muted">The design has saved changes, so publishing makes revision {revision} from them first.</p>
+                    <p className="type-body-r-xs text-muted">The design has saved changes with no revision yet. Open Canvas Studio and publish revision {revision} before publishing the template.</p>
                   )}
                 </DetailCard>
 
@@ -324,6 +323,10 @@ export default function PublishTemplatePage() {
       )}
 
       <PublishTemplateDialog phase={phase} done={done} onCancel={() => setPhase(null)} onConfirm={() => void publish()} />
+
+      {figGuardActive && designId && (
+        <FigWorkflowGuard active designId={designId} templateId={template?.id ?? null} importId={figImportId} onReleased={() => {}} />
+      )}
     </div>
   );
 }
