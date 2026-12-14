@@ -1,0 +1,56 @@
+// What the e-mails say and where their logo comes from. The logo used to point at a fixed address on another domain that
+// answered 404, so no inbox showed it; it must come from the address the web app really runs on (WEB_URL).
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => {
+  // stubbed, not set: put back after this file so no other test file sees them
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("WEB_URL", "https://marketing.example.com/");
+  return { send: vi.fn(async (_mail: { html: string; subject: string }) => ({ id: "m1" })) };
+});
+
+vi.mock("resend", () => ({
+  Resend: class {
+    emails = { send: h.send };
+  },
+}));
+
+import { sendDay3NudgeEmail, sendPasswordResetEmail, sendWelcomeEmail } from "./mailer.js";
+
+const lastHtml = () => (h.send.mock.calls.at(-1)?.[0] as { html: string }).html;
+
+beforeEach(() => h.send.mockClear());
+afterAll(() => vi.unstubAllEnvs());
+
+describe("the logo and the footer link", () => {
+  it("come from WEB_URL, never from the old domain", async () => {
+    await sendWelcomeEmail("a@b.co", "Ica");
+    const html = lastHtml();
+    expect(html).toContain('<img src="https://marketing.example.com/lilt-icon.png"');
+    expect(html).toContain('<a href="https://marketing.example.com" style="color:#555;">marketing.example.com</a>');
+    expect(html).not.toContain("posthive.co");
+  });
+
+  it("every e-mail uses the same shell", async () => {
+    await sendPasswordResetEmail("a@b.co", "https://marketing.example.com/reset-password?token=x");
+    expect(lastHtml()).toContain("https://marketing.example.com/lilt-icon.png");
+    expect(lastHtml()).not.toContain("posthive.co");
+  });
+});
+
+describe("what the e-mails promise", () => {
+  it("the welcome e-mail says multiple platforms and names the two that work, not 14", async () => {
+    await sendWelcomeEmail("a@b.co", "Ica");
+    const html = lastHtml();
+    expect(html).toContain("Schedule posts to multiple platforms from one place.");
+    expect(html).toContain("LinkedIn and Instagram</strong> are ready to connect.");
+    expect(html).not.toMatch(/14 platforms|Bluesky|Mastodon|Discord/);
+  });
+
+  it("the day-3 reminder names LinkedIn and Instagram only", async () => {
+    await sendDay3NudgeEmail("a@b.co", "Ica");
+    const html = lastHtml();
+    expect(html).toContain("LinkedIn and Instagram</strong> from one place.");
+    expect(html).not.toMatch(/14 platforms|YouTube|TikTok|Bluesky/);
+  });
+});
