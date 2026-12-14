@@ -1,12 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { UploadIcon } from "lucide-react";
 import type { CanvasDocument, EditableField, HiddenEditable } from "posthive-canvas";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useToast } from "@/components/Toast";
+import { SavingModal } from "@/components/templates/upload/SavingModal";
 import { Button } from "@/components/ui/button";
-import { canvasProblem, publishDesign, type CanvasDeck, type DesignSummary, type RevisionInfo } from "@/lib/canvas";
+import { canvasProblem, publishDesign, uploadDesignPreview, type CanvasDeck, type DesignSummary, type RevisionInfo } from "@/lib/canvas";
+import { refusalCode } from "@/lib/template-upload";
 
 interface PublishActionProps {
   designId: string;
@@ -24,7 +27,19 @@ interface PublishActionProps {
   flush(): Promise<boolean>;
   /** The version the server last confirmed, read when the publish is sent. */
   currentVersion(): number | null;
+  /** Draws every slide's preview (PNG, in order) from the editor's own scene; called only when a new revision is made. */
+  exportPreviews?: () => Promise<Blob[]>;
   onPublished(revision: RevisionInfo): void;
+  /** After "Stay in Studio" (the dialog closed without publishing): where Back goes from now on (the template's page, or the library). */
+  onBackTemplate(href: string): void;
+  /** The trigger's text (the dialog keeps its own wording). */
+  label?: string;
+  variant?: React.ComponentProps<typeof Button>["variant"];
+  /** false: no upload icon on the trigger. */
+  icon?: boolean;
+  /** true: no "Revision n" readout beside the trigger. */
+  hideRevision?: boolean;
+  className?: string;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -35,9 +50,13 @@ const hiddenLine = (h: HiddenEditable) => (h.group === null ? `“${h.name}” i
  * The designer's Publish for a saved design: it freezes the saved design as a new revision, together with the layers
  * Marketing may change. It does not make anything visible to Marketing: that is the template's own Publish, on its page.
  */
-export function PublishAction({ designId, template, revision, version, dirty, deck, analyse, flush, currentVersion, onPublished }: PublishActionProps) {
+export function PublishAction({ designId, template, revision, version, dirty, deck, analyse, flush, currentVersion, exportPreviews, onPublished, onBackTemplate, label = "Publish", variant = "secondary", icon = true, hideRevision = false, className }: PublishActionProps) {
   const toast = useToast();
+  const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const published = useRef(false); // a successful publish navigates away, so closing after it is not "Stay in Studio"
+  const busy = useRef(false); // a publish is running: a second confirm starts nothing
   const analysed = deck.slides.map((doc, i) => ({ ...analyse(doc), i }));
   const fields = analysed.flatMap((a) => a.fields);
   const hidden = analysed.flatMap((a) => a.hidden.map((h) => ({ ...h, name: `Slide ${a.i + 1}: ${h.name}` })));
@@ -46,35 +65,84 @@ export function PublishAction({ designId, template, revision, version, dirty, de
   const unpublished = revision === null || revision.designVersion !== version || dirty;
 
   async function publish() {
-    if (!(await flush())) {
-      toast.error("Your latest changes could not be saved yet, so nothing was published. Try again when saving works.");
-      throw new Error("not saved");
-    }
-    const saved = currentVersion();
-    if (saved === null) throw new Error("not saved");
+    if (busy.current) throw new Error("busy"); // a second confirm while one runs: ConfirmDialog keeps the dialog open
+    busy.current = true;
+    setPublishing(true);
     try {
-      const { revision: next } = await publishDesign(designId, saved);
-      onPublished(next);
-      toast.success(`Revision ${next.number} published.`);
-    } catch (err) {
-      toast.error(canvasProblem(err, "The revision could not be published. Try again."));
-      throw err;
+      if (!(await flush())) {
+        toast.error("Your latest changes could not be saved yet, so nothing was published. Try again when saving works.");
+        throw new Error("not saved");
+      }
+      const saved = currentVersion();
+      if (saved === null) {
+        toast.error("Your latest changes could not be saved yet, so nothing was published. Try again when saving works.");
+        throw new Error("not saved");
+      }
+      // The revision at this version already exists: nothing to draw or send (the server stays the authority).
+      const noop = revision !== null && revision.designVersion === saved;
+      let next: RevisionInfo | null = null;
+      if (!noop) {
+        try {
+          // Studio draws the previews from its own scene; the server freezes the revision with exactly these URLs.
+          const blobs = await exportPreviews?.();
+          if (!blobs || blobs.length === 0) throw new Error("The design preview could not be generated. Try again.");
+          const urls: string[] = [];
+          for (const blob of blobs) urls.push(await uploadDesignPreview(designId, blob));
+          ({ revision: next } = await publishDesign(designId, saved, urls));
+        } catch (err) {
+          // NO_CHANGES: this version is already published (Back from the wizard, then Next Step again); carry on.
+          if (refusalCode(err) !== "NO_CHANGES") {
+            toast.error(canvasProblem(err, "The revision could not be published. Try again."));
+            throw err;
+          }
+        }
+      }
+      published.current = true; // leaving, so closing the dialog is not "Stay in Studio"
+      setOpen(false);
+      if (!template) {
+        // Make Template names the template and links it (the wizard sees the revision is current and does not publish it again).
+        router.push(`/templates/upload?design=${encodeURIComponent(designId)}`);
+        return;
+      }
+      if (next) {
+        toast.success(`Revision ${next.number} published.`);
+        onPublished(next);
+      }
+      router.push(`/templates/${template.id}`);
+    } finally {
+      busy.current = false;
+      setPublishing(false);
     }
   }
 
   return (
     <>
-      <span className="hidden type-body-r-xs text-muted xl:inline" aria-live="polite">
-        {revision ? `Revision ${revision.number}` : "No revision yet"}
-        {revision && unpublished ? " · Unpublished changes" : ""}
-      </span>
-      <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>
-        <UploadIcon /> <span className="max-sm:sr-only">Publish</span>
+      {!hideRevision && (
+        <span className="hidden type-body-r-xs text-muted xl:inline" aria-live="polite">
+          {revision ? `Revision ${revision.number}` : "No revision yet"}
+          {revision && unpublished ? " · Unpublished changes" : ""}
+        </span>
+      )}
+      <Button
+        variant={variant}
+        size="sm"
+        className={className}
+        onClick={() => {
+          published.current = false;
+          setOpen(true);
+        }}
+      >
+        {icon && <UploadIcon />} <span className={icon ? "max-sm:sr-only" : undefined}>{label}</span>
       </Button>
 
       <ConfirmDialog
-        open={open}
-        onOpenChange={setOpen}
+        open={open && !publishing}
+        onOpenChange={(next) => {
+          setOpen(next);
+          // Cancelling does not publish: it stays here, and Back goes to the template's page (or the library) from now on.
+          if (!next && !published.current) onBackTemplate(template ? `/templates/${template.id}` : "/templates");
+        }}
+        cancelLabel="Stay in Studio"
         tone="default"
         icon={<UploadIcon />}
         title="Publish a revision"
@@ -105,11 +173,13 @@ export function PublishAction({ designId, template, revision, version, dirty, de
           <p className="text-muted">
             {template
               ? `Attached to the “${template.category}” template (${template.published ? "published" : "draft"}).`
-              : "This design is not attached to a template yet. Attach it on the template's page so Marketing can use it."}{" "}
+              : "This design is not attached to a template yet. Confirming opens Make Template, where you name the template and its first revision is published before you land on it."}{" "}
             Publishing a revision does not make it visible to Marketing: publish the template for that.
           </p>
         </div>
       </ConfirmDialog>
+      {/* After the confirm dialog so it stacks above it while that closes (same z-index, later in the body wins). */}
+      <SavingModal open={publishing} />
     </>
   );
 }

@@ -37,6 +37,8 @@ interface CanvasShellProps {
   properties: React.ReactNode;
   /** Changes whenever the Properties tab should come forward (a double-click on text). */
   propertiesSignal?: number;
+  /** A bar under the editor row (save status and the main actions). */
+  footer?: React.ReactNode;
   /** The editor surface. It fills the space between the panels. */
   children: React.ReactNode;
 }
@@ -72,7 +74,7 @@ function NameField({ value, maxLength, onCommit, fill = false }: { value: string
  * The standalone Canvas layout: no dashboard sidebar. Layers and the right panel sit beside the
  * editor on large screens and open as sheets below that.
  */
-export function CanvasShell({ title, onRename, nameMaxLength, status, banner, onBeforeLeave, backHref = "/canvas", backLabel = "Back to canvas", toolbar, actions, layers, properties, propertiesSignal = 0, children }: CanvasShellProps) {
+export function CanvasShell({ title, onRename, nameMaxLength, status, banner, onBeforeLeave, backHref = "/canvas", backLabel = "Back to canvas", toolbar, actions, layers, properties, propertiesSignal = 0, footer, children }: CanvasShellProps) {
   const router = useRouter();
   const [tab, setTab] = useState("properties");
   useEffect(() => {
@@ -161,13 +163,14 @@ export function CanvasShell({ title, onRename, nameMaxLength, status, banner, on
         {onRename ? <NameField value={title} maxLength={nameMaxLength} onCommit={onRename} fill /> : <p className="truncate type-body-sb-s text-fg">{title}</p>}
         <p className="type-body-r-xs text-muted">Canvas works best on a larger screen. You can still edit here.</p>
       </div>
-      {banner && <div className="shrink-0 border-b border-border bg-surface px-3 py-2">{banner}</div>}
+      {/* {banner && <div className="shrink-0 border-b border-border bg-surface px-3 py-2">{banner}</div>} */}
 
       <div className="flex min-h-0 flex-1">
-        <aside className="hidden w-60 shrink-0 border-r border-border bg-surface lg:block">{layers}</aside>
+        <aside className="hidden w-60 shrink-0 border-r border-border rounded-b-lg bg-surface lg:block">{layers}</aside>
         <main className="relative min-w-0 flex-1 bg-background">{children}</main>
-        <aside className="hidden w-80 shrink-0 border-l border-border bg-surface lg:block">{rightPanel}</aside>
+        <aside className="hidden w-80 shrink-0 border-l border-border rounded-b-lg bg-surface lg:block">{rightPanel}</aside>
       </div>
+      {footer && <footer className="shrink-0 px-3 pb-3 md:px-4 md:pb-4">{footer}</footer>}
     </div>
   );
 }

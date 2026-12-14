@@ -1,4 +1,4 @@
-// The autosave controller, with fake timers and a request the test answers by hand. No DOM, no network.
+﻿// The autosave controller, with fake timers and a request the test answers by hand. No DOM, no network.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAutosave, PAINT_CLIENT_STALE_CODE, PAINT_CLIENT_STALE_MESSAGE, PAINT_WRITE_DISABLED_CODE, PAINT_WRITE_DISABLED_MESSAGE, sameJson, type AbandonReason, type AutosaveInfo, type Saved, type Snapshot } from "./autosave";
 
@@ -11,7 +11,7 @@ const offline = () => new TypeError("Failed to fetch");
 /** Lets answered promises run their handlers. */
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
-function setup(start: Saved<Doc> = { version: 1, doc: D0, name: "A" }) {
+function setup(start: Saved<Doc> = { version: 1, doc: D0, name: "A" }, auto?: boolean) {
   const requests: Array<{ version: number; snapshot: Snapshot<Doc>; ok(version?: number): void; fail(err: unknown): void }> = [];
   const states: AutosaveInfo[] = [];
   const abandoned: Array<{ reason: AbandonReason; snapshot: Snapshot<Doc>; message: string }> = [];
@@ -25,7 +25,7 @@ function setup(start: Saved<Doc> = { version: 1, doc: D0, name: "A" }) {
   const fetchLatest = vi.fn(async () => server);
   const a = createAutosave<Doc>(
     start,
-    { save, fetchLatest, onState: (info) => states.push(info), onAbandon: (reason, snapshot, message) => abandoned.push({ reason, snapshot, message }) },
+    { auto, save, fetchLatest, onState: (info) => states.push(info), onAbandon: (reason, snapshot, message) => abandoned.push({ reason, snapshot, message }) },
   );
   return { a, save, fetchLatest, requests, states, abandoned, setServer: (s: Saved<Doc>) => (server = s) };
 }
@@ -85,7 +85,7 @@ describe("when a save goes out", () => {
     expect(save).toHaveBeenCalledWith(1, { doc: D0, name: "B" });
     requests[0].ok();
     await settle();
-    expect(a.info).toEqual({ state: "saved", dirty: false });
+    expect(a.info).toEqual({ state: "saved", dirty: false, savedAt: expect.any(Number) });
     a.update(D0, "B");
     await vi.advanceTimersByTimeAsync(5000);
     expect(save).toHaveBeenCalledTimes(1); // the name is now the saved one
@@ -118,7 +118,7 @@ describe("one request at a time, and what an answer confirms", () => {
     expect(save).toHaveBeenLastCalledWith(2, { doc: doc(2), name: "A" });
     requests[1].ok();
     await settle();
-    expect(a.info).toEqual({ state: "saved", dirty: false });
+    expect(a.info).toEqual({ state: "saved", dirty: false, savedAt: expect.any(Number) });
   });
 
   it("a response never marks newer edits as saved", async () => {
@@ -137,7 +137,7 @@ describe("one request at a time, and what an answer confirms", () => {
     expect(requests[1].snapshot.doc).toBe(second);
     requests[1].ok();
     await settle();
-    expect(a.info).toEqual({ state: "saved", dirty: false });
+    expect(a.info).toEqual({ state: "saved", dirty: false, savedAt: expect.any(Number) });
   });
 
   it("steady typing is not one request per round trip: saves stay about 10 s apart even when every answer takes 200 ms", async () => {
@@ -295,7 +295,7 @@ describe("a conflict (409)", () => {
     setServer({ version: 2, doc: { a: 1, b: { c: 2, d: 3 } }, name: "A" });
     requests[0].fail(http(409));
     await settle();
-    expect(a.info).toEqual({ state: "saved", dirty: false });
+    expect(a.info).toEqual({ state: "saved", dirty: false, savedAt: expect.any(Number) });
     expect(a.conflict).toBeNull();
     a.update(doc(5), "A");
     await vi.advanceTimersByTimeAsync(1500);
@@ -342,7 +342,7 @@ describe("a conflict (409)", () => {
       expect(save).toHaveBeenLastCalledWith(2, { doc: doc(2), name: "A" }); // ...and goes out on top of S1's version
       requests[2].ok();
       await settle();
-      expect(a.info).toEqual({ state: "saved", dirty: false });
+      expect(a.info).toEqual({ state: "saved", dirty: false, savedAt: expect.any(Number) });
     });
 
     it("also works for an older lost request than the one retried (two retries, two edits)", async () => {
@@ -453,7 +453,7 @@ describe("failures", () => {
     expect(save).toHaveBeenCalledTimes(5);
     requests[4].ok();
     await settle();
-    expect(a.info).toEqual({ state: "saved", dirty: false });
+    expect(a.info).toEqual({ state: "saved", dirty: false, savedAt: expect.any(Number) });
   });
 
   it.each([500, 502, 503, 408, 429])("a %i answer is retried like a network failure", async (status) => {
@@ -936,5 +936,126 @@ describe("the confirmed version (a publish names it)", () => {
     requests[0].ok(2);
     await expect(done).resolves.toBe(true);
     expect(a.version).toBe(2);
+  });
+});
+
+describe("savedAt: the last time the server confirmed a save", () => {
+  it("is absent before any confirmed save, and unchanged by edits and by undo back to the saved document", async () => {
+    const { a, requests, states } = setup();
+    a.update(doc(1), "A");
+    expect(a.info.savedAt).toBeUndefined();
+    a.update(D0, "A"); // undo: nothing sent
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(requests).toHaveLength(0);
+    expect(a.info.savedAt).toBeUndefined();
+    expect(states.every((s) => !("savedAt" in s))).toBe(true);
+  });
+
+  it("is the time the answer arrived, not the time the request went out, and emits when it changes", async () => {
+    vi.setSystemTime(1_000_000);
+    const { a, requests, states } = setup();
+    a.update(doc(1), "A");
+    await vi.advanceTimersByTimeAsync(1500);
+    vi.setSystemTime(1_005_000);
+    requests[0].ok();
+    await settle();
+    expect(a.info).toEqual({ state: "saved", dirty: false, savedAt: 1_005_000 });
+    expect(states.at(-1)).toEqual({ state: "saved", dirty: false, savedAt: 1_005_000 });
+  });
+
+  it("a failed save does not set it; edits after a confirmed save keep the old value until the next confirmation", async () => {
+    vi.setSystemTime(2_000_000);
+    const { a, requests } = setup();
+    a.update(doc(1), "A");
+    await vi.advanceTimersByTimeAsync(1500);
+    requests[0].fail(http(400, "no"));
+    await settle();
+    expect(a.info.savedAt).toBeUndefined();
+    a.update(doc(2), "A");
+    await vi.advanceTimersByTimeAsync(1500);
+    vi.setSystemTime(2_100_000);
+    requests[1].ok();
+    await settle();
+    expect(a.info.savedAt).toBe(2_100_000);
+    a.update(doc(3), "A");
+    expect(a.info).toMatchObject({ state: "dirty", dirty: true, savedAt: 2_100_000 });
+  });
+
+  it("is set when a lost answer is found to have landed (409, the server holds our snapshot)", async () => {
+    vi.setSystemTime(3_000_000);
+    const { a, requests, setServer } = setup();
+    a.update(doc(1), "A");
+    await vi.advanceTimersByTimeAsync(1500);
+    setServer({ version: 2, doc: doc(1), name: "A" });
+    vi.setSystemTime(3_050_000);
+    requests[0].fail(http(409, "stale"));
+    await settle();
+    expect(a.info).toEqual({ state: "saved", dirty: false, savedAt: 3_050_000 });
+  });
+
+  it("starts from the seeded value (the design's stored time) and keeps it until a save is confirmed", async () => {
+    const { a, requests } = setup({ version: 1, doc: D0, name: "A", savedAt: 500 });
+    expect(a.info).toEqual({ state: "saved", dirty: false, savedAt: 500 });
+    a.update(doc(1), "A");
+    expect(a.info.savedAt).toBe(500);
+    await vi.advanceTimersByTimeAsync(1500);
+    vi.setSystemTime(9_000_000);
+    requests[0].ok();
+    await settle();
+    expect(a.info.savedAt).toBe(9_000_000);
+  });
+});
+
+describe("auto:false: a Studio opened from Figma Review commits only on an explicit flush", () => {
+  it("edits are reported dirty but never auto-save, however long the wait (past debounce and max-wait)", async () => {
+    const { a, save } = setup(undefined, false);
+    a.update(doc(1), "A");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(save).not.toHaveBeenCalled();
+    expect(a.info).toEqual({ state: "dirty", dirty: true });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("flush() sends exactly one save with the newest snapshot, resolves true, adopts the version and sets savedAt", async () => {
+    const { a, save, requests } = setup(undefined, false);
+    a.update(doc(1), "A");
+    a.update(doc(2), "A");
+    expect(a.info).toMatchObject({ state: "dirty", dirty: true });
+    const done = a.flush();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith(1, { doc: doc(2), name: "A" });
+    requests[0].ok(7);
+    await expect(done).resolves.toBe(true);
+    expect(a.version).toBe(7);
+    expect(a.info).toEqual({ state: "saved", dirty: false, savedAt: expect.any(Number) });
+  });
+
+  it("dispose() while dirty sends nothing and never abandons: leaving drops the edits by design", async () => {
+    const { a, save, requests, abandoned } = setup(undefined, false);
+    a.update(doc(1), "A");
+    a.dispose();
+    expect(save).not.toHaveBeenCalled();
+    expect(abandoned).toEqual([]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(save).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a second edit after a successful flush stays dirty and is not auto-sent until the next flush", async () => {
+    const { a, save, requests } = setup(undefined, false);
+    a.update(doc(1), "A");
+    const first = a.flush();
+    requests[0].ok(2);
+    await expect(first).resolves.toBe(true);
+    a.update(doc(2), "A");
+    expect(a.info).toMatchObject({ state: "dirty", dirty: true });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(save).toHaveBeenCalledTimes(1);
+    const second = a.flush();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith(2, { doc: doc(2), name: "A" });
+    requests[1].ok(3);
+    await expect(second).resolves.toBe(true);
   });
 });

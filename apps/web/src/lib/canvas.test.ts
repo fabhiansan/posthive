@@ -374,14 +374,27 @@ describe("design calls", () => {
 describe("revisions and the template link (phase 4)", () => {
   const last = () => fetchMock.mock.calls.at(-1) as [string, RequestInit];
 
-  it("publish names only the version, to the design's own address", async () => {
+  it("publish names only the version and the preview URLs, to the design's own address", async () => {
     fetchMock.mockImplementation(async () => json({ revision: { number: 1, designVersion: 3, createdAt: "2026-11-17T00:00:00Z" } }, 201));
     const { publishDesign } = await import("./canvas");
-    await publishDesign("d1", 3);
+    await publishDesign("d1", 3, ["/p/0.png", "/p/1.png"]);
     expect(last()[0]).toBe("http://localhost:3001/canvas/designs/d1/publish");
-    expect(last()[1]).toMatchObject({ method: "POST", body: '{"version":3}', credentials: "include" });
+    expect(last()[1]).toMatchObject({ method: "POST", body: '{"version":3,"previews":["/p/0.png","/p/1.png"]}', credentials: "include" });
     expect(last()[1].headers).toMatchObject({ "Content-Type": "application/json" }); // the API refuses anything but JSON
-    expect(Object.keys(JSON.parse(last()[1].body as string))).toEqual(["version"]); // never a document, a manifest or a number
+    expect(Object.keys(JSON.parse(last()[1].body as string))).toEqual(["version", "previews"]); // never a document, a manifest or a number
+  });
+
+  it("a preview upload is multipart (file: preview.png) to the design's encoded previews address and returns the url", async () => {
+    fetchMock.mockImplementation(async () => json({ url: "/canvas-previews/d%2F1/a.png" }, 201));
+    const { uploadDesignPreview } = await import("./canvas");
+    const blob = new Blob(["x"], { type: "image/png" });
+    await expect(uploadDesignPreview("d/1", blob)).resolves.toBe("/canvas-previews/d%2F1/a.png");
+    expect(last()[0]).toBe("http://localhost:3001/canvas/designs/d%2F1/previews");
+    expect(last()[1]).toMatchObject({ method: "POST", credentials: "include" });
+    const form = last()[1].body as FormData;
+    expect(form).toBeInstanceOf(FormData);
+    expect((form.get("file") as File).name).toBe("preview.png");
+    expect(last()[1].headers).not.toHaveProperty("Content-Type"); // the browser sets the multipart boundary
   });
 
   it("create-for-template is one POST with an empty object, to the template's own address (the server makes and links the design)", async () => {
@@ -412,7 +425,7 @@ describe("revisions and the template link (phase 4)", () => {
     async (code) => {
       fetchMock.mockImplementation(async () => json({ error: `refused: ${code}`, code }, 409)); // a fresh Response each call: a body can be read once
       const { publishDesign, attachDesign, detachDesign } = await import("./canvas");
-      for (const call of [() => publishDesign("d1", 1), () => attachDesign("t1", "d1"), () => detachDesign("t1")]) {
+      for (const call of [() => publishDesign("d1", 1, ["/p/0.png"]), () => attachDesign("t1", "d1"), () => detachDesign("t1")]) {
         const err = await call().catch((e: unknown) => e);
         expect(err).toMatchObject({ status: 409, message: `refused: ${code}`, data: { code } });
       }
@@ -774,8 +787,17 @@ describe("canvasReturnPath", () => {
     expect(canvasReturnPath("/jobs/p1/edit", "/fallback")).toBe("/jobs/p1/edit");
   });
 
+  it("keeps the template wizard's details step for one design id", () => {
+    expect(canvasReturnPath("/templates/upload?design=abc_1", "/canvas")).toBe("/templates/upload?design=abc_1");
+  });
+
+  it("keeps the wizard's Review step for one design id, exactly in that shape", () => {
+    expect(canvasReturnPath("/templates/upload?design=abc_1&step=review", "/canvas")).toBe("/templates/upload?design=abc_1&step=review");
+  });
+
   it("falls back for anything that is not one of them", () => {
-    for (const bad of ["https://evil", "//evil", "\\evil", "/dashboard", "/templates/../x", "/jobs/p1/edit?x=1", "#", "", null, 42]) {
+    for (const bad of ["/templates/upload?step=review&design=abc", "/templates/upload?design=abc&step=review&x=1", "/templates/upload?design=abc&step=other", "/templates/upload?design=abc&step=review#x", "/templates/upload?design=abc&step=Review", "/templates/upload?design=abc%26step%3Dreview", "/templates/upload?design=a%2Fb&step=review", "//templates/upload?design=abc&step=review", "/templates/upload?design=abc&&step=review", "/templates/upload?design=abc&step=review/", "/templates/upload?design=abc&step=",
+      "/templates/upload?design=abc&x=1", "/templates/upload?design=../x", "/templates/upload?design=", "/templates/upload?design=abc#x", "https://evil", "//evil", "\\evil", "/dashboard", "/templates/../x", "/jobs/p1/edit?x=1", "#", "", null, 42]) {
       expect(canvasReturnPath(bad as never, "/canvas")).toBe("/canvas");
     }
   });

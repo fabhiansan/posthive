@@ -74,6 +74,18 @@ describe("actions give way to their icon below sm, with the words kept for scree
   });
 });
 
+describe("the footer", () => {
+  it("renders after the body, and not at all when omitted", () => {
+    const { container } = shell({ footer: <span>bar</span> });
+    const foot = container.querySelector("footer")!;
+    expect(within(foot).getByText("bar")).toBeTruthy();
+    expect(foot.classList.contains("px-3") && foot.classList.contains("pb-3") && foot.classList.contains("md:px-4") && foot.classList.contains("md:pb-4")).toBe(true);
+    expect(screen.getByText("stage").compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    cleanup();
+    expect(shell().container.querySelector("footer")).toBeNull();
+  });
+});
+
 describe("the back link", () => {
   it("returns to the page that opened the editor", () => {
     shell({ backHref: "/templates/t1", backLabel: "Back to template" });

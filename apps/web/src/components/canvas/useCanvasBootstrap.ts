@@ -34,6 +34,8 @@ export interface LoadedDesign extends LoadedImages {
   id: string;
   version: number;
   name: string;
+  /** When the server last stored the design (ISO); present in the server response. */
+  updatedAt?: string;
   document: CanvasDocument | CanvasDeck;
   /** The template this design is made for, and its latest published revision (null: not attached, or none yet). */
   template: Design["template"];

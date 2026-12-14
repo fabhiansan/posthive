@@ -17,6 +17,8 @@ export interface Snapshot<D> {
 /** What the server has confirmed. */
 export interface Saved<D> extends Snapshot<D> {
   version: number;
+  /** Only read from the `initial` of createAutosave: when the server last stored this design (epoch ms). */
+  savedAt?: number;
 }
 
 export type SaveState = "saved" | "dirty" | "saving" | "retrying" | "failed" | "rejected" | "conflict" | "deleted" | "archived" | "forbidden" | "session";
@@ -30,6 +32,8 @@ export interface AutosaveInfo {
   dirty: boolean;
   /** For failed and rejected: what went wrong, in words for the person. */
   message?: string;
+  /** Epoch ms of the last save the server confirmed (or the design's stored time when opened). Absent until known. */
+  savedAt?: number;
 }
 
 export interface AutosaveDeps<D> {
@@ -41,6 +45,11 @@ export interface AutosaveDeps<D> {
   onState?(info: AutosaveInfo): void;
   /** Called once, after dispose(), when the newest dirty snapshot could not be saved: it would otherwise be lost silently. */
   onAbandon?(reason: AbandonReason, snapshot: Snapshot<D>, message: string): void;
+  /**
+   * Default true. Set false for a session where edits must wait for an explicit commit (Save as Draft / Publish):
+   * update() still reports state but never schedules a save, and dispose() drops unsaved edits instead of draining them.
+   */
+  auto?: boolean;
 }
 
 export interface Autosave<D> {
@@ -122,6 +131,7 @@ function judge(err: unknown): Verdict {
 }
 
 export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Autosave<D> {
+  const auto = deps.auto ?? true;
   let saved: Saved<D> = initial;
   let current: Snapshot<D> = { doc: initial.doc, name: initial.name };
   let generation = 0;
@@ -142,16 +152,22 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
   let maxTimer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let lastEmitted = "";
+  let savedAt: number | undefined = initial.savedAt; // set only when the server confirms a save
   const waiters: Array<(ok: boolean) => void> = [];
 
   const isDirty = () => current.doc !== saved.doc || current.name !== saved.name;
   const stateNow = (): SaveState => halted ?? (busy ? "saving" : (failure?.kind ?? (isDirty() ? "dirty" : "saved")));
-  const infoNow = (): AutosaveInfo => ({ state: stateNow(), dirty: isDirty(), message: halted ? (haltMessage ?? HALT_MESSAGE[halted]) : failure?.message });
+  const infoNow = (): AutosaveInfo => ({
+    state: stateNow(),
+    dirty: isDirty(),
+    message: halted ? (haltMessage ?? HALT_MESSAGE[halted]) : failure?.message,
+    ...(savedAt !== undefined && { savedAt }),
+  });
 
   function emit() {
     if (disposed) return; // never a state update (or a React render) after the editor is gone
     const info = infoNow();
-    const key = `${info.state}|${info.dirty}|${info.message ?? ""}`;
+    const key = `${info.state}|${info.dirty}|${info.message ?? ""}|${info.savedAt ?? ""}`;
     if (key === lastEmitted) return;
     lastEmitted = key;
     deps.onState?.(info);
@@ -212,7 +228,7 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
       settle();
     } else if (disposed || waiters.length > 0) pump();
     else {
-      schedule();
+      if (auto) schedule();
       emit();
     }
   }
@@ -246,6 +262,7 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
     // What was confirmed is the snapshot that was SENT, not what the editor holds now: edits made while the request
     // was out are still unsaved, and go out next, on top of the version just returned.
     saved = { version, doc: snapshot.doc, name: snapshot.name };
+    savedAt = Date.now();
     afterConfirmed();
   }
 
@@ -271,6 +288,7 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
         failure = null;
         retryCount = 0;
         saved = { version: server.version, doc: landed.doc, name: landed.name };
+        savedAt = Date.now();
         afterConfirmed();
         return;
       }
@@ -347,7 +365,7 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
         failure = null; // failed or rejected: a new edit starts over
         retryCount = 0;
       }
-      schedule();
+      if (auto) schedule();
       emit();
     },
 
@@ -392,6 +410,10 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
     dispose() {
       if (disposed) return;
       disposed = true; // from here on nothing reaches the UI. The generation is NOT touched.
+      if (!auto) { // an explicit-commit session drops unsaved edits on leave: no drain, no "could not save" toast
+        clearTimers();
+        return;
+      }
       clearTimeout(debounceTimer);
       clearTimeout(maxTimer);
       debounceTimer = maxTimer = undefined;

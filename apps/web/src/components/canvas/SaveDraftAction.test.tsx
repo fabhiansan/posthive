@@ -11,7 +11,7 @@ vi.mock("@/components/Toast", () => ({ useToast: () => h.toast }));
 
 import { SaveDraftAction } from "./SaveDraftAction";
 
-const button = () => screen.getByRole("button", { name: /Save as draft|Saving/ }) as HTMLButtonElement;
+const button = () => screen.getByRole("button", { name: /Save as Draft|Saving/ }) as HTMLButtonElement;
 
 beforeEach(() => {
   h.push.mockReset();
@@ -33,6 +33,31 @@ describe("SaveDraftAction", () => {
     await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas"));
     expect(h.toast.success).toHaveBeenCalledWith("Design draft saved. Find it under My designs.");
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("stay: confirms with \"Draft saved.\" and does not navigate", async () => {
+    const flush = vi.fn(async () => true);
+    render(<SaveDraftAction flush={flush} stay />);
+    await userEvent.click(button());
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Draft saved."));
+    expect(h.toast.success).toHaveBeenCalledTimes(1);
+    expect(h.push).not.toHaveBeenCalled();
+    expect(button().disabled).toBe(false);
+  });
+
+  it("stay: a failed save still says it was NOT saved and never claims success", async () => {
+    render(<SaveDraftAction flush={vi.fn(async () => false)} stay />);
+    await userEvent.click(button());
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(h.toast.success).not.toHaveBeenCalled();
+  });
+
+  it("showIcon={false} renders the label without an icon; the default has one", () => {
+    const { container, rerender } = render(<SaveDraftAction flush={vi.fn()} />);
+    expect(container.querySelector("svg")).not.toBeNull();
+    rerender(<SaveDraftAction flush={vi.fn()} showIcon={false} />);
+    expect(container.querySelector("svg")).toBeNull();
+    expect(button().textContent).toMatch(/^\s*Save as Draft/);
   });
 
   it("could not be saved (conflict, lost connection, ended session, archived): stays, says it was NOT saved, never claims success, never navigates", async () => {

@@ -294,6 +294,8 @@ export interface RevisionInfo {
   number: number;
   designVersion: number;
   createdAt: string;
+  /** The generated preview urls of this revision, one per slide (the template wizard's default cover). */
+  previewUrls?: string[];
 }
 
 export interface DesignSummary {
@@ -376,7 +378,9 @@ export const DESIGN_LIST_MAX = 200;
  * `/canvas`, a Template Detail, or an Edit Content draft; anything else is the safe fallback.
  */
 export function canvasReturnPath(value: string | null | undefined, fallback: string): string {
-  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || value.includes("\\") || /[?#]/.test(value)) return fallback;
+  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return fallback;
+  if (/^\/templates\/upload\?design=[A-Za-z0-9_-]{1,64}(&step=review)?$/.test(value)) return value; // the template wizard's details or Review step
+  if (/[?#]/.test(value)) return fallback;
   const path = value.replace(/\/+$/, "");
   return /^\/(canvas|templates\/[A-Za-z0-9_-]+|jobs\/[A-Za-z0-9_-]+\/edit)$/.test(path) ? path : fallback;
 }
@@ -491,6 +495,8 @@ export interface FigImportedFrame {
 
 export interface FigImportReport {
   designId: string;
+  /** The design's version after the save (the optimistic lock Studio and the next convert use). Optional for an older server. */
+  version?: number;
   frame: { id: string; name: string; width: number; height: number; nodeCount: number; textChars: number };
   /** Every imported frame in request order. Optional only for a report stored by an older server (sessionStorage). */
   frames?: FigImportedFrame[];
@@ -575,12 +581,16 @@ export const listFigFrames = (importId: string, pageId: string, signal?: AbortSi
 /**
  * One request for 1..20 unique frames of ONE page, in slide order: always `{ frameIds }` (never with `frameId`: both is a 400
  * INVALID_REQUEST); a string is one frame. Refusals: 400 FRAME_NOT_IMPORTABLE, 422 FRAME_SIZE_MISMATCH / DECK_TOO_LARGE,
- * 409 DECK_WRITE_DISABLED / PAINT_WRITE_DISABLED, 504 IMPORT_TIMEOUT, 499 FIG_ABORTED. Every attempt ends the import session.
+ * 409 DECK_WRITE_DISABLED / PAINT_WRITE_DISABLED, 504 IMPORT_TIMEOUT, 499 FIG_ABORTED.
+ * `keepSession` keeps the import session alive after the attempt (Review is reopened from Studio); `designId` + `version`
+ * update that existing design instead of creating a new one.
  */
-export const convertFigImport = (importId: string, frameIds: string | string[], signal?: AbortSignal) =>
+export interface FigConvertTarget { keepSession?: true; designId?: string; version?: number }
+
+export const convertFigImport = (importId: string, frameIds: string | string[], signal?: AbortSignal, target?: FigConvertTarget) =>
   apiFetch<FigImportReport>(`/canvas/imports/${encodeURIComponent(importId)}/convert`, {
     method: "POST",
-    body: JSON.stringify({ frameIds: typeof frameIds === "string" ? [frameIds] : frameIds }),
+    body: JSON.stringify({ frameIds: typeof frameIds === "string" ? [frameIds] : frameIds, ...target }),
     signal,
   });
 
@@ -624,8 +634,16 @@ export function cancelFigImportKeepalive(importId: string) {
 // Marketing: that is the template's own Publish. `version` is the one the editor last saved (a 409 VERSION_CONFLICT otherwise).
 // Error codes the pages read from `error.data.code`: NO_CHANGES, INVALID_PUBLISH, UNKNOWN_ASSET, TEMPLATE_HAS_DESIGN,
 // DESIGN_LINKED, DESIGN_NEEDS_REVISION, SOURCE_REQUIRED.
-export const publishDesign = (id: string, version: number) =>
-  apiFetch<{ revision: RevisionInfo }>(`${designPath(id)}/publish`, { method: "POST", body: JSON.stringify({ version }) });
+// `previews` is one URL per slide, in order, from uploadDesignPreview (the server refuses a new revision without them).
+export const publishDesign = (id: string, version: number, previews: string[]) =>
+  apiFetch<{ revision: RevisionInfo }>(`${designPath(id)}/publish`, { method: "POST", body: JSON.stringify({ version, previews }) });
+
+/** Uploads one slide preview the editor drew from its own scene; returns the URL to send with publishDesign. */
+export async function uploadDesignPreview(designId: string, blob: Blob): Promise<string> {
+  const body = new FormData();
+  body.append("file", blob, "preview.png");
+  return (await apiFetch<{ url: string }>(`${designPath(designId)}/previews`, { method: "POST", body })).url;
+}
 
 const templateDesignPath = (templateId: string) => `/canvas/templates/${encodeURIComponent(templateId)}/design`;
 /** Creates a blank design named after the template's category and attaches it, in one step on the server: if it fails, nothing is left behind. */

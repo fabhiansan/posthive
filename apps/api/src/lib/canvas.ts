@@ -465,7 +465,8 @@ export function hiddenMessage(hidden: HiddenEditable[]): string {
 }
 
 /** POST /canvas/designs/:id/publish. Only the version the editor last saved: the document, manifest, number and author are never sent. */
-export const publishBody = z.object({ version: z.number().int().min(1).max(2_000_000_000) }).strict();
+// `previews` are Studio-exported PNG URLs (one per slide) uploaded through POST /canvas/designs/:id/previews; the route checks them.
+export const publishBody = z.object({ version: z.number().int().min(1).max(2_000_000_000), previews: z.array(z.string().trim().min(1).max(2048)).max(20).optional() }).strict();
 
 /** PUT /canvas/templates/:templateId/design. */
 export const attachBody = z.object({ designId: identifier }).strict();

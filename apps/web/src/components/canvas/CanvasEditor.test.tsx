@@ -1,9 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { CanvasDocument } from "posthive-canvas";
 
-const h = vi.hoisted(() => ({ autosave: null as null | { value: unknown; save: (id: string, v: number, s: { doc: unknown; name: string }) => Promise<unknown> }, saveDesign: vi.fn() }));
+const h = vi.hoisted(() => ({
+  autosave: null as null | { value: unknown; auto?: boolean; save: (id: string, v: number, s: { doc: unknown; name: string }) => Promise<unknown> },
+  saveDesign: vi.fn(),
+  heartbeat: vi.fn(),
+  flush: vi.fn(async () => true),
+  guard: vi.fn(),
+  raster: vi.fn(),
+  draw: vi.fn(),
+  exported: undefined as Promise<Blob[]> | undefined,
+}));
 
 vi.mock("@/components/Toast", () => ({ useToast: () => ({ warning: () => {}, error: () => {}, success: () => {} }) }));
 vi.mock("@/lib/capabilities", () => ({ useCapabilities: () => ({}) }));
@@ -11,16 +20,50 @@ vi.mock("@/lib/canvas", async (orig) => ({ ...(await orig<typeof import("@/lib/c
 vi.mock("./useAutosave", () => ({
   useAutosave: (args: NonNullable<typeof h.autosave>) => {
     h.autosave = args;
-    return { info: { state: "saved", dirty: false }, retry: () => {}, reload: () => {}, flush: async () => true, version: 1, currentVersion: () => 1 };
+    return { info: { state: "saved", dirty: false, savedAt: Date.now() }, retry: () => {}, reload: () => {}, flush: h.flush, version: 1, currentVersion: () => 1 };
   },
 }));
 // Everything around the stage is out of scope here; the shell only passes its children through.
-vi.mock("./CanvasShell", () => ({ CanvasShell: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
+vi.mock("./CanvasShell", () => ({
+  CanvasShell: ({ children, footer, backHref, backLabel, onBeforeLeave }: { children: React.ReactNode; footer?: React.ReactNode; backHref?: string; backLabel?: string; onBeforeLeave?: () => Promise<boolean> }) => (
+    <>
+      <button data-testid="back" data-href={backHref ?? ""} data-label={backLabel ?? ""} onClick={() => { void onBeforeLeave?.(); }} />
+      {children}
+      {footer}
+    </>
+  ),
+}));
+vi.mock("./useFigReviewHeartbeat", () => ({ useFigReviewHeartbeat: (...a: unknown[]) => h.heartbeat(...a) }));
+vi.mock("@/components/templates/upload/FigWorkflowGuard", () => ({
+  FigWorkflowGuard: (props: { active: boolean; designId: string | null; importId: string | null }) => {
+    h.guard(props);
+    return <div data-testid="fig-guard" data-active={String(props.active)} data-design={props.designId ?? ""} data-import={props.importId ?? ""} />;
+  },
+}));
 vi.mock("./ExportMenu", () => ({ ExportMenu: () => null }));
 vi.mock("./Inspector", () => ({ Inspector: () => null }));
 vi.mock("./LayersPanel", () => ({ LayersPanel: () => null }));
-vi.mock("./PublishAction", () => ({ PublishAction: () => null }));
-vi.mock("./ReviewIndicator", () => ({ ReviewIndicator: () => null }));
+vi.mock("./SlideRasterizer", async () => {
+  const { forwardRef, useImperativeHandle } = await import("react");
+  return {
+    SlideRasterizer: forwardRef((props: { docs: readonly unknown[] }, ref) => {
+      h.raster(props);
+      useImperativeHandle(ref, () => ({ draw: h.draw }));
+      return null;
+    }),
+  };
+});
+vi.mock("./PublishAction", () => ({
+  PublishAction: ({ label = "Publish", onBackTemplate, exportPreviews }: { label?: string; onBackTemplate?: (href: string) => void; exportPreviews?: () => Promise<Blob[]> }) => (
+    <>
+      <button data-testid="export-previews" onClick={() => { h.exported = exportPreviews?.(); }} />
+      <button>{label}</button>
+      <button onClick={() => onBackTemplate?.("/templates/t1")}>Stay</button>
+    </>
+  ),
+}));
+vi.mock("./SaveDraftAction", () => ({ SaveDraftAction: () => <button>Save as Draft</button> }));
+vi.mock("./DraftSaveStatus", () => ({ DraftSaveStatus: () => <p>Saved just now</p> }));
 vi.mock("./FigImportReport", () => ({ FigImportReport: () => null }));
 vi.mock("./SaveStatus", () => ({ needsBanner: () => false, SaveBanner: () => null, SaveStatus: () => null }));
 vi.mock("./Toolbar", () => ({ Toolbar: () => null }));
@@ -32,12 +75,20 @@ import type { CanvasEngine, LoadedDesign } from "./useCanvasBootstrap";
 beforeEach(() => {
   h.autosave = null;
   h.saveDesign.mockReset().mockResolvedValue({ version: 2 });
+  h.heartbeat.mockReset();
+  h.flush.mockReset().mockResolvedValue(true);
+  h.guard.mockClear();
+  h.raster.mockClear();
+  h.draw.mockReset();
+  h.exported = undefined;
+  sessionStorage.clear();
 });
 afterEach(cleanup);
 
 const doc = (width: number): CanvasDocument => ({ schemaVersion: 1, width, height: 100, background: { color: "#fff" }, nodes: [] });
 const engine = {
   CanvasStage: ({ doc: d }: { doc: CanvasDocument }) => <span data-testid="stage" data-width={d.width} />,
+  createDocument: () => doc(100),
   createHistory: (present: unknown) => ({ present }),
   canUndo: () => false,
   canRedo: () => false,
@@ -55,6 +106,87 @@ const loaded = (document: LoadedDesign["document"], template: LoadedDesign["temp
   images: new Map(),
   missing: [],
   badApiBase: false,
+});
+
+describe("CanvasEditor footer", () => {
+  it("has Save as Draft and Next Step, and no Publish, Back or Reviews action", () => {
+    render(<CanvasEditor engine={engine} design={loaded(doc(100))} />);
+    expect(screen.getByRole("button", { name: "Save as Draft" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Next Step" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
+    expect(screen.queryByText(/Reviews/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Back/ })).toBeNull();
+    const bar = screen.getByRole("button", { name: "Save as Draft" }).closest(".card");
+    expect(bar).toBeTruthy();
+    expect(bar!.classList.contains("border-t")).toBe(false);
+  });
+
+  it("Publish draws its previews from the editor's own rasterizer, one PNG per slide in order", async () => {
+    const a = new Blob(["a"]);
+    h.draw.mockResolvedValue(new Map([[0, a]]));
+    render(<CanvasEditor engine={engine} design={loaded(doc(100))} />);
+    const docs = h.raster.mock.calls.at(-1)![0].docs as unknown[];
+    expect(docs).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("export-previews"));
+    await expect(h.exported).resolves.toEqual([a]);
+    expect(h.draw).toHaveBeenCalledWith([0], "png");
+  });
+
+  it("a slide the rasterizer did not draw fails the export", async () => {
+    h.draw.mockResolvedValue(new Map());
+    render(<CanvasEditor engine={engine} design={loaded(doc(100))} />);
+    fireEvent.click(screen.getByTestId("export-previews"));
+    await expect(h.exported).rejects.toThrow("The design preview could not be drawn.");
+  });
+
+  it("has no footer without a saved design", () => {
+    render(<CanvasEditor engine={engine} />);
+    expect(screen.queryByRole("button", { name: "Next Step" })).toBeNull();
+  });
+});
+
+describe("CanvasEditor, Back", () => {
+  const REVIEW = "/templates/upload?design=d1&step=review";
+  const back = () => screen.getByTestId("back");
+
+  it("a review return is Back to review and Stay in Studio does not move it", () => {
+    render(<CanvasEditor engine={engine} design={loaded(doc(100))} backHref={REVIEW} />);
+    expect(back().dataset.href).toBe(REVIEW);
+    expect(back().dataset.label).toBe("Back to review");
+    fireEvent.click(screen.getByRole("button", { name: "Stay" }));
+    expect(back().dataset.href).toBe(REVIEW);
+    expect(back().dataset.label).toBe("Back to review");
+    expect(h.heartbeat).toHaveBeenLastCalledWith("d1", true);
+  });
+
+  it("without a review href, Stay in Studio still points Back at the template", () => {
+    render(<CanvasEditor engine={engine} design={loaded(doc(100))} backHref="/templates/upload" />);
+    expect(back().dataset.label).toBe("Back to template upload");
+    fireEvent.click(screen.getByRole("button", { name: "Stay" }));
+    expect(back().dataset.href).toBe("/templates/t1");
+    expect(back().dataset.label).toBe("Back to template");
+    expect(h.heartbeat).toHaveBeenLastCalledWith("d1", false);
+  });
+
+  it("does not heartbeat a linked design", () => {
+    render(<CanvasEditor engine={engine} design={loaded(doc(100), { id: "t1" } as LoadedDesign["template"])} backHref={REVIEW} />);
+    expect(h.heartbeat).toHaveBeenLastCalledWith("d1", false);
+  });
+
+  it("a review backHref passes auto:false to autosave and Back does not flush (edits are discarded)", async () => {
+    render(<CanvasEditor engine={engine} design={loaded(doc(100))} backHref={REVIEW} />);
+    expect(h.autosave!.auto).toBe(false);
+    await act(async () => { fireEvent.click(back()); });
+    expect(h.flush).not.toHaveBeenCalled();
+  });
+
+  it("a non-review backHref passes auto:true and Back flushes once", async () => {
+    render(<CanvasEditor engine={engine} design={loaded(doc(100))} backHref="/templates/upload" />);
+    expect(h.autosave!.auto).toBe(true);
+    await act(async () => { fireEvent.click(back()); });
+    expect(h.flush).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("CanvasEditor, carousel by document", () => {
@@ -77,5 +209,37 @@ describe("CanvasEditor, carousel by document", () => {
 
     await h.autosave!.save("d1", 1, { doc: h.autosave!.value, name: "Imported" });
     expect(h.saveDesign.mock.calls[0][1].document).toEqual(doc(100));
+  });
+});
+
+describe("CanvasEditor, Figma import unload guard", () => {
+  const REVIEW = "/templates/upload?design=d1&step=review";
+  const seed = (designId: string, importId: string) =>
+    sessionStorage.setItem(`posthive:fig-import-session:${designId}`, JSON.stringify({ designId, importId, opened: { importId, fileName: "deck.fig", pages: [] }, pageId: null, picked: [], version: 1 }));
+  const guard = () => screen.getByTestId("fig-guard");
+
+  it("armed with reviewBack and a live bundle: active, matching ids; Back to review shows no dialog", () => {
+    seed("d1", "imp-1");
+    render(<CanvasEditor engine={engine} design={loaded(doc(100))} backHref={REVIEW} />);
+    expect(guard().dataset.active).toBe("true");
+    expect(guard().dataset.design).toBe("d1");
+    expect(guard().dataset.import).toBe("imp-1");
+
+    fireEvent.click(screen.getByTestId("back"));
+    expect(h.guard).toHaveBeenLastCalledWith(expect.objectContaining({ active: true, designId: "d1", importId: "imp-1" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("reviewBack with no bundle: the guard is inactive", () => {
+    render(<CanvasEditor engine={engine} design={loaded(doc(100))} backHref={REVIEW} />);
+    expect(guard().dataset.active).toBe("false");
+    expect(guard().dataset.import).toBe("");
+    expect(h.guard).toHaveBeenLastCalledWith(expect.objectContaining({ active: false, importId: null }));
+  });
+
+  it("a bundle outside reviewBack leaves the guard inactive", () => {
+    seed("d1", "imp-1");
+    render(<CanvasEditor engine={engine} design={loaded(doc(100))} backHref="/templates/upload" />);
+    expect(guard().dataset.active).toBe("false");
   });
 });

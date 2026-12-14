@@ -5,21 +5,26 @@ import type { CanvasDocument, CanvasNode, CanvasStageHandle, ExportOptions, Hist
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useToast } from "@/components/Toast";
 import { InlineAlert } from "@/components/InlineAlert";
+import { FigWorkflowGuard } from "@/components/templates/upload/FigWorkflowGuard";
 import type { Saved } from "@/lib/autosave";
 import { useCapabilities } from "@/lib/capabilities";
 import { STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, canvasProblem, deleteSlideAt, designDeck, documentFonts, editorFonts, ensureFonts, getDesign, isCanvasDeck, loadAsset, moveSlideBy, saveDesign, storedArt, uploadCanvasAsset, type CanvasDeck } from "@/lib/canvas";
+import { figRestore } from "@/lib/figRestore";
 import type { CanvasEngine, LoadedDesign } from "./useCanvasBootstrap";
 import { CanvasShell } from "./CanvasShell";
 import { ExportMenu } from "./ExportMenu";
 import { Inspector } from "./Inspector";
 import { LayersPanel } from "./LayersPanel";
 import { PublishAction } from "./PublishAction";
-import { ReviewIndicator } from "./ReviewIndicator";
-import { needsBanner, SaveBanner, SaveStatus } from "./SaveStatus";
+import { SlideRasterizer, type RasterHandle } from "./SlideRasterizer";
+import { DraftSaveStatus } from "./DraftSaveStatus";
+import { SaveDraftAction } from "./SaveDraftAction";
+import { needsBanner, SaveBanner } from "./SaveStatus";
 import { FigImportReport } from "./FigImportReport";
 import { SlideNavigator } from "./SlideNavigator";
 import { Toolbar } from "./Toolbar";
 import { useAutosave } from "./useAutosave";
+import { useFigReviewHeartbeat } from "./useFigReviewHeartbeat";
 
 const TITLE = "Untitled design";
 const ZOOM_STEP = 1.25;
@@ -74,6 +79,18 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
   const fonts = useMemo(() => editorFonts(), []);
 
   const deck = history.present;
+  const raster = useRef<RasterHandle>(null);
+  // Publish's previews: drawn from this editor's own scene, one PNG per slide in order.
+  const exportPreviews = useCallback(async () => {
+    if (!raster.current) throw new Error("The design preview could not be drawn.");
+    const docs = deck.slides;
+    const blobs = await raster.current.draw(docs.map((_, i) => i), "png");
+    return docs.map((_, i) => {
+      const b = blobs.get(i);
+      if (!b) throw new Error("The design preview could not be drawn.");
+      return b;
+    });
+  }, [deck]);
   const active = Math.min(at, deck.slides.length - 1);
   const doc = deck.slides[active];
   // Undo can remove the selected layer; then nothing is selected.
@@ -81,6 +98,10 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
   const selectedId = selected?.id ?? null;
 
   // ── Saving (a saved design only) ──────────────────────────────────────────
+  // Reached from the wizard's Review step: Back to review wins over Stay in Studio's template Back.
+  const reviewBack = !!backHref?.startsWith("/templates/upload?design=") && backHref.includes("step=review");
+  // Studio opened from Figma Review keeps the import alive: only a tab unload is guarded here (Back to Review is internal).
+  const figImportId = reviewBack && design ? figRestore.read(design.id)?.importId ?? null : null;
   /** Reload latest after a conflict: the server's version replaces everything here, history included. */
   const onReload = useCallback(
     (next: Saved<CanvasDeck>) => {
@@ -92,10 +113,11 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
     [createHistory],
   );
   // Stable: the autosave makes its controller when this changes, so it is memoized on the loaded design (never rebuilt per render).
-  const savedItem = useMemo(
-    () => (design ? { id: design.id, version: design.version, name: design.name, value: initialDeck } : undefined),
-    [design, initialDeck],
-  );
+  const savedItem = useMemo(() => {
+    if (!design) return undefined;
+    const storedAt = design.updatedAt ? Date.parse(design.updatedAt) : NaN;
+    return { id: design.id, version: design.version, name: design.name, value: initialDeck, savedAt: Number.isNaN(storedAt) ? undefined : storedAt };
+  }, [design, initialDeck]);
   const autosave = useAutosave<CanvasDeck>({
     item: savedItem,
     value: deck,
@@ -106,12 +128,18 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
       return { version: latest.version, doc: designDeck(latest.document, carousel ? (latest.template?.slides ?? 2) : 1), name: latest.name };
     },
     onReload,
+    auto: !reviewBack, // from Figma Review: edits wait for Save as Draft / Publish, and Back discards them
   });
+  const saveBlocked = ["saving", "retrying", "failed", "rejected", "conflict", "deleted", "archived", "forbidden", "session"].includes(autosave.info.state);
   // The latest published revision, which a Publish in this editor replaces. Reload latest does not change it: revisions only grow.
   const [revision, setRevision] = useState(design?.latestRevision ?? null);
+  // After Stay in Studio, Back goes to the template's page, or the library when there is none (not kept across reloads).
+  const [templateBack, setTemplateBack] = useState<string | null>(null);
+  useFigReviewHeartbeat(design?.id, !!design && !design.template && reviewBack);
 
-  /** "Back to the dashboard": save first; if that cannot be done, ask before throwing the changes away. */
+  /** "Back to the dashboard": save first; if that cannot be done, ask before throwing the changes away. From Figma Review, Back discards unsaved edits by design. */
   const beforeLeave = async () => {
+    if (reviewBack) return true;
     if (await autosave.flush()) return true;
     return new Promise<boolean>((resolve) => setLeaving(() => resolve));
   };
@@ -303,10 +331,10 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
     <>
       <CanvasShell
         title={name}
-        backHref={backHref}
+        backHref={reviewBack ? backHref : templateBack ?? backHref}
+        backLabel={reviewBack ? "Back to review" : templateBack ? "Back to template" : backHref?.startsWith("/templates/upload") ? "Back to template upload" : undefined}
         onRename={design ? rename : undefined}
         nameMaxLength={LIMITS.designName.max}
-        status={design ? <SaveStatus info={autosave.info} onRetry={autosave.retry} /> : undefined}
         banner={design ? (
           <>
             <FigImportReport designId={design.id} />
@@ -337,24 +365,36 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
           />
         }
         actions={
-          <>
-            {design && <ReviewIndicator beforeLeave={beforeLeave} />}
-            {design && (
-              <PublishAction
-                designId={design.id}
-                template={design.template}
-                revision={revision}
-                version={autosave.version}
-                dirty={autosave.info.dirty}
-                deck={deck}
-                analyse={editableLayers}
-                flush={autosave.flush}
-                currentVersion={autosave.currentVersion}
-                onPublished={setRevision}
-              />
-            )}
-            <ExportMenu width={doc.width} height={doc.height} busy={exporting} onExport={onExport} />
-          </>
+          <ExportMenu width={doc.width} height={doc.height} busy={exporting} onExport={onExport} />
+        }
+        footer={
+          design ? (
+            <div className="card flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-5 py-3">
+              <DraftSaveStatus info={autosave.info} />
+              <div className="flex flex-wrap items-center gap-2">
+                <SaveDraftAction flush={autosave.flush} disabled={saveBlocked} stay showIcon={false} className="h-9 border-neutral-600 px-3 type-body-m-s text-neutral-600" />
+                <PublishAction
+                  designId={design.id}
+                  template={design.template}
+                  revision={revision}
+                  version={autosave.version}
+                  dirty={autosave.info.dirty}
+                  deck={deck}
+                  analyse={editableLayers}
+                  flush={autosave.flush}
+                  currentVersion={autosave.currentVersion}
+                  exportPreviews={exportPreviews}
+                  onPublished={setRevision}
+                  onBackTemplate={reviewBack ? () => setTemplateBack(null) : setTemplateBack}
+                  label="Next Step"
+                  variant="default"
+                  icon={false}
+                  hideRevision
+                  className="h-5 p-5 type-body-m-s"
+                />
+              </div>
+            </div>
+          ) : undefined
         }
         layers={
           <LayersPanel
@@ -407,6 +447,7 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
               className="absolute inset-0 touch-none overflow-hidden outline-none data-[panning]:cursor-grab"
             />
           </div>
+          <SlideRasterizer ref={raster} engine={engine} docs={deck.slides} images={images} fonts={fonts} />
           {carousel && (
             <SlideNavigator
               engine={engine}
@@ -440,6 +481,16 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
           setLeaving(null);
         }}
       />
+
+      {design && (
+        <FigWorkflowGuard
+          active={figImportId !== null}
+          designId={design.id}
+          templateId={design.template?.id ?? null}
+          importId={figImportId}
+          onReleased={() => {}}
+        />
+      )}
     </>
   );
 }

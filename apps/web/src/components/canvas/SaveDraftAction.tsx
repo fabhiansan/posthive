@@ -17,7 +17,20 @@ export const DESIGNS_HREF = "/canvas";
  * then leaves. `flush()` resolves true only when nothing is unsaved, so the toast and the move happen only then. When it cannot
  * (a lost connection, a conflict, an ended session, an archived design) it says so, stays on the page, and keeps every change.
  */
-export function SaveDraftAction({ flush, disabled = false }: { flush: () => Promise<boolean>; disabled?: boolean }) {
+export function SaveDraftAction({
+  flush,
+  disabled = false,
+  stay = false,
+  showIcon = true,
+  className,
+}: {
+  flush: () => Promise<boolean>;
+  disabled?: boolean;
+  /** Stay in the editor after the save instead of leaving for My designs. */
+  stay?: boolean;
+  showIcon?: boolean;
+  className?: string;
+}) {
   const router = useRouter();
   const toast = useToast();
   const [saving, setSaving] = useState(false);
@@ -29,8 +42,11 @@ export function SaveDraftAction({ flush, disabled = false }: { flush: () => Prom
     setFailed(false);
     try {
       if (await flush()) {
-        toast.success("Design draft saved. Find it under My designs.");
-        router.push(DESIGNS_HREF);
+        if (stay) toast.success("Draft saved.");
+        else {
+          toast.success("Design draft saved. Find it under My designs.");
+          router.push(DESIGNS_HREF);
+        }
       } else {
         setFailed(true);
       }
@@ -46,16 +62,17 @@ export function SaveDraftAction({ flush, disabled = false }: { flush: () => Prom
       <Button
         size="sm"
         variant="secondary"
+        className={className}
         onClick={() => void save()}
         disabled={disabled || saving}
         title="Save design as draft (Canvas). It doesn't create a post or send it for review."
       >
-        <SaveIcon /> <span className="max-sm:sr-only">{saving ? "Saving…" : "Save as draft"}</span>
+        {showIcon && <SaveIcon />} <span className={showIcon ? "max-sm:sr-only" : undefined}>{saving ? "Saving…" : "Save as Draft"}</span>
         <span className="sr-only"> (Canvas design draft: no post is created and nothing is sent for review)</span>
       </Button>
       {failed && (
         <InlineAlert tone="danger" role="alert" className="fixed top-16 right-3 z-50 max-w-sm shadow-md" title="Your draft was not saved">
-          Your changes are still here. Check the message in the top bar, then try again.
+          Your changes are still here. Check the save status, then try again.
         </InlineAlert>
       )}
     </>

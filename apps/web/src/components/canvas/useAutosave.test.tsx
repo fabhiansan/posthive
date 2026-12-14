@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 // The generalized useAutosave: it connects ONE saved design to the real autosave controller (lib/autosave.ts, tested on its own).
 // This pins the parts the generalization added or could have broken: the two calls (save, fetchLatest) are passed in and read
 // when a save runs; the controller is made once per design and not per render; the designer's document and a Marketing design's
@@ -59,6 +59,15 @@ describe("useAutosave: one saved design", () => {
     expect(save).not.toHaveBeenCalled();
   });
 
+  it("shows the seeded last-save time at once, keeps it while editing, and replaces it only when a save is confirmed", async () => {
+    const { result, rerender, props } = mount({}, { ...saved(), savedAt: 1234 });
+    expect(result.current.info).toEqual({ state: "saved", dirty: false, savedAt: 1234 });
+    rerender({ ...props, value: { nodes: ["a", "b"] } });
+    expect(result.current.info).toMatchObject({ state: "dirty", dirty: true, savedAt: 1234 });
+    await flushSave();
+    expect(result.current.info.savedAt).toBeGreaterThan(1234);
+  });
+
   it("saves a changed value after the debounce, as (id, the version it was based on, the value and name), and adopts the new version", async () => {
     const { result, rerender, save, props } = mount();
     rerender({ ...props, value: { nodes: ["a", "b"] } });
@@ -69,7 +78,7 @@ describe("useAutosave: one saved design", () => {
     expect(save).toHaveBeenCalledWith("d1", 1, { doc: { nodes: ["a", "b"] }, name: "Spring" });
     expect(result.current.version).toBe(2);
     expect(result.current.currentVersion()).toBe(2);
-    expect(result.current.info).toEqual({ state: "saved", dirty: false });
+    expect(result.current.info).toEqual({ state: "saved", dirty: false, savedAt: expect.any(Number) });
   });
 
   it("a rename alone is a change too, and goes out with the unchanged value", async () => {
@@ -290,5 +299,34 @@ describe("useAutosave: the designer editor's own wiring", () => {
     expect(saveDesign).toHaveBeenCalledWith("d1", { version: 1, document: { nodes: ["a", "mine"] }, name: "Spring" });
     expect(result.current.version).toBe(2);
     expect(await fetchLatest("d1")).toEqual({ version: 7, doc: { nodes: ["theirs"] }, name: "Theirs" });
+  });
+});
+
+describe("useAutosave: auto:false (a Studio opened from Figma Review)", () => {
+  it("no debounce save, tab-hide sends nothing, flush sends, and dirty is still reported to the registry", async () => {
+    const { result, rerender, save, props } = mount({ auto: false });
+    rerender({ ...props, auto: false, value: { nodes: ["a", "b"] } });
+    expect(result.current.info.dirty).toBe(true);
+    expect(h.unsaved).toHaveBeenLastCalledWith("canvas-design", true);
+
+    await flushSave(); // well past the debounce
+    expect(save).not.toHaveBeenCalled();
+
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    expect(save).not.toHaveBeenCalled();
+    expect(result.current.info.dirty).toBe(true);
+
+    await act(async () => {
+      await result.current.flush();
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith("d1", 1, { doc: { nodes: ["a", "b"] }, name: "Spring" });
+    expect(result.current.info.dirty).toBe(false);
+    expect(h.unsaved).toHaveBeenLastCalledWith("canvas-design", false);
   });
 });

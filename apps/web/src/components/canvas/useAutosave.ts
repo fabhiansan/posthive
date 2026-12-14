@@ -12,6 +12,8 @@ interface SavedItem<D> {
   name: string;
   /** The value being edited and compared: a designer's document, or a Marketing design's list of changes. */
   value: D;
+  /** When the server last stored it (epoch ms), so a freshly opened design shows its real last save. Omit when unknown. */
+  savedAt?: number;
 }
 
 /**
@@ -41,6 +43,7 @@ export function useAutosave<D>({
   save,
   fetchLatest,
   onReload,
+  auto,
 }: {
   item: SavedItem<D> | undefined;
   value: D;
@@ -50,10 +53,12 @@ export function useAutosave<D>({
   /** The design as the server has it now (asked after a 409). */
   fetchLatest(id: string): Promise<Saved<D>>;
   onReload(next: Saved<D>): void;
+  /** Default true. False for a session whose edits wait for an explicit commit: no debounce, no save on tab-hide, no drain on leave. */
+  auto?: boolean;
 }) {
   const toast = useToast();
   const controller = useRef<Autosave<D> | null>(null);
-  const [info, setInfo] = useState<AutosaveInfo>({ state: "saved", dirty: false });
+  const [info, setInfo] = useState<AutosaveInfo>({ state: "saved", dirty: false, ...(item?.savedAt !== undefined && { savedAt: item.savedAt }) });
   // The version the server last confirmed, for the page to compare with the latest published revision.
   const [version, setVersion] = useState(item?.version ?? 0);
   // The latest functions, so the controller (made once per design) never calls a stale one.
@@ -63,8 +68,9 @@ export function useAutosave<D>({
   useEffect(() => {
     if (!item) return;
     const c: Autosave<D> = createAutosave<D>(
-      { version: item.version, doc: item.value, name: item.name },
+      { version: item.version, doc: item.value, name: item.name, savedAt: item.savedAt },
       {
+        auto,
         save: (version, snapshot) => calls.current.save(item.id, version, snapshot),
         fetchLatest: () => calls.current.fetchLatest(item.id),
         onState: (next) => {
@@ -96,16 +102,17 @@ export function useAutosave<D>({
       e.preventDefault();
       e.returnValue = ""; // some browsers need this for the prompt
     };
-    const hide = () => {
+    // An explicit-commit session keeps its edits on tab-hide; only Save as Draft / Publish may persist them.
+    const hide = auto === false ? undefined : () => {
       if (document.visibilityState === "hidden") void controller.current?.flush();
     };
     window.addEventListener("beforeunload", warn);
-    document.addEventListener("visibilitychange", hide);
+    if (hide) document.addEventListener("visibilitychange", hide);
     return () => {
       window.removeEventListener("beforeunload", warn);
-      document.removeEventListener("visibilitychange", hide);
+      if (hide) document.removeEventListener("visibilitychange", hide);
     };
-  }, [item]);
+  }, [item, auto]);
 
   const retry = useCallback(() => controller.current?.retry(), []);
   const flush = useCallback(() => controller.current?.flush() ?? Promise.resolve(true), []);
