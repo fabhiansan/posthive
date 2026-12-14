@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../prisma.js";
+import { lockDesign } from "../canvasLock.js";
 import type { StorageAdapter } from "../storage.js";
 import { CANVAS_PRIVATE_DIR } from "../canvasAssets.js";
 import { DEFAULT_DESIGN_NAME, designName } from "../canvas.js";
@@ -12,6 +13,8 @@ const MAX_WARNING_ROWS = 200;
 
 export interface PersistImportedDesignResult {
   designId: string;
+  /** 1 for a new design, the old version + 1 after a replace. */
+  version: number;
   warnings: ImportWarning[];
   warningSummary: WarningSummary;
   counts: ConversionCounts;
@@ -33,6 +36,40 @@ async function rollback(created: Array<{ id: string; storageRef: string }>, stor
   if (created.length === 0) return;
   await prisma.designAsset.deleteMany({ where: { id: { in: created.map((row) => row.id) } } }).catch(() => undefined);
   await Promise.all(created.map((row) => storage.delete(row.storageRef).catch(() => undefined)));
+}
+
+/**
+ * Replaces the document of one design, all behind the design's row lock (the lock attach and publish take): an unlinked draft
+ * with no revision that this person imported, at exactly the version the caller saw. Throws before writing when any of it fails.
+ */
+async function replaceDesign(
+  workspaceId: string,
+  userId: string,
+  target: { designId: string; version: number },
+  document: Prisma.InputJsonObject,
+  record?: (tx: Prisma.TransactionClient, row: { designId: string; version: number }) => Promise<void>,
+): Promise<{ designId: string; version: number }> {
+  const conflict = () => new FigNativeError("VERSION_CONFLICT", 409, "This design was changed somewhere else.");
+  return prisma.$transaction(async (tx) => {
+    const notFound = () => new FigNativeError("DESIGN_NOT_FOUND", 404, "Design not found");
+    if (!(await lockDesign(tx, target.designId, workspaceId))) throw notFound();
+    const row = await tx.design.findFirst({
+      where: { id: target.designId, workspaceId, kind: "template" },
+      select: { version: true, createdByUserId: true, template: { select: { id: true } }, _count: { select: { revisions: true } } },
+    });
+    if (!row || row.createdByUserId !== userId) throw notFound();
+    if (row.template) throw new FigNativeError("DESIGN_LINKED", 409, "This design is attached to a template, so it cannot be replaced by an import.");
+    if (row._count.revisions > 0) throw new FigNativeError("DESIGN_PUBLISHED", 409, "This design has a published revision, so it cannot be replaced by an import.");
+    if (row.version !== target.version) throw conflict();
+    const { count } = await tx.design.updateMany({
+      where: { id: target.designId, workspaceId, kind: "template", version: target.version, createdByUserId: userId },
+      data: { document, version: { increment: 1 } },
+    });
+    if (count !== 1) throw conflict();
+    const saved = { designId: target.designId, version: target.version + 1 };
+    await record?.(tx, saved); // a throw rolls the replace back
+    return saved;
+  });
 }
 
 /** One summary for all plans: the numbers add up, a code's counts add up. */
@@ -60,6 +97,13 @@ export async function persistImportedDesign(input: {
   userId: string;
   plans: ConversionPlan[];
   storage: StorageAdapter;
+  /** Replace the document of the design an earlier import made (its name stays) instead of creating one. */
+  replace?: { designId: string; version: number };
+  /**
+   * Called inside the design's own transaction after the write (create or replace) with exactly what persist then returns; a
+   * throw undoes the design write (and the assets are cleaned up). Used to store the idempotent result atomically.
+   */
+  record?: (tx: Prisma.TransactionClient, saved: PersistImportedDesignResult) => Promise<void>;
 }): Promise<PersistImportedDesignResult> {
   const { plans } = input;
   if (plans.length === 0) throw new FigNativeError("FIG_CONVERT_FAILED", 422, "There is no frame to import.");
@@ -110,29 +154,10 @@ export async function persistImportedDesign(input: {
   const { warnings, added, nodeCount, slideIds } = built;
   const stored = built.art as unknown as Prisma.InputJsonObject;
 
-  const name = designName.safeParse(plans[0].frame.name.trim());
-  let designId: string;
-  try {
-    const design = await prisma.design.create({
-      data: {
-        workspaceId: input.workspaceId,
-        kind: "template",
-        name: name.success ? name.data : DEFAULT_DESIGN_NAME,
-        document: stored,
-        createdByUserId: input.userId,
-      },
-      select: { id: true },
-    });
-    designId = design.id;
-  } catch (error) {
-    await rollback(created, input.storage);
-    throw error;
-  }
-
+  // Everything the caller reports except the design's identity: known before the write, so `record` can store the full answer.
   const merged = mergePlans(plans);
   const { total, ...warningSummary } = summarize(merged.summary, added, warnings.length);
-  return {
-    designId,
+  const report = {
     warnings: warnings.slice(0, MAX_WARNING_ROWS),
     warningSummary,
     counts: { ...merged.counts, convertedNodes: nodeCount, warningCount: total },
@@ -140,4 +165,36 @@ export async function persistImportedDesign(input: {
     documentNodeCount: nodeCount,
     slideIds,
   };
+  const { record: callerRecord } = input;
+  const record = callerRecord && ((tx: Prisma.TransactionClient, row: { designId: string; version: number }) => callerRecord(tx, { ...row, ...report }));
+
+  const name = designName.safeParse(plans[0].frame.name.trim());
+  let designId: string;
+  let version = 1;
+  try {
+    if (input.replace) {
+      ({ designId, version } = await replaceDesign(input.workspaceId, input.userId, input.replace, stored, record));
+    } else {
+      const data = {
+        workspaceId: input.workspaceId,
+        kind: "template",
+        name: name.success ? name.data : DEFAULT_DESIGN_NAME,
+        document: stored,
+        createdByUserId: input.userId,
+      };
+      const design = record
+        ? await prisma.$transaction(async (tx) => {
+            const row = await tx.design.create({ data, select: { id: true } });
+            await record(tx, { designId: row.id, version: 1 });
+            return row;
+          })
+        : await prisma.design.create({ data, select: { id: true } });
+      designId = design.id;
+    }
+  } catch (error) {
+    await rollback(created, input.storage);
+    throw error;
+  }
+
+  return { designId, version, ...report };
 }

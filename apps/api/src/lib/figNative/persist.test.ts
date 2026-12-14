@@ -10,12 +10,16 @@ const h = vi.hoisted(() => ({
   failCreate: false,
   failDesign: false,
   prepared: true,
+  // The one design a replace targets (null = no such design); the fake lock and update below read and write it.
+  target: null as null | { id: string; workspaceId: string; createdByUserId: string | null; version: number; name: string; document: unknown; template: { id: string } | null; revisions: number },
+  lockRows: true,
+  failUpdateCount: false,
   upload: vi.fn(async () => "/uploads/private/asset.png"),
   remove: vi.fn(async () => {}),
 }));
 
-vi.mock("../prisma.js", () => ({
-  prisma: {
+vi.mock("../prisma.js", () => {
+  const prisma: Record<string, unknown> = {
     designAsset: {
       create: async ({ data, select }: { data: Record<string, unknown>; select: unknown }) => {
         if (h.failCreate) throw new Error("db down");
@@ -32,9 +36,38 @@ vi.mock("../prisma.js", () => ({
         h.designs.push({ data });
         return { id: "design-1" };
       },
+      findFirst: async ({ where }: { where: { id: string; workspaceId: string; kind: string } }) => {
+        const t = h.target;
+        if (!t || t.id !== where.id || t.workspaceId !== where.workspaceId || where.kind !== "template") return null;
+        return { version: t.version, createdByUserId: t.createdByUserId, template: t.template, _count: { revisions: t.revisions } };
+      },
+      updateMany: async ({ where, data }: { where: { id: string; workspaceId: string; kind: string; version: number; createdByUserId: string }; data: { document: unknown; version: { increment: number } } }) => {
+        const t = h.target;
+        if (h.failUpdateCount || !t || t.id !== where.id || t.workspaceId !== where.workspaceId || where.kind !== "template" || t.version !== where.version || t.createdByUserId !== where.createdByUserId) return { count: 0 };
+        t.document = data.document;
+        t.version += data.version.increment;
+        return { count: 1 };
+      },
     },
-  },
-}));
+    // The fake transaction rolls back what a design write changed (rows created, the target's document and version) when `fn` throws.
+    $transaction: async (fn: (tx: unknown) => unknown) => {
+      const designs = h.designs.length;
+      const before = h.target && { document: h.target.document, version: h.target.version };
+      try {
+        return await fn({
+          design: prisma.design,
+          // lockDesign's `SELECT ... FOR UPDATE`: a row when the design is in this workspace.
+          $queryRaw: async (_strings: unknown, id: string, workspaceId: string) => (h.lockRows && h.target?.id === id && h.target.workspaceId === workspaceId ? [{ id }] : []),
+        });
+      } catch (error) {
+        h.designs.length = designs;
+        if (h.target && before) Object.assign(h.target, before);
+        throw error;
+      }
+    },
+  };
+  return { prisma };
+});
 
 vi.mock("./assets.js", () => ({
   prepareExtractedAsset: async () => {
@@ -111,6 +144,9 @@ beforeEach(() => {
   h.failCreate = false;
   h.failDesign = false;
   h.prepared = true;
+  h.target = null;
+  h.lockRows = true;
+  h.failUpdateCount = false;
   h.upload.mockClear();
   h.remove.mockClear();
 });
@@ -327,6 +363,151 @@ describe("persistImportedDesign", () => {
       const odd = frame(2);
       odd.document = { ...odd.document, width: 200 };
       expect(() => buildImportArt([frame(1), odd], new Map())).toThrowError(expect.objectContaining({ code: "FIG_CONVERT_FAILED" }));
+    });
+  });
+
+  describe("replace: the document of the design an earlier import made", () => {
+    const OLD_DOC = { schemaVersion: 1, old: true };
+    const target = (overrides: Partial<NonNullable<typeof h.target>> = {}) => {
+      h.target = { id: "design-9", workspaceId: "ws-1", createdByUserId: "user-1", version: 4, name: "My kept name", document: OLD_DOC, template: null, revisions: 0, ...overrides };
+      return h.target;
+    };
+    const frameN = (n: number) => {
+      const p = plan();
+      p.frame = { ...p.frame, id: `${n}:1`, name: `Slide frame ${n}` };
+      return p;
+    };
+    const replace = (plans = [plan()], version = 4, designId = "design-9") => persistImportedDesign({ workspaceId: "ws-1", userId: "user-1", plans, storage, replace: { designId, version } });
+    const untouched = () => {
+      expect(h.designs).toHaveLength(0);
+      expect(h.target?.document).toBe(OLD_DOC);
+      expect(h.target?.version).toBe(4);
+      expect(h.deleted).toEqual([["asset-1"]]); // only the new asset is rolled back
+      expect(h.remove).toHaveBeenCalledWith("/uploads/private/asset.png");
+      expect(h.remove).toHaveBeenCalledTimes(1);
+    };
+
+    it("replaces the document at the version the caller saw, keeps the id and name, and answers version + 1", async () => {
+      const t = target();
+      const result = await replace();
+      expect(result).toMatchObject({ designId: "design-9", version: 5 });
+      expect(h.designs).toHaveLength(0); // no second Design row
+      expect(t.version).toBe(5);
+      expect(t.name).toBe("My kept name");
+      const document = t.document as { nodes: Array<Record<string, unknown>> };
+      expect(document).not.toBe(OLD_DOC);
+      expect(document.nodes[0]).toMatchObject({ assetId: "asset-1" });
+      expect(h.deleted).toEqual([]);
+    });
+
+    it("a created design is version 1", async () => {
+      expect((await persistImportedDesign({ workspaceId: "ws-1", userId: "user-1", plans: [plan()], storage })).version).toBe(1);
+    });
+
+    it("a stale version is VERSION_CONFLICT; the old document stays and the new assets are rolled back", async () => {
+      target();
+      await expect(replace([plan()], 3)).rejects.toMatchObject({ code: "VERSION_CONFLICT", status: 409 });
+      untouched();
+    });
+
+    it("an update that matches no row is VERSION_CONFLICT too, never a silent success", async () => {
+      target();
+      h.failUpdateCount = true;
+      await expect(replace()).rejects.toMatchObject({ code: "VERSION_CONFLICT", status: 409 });
+      untouched();
+    });
+
+    const refusals: Array<[string, Partial<NonNullable<typeof h.target>>, string, number]> = [
+      ["linked to a template", { template: { id: "tpl-1" } }, "DESIGN_LINKED", 409],
+      ["has a published revision", { revisions: 1 }, "DESIGN_PUBLISHED", 409],
+      ["made by someone else", { createdByUserId: "user-2" }, "DESIGN_NOT_FOUND", 404],
+      ["in another workspace", { workspaceId: "ws-2" }, "DESIGN_NOT_FOUND", 404],
+    ];
+    for (const [label, overrides, code, status] of refusals) {
+      it(`refuses a design ${label} without writing, and rolls back the new assets`, async () => {
+        target(overrides);
+        await expect(replace()).rejects.toMatchObject({ code, status });
+        expect(h.target?.document).toBe(OLD_DOC);
+        expect(h.target?.version).toBe(4);
+        expect(h.deleted).toEqual([["asset-1"]]);
+        expect(h.remove).toHaveBeenCalledWith("/uploads/private/asset.png");
+      });
+    }
+
+    it("refuses a design that does not exist (or is not a template design: the lock finds no row)", async () => {
+      await expect(replace()).rejects.toMatchObject({ code: "DESIGN_NOT_FOUND", status: 404 });
+      target();
+      h.lockRows = false;
+      await expect(replace()).rejects.toMatchObject({ code: "DESIGN_NOT_FOUND", status: 404 });
+      expect(h.target?.document).toBe(OLD_DOC);
+    });
+
+    it("turns a single design into a deck, and a deck back into a single frame", async () => {
+      const t = target({ document: { schemaVersion: 1 } });
+      const deck = await replace([frameN(1), frameN(2), frameN(3)]);
+      expect(deck).toMatchObject({ version: 5, slideIds: ["slide-1", "slide-2", "slide-3"] });
+      expect(t.document).toMatchObject({ schemaVersion: 2, format: "carousel" });
+      const single = await replace([frameN(1)], 5);
+      expect(single).toMatchObject({ designId: "design-9", version: 6, slideIds: [] });
+      expect(t.document).toMatchObject({ schemaVersion: 1 });
+      // the editor that still holds version 4 is refused on its next save
+      await expect(replace([plan()], 4)).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+    });
+
+    it("keeps the per-asset warning when an image cannot be prepared, and still replaces", async () => {
+      const t = target();
+      h.prepared = false;
+      const result = await replace();
+      expect(result.assets).toEqual({ saved: 0, failed: 1 });
+      expect(result.warnings.map((w) => w.code)).toContain("image-store-failed");
+      expect(t.version).toBe(5);
+    });
+  });
+
+  describe("record: the idempotent result is stored in the design's own transaction", () => {
+    const savedShape = (designId: string, version: number) => ({ designId, version, slideIds: [], assets: { saved: 1, failed: 0 }, documentNodeCount: 1 });
+    const recorder = (fn: () => void = () => {}) =>
+      vi.fn(async (_tx: unknown, _saved: unknown) => {
+        fn();
+      });
+
+    it("a create calls record once, inside the transaction, with the saved design and the report", async () => {
+      const record = recorder();
+      const result = await persistImportedDesign({ workspaceId: "ws-1", userId: "user-1", plans: [plan()], storage, record });
+      expect(record).toHaveBeenCalledOnce();
+      expect(record.mock.calls[0][0]).toHaveProperty("design");
+      expect(record.mock.calls[0][1]).toMatchObject(savedShape("design-1", 1));
+      expect(record.mock.calls[0][1]).toEqual(result);
+      expect(h.designs).toHaveLength(1);
+    });
+
+    it("a create whose record throws leaves no design and cleans up the uploaded assets", async () => {
+      const record = recorder(() => {
+        throw new Error("operation lost");
+      });
+      await expect(persistImportedDesign({ workspaceId: "ws-1", userId: "user-1", plans: [plan()], storage, record })).rejects.toThrow("operation lost");
+      expect(h.designs).toHaveLength(0);
+      expect(h.deleted).toEqual([["asset-1"]]);
+      expect(h.remove).toHaveBeenCalledWith("/uploads/private/asset.png");
+    });
+
+    it("a replace calls record after the version increment, and its throw rolls the replace back", async () => {
+      const OLD = { schemaVersion: 1, old: true };
+      const t = (h.target = { id: "design-9", workspaceId: "ws-1", createdByUserId: "user-1", version: 4, name: "n", document: OLD, template: null, revisions: 0 });
+      const seen: number[] = [];
+      const record = recorder(() => seen.push(t.version));
+      const done = await persistImportedDesign({ workspaceId: "ws-1", userId: "user-1", plans: [plan()], storage, replace: { designId: "design-9", version: 4 }, record });
+      expect(seen).toEqual([5]); // already incremented when record runs
+      expect(record.mock.calls[0][1]).toMatchObject(savedShape("design-9", 5));
+      expect(done.version).toBe(5);
+
+      const failing = recorder(() => {
+        throw new Error("operation lost");
+      });
+      await expect(persistImportedDesign({ workspaceId: "ws-1", userId: "user-1", plans: [plan()], storage, replace: { designId: "design-9", version: 5 }, record: failing })).rejects.toThrow("operation lost");
+      expect(t.version).toBe(5);
+      expect(h.deleted).toEqual([["asset-2"]]); // the second replace's new asset only
+      expect(h.remove).toHaveBeenCalledTimes(1);
     });
   });
 

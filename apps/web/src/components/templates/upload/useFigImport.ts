@@ -14,6 +14,7 @@ import {
   type FigImportOpened,
   type FigImportReport,
 } from "@/lib/canvas";
+import { figRestore, type FigRestoreBundle } from "@/lib/figRestore";
 import { CONVERT_DEADLINE_MS, EXPIRED, figProblem, mb, moveId, MAX_FRAMES, refusalCode, selectAllIds } from "@/lib/template-upload";
 
 const HEARTBEAT_MS = 20_000;
@@ -24,8 +25,11 @@ export type FigPhase = "idle" | "uploading" | "loadingFrames" | "converting";
 /**
  * The .fig import of the Upload Template wizard. Every request carries the signal of one controller and a generation number,
  * so a late answer is dropped. The server session lives from the upload to the convert: it is released on discard, on unmount
- * and when the page is hidden, and a heartbeat keeps it alive. ANY convert attempt ends it on the server, so a failed or
+ * and when the page is hidden, and a heartbeat keeps it alive. A plain convert attempt ends it on the server, so a failed or
  * stopped convert leaves `lost` set: "Try again" uploads the kept File again and restores the frames that still exist.
+ * A Review convert (`keepSession`) keeps the session on success AND on failure (the picks stay, a retry replays the stored result,
+ * unless the server says the session is gone). It is reopened from Studio: `handOff()` must run before navigating to Studio so the
+ * unmount does not delete it, and `restore()` reopens it from the sessionStorage bundle (`lib/figRestore.ts`).
  */
 export function useFigImport() {
   const [file, setFile] = useState<File | null>(null);
@@ -44,6 +48,8 @@ export function useFigImport() {
   const session = useRef<string | null>(null);
   const timedOut = useRef(false);
   const remembered = useRef<{ pageId: string | null; picked: string[] }>({ pageId: null, picked: [] });
+  const bundleDesign = useRef<string | null>(null); // set by restore(): the bundle that must forget a session the server dropped
+  const restored = useRef(false);
 
   const begin = () => {
     controller.current?.abort();
@@ -65,8 +71,16 @@ export function useFigImport() {
     setPicked([]);
   };
 
+  const expired = () => {
+    clearSession();
+    setLost(true);
+    setError(EXPIRED);
+    if (bundleDesign.current) figRestore.clearSession(bundleDesign.current);
+  };
+
   useEffect(() => {
     const onHide = () => {
+      if (restored.current) return; // a Review reopened from Studio is a live session the user may come back to; the server's TTL ends it
       const id = session.current;
       session.current = null;
       if (id) cancelFigImportKeepalive(id);
@@ -89,11 +103,7 @@ export function useFigImport() {
       pending = true;
       heartbeatFigImport(sessionId)
         .catch((err: unknown) => {
-          if ((err as { status?: number } | null)?.status === 404) {
-            clearSession();
-            setLost(true);
-            setError(EXPIRED);
-          }
+          if ((err as { status?: number } | null)?.status === 404) expired();
         })
         .finally(() => { pending = false; });
     }, HEARTBEAT_MS);
@@ -149,9 +159,9 @@ export function useFigImport() {
       if (stale(gen)) return false;
       setPhase("idle");
       setPageId(null);
-      if (refusalCode(err) === "FIG_NOT_FOUND") {
-        clearSession();
-        setLost(true);
+      if (refusalCode(err) === "FIG_NOT_FOUND" || (err as { status?: number } | null)?.status === 404) {
+        expired();
+        return false;
       }
       setError(figProblem(err, "The frames of that page could not be read."));
       return false;
@@ -163,6 +173,8 @@ export function useFigImport() {
     if (!file || phase !== "idle") return false;
     const keep = remembered.current;
     remembered.current = { pageId: null, picked: [] };
+    restored.current = false;
+    bundleDesign.current = null;
     const { gen, signal } = begin();
     setPhase("uploading");
     setSent({ loaded: null, total: null });
@@ -195,8 +207,33 @@ export function useFigImport() {
     if (opened && phase === "idle") await loadFrames(opened.importId, id);
   }
 
-  /** One request for the chosen frames in slide order. Returns the report, or null (the reason is in `error`). */
-  async function convert() {
+  /** Reopens the kept session of a design the Studio was opened from: the frames and the picks are read again from the live session. */
+  async function restore(bundle: FigRestoreBundle) {
+    if (!bundle.importId) return false;
+    session.current = bundle.importId;
+    restored.current = true;
+    bundleDesign.current = bundle.designId;
+    remembered.current = { pageId: null, picked: [] };
+    setFile(null);
+    setReport(null);
+    setLost(false);
+    setError(null);
+    setOpened({ ...bundle.opened, importId: bundle.importId });
+    if (!bundle.pageId) return true;
+    return loadFrames(bundle.importId, bundle.pageId, bundle.picked ?? []);
+  }
+
+  /** The Studio takes the session over: the unmount must not delete it. Call before every navigation to the Studio. */
+  function handOff() {
+    session.current = null;
+  }
+
+  /**
+   * One request for the chosen frames in slide order. Returns the report, or null (the reason is in `error`). `target` updates
+   * that design. `keepSession` (Review only, which reopens from Studio) asks the server to keep the session; by default the
+   * convert ends it, as for every one-shot import.
+   */
+  async function convert(target?: { designId: string; version: number }, keepSession = false) {
     if (!opened || picked.length === 0 || picked.length > MAX_FRAMES || phase !== "idle") return null;
     const importId = opened.importId;
     const { gen, signal } = begin();
@@ -207,7 +244,7 @@ export function useFigImport() {
     session.current = null;
     remembered.current = { pageId, picked };
     try {
-      const result = await convertFigImport(importId, picked, signal);
+      const result = await convertFigImport(importId, picked, signal, { ...(keepSession && { keepSession: true as const }), ...target });
       if (stale(gen)) return null;
       setPhase("idle");
       try { sessionStorage.setItem(figImportReportKey(result.designId), JSON.stringify(result)); } catch { /* only the banner in Canvas is lost */ }
@@ -216,6 +253,12 @@ export function useFigImport() {
     } catch (err) {
       const stopped = stale(gen) && !timedOut.current;
       setPhase("idle");
+      // Review keeps the server session, so a failed convert (lost answer, 409 in progress) is retried with the same picks: the server replays the stored result.
+      if (keepSession && !stopped && refusalCode(err) !== "FIG_NOT_FOUND") {
+        session.current = importId;
+        setError(timedOut.current ? "The import took longer than 4 minutes. Your frames are still chosen: try again, or choose fewer frames." : `${figProblem(err, "The frames could not be imported.")} Your frames are still chosen. Try again to finish the import.`);
+        return null;
+      }
       clearSession();
       setLost(true);
       setError(stopped ? "Import stopped. Nothing was created if it stopped in time. Try again to choose the frames." : timedOut.current ? "The import took longer than 4 minutes and was stopped. Try again with fewer frames." : figProblem(err, "The frames could not be imported."));
@@ -250,5 +293,5 @@ export function useFigImport() {
   const move = (at: number, by: -1 | 1) => setPicked((p) => moveId(p, at, by));
   const keepFirst = () => setPicked((p) => p.slice(0, MAX_FRAMES));
 
-  return { file, phase, error, opened, pageId, frames, picked, report, elapsed, lost, sent, pickFile, open, choosePage, convert, stop, discard, toggle, setAll, clear, move, keepFirst, setError, setPicked };
+  return { file, phase, error, opened, pageId, frames, picked, report, elapsed, lost, sent, pickFile, open, choosePage, convert, restore, handOff, stop, discard, toggle, setAll, clear, move, keepFirst, setError, setPicked };
 }

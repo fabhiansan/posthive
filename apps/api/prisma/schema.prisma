@@ -103,6 +103,7 @@ model Workspace {
   designRequests       DesignRequest[]
   notifications        Notification[]
   contentPlans         ContentPlan[]
+  canvasImportOperations CanvasImportOperation[]
 
   // Back-ref for users whose activeWorkspace points here
   activeForUsers User[] @relation("UserActiveWorkspace")
@@ -592,11 +593,23 @@ model DesignRevision {
   designVersion   Int // the Design.version it was published from: one revision per working version
   document        Json
   manifest        Json
+  // The rendered preview urls, kept apart from the immutable manifest so a revision published before previews existed can be
+  // repaired in place (publish cannot make a second revision at the same designVersion). Preferred over manifest.previews.
+  preview         RevisionPreview?
   createdByUserId String? // no FK: deleting a user must not delete revisions
   createdAt       DateTime @default(now())
 
   @@unique([designId, number])
   @@unique([designId, designVersion])
+}
+
+// One revision's previews: one per slide, in order. A separate, mutable row because DesignRevision is immutable and its
+// unique (designId, designVersion) key forbids a replacement revision. Cascades with the revision (design/workspace delete).
+model RevisionPreview {
+  revisionId String          @id
+  urls       String[]
+  updatedAt  DateTime        @updatedAt
+  revision   DesignRevision  @relation(fields: [revisionId], references: [id], onDelete: Cascade)
 }
 
 // What one Marketing person submitted for review (phase 6). INSERT ONLY: triggers refuse any UPDATE and a direct DELETE (only
@@ -648,6 +661,36 @@ model DesignReviewRequest {
   createdAt         DateTime         @default(now())
 
   @@index([workspaceId, status, createdAt, id])
+}
+
+// One Figma-import convert request, so a retry (same Idempotency-Key, or the same server-computed fingerprint) never makes a
+// second design. `pending` -> `completed` happens in the SAME transaction as the design write, so a stored result always has
+// its design. A partial unique index (migration only, Prisma cannot express it) allows one pending row per
+// (workspaceId, userId, importId). `result` is the response body replayed on a retry.
+model CanvasImportOperation {
+  id            String    @id @default(cuid())
+  workspaceId   String
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  userId        String // no FK, like Design.createdByUserId
+  importId      String
+  key           String
+  fingerprint   String
+  frameIds      String[]
+  designId      String?
+  designVersion Int?
+  status        String    @default("pending") // pending | completed | failed
+  result        Json?
+  errorCode     String?
+  errorStatus   Int?
+  errorMessage  String?
+  attempt       Int       @default(1)
+  expiresAt     DateTime
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([workspaceId, userId, key])
+  @@index([workspaceId, userId, importId, status])
+  @@index([expiresAt])
 }
 
 // Marketing's request to a designer for the design of one post (Path B of the Edit Content page): who, by when, and the

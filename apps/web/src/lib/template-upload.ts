@@ -127,6 +127,7 @@ export function figProblem(err: unknown, fallback: string): string {
   if (code === "FIG_BUSY") return "Another Figma import is in progress. Try again in a moment.";
   if (code === "FIG_NOT_FOUND") return EXPIRED;
   if (code === "IMPORT_TIMEOUT") return "The import took longer than 4 minutes and nothing was saved. Try again with fewer frames.";
+  if (code === "IMPORT_IN_PROGRESS") return "This import is still being saved. Wait a few seconds and try again.";
   return canvasProblem(err, fallback);
 }
 

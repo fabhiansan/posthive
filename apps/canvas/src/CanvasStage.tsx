@@ -75,6 +75,8 @@ export interface CanvasStageProps {
   onZoomChange?(scale: number): void;
   /** Styles the host element, which fills the space the editor may use. It shows data-panning while Space is held. */
   className?: string;
+  /** Space + drag pans (default). A decorative preview sets false so it never swallows the page's Space key. */
+  panWithSpace?: boolean;
   ref?: React.Ref<CanvasStageHandle>;
 }
 
@@ -121,7 +123,7 @@ function clipPath2D(c: ClipShape): [Path2D, CanvasFillRule] {
 
 const isTextField = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-export function CanvasStage({ doc, mode = "designer", selectable, movable, selectedId, images, fonts, loadFonts, onSelect, onChange, onDocumentChange, onEditText, onZoomChange, className, ref }: CanvasStageProps) {
+export function CanvasStage({ doc, mode = "designer", selectable, movable, selectedId, images, fonts, loadFonts, onSelect, onChange, onDocumentChange, onEditText, onZoomChange, className, panWithSpace = true, ref }: CanvasStageProps) {
   const host = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const shadowLayer = useRef<Konva.Layer>(null);
@@ -167,6 +169,7 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
 
   // Space + drag pans. Only while focus is on the canvas (or nowhere), so Space still presses a focused button.
   useEffect(() => {
+    if (!panWithSpace) return;
     const onCanvas = (t: EventTarget | null) => t === document.body || (t instanceof Node && !!host.current?.contains(t));
     const down = (e: KeyboardEvent) => {
       if (e.code !== "Space" || isTextField(e.target) || !onCanvas(e.target)) return;
@@ -183,7 +186,7 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", release);
     };
-  }, []);
+  }, [panWithSpace]);
 
   const fitScale = clamp(Math.min((size.width - MARGIN * 2) / doc.width, (size.height - MARGIN * 2) / doc.height, 1), MIN_ZOOM, 1);
   const view: View = manual ?? {

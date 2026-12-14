@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
-import { tryAcquireFigSlot } from "../figImport/inspect.js";
 import { deleteFigStaging, figStagingRoot, startFigStagingCleanup } from "../figImport/staging.js";
 import { FigNativeError } from "./types.js";
 import type { PreviewAssets } from "./previewAssets.js";
@@ -68,17 +67,19 @@ interface ActiveImport {
   persisting: boolean;
   /** Prepared PNGs of this session's preview, by image hash; their files live in `tempDir` and go with it. */
   previewAssets: PreviewAssets;
-  releaseSlot: () => void;
 }
 
-let active: ActiveImport | null = null;
+/** Live sessions by id; at most one per (user, workspace). */
+const sessions = new Map<string, ActiveImport>();
+/** Scopes whose open is in flight: claimed synchronously, so two concurrent opens of one scope cannot both start. */
+const claims = new Set<string>();
 let cleanupStarted = false;
 let cleanupTimer: NodeJS.Timeout | null = null;
 let tempCleanupTimer: NodeJS.Timeout | null = null;
 let workerFactory: () => Worker = () => startWorker();
 
 /**
- * A booted-ahead worker that belongs to no session and holds no import slot. The parser has no close/reset
+ * A booted-ahead worker that belongs to no session and belongs to no scope. The parser has no close/reset
  * for a document session, so a worker serves exactly one session and is terminated with it; `discard` then
  * boots the next one. Only `prewarmFigWorker` turns this on (the API process, never the route tests).
  */
@@ -92,7 +93,7 @@ let warmStartTimer: NodeJS.Timeout | null = null;
 
 function spawnWarm(): void {
   // With a session open its own discard boots the next one: never two workers at once.
-  if (!warmEnabled || warm || active) return;
+  if (!warmEnabled || warm || sessions.size > 0 || claims.size > 0) return;
   let worker: Worker;
   try {
     worker = workerFactory();
@@ -153,6 +154,9 @@ const envMs = (name: string, fallback: number) => {
 const idleTtlMs = () => envMs("FIG_NATIVE_IDLE_TTL_MS", IDLE_TTL_MS);
 const maxTtlMs = () => envMs("FIG_NATIVE_MAX_TTL_MS", MAX_TTL_MS);
 const opTimeoutMs = () => envMs("FIG_NATIVE_OP_TIMEOUT_MS", OP_TIMEOUT_MS);
+// shortcut: the cap is a plain count sized for per-worker heap ceilings (each worker can reserve up to 1.5 GB), so lower it on small hosts.
+const maxSessions = () => Math.floor(envMs("FIG_NATIVE_MAX_SESSIONS", 2));
+const scopeKey = (scope: ImportScope) => JSON.stringify([scope.userId, scope.workspaceId]);
 
 const expiresAtOf = (record: ActiveImport) => Math.min(record.lastUsedAt + idleTtlMs(), record.hardExpiresAt);
 const isExpired = (record: ActiveImport, now: number) => now >= expiresAtOf(record);
@@ -185,13 +189,12 @@ function terminate(record: ActiveImport): void {
   void record.worker.terminate().catch(() => undefined);
 }
 
-/** The one teardown: idempotent, and it only ever clears `active` when the record is still the current session. */
+/** The one teardown: idempotent, and it only ever removes the record itself, so a late discard cannot clear a newer session. */
 async function discard(record: ActiveImport): Promise<void> {
   if (record.persisting) return; // the route's release after endFigPersist tears it down
-  if (active?.importId === record.importId) active = null;
-  record.releaseSlot();
+  if (sessions.get(record.importId) === record) sessions.delete(record.importId);
   terminate(record);
-  spawnWarm(); // the slot is free: boot the next worker while the files are removed
+  spawnWarm(); // boots the next worker (only when no session or open is left) while the files are removed
   await deleteFigStaging(record.stagedPath);
   await fs.rm(record.tempDir, { recursive: true, force: true }).catch(() => undefined);
 }
@@ -285,8 +288,8 @@ function scopeMatches(record: ActiveImport, scope: ImportScope): boolean {
 }
 
 function live(importId: string, scope: ImportScope): ActiveImport {
-  const record = active;
-  if (!record || record.importId !== importId || record.closed || !scopeMatches(record, scope)) {
+  const record = sessions.get(importId);
+  if (!record || record.closed || !scopeMatches(record, scope)) {
     throw new FigNativeError("FIG_NOT_FOUND", 404, "This import has expired. Choose the file again.");
   }
   const now = Date.now();
@@ -324,51 +327,61 @@ export async function openFigImport(input: {
 }): Promise<OpenedImport> {
   const openStarted = performance.now();
   if (input.signal?.aborted) throw abortError();
-  if (active) {
-    if (isExpired(active, Date.now()) && !active.persisting) await discard(active);
-    else throw new FigNativeError("FIG_BUSY", 503, "Another Figma file is being imported. Try again in a moment.");
-  }
   if (!input.userId || !input.workspaceId) throw new FigNativeError("FIG_INVALID", 422, "The import request is incomplete.");
-  const filePath = await stagingFile(input.stagedPath);
-  const stat = await fs.stat(filePath);
-  if (stat.size > MAX_UPLOAD_BYTES) throw new FigNativeError("FIG_TOO_LARGE", 413, "A Figma file can be up to 50 MB.");
-  const validationMs = Math.round(performance.now() - openStarted);
-  const importId = crypto.randomUUID();
-  const tempDir = path.join(path.dirname(filePath), `f3-${importId}`);
-  await fs.mkdir(tempDir, { recursive: true, mode: 0o700 });
-  const releaseSlot = tryAcquireFigSlot();
-  if (!releaseSlot) {
-    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
-    throw new FigNativeError("FIG_BUSY", 503, "Another Figma file is being read. Try again in a moment.");
-  }
-  if (input.signal?.aborted) {
-    releaseSlot();
-    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
-    throw abortError();
-  }
+  const scope: ImportScope = { userId: input.userId, workspaceId: input.workspaceId };
+  const key = scopeKey(scope);
+  const busy = () => new FigNativeError("FIG_BUSY", 503, "Another Figma file is being imported. Try again in a moment.");
+  // Expired, non-persisting sessions go first (discard unlinks them synchronously); an expired persisting one still blocks.
+  const now = Date.now();
+  const pruned = [...sessions.values()]
+    .filter((record) => !record.persisting && isExpired(record, now))
+    .map((record) => discard(record).catch(() => undefined));
+  if (claims.has(key) || [...sessions.values()].some((record) => scopeMatches(record, scope))) throw busy();
+  if (sessions.size + claims.size >= maxSessions()) throw busy(); // never evicts a live session
+  claims.add(key); // synchronous, before the first await: a concurrent open of this scope now answers busy
+  let filePath: string;
+  let fileSize: number;
+  let tempDir: string | undefined;
+  let importId: string;
+  let validationMs: number;
   let worker: Worker;
   let readyAt: number | undefined;
   let warmWorker = false;
-  const createdAt = Date.now();
-  const spawnedAt = performance.now();
+  let createdAt: number;
+  let spawnedAt: number;
   try {
-    const warmed = takeWarm();
-    worker = warmed ? warmed.worker : workerFactory();
-    readyAt = warmed?.readyAt;
-    warmWorker = warmed !== null;
-  } catch {
-    releaseSlot();
-    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
-    throw new FigNativeError("FIG_WORKER_FAILED", 500, "The Figma importer could not start.");
+    await Promise.all(pruned);
+    filePath = await stagingFile(input.stagedPath);
+    fileSize = (await fs.stat(filePath)).size;
+    if (fileSize > MAX_UPLOAD_BYTES) throw new FigNativeError("FIG_TOO_LARGE", 413, "A Figma file can be up to 50 MB.");
+    validationMs = Math.round(performance.now() - openStarted);
+    importId = crypto.randomUUID();
+    tempDir = path.join(path.dirname(filePath), `f3-${importId}`);
+    await fs.mkdir(tempDir, { recursive: true, mode: 0o700 });
+    if (input.signal?.aborted) throw abortError();
+    createdAt = Date.now();
+    spawnedAt = performance.now();
+    try {
+      const warmed = takeWarm();
+      worker = warmed ? warmed.worker : workerFactory();
+      readyAt = warmed?.readyAt;
+      warmWorker = warmed !== null;
+    } catch {
+      throw new FigNativeError("FIG_WORKER_FAILED", 500, "The Figma importer could not start.");
+    }
+  } catch (error) {
+    claims.delete(key);
+    if (tempDir) await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
   }
   const record: ActiveImport = {
     importId,
-    scope: { userId: input.userId, workspaceId: input.workspaceId },
+    scope,
     stagedPath: filePath,
     tempDir,
     fileName: safeFileName(input.fileName),
     sha256: "",
-    sizeBytes: stat.size,
+    sizeBytes: fileSize,
     pages: [],
     createdAt,
     lastUsedAt: createdAt,
@@ -381,9 +394,9 @@ export async function openFigImport(input: {
     closed: false,
     persisting: false,
     previewAssets: new Map(),
-    releaseSlot,
   };
-  active = record;
+  claims.delete(key); // same synchronous block as the insert: the scope is never both free and unclaimed
+  sessions.set(importId, record);
   wire(record);
   if (input.signal?.aborted) {
     await discard(record);
@@ -477,19 +490,21 @@ export function beginFigPersist(importId: string, scope: ImportScope): void {
 
 /** Clears the mark (call in a finally); the caller then releases the session. */
 export function endFigPersist(importId: string): void {
-  if (active?.importId === importId) active.persisting = false;
+  const record = sessions.get(importId);
+  if (record) record.persisting = false;
 }
 
 export async function releaseFigImport(importId: string, scope?: ImportScope): Promise<void> {
-  if (!active || active.importId !== importId) return;
-  if (scope && !scopeMatches(active, scope)) return;
-  await discard(active);
+  const record = sessions.get(importId);
+  if (!record) return;
+  if (scope && !scopeMatches(record, scope)) return;
+  await discard(record);
 }
 
 export async function sweepFigNative(now = Date.now()): Promise<number> {
-  if (!active || active.persisting || !isExpired(active, now)) return 0;
-  await discard(active);
-  return 1;
+  const expired = [...sessions.values()].filter((record) => !record.persisting && isExpired(record, now));
+  await Promise.all(expired.map((record) => discard(record)));
+  return expired.length;
 }
 
 /**
@@ -500,11 +515,12 @@ export async function sweepFigTempDirs(now = Date.now()): Promise<number> {
   const configured = figStagingRoot();
   const root = await fs.realpath(configured).catch(() => configured);
   const names = await fs.readdir(root).catch(() => [] as string[]);
+  const liveDirs = new Set([...sessions.values()].map((record) => record.tempDir));
   let removed = 0;
   for (const name of names) {
     if (!/^f3-[0-9a-f-]{36}$/.test(name)) continue;
     const dir = path.join(root, name);
-    if (active?.tempDir === dir) continue;
+    if (liveDirs.has(dir)) continue;
     try {
       const stat = await fs.lstat(dir);
       if (!stat.isDirectory() || now - stat.mtimeMs <= maxTtlMs()) continue;
@@ -537,8 +553,13 @@ export async function __resetFigNativeForTests(): Promise<void> {
   cleanupStarted = false;
   warmEnabled = false; // before the discard, so it boots no replacement
   stopWarm();
-  if (active) {
-    active.persisting = false;
-    await discard(active);
-  }
+  const records = [...sessions.values()];
+  sessions.clear();
+  claims.clear();
+  await Promise.all(
+    records.map((record) => {
+      record.persisting = false;
+      return discard(record);
+    }),
+  );
 }

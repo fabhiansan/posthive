@@ -1,14 +1,24 @@
+"use client";
+
+import { useMemo } from "react";
 import type { FigFrameSummary } from "@/lib/canvas";
 import { blockedReason, mb, sizeLabel } from "@/lib/template-upload";
+import { FigImportPreview } from "./FigImportPreview";
 import { EmptyWell } from "./UploadSummaryCard";
+import { useFigPreview } from "./useFigPreview";
 
 /**
- * The card beside the upload: real values only. Before the next step there is no render of the file, so the well is an
- * empty outline; the frame count and size appear once the server has read the page.
+ * The card beside the upload: real values only. Once the server has read the page, the first importable frame (file order)
+ * is rendered by the review step's engine preview; the frame count and size appear with it. It only reads the live import
+ * session: it never converts, creates a design or ends the session.
  */
-export function UploadPreviewCard({ file, frames, page }: { file: File | null; frames: readonly FigFrameSummary[]; page?: { index: number; total: number } | null }) {
+export function UploadPreviewCard({ file, frames, page, importId }: { file: File | null; frames: readonly FigFrameSummary[]; page?: { index: number; total: number } | null; importId?: string | null }) {
   // A size is shown only when every importable frame has it; otherwise the size is set by the first frame chosen.
   const open = frames.filter((f) => !blockedReason(f));
+  const firstId = open[0]?.id;
+  const ids = useMemo(() => (firstId ? [firstId] : []), [firstId]);
+  const preview = useFigPreview(importId ?? null, ids, !!importId && !!firstId);
+  const art = preview.data?.art;
   const first = open.length > 0 && open.every((f) => sizeLabel(f) === sizeLabel(open[0])) ? open[0] : undefined;
   const rows = [
     { label: "File name", value: file?.name ?? null },
@@ -23,7 +33,15 @@ export function UploadPreviewCard({ file, frames, page }: { file: File | null; f
         <h2 className="type-body-sb-m text-fg">Upload preview</h2>
         {page && <p className="type-body-r-xs text-muted">Page {page.index} of {page.total}</p>}
       </div>
-      <EmptyWell className="max-h-92">The rendered preview appears on the next step</EmptyWell>
+      {!importId || !firstId ? (
+        <EmptyWell className="max-h-92">No preview yet</EmptyWell>
+      ) : art ? (
+        <FigImportPreview importId={importId} art={art} />
+      ) : preview.loading ? (
+        <EmptyWell className="max-h-92"><span role="status">Rendering the first frame...</span></EmptyWell>
+      ) : (
+        <EmptyWell className="max-h-92">The first frame could not be rendered.</EmptyWell>
+      )}
       <dl className="flex flex-col gap-3">
         {rows.map((row) => (
           <div key={row.label} className="flex items-baseline justify-between gap-4">

@@ -11,6 +11,13 @@ import { MINIMAL_SCHEMA, canvasFromRaw, openFigCanvas, patchCentralUncompressedS
 
 const h = vi.hoisted(() => ({ authed: true, role: "designer" as string | null, user: "user-1", ws: "ws-1" }));
 vi.mock("../lib/prisma.js", () => ({ prisma: {} }));
+// The DB-backed idempotency record is covered by operations.test.ts; here the convert route only needs it to let the call through.
+vi.mock("../lib/figNative/operations.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/figNative/operations.js")>()),
+  claimImportOperation: async () => ({ kind: "run", operation: { id: "op-test", attempt: 1 } }),
+  failImportOperation: async () => undefined,
+  priorImportedDesign: async () => null,
+}));
 vi.mock("../lib/auth/withAuth.js", () => ({
   withAuth: async (_req: unknown, reply: { status: (n: number) => { send: (b: unknown) => unknown } }) => {
     if (!h.authed) return reply.status(401).send({ error: "Unauthorized" });
@@ -146,8 +153,16 @@ const noStagingLeft = () => eventually(async () => expect(await fs.readdir(stagi
 const slotIsFree = () =>
   eventually(() => {
     const release = tryAcquireFigSlot();
-    expect(release, "the import slot must be free").not.toBeNull();
+    expect(release, "the inspect slot must be free").not.toBeNull();
     release!();
+  });
+// The import scope (user + workspace) holds no leftover claim or session: a fresh open succeeds (then ends).
+const scopeIsFree = () =>
+  eventually(async () => {
+    const response = await app.inject(upload(valid, "sample.fig", "/canvas/imports"));
+    expect(response.statusCode, response.body).toBe(200);
+    expect((await app.inject({ method: "DELETE", url: `/canvas/imports/${response.json().importId}` })).statusCode).toBe(204);
+    await noStagingLeft();
   });
 
 const entry = (name: string) => zipFig({ "canvas.fig": openFigCanvas(), [name]: new Uint8Array([1]) });
@@ -213,7 +228,7 @@ describe("hostile .fig uploads through the real import routes", () => {
       it(`refuses ${label} with 422 ${code} and leaves no staged file or session`, async () => {
         expectCleanRefusal(await app.inject(upload(bytes(), "sample.fig", "/canvas/imports")), 422, code);
         await noStagingLeft();
-        await slotIsFree();
+        await scopeIsFree();
       }, 30_000);
     }
   });
@@ -234,7 +249,8 @@ describe("hostile .fig uploads through the real import routes", () => {
       it("is answered 413 FIG_TOO_LARGE, with no leak, and leaves nothing behind", async () => {
         expectCleanRefusal(await app.inject(oversized()), 413, "FIG_TOO_LARGE");
         await noStagingLeft();
-        await slotIsFree();
+        if (route === "/canvas/imports") await scopeIsFree();
+        else await slotIsFree();
       }, 60_000);
     });
   }
@@ -295,11 +311,14 @@ describe("authorization of the import routes", () => {
       }
       // a foreign DELETE answers 204 like any other and must not end the owner's session
       expect((await app.inject({ method: "DELETE", url: `/canvas/imports/${id}` })).statusCode).toBe(204);
-      // the owner's session holds the only slot: a foreign upload gets the plain busy answer and learns nothing else
+      // another scope has its own session: its upload succeeds, is independent of the owner's, and is ended here
       const second = await app.inject(upload(valid, "sample.fig", "/canvas/imports"));
-      expect(second.statusCode).toBe(503);
-      expect(second.json().code).toBe("FIG_BUSY");
-      expect(second.body).not.toContain(id);
+      expect(second.statusCode, second.body).toBe(200);
+      const secondId = second.json().importId as string;
+      expect(secondId).not.toBe(id);
+      expect((await app.inject({ method: "POST", url: `/canvas/imports/${secondId}/heartbeat` })).statusCode).toBe(200);
+      expect((await app.inject({ method: "DELETE", url: `/canvas/imports/${secondId}` })).statusCode).toBe(204);
+      expect((await app.inject({ method: "POST", url: `/canvas/imports/${secondId}/heartbeat` })).statusCode).toBe(404);
     }
     h.user = "user-1";
     h.ws = "ws-1";
@@ -348,10 +367,24 @@ describe("failed convert and preview keep the documented session contract", () =
 
     expect((await app.inject({ method: "DELETE", url: `/canvas/imports/${id}` })).statusCode).toBe(204);
     await noStagingLeft();
-    await slotIsFree();
+    await scopeIsFree();
   }, 60_000);
 
-  it("a refused convert ends the session: nothing staged, slot free, the id is gone", async () => {
+  it("a refused convert with keepSession: true leaves the session usable; a malformed body leaves it usable too", async () => {
+    const { id } = await open();
+    const refused = await app.inject({ method: "POST", url: `/canvas/imports/${id}/convert`, payload: { frameIds: ["999:999"], keepSession: true } });
+    expect(refused.statusCode, refused.body).toBeGreaterThanOrEqual(400);
+    expect(refused.statusCode).toBeLessThan(500);
+    expect((await heartbeat(id)).statusCode).toBe(200);
+    const malformed = await app.inject({ method: "POST", url: `/canvas/imports/${id}/convert`, payload: { frameIds: ["999:999"], designId: "x" } });
+    expect(malformed.statusCode).toBe(400);
+    expect((await heartbeat(id)).statusCode).toBe(200);
+    expect((await app.inject({ method: "DELETE", url: `/canvas/imports/${id}` })).statusCode).toBe(204);
+    await noStagingLeft();
+    await scopeIsFree();
+  }, 60_000);
+
+  it("a refused convert ends the session: nothing staged, scope free, the id is gone", async () => {
     const { id } = await open();
     const refused = await app.inject({ method: "POST", url: `/canvas/imports/${id}/convert`, payload: { frameId: "999:999" } });
     expect(refused.statusCode, refused.body).toBeGreaterThanOrEqual(400);
@@ -359,7 +392,7 @@ describe("failed convert and preview keep the documented session contract", () =
     expect(refused.body).not.toContain(staging);
     await eventually(async () => expect((await heartbeat(id)).statusCode).toBe(404));
     await noStagingLeft();
-    await slotIsFree();
+    await scopeIsFree();
   }, 60_000);
 });
 

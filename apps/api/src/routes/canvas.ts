@@ -7,7 +7,6 @@ import { canvasWithAuth as withAuth, registerCanvasAuthGate, type CanvasAuthGate
 import { prisma } from "../lib/prisma.js";
 import type { StorageAdapter } from "../lib/storage.js";
 import { AssetRejected, CANVAS_PRIVATE_DIR, MAX_ASSET_BYTES, isPrivateAssetStorage, processAsset } from "../lib/canvasAssets.js";
-import { renderCanvasPreviews } from "../lib/canvasPreview.js";
 import {
   BLANK_DOCUMENT,
   DEFAULT_DESIGN_NAME,
@@ -54,7 +53,8 @@ import {
   type CanvasDocumentJson,
   type InstanceOverrides,
 } from "../lib/canvas.js";
-import { SOURCE_SELECT, hasFigmaSource, hasUsableSource, lockTemplate, sourceOf } from "../lib/templates.js";
+import { lockDesign } from "../lib/canvasLock.js";
+import { SOURCE_SELECT, hasFigmaSource, hasUsableSource, lockTemplate, revisionPreviews, sourceOf } from "../lib/templates.js";
 import { ARCHIVED, INSTANCE, KIND, YOURS, contentEditorOnly, designerOnly, errorCode, invalidBody, isRefusal, jsonOnly, lockInstance, notFound, refuse, wellFormedId } from "../lib/canvasHttp.js";
 import { APPROVED, IN_REVIEW } from "../lib/jobEditRules.js";
 import { reviewSummary } from "../lib/canvasReview.js";
@@ -69,6 +69,7 @@ import { beginFigPersist, convertImportFrame, endFigPersist, heartbeatFigImport,
 import { FIG_IMAGE_HASH, FigNativeError } from "../lib/figNative/types.js";
 import type { ConversionPlan, ExtractedAsset, ImportWarning } from "../lib/figNative/types.js";
 import { persistImportedDesign } from "../lib/figNative/persist.js";
+import { claimImportOperation, completeImportOperation, failImportOperation, importOperationFingerprint, priorImportedDesign } from "../lib/figNative/operations.js";
 import { buildImportArt, imageStoreFailed } from "../lib/figNative/art.js";
 import { ensurePreviewAsset, readPreviewAsset } from "../lib/figNative/previewAssets.js";
 
@@ -82,6 +83,7 @@ const DESIGN_LIST_MAX = 200;
 // Figma ids look like "12:345" (or "I1:2;3:4" inside instances); a carousel import takes 1..MAX_SLIDES of them.
 const FRAME_ID = /^[A-Za-z0-9:_-]{1,64}$/;
 const IMPORT_ID = /^[A-Za-z0-9_-]{1,100}$/;
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{1,100}$/;
 // Each frame has its own 60 s worker timeout; this is the whole request's budget, checked between frames.
 const CONVERT_DEADLINE_MS = 240_000;
 const sum = <T>(items: T[], pick: (item: T) => number) => items.reduce((total, item) => total + pick(item), 0);
@@ -105,9 +107,13 @@ const SUMMARY = {
   template: { select: { id: true, category: true, published: true, format: true, slides: true } },
   // shortcut: Prisma applies this nested take in memory, so it reads the number, version and date of every revision of the
   // listed designs (never their documents). Fine for a few revisions each; switch to a grouped query when designs have thousands.
-  revisions: { orderBy: { number: "desc" }, take: 1, select: { number: true, designVersion: true, createdAt: true } },
+  revisions: { orderBy: { number: "desc" }, take: 1, select: { number: true, designVersion: true, createdAt: true, preview: { select: { urls: true } } } },
 } as const;
-const withLatestRevision = <T extends { revisions: unknown[] }>({ revisions, ...design }: T) => ({ ...design, latestRevision: revisions[0] ?? null });
+// The generated previews ride along as a plain list (the wizard's default cover); the row itself is never sent.
+const withLatestRevision = <T extends { revisions: Array<{ preview?: { urls: string[] } | null }> }>({ revisions, ...design }: T) => {
+  const { preview, ...rev } = revisions[0] ?? {};
+  return { ...design, latestRevision: revisions[0] ? { ...rev, previewUrls: preview?.urls ?? [] } : null };
+};
 
 const json = (doc: CanvasArtJson) => doc as unknown as Prisma.InputJsonObject;
 const overridesJson = (overrides: InstanceOverrides) => overrides as unknown as Prisma.InputJsonObject;
@@ -131,6 +137,25 @@ function nativeFailure(error: unknown): FigNativeError {
   }
   if ((error as { statusCode?: number } | null)?.statusCode === 413) return new FigNativeError("FIG_TOO_LARGE", 413, "The .fig is larger than 50 MB.");
   return new FigNativeError("FIG_CONVERT_FAILED", 500, "The Figma import failed. Try again.");
+}
+
+/**
+ * A refusal's log fields. An expected Fig error keeps only its code: its message can name a file, a temp path or a hash.
+ * An unexpected error keeps a short name/code/message summary, so a missing table or a database fault is not hidden.
+ */
+function refusalLog(error: unknown, failure: { code: string }): { code: string; err?: { name: string; code?: string; message: string } } {
+  if (error instanceof FigError || error instanceof FigNativeError || (error as { statusCode?: number } | null)?.statusCode === 413) {
+    return { code: failure.code };
+  }
+  const detail = error as { name?: unknown; code?: unknown; message?: unknown } | null;
+  return {
+    code: failure.code,
+    err: {
+      name: typeof detail?.name === "string" ? detail.name : "Error",
+      ...(typeof detail?.code === "string" && { code: detail.code }),
+      message: (typeof detail?.message === "string" ? detail.message : String(error)).slice(0, 300),
+    },
+  };
 }
 
 function nativeRefusal(reply: FastifyReply, failure: FigNativeError) {
@@ -157,6 +182,22 @@ function readFrameIds(raw: unknown): { frameIds: string[] } | { status: 400; bod
   }
   if (typeof body?.frameId !== "string" || !body.frameId || body.frameId.length > 200) return bad("Send the frame to import as { frameId }.");
   return { frameIds: [body.frameId] };
+}
+
+/**
+ * The optional convert fields next to frameIds: { designId, version } together replace the document of the design an earlier
+ * import made; keepSession (only `true` counts) leaves the import session open for the caller.
+ */
+function readConvertOptions(raw: unknown): { replace?: { designId: string; version: number }; keepSession: boolean } | { status: 400; body: { error: string; code: string } } {
+  const body = (raw ?? {}) as { designId?: unknown; version?: unknown; keepSession?: unknown };
+  const bad = (error: string) => ({ status: 400 as const, body: { error, code: "INVALID_REQUEST" } });
+  if (body.keepSession !== undefined && typeof body.keepSession !== "boolean") return bad("keepSession must be true or false.");
+  const keepSession = body.keepSession === true;
+  if (body.designId === undefined && body.version === undefined) return { keepSession };
+  if (typeof body.designId !== "string" || !LIMITS.id.test(body.designId) || typeof body.version !== "number" || !Number.isSafeInteger(body.version) || body.version < 1) {
+    return bad("Send the design to replace as { designId, version }, together.");
+  }
+  return { replace: { designId: body.designId, version: body.version }, keepSession };
 }
 
 /** The write gates of a Figma import, shared by convert and preview. The size cap and the schema live in `buildImportArt`. */
@@ -186,12 +227,6 @@ function checkSameSize(plans: ConversionPlan[]): void {
       `Every slide must be ${Math.round(first.width)}×${Math.round(first.height)}, like “${plans[0].frame.name}”. Different size: ${odd.map((p) => `“${p.frame.name}” (${Math.round(p.document.width)}×${Math.round(p.document.height)})`).join(", ")}.`,
     );
   }
-}
-
-/** Locks one design's row until the transaction ends. Lock order everywhere: the template first, then the design. */
-async function lockDesign(tx: Prisma.TransactionClient, id: string, workspaceId: string): Promise<boolean> {
-  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Design" WHERE "id" = ${id} AND "workspaceId" = ${workspaceId} AND "kind" = ${KIND} FOR UPDATE`;
-  return rows.length > 0;
 }
 
 /** Thrown inside a transaction to roll it back when the template changed under it; answered as a 409 outside. */
@@ -232,7 +267,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       return await inspectFigWithWorker(staged, file.filename ?? "upload.fig");
     } catch (error) {
       const failure = figError(error);
-      req.log.warn({ code: failure.code }, "Figma inspection refused");
+      req.log.warn(refusalLog(error, failure), "Figma inspection refused");
       return reply.status(failure.status).send({ error: FIG_MESSAGES[failure.code], code: failure.code });
     } finally {
       release();
@@ -296,7 +331,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       return { ...opened, timings };
     } catch (error) {
       const failure = nativeFailure(error);
-      req.log.warn({ code: failure.code }, "Figma import refused");
+      req.log.warn(refusalLog(error, failure), "Figma import refused");
       return nativeRefusal(reply, failure);
     } finally {
       req.raw.off("aborted", onRequestAborted);
@@ -317,7 +352,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
         return await listImportFrames(id, { userId: getUser(req).id, workspaceId: getWorkspaceId(req) }, pageId);
       } catch (error) {
         const failure = nativeFailure(error);
-        req.log.warn({ code: failure.code }, "Figma frame list refused");
+        req.log.warn(refusalLog(error, failure), "Figma frame list refused");
         return nativeRefusal(reply, failure);
       }
     },
@@ -332,8 +367,39 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       const parsed = readFrameIds(req.body);
       if ("status" in parsed) return reply.status(parsed.status).send(parsed.body);
       const { frameIds } = parsed;
+      const options = readConvertOptions(req.body);
+      if ("status" in options) return reply.status(options.status).send(options.body);
+      const { replace, keepSession } = options;
       const multi = frameIds.length > 1;
       const scope = { userId: getUser(req).id, workspaceId: getWorkspaceId(req) };
+      // Idempotency: the header (a UUID from the web client, one per frame selection) or, for an old client, the server's own
+      // fingerprint of the request. A retry of a finished conversion answers the stored body and never touches the session.
+      const headerKey = req.headers["idempotency-key"];
+      if (headerKey !== undefined && (typeof headerKey !== "string" || !IDEMPOTENCY_KEY.test(headerKey))) {
+        return reply.status(400).send({ error: "Idempotency-Key must be 1 to 100 letters, digits, - or _.", code: "INVALID_REQUEST" });
+      }
+      const fingerprint = importOperationFingerprint({ importId: id, frameIds, replace });
+      let claim: Awaited<ReturnType<typeof claimImportOperation>>;
+      try {
+        claim = await claimImportOperation({
+          ...scope,
+          importId: id,
+          key: headerKey ?? fingerprint,
+          fingerprint,
+          frameIds,
+          designId: replace?.designId,
+          designVersion: replace?.version,
+        });
+      } catch (error) {
+        const failure = nativeFailure(error);
+        req.log.warn(refusalLog(error, failure), "Figma frame import claim refused");
+        return nativeRefusal(reply, failure);
+      }
+      if (claim.kind === "replay") return reply.send(claim.result);
+      if (claim.kind === "busy") {
+        return reply.status(409).header("Retry-After", "5").send({ error: "This import is already being converted.", code: "IMPORT_IN_PROGRESS" });
+      }
+      const operation = claim.operation;
       // A client that left before persistence starts gets nothing created; once persistence starts it always finishes,
       // so the completed design stays discoverable. Either way the finally below releases the session.
       const clientGone = new AbortController();
@@ -365,21 +431,27 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
         }
         if (multi) checkSameSize(plans);
         if (clientGone.signal.aborted) throw new FigNativeError("FIG_ABORTED", 499, "The import was cancelled.");
-        beginFigPersist(id, scope);
-        let saved: Awaited<ReturnType<typeof persistImportedDesign>>;
-        try {
-          saved = await persistImportedDesign({ workspaceId: scope.workspaceId, userId: scope.userId, plans, storage });
-        } finally {
-          endFigPersist(id);
+        // A new selection of an import that already made a design updates that design instead of making a second one.
+        let target = replace;
+        if (!target) {
+          const prior = await priorImportedDesign(scope.workspaceId, scope.userId, id);
+          const design = prior
+            ? await prisma.design.findFirst({
+                where: { id: prior, workspaceId: scope.workspaceId, kind: "template" },
+                select: { version: true, createdByUserId: true, template: { select: { id: true } }, _count: { select: { revisions: true } } },
+              })
+            : null;
+          if (prior && design) {
+            if (design.createdByUserId !== scope.userId) throw new FigNativeError("DESIGN_NOT_FOUND", 404, "Design not found");
+            if (design.template) throw new FigNativeError("DESIGN_LINKED", 409, "This design is attached to a template, so it cannot be replaced by an import.");
+            if (design._count.revisions > 0) throw new FigNativeError("DESIGN_PUBLISHED", 409, "This design has a published revision, so it cannot be replaced by an import.");
+            target = { designId: prior, version: design.version };
+          }
         }
         const [first] = plans;
-        return {
-          designId: saved.designId,
-          warnings: saved.warnings,
-          warningSummary: saved.warningSummary,
-          counts: saved.counts,
+        // The parts of the answer that do not depend on persist, built first.
+        const resultBase = {
           unsupported: plans.flatMap((p) => p.unsupported),
-          assets: saved.assets,
           timings: multi
             ? { loadPageMs: sum(plans, (p) => p.timings.loadPageMs), buildIrMs: sum(plans, (p) => p.timings.buildIrMs), convertMs: sum(plans, (p) => p.timings.convertMs) }
             : first.timings,
@@ -394,22 +466,61 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
             imageNodes: p.counts.imageNodes,
             warningCount: p.counts.warningCount,
           })),
+        };
+        // The same body is stored with the design (one transaction) and answered, so a retry replays exactly this.
+        const answer = (saved: Awaited<ReturnType<typeof persistImportedDesign>>) => ({
+          designId: saved.designId,
+          version: saved.version,
+          warnings: saved.warnings,
+          warningSummary: saved.warningSummary,
+          counts: saved.counts,
+          unsupported: resultBase.unsupported,
+          assets: saved.assets,
+          timings: resultBase.timings,
+          frame: resultBase.frame,
+          frames: resultBase.frames,
           // The saved deck's slide ids in request order (slide-1..N); [] when one frame was imported (a v1 document has none).
           slides: saved.slideIds,
-        };
+        });
+        beginFigPersist(id, scope);
+        let stored: ReturnType<typeof answer> | undefined;
+        try {
+          const saved = await persistImportedDesign({
+            workspaceId: scope.workspaceId,
+            userId: scope.userId,
+            plans,
+            storage,
+            replace: target,
+            record: async (tx, row) => {
+              const response = answer(row);
+              await completeImportOperation(tx, operation, response as unknown as Prisma.InputJsonObject);
+              stored = response;
+            },
+          });
+          return stored ?? answer(saved);
+        } finally {
+          endFigPersist(id);
+        }
       } catch (error) {
         const failure = nativeFailure(error);
-        req.log.warn({ code: failure.code }, "Figma frame import refused");
+        req.log.warn(refusalLog(error, failure), "Figma frame import refused");
+        try {
+          await failImportOperation(operation, { code: failure.code, status: failure.status, message: failure.message });
+        } catch (markError) {
+          req.log.warn({ code: nativeFailure(markError).code }, "Figma import operation could not be marked failed");
+        }
         return nativeRefusal(reply, failure);
       } finally {
         req.raw.off("aborted", onRequestAborted);
         reply.raw.off("close", onResponseClose);
-        // One-shot: success, refusal and a failed persist all end the session. A cleanup failure is logged,
-        // never allowed to replace the answer the caller already earned.
-        try {
-          await releaseFigImport(id, scope);
-        } catch (error) {
-          req.log.warn({ code: nativeFailure(error).code }, "Figma import release failed");
+        // One-shot unless the caller keeps the session (Review restore): success, refusal and a failed persist all end it.
+        // A cleanup failure is logged, never allowed to replace the answer the caller already earned.
+        if (!keepSession) {
+          try {
+            await releaseFigImport(id, scope);
+          } catch (error) {
+            req.log.warn({ code: nativeFailure(error).code }, "Figma import release failed");
+          }
         }
       }
     },
@@ -483,7 +594,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
         };
       } catch (error) {
         const failure = nativeFailure(error);
-        req.log.warn({ code: failure.code }, "Figma frame preview refused");
+        req.log.warn(refusalLog(error, failure), "Figma frame preview refused");
         return nativeRefusal(reply, failure);
       } finally {
         req.raw.off("aborted", onRequestAborted);
@@ -736,6 +847,35 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     return reply.send({ ok: true }); // the images stay: there is no asset clean-up yet
   });
 
+  // The Studio exports one PNG per slide in the browser and uploads each here; publish then freezes the URLs with the
+  // revision. The server never renders. The folder is the design's, so publish can check a URL belongs to it. A file
+  // uploaded and never published stays in that folder (orphan: no clean-up job yet).
+  const PREVIEW_TYPES = new Set(["image/png", "image/jpeg"]);
+  const PREVIEW_MAX_BYTES = 10_000_000;
+  app.post(
+    "/canvas/designs/:id/previews",
+    { preHandler: [withAuth, designerOnly, wellFormedId("Design")], config: userLimit(60) },
+    async (req, reply) => {
+      const workspaceId = getWorkspaceId(req);
+      const { id } = req.params as { id: string };
+
+      const file = await req.file({ limits: { fileSize: PREVIEW_MAX_BYTES, files: 1 } });
+      if (!file) return reply.status(400).send({ error: "No file uploaded. Send it as the multipart field 'file'." });
+      if (!PREVIEW_TYPES.has(file.mimetype)) return reply.status(400).send({ error: "A preview must be a PNG or JPEG image.", code: "PREVIEW_TYPE" });
+      let raw: Buffer;
+      try {
+        raw = await file.toBuffer();
+      } catch {
+        return reply.status(413).send({ error: "The file is larger than 10 MB." });
+      }
+      if (raw.length === 0) return reply.status(400).send({ error: "The file is empty." });
+
+      if (!(await prisma.design.findFirst({ where: { id, workspaceId, kind: KIND }, select: { id: true } }))) return notFound(reply);
+      const url = await storage.upload(raw, file.mimetype, `canvas-previews/${id}`); // the adapter names it <folder>/<uuid>.<ext>
+      return reply.status(201).send({ url });
+    },
+  );
+
   // ── Publishing a revision (phase 4) ─────────────────────────────────────────
   // A revision is an immutable copy of the saved design plus the manifest of the layers Marketing may change. The body
   // names only the version the editor saved: the document, the manifest, the number and the author all come from the
@@ -752,7 +892,8 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       const parsed = publishBody.safeParse(req.body);
       if (!parsed.success) return reply.status(400).send(invalidBody(parsed.error));
 
-      const uploaded: string[] = [];
+      const { previews } = parsed.data;
+      let provided: string[] = []; // set once the URLs pass the checks; the only files the catch may delete
       let outcome;
       try {
         outcome = await prisma.$transaction(async (tx) => {
@@ -793,37 +934,38 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
 
           if (hidden.length > 0) return refuse(400, hiddenMessage(hidden), "INVALID_PUBLISH");
 
-          if (await tx.designRevision.findFirst({ where: { designId: id, designVersion: design.version }, select: { id: true } })) {
-            return refuse(409, "Nothing changed since the last revision. Change the design first.", "NO_CHANGES");
+          const existing = await tx.designRevision.findFirst({
+            where: { designId: id, designVersion: design.version },
+            select: { id: true },
+          });
+          // NO_CHANGES touches nothing: no preview row or file is read, written or deleted (a retry after a lost response must not harm the first publish).
+          if (existing) return refuse(409, "Nothing changed since the last revision. Change the design first.", "NO_CHANGES");
+
+          // One Studio-exported PNG per slide, uploaded to this design's preview folder. This is a shape check only: the
+          // server does not fetch or decode the files.
+          const slideCount = isCanvasDeck(storedDocument) ? storedDocument.slides.length : 1;
+          if (!previews || previews.length !== slideCount) {
+            return refuse(400, `Publishing needs one preview image per slide (${slideCount}).`, "PREVIEWS_REQUIRED");
           }
+          const folder = `/canvas-previews/${id}/`;
+          if (!previews.every((url) => url.includes(folder) && !url.includes(".."))) {
+            return refuse(400, "A preview image was not uploaded for this design.", "PREVIEWS_INVALID");
+          }
+          provided = previews; // validated: only these may be removed if the write fails
+
           const latest = await tx.designRevision.findFirst({ where: { designId: id }, orderBy: { number: "desc" }, select: { number: true } });
-          // The previews belong to this revision: a new publish renders new files under a new id, so an old preview can never
-          // be shown for it. Rendering is best-effort for images (a missing one is left out); the text and shapes always draw.
           const revisionId = randomUUID();
-          const docs = isCanvasDeck(storedDocument) ? storedDocument.slides : [storedDocument];
-          const rows = assetIds.length > 0 ? await tx.designAsset.findMany({ where: { id: { in: assetIds }, workspaceId }, select: { id: true, storageRef: true } }) : [];
-          const bytes = new Map<string, { data: Buffer }>();
-          await Promise.all(rows.map(async (row) => {
-            try {
-              bytes.set(row.id, { data: await storage.getBuffer(row.storageRef) });
-            } catch {
-              // A missing image is left out of the thumbnail; it must not stop the revision from being published.
-            }
-          }));
-          const previews = await renderCanvasPreviews(docs, bytes);
-          for (const [index, png] of previews.entries()) {
-            uploaded.push(await storage.upload(png, "image/png", `canvas-previews/${revisionId}`, `${index + 1}.png`));
-          }
-          const manifestWithPreviews = { ...(manifest as object), previews: uploaded };
+          const manifestWithPreviews = { ...(manifest as object), previews };
           const revision = await tx.designRevision.create({
             data: { id: revisionId, designId: id, number: (latest?.number ?? 0) + 1, designVersion: design.version, document: storedDocument as unknown as Prisma.InputJsonValue, manifest: manifestWithPreviews as Prisma.InputJsonObject, createdByUserId: userId },
             select: { number: true, designVersion: true, createdAt: true },
           });
+          await tx.revisionPreview.upsert({ where: { revisionId }, create: { revisionId, urls: previews }, update: { urls: previews } });
           return { revision };
         }, { timeout: 30_000 });
       } catch (err) {
-        await Promise.all(uploaded.map((url) => storage.delete(url).catch(() => {})));
-        if (errorCode(err) === "P2002") return reply.status(409).send({ error: "Nothing changed since the last revision. Change the design first.", code: "NO_CHANGES" }); // the unique key is the backstop
+        if (errorCode(err) === "P2002") return reply.status(409).send({ error: "Nothing changed since the last revision. Change the design first.", code: "NO_CHANGES" }); // the unique key is the backstop; files stay
+        await Promise.all(provided.map((url) => storage.delete(url).catch(() => {})));
         throw err;
       }
       if (isRefusal(outcome)) return reply.status(outcome.status).send(outcome.body);

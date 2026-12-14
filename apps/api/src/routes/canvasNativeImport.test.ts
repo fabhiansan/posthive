@@ -33,6 +33,17 @@ const h = vi.hoisted(() => ({
   rawReq: null as { emit: (event: string) => boolean } | null,
   onConvert: null as (() => void) | null,
   onPersist: null as (() => Promise<void>) | null,
+  persistError: null as unknown,
+  // Idempotency (lib/figNative/operations.js is mocked): what the claim answers, and what the route asked of it.
+  claim: null as unknown,
+  claimError: null as unknown,
+  claimInput: null as unknown,
+  completeCalls: [] as Array<{ operation: unknown; result: unknown }>,
+  failCalls: [] as Array<{ operation: unknown; error: unknown }>,
+  failError: null as unknown,
+  prior: null as string | null,
+  priorInput: null as unknown,
+  designRow: null as unknown,
   // The session's preview store, as the real session module would hand it out.
   previewAssets: new Map() as Map<string, Promise<{ file: string; bytes: number } | null>>,
   previewDir: "",
@@ -51,7 +62,27 @@ const h = vi.hoisted(() => ({
   frames: { page: { id: "0:1", name: "Page 1" }, frames: [], timings: { loadPageMs: 2, countMs: 1 } },
 }));
 
-vi.mock("../lib/prisma.js", () => ({ prisma: {} }));
+vi.mock("../lib/prisma.js", () => ({ prisma: { design: { findFirst: async () => h.designRow } } }));
+vi.mock("../lib/figNative/operations.js", async (importOriginal) => ({
+  // The fingerprint is the real one (pure); everything that reads or writes the table is a stand-in.
+  importOperationFingerprint: ((await importOriginal()) as { importOperationFingerprint: unknown }).importOperationFingerprint,
+  claimImportOperation: async (input: unknown) => {
+    h.claimInput = input;
+    if (h.claimError) throw h.claimError;
+    return h.claim ?? { kind: "run", operation: { id: "op-1", attempt: 1 } };
+  },
+  completeImportOperation: async (_tx: unknown, operation: unknown, result: unknown) => {
+    h.completeCalls.push({ operation, result });
+  },
+  failImportOperation: async (operation: unknown, error: unknown) => {
+    h.failCalls.push({ operation, error });
+    if (h.failError) throw h.failError;
+  },
+  priorImportedDesign: async (workspaceId: string, userId: string, importId: string) => {
+    h.priorInput = { workspaceId, userId, importId };
+    return h.prior;
+  },
+}));
 vi.mock("../lib/auth/withAuth.js", () => ({
   withAuth: async (_req: unknown, reply: { status: (n: number) => { send: (b: unknown) => unknown } }) => {
     if (!h.authed) return reply.status(401).send({ error: "Unauthorized" });
@@ -109,8 +140,11 @@ vi.mock("../lib/figNative/persist.js", () => ({
     h.persistInput = input;
     h.events.push("persist");
     await h.onPersist?.();
-    return {
-      designId: "design-1",
+    if (h.persistError) throw h.persistError;
+    const replace = (input as { replace?: { designId: string; version: number } }).replace;
+    const saved = {
+      designId: replace?.designId ?? "design-1",
+      version: replace ? replace.version + 1 : 1,
       warnings: [{ code: "font-fallback", message: "Inter used instead of Brand Sans." }],
       warningSummary: { countByCode: { "font-fallback": 1 }, omittedWarnings: 0 },
       counts: plan.counts,
@@ -118,6 +152,8 @@ vi.mock("../lib/figNative/persist.js", () => ({
       documentNodeCount: 1,
       slideIds: (input as { plans: unknown[] }).plans.length > 1 ? (input as { plans: unknown[] }).plans.map((_, i) => `slide-${i + 1}`) : [],
     };
+    await (input as { record?: (tx: unknown, saved: unknown) => Promise<void> }).record?.({}, saved);
+    return saved;
   },
 }));
 
@@ -223,6 +259,16 @@ beforeEach(async () => {
   h.rawReq = null;
   h.onConvert = null;
   h.onPersist = null;
+  h.persistError = null;
+  h.claim = null;
+  h.claimError = null;
+  h.claimInput = null;
+  h.completeCalls = [];
+  h.failCalls = [];
+  h.failError = null;
+  h.prior = null;
+  h.priorInput = null;
+  h.designRow = null;
   // F4.3 paint writes are on by default here; the gate test unsets the flag for its own request.
   process.env.CANVAS_PAINT_WRITE = "1";
 });
@@ -323,6 +369,92 @@ describe("POST /canvas/imports/:id/convert", () => {
     expect(response.body).not.toContain("private");
   });
 
+  describe("replace and keepSession", () => {
+    const convert = (payload: unknown) => app.inject({ method: "POST", url: "/canvas/imports/import-1/convert", payload: payload as never });
+
+    it("a body of { frameIds } alone creates a design at version 1 and releases, exactly as before", async () => {
+      const response = await convert({ frameIds: ["1:1"] });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({ designId: "design-1", version: 1 });
+      expect((h.persistInput as { replace?: unknown }).replace).toBeUndefined();
+      expect(h.events).toEqual(["begin", "persist", "end", "release"]);
+    });
+
+    it("keepSession: false and an absent keepSession both release; only true keeps", async () => {
+      await convert({ frameId: "1:1", keepSession: false });
+      expect(h.events).toContain("release");
+    });
+
+    it("keepSession: true never releases, on success", async () => {
+      const response = await convert({ frameIds: ["1:1"], keepSession: true });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(h.events).toEqual(["begin", "persist", "end"]);
+      expect(h.releaseInput).toBeNull();
+    });
+
+    it("keepSession: true never releases, on a refusal (a paint gate, a persist failure, a version conflict)", async () => {
+      h.persistError = new FigNativeError("VERSION_CONFLICT", 409, "This design was changed somewhere else.");
+      const conflict = await convert({ frameIds: ["1:1"], designId: "design-9", version: 3, keepSession: true });
+      expect(conflict.statusCode).toBe(409);
+      expect(conflict.json()).toEqual({ error: "This design was changed somewhere else.", code: "VERSION_CONFLICT" });
+      expect(h.events).toEqual(["begin", "persist", "end"]); // endFigPersist still ran
+
+      h.events = [];
+      h.convertError = new FigNativeError("FIG_FRAME_LIMIT", 422, "Too big.");
+      expect((await convert({ frameIds: ["1:1"], keepSession: true })).statusCode).toBe(422);
+      expect(h.events).toEqual([]);
+      expect(h.releaseInput).toBeNull();
+    });
+
+    it("a refusal without keepSession still releases (the FigImportDialog contract)", async () => {
+      h.persistError = new FigNativeError("DESIGN_LINKED", 409, "linked");
+      const response = await convert({ frameIds: ["1:1"], designId: "design-9", version: 3 });
+      expect(response.statusCode).toBe(409);
+      expect(h.events).toEqual(["begin", "persist", "end", "release"]);
+    });
+
+    it("passes { designId, version } to persist and answers the new version with the same design id", async () => {
+      const response = await convert({ frameIds: ["1:1"], designId: "design-9", version: 4 });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({ designId: "design-9", version: 5 });
+      expect((h.persistInput as { replace: unknown }).replace).toEqual({ designId: "design-9", version: 4 });
+    });
+
+    it("answers each replace refusal with its own status and code", async () => {
+      for (const [code, status] of [["DESIGN_NOT_FOUND", 404], ["DESIGN_LINKED", 409], ["DESIGN_PUBLISHED", 409]] as const) {
+        h.persistError = new FigNativeError(code, status, "no");
+        const response = await convert({ frameIds: ["1:1"], designId: "design-9", version: 4 });
+        expect([response.statusCode, response.json().code]).toEqual([status, code]);
+      }
+    });
+
+    const malformed: Array<[string, Record<string, unknown>]> = [
+      ["a designId without a version", { designId: "design-9" }],
+      ["a version without a designId", { version: 4 }],
+      ["an empty designId", { designId: "", version: 4 }],
+      ["a designId with a bad character", { designId: "bad id!", version: 4 }],
+      ["a designId over 64 characters", { designId: "d".repeat(65), version: 4 }],
+      ["a numeric designId", { designId: 7, version: 4 }],
+      ["a version of 0", { designId: "design-9", version: 0 }],
+      ["a negative version", { designId: "design-9", version: -1 }],
+      ["a fractional version", { designId: "design-9", version: 1.5 }],
+      ["a string version", { designId: "design-9", version: "4" }],
+      ["a null version", { designId: "design-9", version: null }],
+      ["a keepSession that is not a boolean", { keepSession: "true" }],
+      ["a keepSession of 1", { keepSession: 1 }],
+    ];
+    for (const [label, extra] of malformed) {
+      it(`answers 400 for ${label}, before the session is touched, and keeps it (even with keepSession: false)`, async () => {
+        const response = await convert({ frameIds: ["1:1"], ...extra });
+        expect(response.statusCode).toBe(400);
+        expect(response.json().code).toBe("INVALID_REQUEST");
+        expect(h.events).toEqual([]);
+        expect(h.convertCalls).toEqual([]);
+        expect(h.releaseInput).toBeNull();
+      });
+    }
+  });
+
   it("returns cap details and still releases the session", async () => {
     h.convertError = new FigNativeError("FIG_FRAME_LIMIT", 422, "The frame has 700 nodes; the limit is 500.", {
       nodeCount: 700,
@@ -386,6 +518,181 @@ describe("POST /canvas/imports/:id/convert", () => {
     const response = await app.inject({ method: "POST", url: "/canvas/imports/import-1/convert", payload: { frameId: "1:1" } });
     expect(response.statusCode).toBeGreaterThanOrEqual(500);
     expect(h.events).toEqual(["begin", "persist", "end", "release"]);
+  });
+});
+
+describe("POST /canvas/imports/:id/convert idempotency", () => {
+  const convert = (payload: unknown, headers: Record<string, string> = {}) =>
+    app.inject({ method: "POST", url: "/canvas/imports/import-1/convert", payload: payload as object, headers });
+  const SHA = /^[0-9a-f]{64}$/;
+
+  it("replays the stored body without converting, persisting or releasing the session", async () => {
+    h.claim = { kind: "replay", result: { designId: "design-7", version: 2, slides: [] } };
+    const response = await convert({ frameIds: ["1:1"] }, { "idempotency-key": "retry-1" });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toEqual({ designId: "design-7", version: 2, slides: [] });
+    expect(h.convertCalls).toEqual([]);
+    expect(h.persistInput).toBeNull();
+    expect(h.events).toEqual([]);
+    expect(h.releaseInput).toBeNull();
+  });
+
+  it("answers 409 IMPORT_IN_PROGRESS with Retry-After while the import is converting, and touches nothing", async () => {
+    h.claim = { kind: "busy" };
+    const response = await convert({ frameIds: ["1:1"] });
+    expect(response.statusCode).toBe(409);
+    expect(response.headers["retry-after"]).toBe("5");
+    expect(response.json()).toEqual({ error: "This import is already being converted.", code: "IMPORT_IN_PROGRESS" });
+    expect(h.persistInput).toBeNull();
+    expect(h.events).toEqual([]);
+    expect(h.releaseInput).toBeNull();
+  });
+
+  it("answers a key reused for a different request as 409 and leaves the session alone", async () => {
+    h.claimError = new FigNativeError("IDEMPOTENCY_KEY_MISMATCH", 409, "This Idempotency-Key was already used for a different import request.");
+    const response = await convert({ frameIds: ["1:1"] }, { "idempotency-key": "reused" });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().code).toBe("IDEMPOTENCY_KEY_MISMATCH");
+    expect(h.convertCalls).toEqual([]);
+    expect(h.releaseInput).toBeNull();
+  });
+
+  it("stores the exact answer through persist's record callback, in the same body the client gets", async () => {
+    const response = await convert({ frameIds: ["1:1"] }, { "idempotency-key": "k-1" });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(h.completeCalls).toHaveLength(1);
+    expect(h.completeCalls[0].operation).toEqual({ id: "op-1", attempt: 1 });
+    expect(h.completeCalls[0].result).toEqual(response.json());
+    expect(response.json()).toMatchObject({
+      designId: "design-1",
+      version: 1,
+      slides: [],
+      frame: { id: "1:1" },
+      frames: [{ id: "1:1", name: "Landing page" }],
+      unsupported: [{ nodeType: "STAR" }],
+      timings: { loadPageMs: 2, buildIrMs: 3, convertMs: 4 },
+      warnings: [{ code: "font-fallback" }],
+      assets: { saved: 0, failed: 0 },
+    });
+    expect(h.failCalls).toEqual([]);
+  });
+
+  it("marks the operation failed when persist fails, and still answers the refusal (even if the mark itself fails)", async () => {
+    h.persistError = new FigNativeError("VERSION_CONFLICT", 409, "This design was changed somewhere else.");
+    h.failError = new Error("db down");
+    const response = await convert({ frameIds: ["1:1"], designId: "design-9", version: 3 });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().code).toBe("VERSION_CONFLICT");
+    expect(h.failCalls).toEqual([{ operation: { id: "op-1", attempt: 1 }, error: { code: "VERSION_CONFLICT", status: 409, message: "This design was changed somewhere else." } }]);
+    expect(h.completeCalls).toEqual([]);
+    expect(h.events).toEqual(["begin", "persist", "end", "release"]);
+  });
+
+  it("marks the operation failed when a frame cannot be converted, so a retry can run again", async () => {
+    h.convertError = new FigNativeError("FIG_FRAME_LIMIT", 422, "Too big.");
+    await convert({ frameIds: ["1:1"] });
+    expect(h.failCalls).toMatchObject([{ operation: { id: "op-1" }, error: { code: "FIG_FRAME_LIMIT", status: 422 } }]);
+  });
+
+  describe("the Idempotency-Key header", () => {
+    for (const bad of ["bad key!", "x".repeat(101), "a/b", "é"]) {
+      it(`refuses ${JSON.stringify(bad.slice(0, 12))} with 400 before the claim and the session`, async () => {
+        const response = await convert({ frameIds: ["1:1"] }, { "idempotency-key": bad });
+        expect(response.statusCode).toBe(400);
+        expect(response.json().code).toBe("INVALID_REQUEST");
+        expect(h.claimInput).toBeNull();
+        expect(h.convertCalls).toEqual([]);
+        expect(h.releaseInput).toBeNull();
+      });
+    }
+
+    it("claims under a valid header key, with the server's own fingerprint stored beside it", async () => {
+      await convert({ frameIds: ["2:1", "1:1"] }, { "idempotency-key": "6f1c2e0a-5b7d-4c1e-9a3f-0123456789ab" });
+      expect(h.claimInput).toMatchObject({
+        workspaceId: "ws-1",
+        userId: "user-1",
+        importId: "import-1",
+        key: "6f1c2e0a-5b7d-4c1e-9a3f-0123456789ab",
+        frameIds: ["2:1", "1:1"],
+      });
+      expect((h.claimInput as { fingerprint: string }).fingerprint).toMatch(SHA);
+    });
+
+    it("without a header the key IS the fingerprint, and it ignores frame order", async () => {
+      h.plansById = { "1:1": plan, "2:1": plan };
+      await convert({ frameIds: ["1:1", "2:1"] });
+      const first = h.claimInput as { key: string; fingerprint: string };
+      expect(first.key).toBe(first.fingerprint);
+      expect(first.key).toMatch(SHA);
+      await convert({ frameIds: ["2:1", "1:1"] });
+      expect((h.claimInput as { key: string }).key).toBe(first.key);
+      await convert({ frameIds: ["1:1"] });
+      expect((h.claimInput as { key: string }).key).not.toBe(first.key);
+    });
+
+    it("puts an explicit replace target in the claim and the fingerprint", async () => {
+      await convert({ frameIds: ["1:1"] });
+      const without = (h.claimInput as { fingerprint: string }).fingerprint;
+      await convert({ frameIds: ["1:1"], designId: "design-9", version: 3 });
+      expect(h.claimInput).toMatchObject({ designId: "design-9", designVersion: 3 });
+      expect((h.claimInput as { fingerprint: string }).fingerprint).not.toBe(without);
+    });
+  });
+
+  describe("a new selection of an import that already made a design", () => {
+    const prior = (over: Record<string, unknown> = {}) => {
+      h.prior = "design-5";
+      h.designRow = { version: 3, createdByUserId: "user-1", template: null, _count: { revisions: 0 }, ...over };
+    };
+
+    it("replaces that design at its current version instead of creating a second one", async () => {
+      prior();
+      const response = await convert({ frameIds: ["1:1"] });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(h.priorInput).toEqual({ workspaceId: "ws-1", userId: "user-1", importId: "import-1" });
+      expect((h.persistInput as { replace: unknown }).replace).toEqual({ designId: "design-5", version: 3 });
+      expect(response.json()).toMatchObject({ designId: "design-5", version: 4 });
+    });
+
+    it("keeps an explicit replace as it is, without looking for a prior design", async () => {
+      prior();
+      await convert({ frameIds: ["1:1"], designId: "design-9", version: 7 });
+      expect(h.priorInput).toBeNull();
+      expect((h.persistInput as { replace: unknown }).replace).toEqual({ designId: "design-9", version: 7 });
+    });
+
+    it("creates a design when the prior one is gone, and when there was no prior operation", async () => {
+      h.prior = "design-5";
+      h.designRow = null;
+      await convert({ frameIds: ["1:1"] });
+      expect((h.persistInput as { replace?: unknown }).replace).toBeUndefined();
+      h.prior = null;
+      await convert({ frameIds: ["1:1"] });
+      expect((h.persistInput as { replace?: unknown }).replace).toBeUndefined();
+    });
+
+    const refusals: Array<[string, Record<string, unknown>, number, string]> = [
+      ["someone else made", { createdByUserId: "user-2" }, 404, "DESIGN_NOT_FOUND"],
+      ["now linked to a template", { template: { id: "tpl-1" } }, 409, "DESIGN_LINKED"],
+      ["now published", { _count: { revisions: 1 } }, 409, "DESIGN_PUBLISHED"],
+    ];
+    for (const [label, over, status, code] of refusals) {
+      it(`refuses a prior design ${label} (${code}), marks the operation failed and persists nothing`, async () => {
+        prior(over);
+        const response = await convert({ frameIds: ["1:1"] });
+        expect([response.statusCode, response.json().code]).toEqual([status, code]);
+        expect(h.persistInput).toBeNull();
+        expect(h.failCalls).toMatchObject([{ operation: { id: "op-1" }, error: { code, status } }]);
+        expect(h.events).toEqual(["release"]);
+      });
+    }
+
+    it("keeps the session on that refusal when the caller asked to", async () => {
+      prior({ template: { id: "tpl-1" } });
+      expect((await convert({ frameIds: ["1:1"], keepSession: true })).statusCode).toBe(409);
+      expect(h.releaseInput).toBeNull();
+      expect(h.failCalls).toHaveLength(1);
+    });
   });
 });
 
@@ -924,5 +1231,39 @@ describe("DELETE /canvas/imports/:id", () => {
     h.role = "member";
     expect((await app.inject({ method: "DELETE", url: "/canvas/imports/import-1" })).statusCode).toBe(403);
     expect(h.releaseInput).toBeNull();
+  });
+});
+
+describe("a failure behind a mapped refusal", () => {
+  let logged: string[];
+  let logApp: FastifyInstance;
+  beforeAll(async () => {
+    logged = [];
+    logApp = Fastify({ logger: { level: "warn", stream: { write: (line: string) => void logged.push(line) } } });
+    await logApp.register(multipart);
+    await logApp.register(canvasRoutes, { storage: new LocalDiskStorage(path.join(dir, "uploads")), gate: false } as never);
+    await logApp.ready();
+  });
+  afterAll(async () => {
+    await logApp.close();
+  });
+
+  // A missing table (P2021) used to reach the log as FIG_CONVERT_FAILED alone, hiding the real cause.
+  it("keeps the original error in the log when the claim throws, and still answers FIG_CONVERT_FAILED", async () => {
+    logged.length = 0;
+    h.claimError = Object.assign(new Error("The table public.CanvasImportOperation does not exist"), { code: "P2021" });
+    const response = await logApp.inject({ method: "POST", url: "/canvas/imports/import-1/convert", payload: { frameIds: ["1:1"] } });
+    expect(response.statusCode).toBe(500);
+    expect(response.json()).toEqual({ error: "The Figma import failed. Try again.", code: "FIG_CONVERT_FAILED" });
+    expect(h.convertCalls).toEqual([]);
+    expect(h.persistInput).toBeNull();
+    expect(h.failCalls).toEqual([]);
+
+    const line = logged.find((entry) => entry.includes("Figma frame import claim refused"));
+    expect(line, logged.join("\n")).toBeDefined();
+    expect(JSON.parse(line as string)).toMatchObject({
+      code: "FIG_CONVERT_FAILED",
+      err: { code: "P2021", message: "The table public.CanvasImportOperation does not exist" },
+    });
   });
 });

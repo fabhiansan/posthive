@@ -82,6 +82,7 @@ const h = vi.hoisted(() => ({
   designs: [] as DesignRow[],
   templates: [] as TemplateRow[],
   revisions: [] as RevisionRow[],
+  previews: [] as Array<{ revisionId: string; urls: string[] }>,
   submissions: [] as SubmissionRow[],
   reviews: [] as ReviewRow[],
   // Submissions another connection committed while a transaction ran: a rollback of THIS transaction must not undo them.
@@ -183,7 +184,14 @@ const fkError = (name: string) => Object.assign(new Error(`Foreign key constrain
 const triggerError = (what: string) => Object.assign(new Error(what), { code: "P2010" });
 
 type Spec = true | { select?: Record<string, unknown>; take?: number; orderBy?: unknown };
-const pick = (row: object, select: Record<string, unknown>) => Object.fromEntries(Object.entries(select).filter(([, on]) => on).map(([k]) => [k, (row as Record<string, unknown>)[k]]));
+const pick = (row: object, select: Record<string, unknown>) => Object.fromEntries(Object.entries(select).filter(([, on]) => on).map(([k]) => {
+  if (k === "preview") {
+    const p = h.previews.find((x) => x.revisionId === (row as RevisionRow).id);
+    const inner = (select as { preview: { select: Record<string, unknown> } }).preview.select;
+    return [k, p ? pick(p, inner) : null];
+  }
+  return [k, (row as Record<string, unknown>)[k]];
+}));
 /** Revisions of a design, as a nested `revisions: { orderBy: number desc, take, select }` asks for them. */
 const revisionsOf = (designId: string, spec: Spec) =>
   h.revisions
@@ -520,7 +528,7 @@ vi.mock("../lib/prisma.js", () => {
       }),
     },
     designRevision: {
-      findFirst: vi.fn(async ({ where, orderBy, select }: { where: { designId?: string; id?: string; designVersion?: number }; orderBy?: { number: "desc" }; select: Record<string, boolean> }) => {
+      findFirst: vi.fn(async ({ where, orderBy, select }: { where: { designId?: string; id?: string; designVersion?: number }; orderBy?: { number: "desc" }; select: Record<string, unknown> }) => {
         trace("designRevision.findFirst");
         const rows = h.revisions.filter((r) => (where.designId === undefined || r.designId === where.designId) && (where.id === undefined || r.id === where.id) && (where.designVersion === undefined || r.designVersion === where.designVersion));
         if (orderBy) rows.sort((a, b) => b.number - a.number);
@@ -533,6 +541,19 @@ vi.mock("../lib/prisma.js", () => {
         const row: RevisionRow = { id: `rev-${h.revisions.length + 1}`, createdAt: new Date(2026, 0, 2, 0, 0, ++h.clock), ...data };
         h.revisions.push(row);
         return pick(row, select);
+      }),
+    },
+    revisionPreview: {
+      upsert: vi.fn(async ({ where, create, update }: { where: { revisionId: string }; create: { revisionId: string; urls: string[] }; update: { urls: string[] } }) => {
+        h.log.push("write:revisionPreview");
+        const found = h.previews.find((p) => p.revisionId === where.revisionId);
+        if (found) {
+          found.urls = update.urls;
+          return found;
+        }
+        const row = { ...create };
+        h.previews.push(row);
+        return row;
       }),
     },
     // SELECT ... FOR UPDATE: the row's id when it exists in this workspace (and, for a design, is a template), else nothing.
@@ -582,7 +603,7 @@ vi.mock("../lib/prisma.js", () => {
         h.inTx = true;
         h.outsideDesigns = [];
         h.outsideSubmissions = [];
-        const saved = { designs: h.designs.map((d) => ({ ...d })), templates: h.templates.map((t) => ({ ...t })), revisions: h.revisions.slice(), submissions: h.submissions.slice(), reviews: h.reviews.map((r) => ({ ...r })) };
+        const saved = { designs: h.designs.map((d) => ({ ...d })), templates: h.templates.map((t) => ({ ...t })), revisions: h.revisions.slice(), previews: h.previews.map((p) => ({ ...p, urls: [...p.urls] })), submissions: h.submissions.slice(), reviews: h.reviews.map((r) => ({ ...r })) };
         const through = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => {
           h.viaTx = true;
           try {
@@ -602,6 +623,7 @@ vi.mock("../lib/prisma.js", () => {
           h.designs = [...saved.designs, ...h.outsideDesigns];
           h.templates = saved.templates;
           h.revisions = saved.revisions;
+          h.previews = saved.previews;
           h.submissions = [...saved.submissions, ...h.outsideSubmissions];
           h.reviews = saved.reviews;
           h.log.push("tx:rollback");
@@ -643,6 +665,7 @@ const db = prisma as unknown as {
   designAsset: { count: Fn; findFirst: Fn; findMany: Fn };
   template: Record<"findFirst" | "updateMany", Fn>;
   designRevision: Record<"findFirst" | "create", Fn>;
+  revisionPreview: Record<"upsert", Fn>;
   designSubmission: Record<"create" | "findFirst" | "findMany" | "count" | "update" | "updateMany" | "delete" | "deleteMany", Fn>;
   designReviewRequest: Record<"create" | "updateMany" | "findFirst" | "findMany" | "count" | "update" | "delete" | "deleteMany", Fn>;
   workspaceMember: { count: Fn };
@@ -694,6 +717,7 @@ beforeEach(() => {
   h.designs = [];
   h.templates = [];
   h.revisions = [];
+  h.previews = [];
   h.submissions = [];
   h.reviews = [];
   h.members = [{ workspaceId: "ws-1", userId: "designer-1", role: "designer" }]; // a workspace has a designer unless a test says otherwise
@@ -710,7 +734,7 @@ beforeEach(() => {
   h.decidedPost = null;
   // F4.3 paint writes are on for these tests: the paint tests below save paint arrays as the enabled editor does.
   process.env.CANVAS_PAINT_WRITE = "1";
-  for (const fn of [...Object.values(db.design), ...Object.values(db.template), ...Object.values(db.designRevision), ...Object.values(db.designSubmission), ...Object.values(db.designReviewRequest), db.workspaceMember.count, db.user.findMany, db.$transaction, db.$queryRaw]) fn.mockClear();
+  for (const fn of [...Object.values(db.design), ...Object.values(db.template), ...Object.values(db.designRevision), ...Object.values(db.revisionPreview), ...Object.values(db.designSubmission), ...Object.values(db.designReviewRequest), db.workspaceMember.count, db.user.findMany, db.$transaction, db.$queryRaw]) fn.mockClear();
   db.designAsset.count.mockClear();
   db.designAsset.findFirst.mockClear();
 });
@@ -1044,7 +1068,19 @@ const groupLayer = (id: string, change: Record<string, unknown> = {}) => ({
 });
 const docOf = (...nodes: unknown[]) => ({ ...BLANK_DOCUMENT, nodes });
 const put = (id: string, payload: unknown) => app.inject({ method: "PUT", url: `/canvas/designs/${id}`, headers: { "x-canvas-paint": "1" }, payload: payload as object });
-const publish = (id: string, payload: unknown = { version: 1 }) => app.inject({ method: "POST", url: `/canvas/designs/${id}/publish`, payload: payload as object });
+/** Studio-exported preview URLs of a design, one per slide. */
+const pv = (id: string, n = 1) => Array.from({ length: n }, (_, i) => `/uploads/canvas-previews/${id}/${i + 1}.png`);
+/** Publishes with `slides` preview URLs unless the payload brings its own `previews`; slides = 0 sends none. */
+const publish = (id: string, payload: unknown = { version: 1 }, slides = 1) => {
+  const body = payload as Record<string, unknown>;
+  return app.inject({ method: "POST", url: `/canvas/designs/${id}/publish`, payload: slides > 0 && !("previews" in body) ? { ...body, previews: pv(id, slides) } : body });
+};
+/** A multipart upload of one preview image to a design. */
+const uploadPreview = (id: string, file: Buffer, type = "image/png") => {
+  const boundary = "----canvastest";
+  const head = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="p.png"\r\nContent-Type: ${type}\r\n\r\n`);
+  return app.inject({ method: "POST", url: `/canvas/designs/${id}/previews`, payload: Buffer.concat([head, file, Buffer.from(`\r\n--${boundary}--\r\n`)]), headers: { "content-type": `multipart/form-data; boundary=${boundary}` } });
+};
 const attach = (templateId: string, designId: string) => app.inject({ method: "PUT", url: `/canvas/templates/${templateId}/design`, payload: { designId } });
 const detach = (templateId: string) => app.inject({ method: "DELETE", url: `/canvas/templates/${templateId}/design` });
 /** What the log says about the order of two operations. */
@@ -1610,11 +1646,27 @@ describe("the design list and a single design carry their template and latest re
     seedRevision("d1", 2);
     const { designs } = (await app.inject({ method: "GET", url: "/canvas/designs" })).json();
     expect(designs[0].template).toEqual({ id: "t1", category: "Case Study", published: true });
-    expect(Object.keys(designs[0].latestRevision).sort()).toEqual(["createdAt", "designVersion", "number"]);
+    expect(Object.keys(designs[0].latestRevision).sort()).toEqual(["createdAt", "designVersion", "number", "previewUrls"]);
     expect(designs[0].latestRevision.number).toBe(2);
     expect(JSON.stringify(designs)).not.toContain("manifest");
     expect(JSON.stringify(designs)).not.toContain("linkUrl");
     expect(JSON.stringify(designs)).not.toContain("workspaceId");
+  });
+
+  it("carries the latest revision's generated preview urls, or an empty list when it has none", async () => {
+    seedDesign({ id: "d1" });
+    seedTemplate({ id: "t1", designId: "d1", published: true, linkUrl: FIGMA });
+    const r1 = seedRevision("d1", 1);
+    const r2 = seedRevision("d1", 2);
+    h.previews = [{ revisionId: r1.id, urls: ["/old/1.png"] }, { revisionId: r2.id, urls: ["/canvas-previews/r2/1.png", "/canvas-previews/r2/2.png"] }];
+    const list = (await app.inject({ method: "GET", url: "/canvas/designs" })).json().designs[0];
+    expect(list.latestRevision.previewUrls).toEqual(["/canvas-previews/r2/1.png", "/canvas-previews/r2/2.png"]);
+    expect(JSON.stringify(list)).not.toContain("revisionId");
+    const one = (await app.inject({ method: "GET", url: "/canvas/designs/d1" })).json().design;
+    expect(one.latestRevision.previewUrls).toEqual(list.latestRevision.previewUrls);
+    h.previews = [];
+    const bare = (await app.inject({ method: "GET", url: "/canvas/designs/d1" })).json().design;
+    expect(bare.latestRevision.previewUrls).toEqual([]);
   });
 });
 
@@ -1667,6 +1719,100 @@ describe("POST /canvas/designs/:id/publish", () => {
     // The design itself is not touched: publishing only adds a row.
     expect(h.designs[0].version).toBe(3);
     expect(db.design.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("stores exactly the given preview URLs in the manifest and in a RevisionPreview row keyed by the new revision", async () => {
+    seedDesign({ id: "d1", version: 1, document: editable() });
+    const urls = ["/uploads/canvas-previews/d1/aaa.png"];
+    expect((await publish("d1", { version: 1, previews: urls })).statusCode).toBe(201);
+    expect(db.revisionPreview.upsert).toHaveBeenCalledTimes(1);
+    const arg = db.revisionPreview.upsert.mock.calls[0][0];
+    expect(arg.where).toEqual({ revisionId: h.revisions[0].id });
+    expect(arg.create).toEqual({ revisionId: h.revisions[0].id, urls });
+    expect(h.previews).toEqual([{ revisionId: h.revisions[0].id, urls }]);
+    expect((h.revisions[0].manifest as { previews: string[] }).previews).toEqual(urls);
+  });
+
+  it("does not render anything: the server never decodes the preview files", async () => {
+    seedDesign({ id: "d1", version: 1, document: editable() });
+    const read = vi.spyOn(storage, "getBuffer");
+    const up = vi.spyOn(storage, "upload");
+    expect((await publish("d1", { version: 1 })).statusCode).toBe(201);
+    expect(read).not.toHaveBeenCalled();
+    expect(up).not.toHaveBeenCalled();
+    read.mockRestore();
+    up.mockRestore();
+  });
+
+  it("answers 400 PREVIEWS_REQUIRED without previews or with the wrong count, and writes nothing", async () => {
+    seedDesign({ id: "d1", version: 1, document: editable() });
+    for (const res of [await publish("d1", { version: 1 }, 0), await publish("d1", { version: 1, previews: [] }), await publish("d1", { version: 1 }, 2)]) {
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: "PREVIEWS_REQUIRED" });
+    }
+    expect(h.revisions).toHaveLength(0);
+    expect(h.previews).toHaveLength(0);
+  });
+
+  it("answers 400 PREVIEWS_INVALID for a URL outside this design's preview folder or with a dot-dot, and deletes nothing", async () => {
+    seedDesign({ id: "d1", version: 1, document: editable() });
+    const del = vi.spyOn(storage, "delete");
+    for (const url of ["/uploads/canvas-previews/d2/1.png", "/uploads/other/1.png", "/uploads/canvas-previews/d1/../../x.png", "https://evil.example/1.png", "canvas-previews/d1/1.png"]) {
+      const res = await publish("d1", { version: 1, previews: [url] });
+      expect(res.statusCode, url).toBe(400);
+      expect(res.json(), url).toMatchObject({ code: "PREVIEWS_INVALID" });
+    }
+    expect(del).not.toHaveBeenCalled();
+    expect(h.revisions).toHaveLength(0);
+    del.mockRestore();
+  });
+
+  it("a NO_CHANGES publish stays 409 and touches no preview row or file, whatever the old revision holds", async () => {
+    seedDesign({ id: "d1", version: 1, document: editable() });
+    const rev = seedRevision("d1", 1, { designVersion: 1, manifest: { schemaVersion: 1, fields: [] } }); // an old revision with no previews at all
+    const del = vi.spyOn(storage, "delete");
+    const res = await publish("d1", { version: 1 });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: "NO_CHANGES" });
+    expect(db.revisionPreview.upsert).not.toHaveBeenCalled();
+    expect(db.designRevision.create).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+    expect(h.previews).toEqual([]);
+    expect(h.revisions[0].id).toBe(rev.id);
+    del.mockRestore();
+  });
+
+  it("a NO_CHANGES publish leaves an existing revision's previews exactly as they were", async () => {
+    seedDesign({ id: "d1", version: 1, document: editable() });
+    const rev = seedRevision("d1", 1, { designVersion: 1, manifest: { schemaVersion: 1, fields: [], previews: ["/uploads/canvas-previews/d1/old.png"] } });
+    h.previews = [{ revisionId: rev.id, urls: ["/uploads/canvas-previews/d1/old.png"] }];
+    const del = vi.spyOn(storage, "delete");
+    expect((await publish("d1", { version: 1 })).json()).toMatchObject({ code: "NO_CHANGES" });
+    expect(h.previews).toEqual([{ revisionId: rev.id, urls: ["/uploads/canvas-previews/d1/old.png"] }]);
+    expect(del).not.toHaveBeenCalled();
+    del.mockRestore();
+  });
+
+  it("a failed write deletes the provided preview files and creates no revision; the error is not swallowed", async () => {
+    seedDesign({ id: "d1", version: 1, document: editable() });
+    db.designRevision.create.mockRejectedValueOnce(new Error("db down"));
+    const del = vi.spyOn(storage, "delete").mockResolvedValue(undefined);
+    const urls = pv("d1");
+    const res = await publish("d1", { version: 1, previews: urls });
+    expect(res.statusCode).toBe(500);
+    expect(del.mock.calls.map((c) => c[0])).toEqual(urls);
+    expect(h.revisions).toHaveLength(0);
+    expect(h.previews).toHaveLength(0);
+    del.mockRestore();
+  });
+
+  it("a P2002 race answers NO_CHANGES and deletes no file (the other publish may use the same ones)", async () => {
+    seedDesign({ id: "d1", version: 1, document: editable() });
+    db.designRevision.create.mockRejectedValueOnce(Object.assign(new Error("Unique constraint failed"), { code: "P2002" }));
+    const del = vi.spyOn(storage, "delete");
+    expect((await publish("d1", { version: 1 })).json()).toMatchObject({ code: "NO_CHANGES" });
+    expect(del).not.toHaveBeenCalled();
+    del.mockRestore();
   });
 
   it("the next revision is numbered after the last one, and each working version is published once", async () => {
@@ -1800,6 +1946,59 @@ describe("POST /canvas/designs/:id/publish", () => {
     const res = await publish("d1", { version: 1 });
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: "NO_CHANGES" });
+  });
+});
+
+describe("POST /canvas/designs/:id/previews", () => {
+  it("stores a Studio-exported PNG under the design's preview folder and answers its url", async () => {
+    seedDesign({ id: "d1" });
+    const up = vi.spyOn(storage, "upload");
+    const res = await uploadPreview("d1", await png());
+    expect(res.statusCode).toBe(201);
+    expect(res.json().url).toMatch(/^\/uploads\/canvas-previews\/d1\/[\w-]+\.png$/);
+    expect(up.mock.calls[0]).toHaveLength(3);
+    expect(up.mock.calls[0][2]).toBe("canvas-previews/d1");
+    expect(up.mock.calls[0][1]).toBe("image/png");
+    expect(fs.existsSync(path.join(dir, res.json().url.replace(/^\/uploads\//, "")))).toBe(true);
+    up.mockRestore();
+  });
+
+  it("is the designer's only: Marketing is refused and nothing is stored", async () => {
+    seedDesign({ id: "d1" });
+    h.role = "member";
+    const up = vi.spyOn(storage, "upload");
+    expect((await uploadPreview("d1", await png())).statusCode).toBe(403);
+    expect(up).not.toHaveBeenCalled();
+    up.mockRestore();
+  });
+
+  it("answers 404 for another workspace's design, an instance and an unknown id, and stores nothing", async () => {
+    seedDesign({ id: "other-ws", workspaceId: "ws-2" });
+    seedDesign({ id: "instance", kind: "instance" });
+    const up = vi.spyOn(storage, "upload");
+    for (const id of ["other-ws", "instance", "nope"]) expect((await uploadPreview(id, await png())).statusCode, id).toBe(404);
+    expect(up).not.toHaveBeenCalled();
+    up.mockRestore();
+  });
+
+  it("refuses a file that is not a PNG or JPEG, an empty one and a missing one with 400", async () => {
+    seedDesign({ id: "d1" });
+    const up = vi.spyOn(storage, "upload");
+    expect((await uploadPreview("d1", Buffer.from("hello"), "text/plain")).statusCode).toBe(400);
+    expect((await uploadPreview("d1", await png(), "image/gif")).statusCode).toBe(400);
+    expect((await uploadPreview("d1", Buffer.alloc(0))).statusCode).toBe(400);
+    const none = await app.inject({ method: "POST", url: "/canvas/designs/d1/previews", payload: "--x--\r\n", headers: { "content-type": "multipart/form-data; boundary=x" } });
+    expect(none.statusCode).toBe(400);
+    expect(up).not.toHaveBeenCalled();
+    up.mockRestore();
+  });
+
+  it("refuses a file over 10 MB with 413 and stores nothing", async () => {
+    seedDesign({ id: "d1" });
+    const up = vi.spyOn(storage, "upload");
+    expect((await uploadPreview("d1", Buffer.alloc(10_000_001, 1))).statusCode).toBe(413);
+    expect(up).not.toHaveBeenCalled();
+    up.mockRestore();
   });
 });
 
@@ -4496,7 +4695,7 @@ describe("publishing an authored carousel deck", () => {
   it("freezes every slide and one manifest per slide, in the order authored", async () => {
     seedTemplate({ id: "t1", designId: "d1", format: "carousel", slides: 2 });
     seedDesign({ id: "d1", version: 1, document: deck(2) });
-    const res = await publish("d1", { version: 1 });
+    const res = await publish("d1", { version: 1 }, 2);
     expect(res.statusCode).toBe(201);
     expect(h.revisions[0].document).toEqual(deck(2));
     expect(h.revisions[0].manifest).toMatchObject({
@@ -4507,11 +4706,14 @@ describe("publishing an authored carousel deck", () => {
         { schemaVersion: 1, fields: [{ nodeId: "t1", kind: "text" }] },
       ],
     });
-    const previews = (h.revisions[0].manifest as { previews: string[] }).previews;
-    expect(previews).toHaveLength(2);
-    expect(previews[0]).toContain("canvas-previews/");
-    expect(previews[0].endsWith("1.png")).toBe(true);
-    expect(previews[1].endsWith("2.png")).toBe(true);
+    expect((h.revisions[0].manifest as { previews: string[] }).previews).toEqual(pv("d1", 2));
+    expect(h.previews[0].urls).toEqual(pv("d1", 2));
+    // One preview for a two-slide deck is refused.
+    h.revisions = [];
+    h.previews = [];
+    expect((await publish("d1", { version: 1 }, 1)).json()).toMatchObject({ code: "PREVIEWS_REQUIRED" });
+    expect(h.revisions).toHaveLength(0);
+    expect((await publish("d1", { version: 1 }, 2)).statusCode).toBe(201);
     // Immutability: publishing again at the same version writes nothing and leaves the first revision exactly as it was.
     const first = structuredClone(h.revisions[0]);
     expect((await publish("d1", { version: 1 })).json()).toMatchObject({ code: "NO_CHANGES" });
@@ -4522,7 +4724,7 @@ describe("publishing an authored carousel deck", () => {
     seedTemplate({ id: "t1", designId: "d1", format: "carousel", slides: 3 });
     const one = slide("head", "Same");
     seedDesign({ id: "d1", version: 1, document: one });
-    expect((await publish("d1", { version: 1 })).statusCode).toBe(201);
+    expect((await publish("d1", { version: 1 }, 3)).statusCode).toBe(201);
     expect(h.revisions[0].document).toMatchObject({ schemaVersion: 2, format: "carousel", slides: [one, one, one], slideIds: ["legacy-slide-1", "legacy-slide-2", "legacy-slide-3"] });
   });
 
@@ -4637,9 +4839,8 @@ describe("F5: an imported document (path, clip, gradients, several paints) throu
     expect(rev.document).toEqual(imported()); // nothing of the import was dropped or rewritten
     expect(rev.manifest).toMatchObject({ schemaVersion: 1, fields: [{ nodeId: "head", kind: "text" }, { nodeId: "photo", kind: "image" }] });
     const previews = (rev.manifest as { previews: string[] }).previews;
-    expect(previews).toHaveLength(1);
-    expect(previews[0]).toContain("canvas-previews/");
-    // The same renderer the publish used, on the stored revision: the gradient shows inside the group's clip and not outside it.
+    expect(previews).toEqual(pv("imp"));
+    // The renderer module (no longer used by publish) still draws the stored revision: the gradient shows inside the group's clip and not outside it.
     const [png] = await renderCanvasPreviews([rev.document as never], new Map());
     const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
     const scale = info.width / 1080; // the thumbnail is smaller than the design: ask in the design's own coordinates
@@ -4720,7 +4921,7 @@ describe("F5: an imported document (path, clip, gradients, several paints) throu
     seedTemplate({ id: "tpl", category: "Case Study", format: "carousel", slides: 2 });
     seedDesign({ id: "imp", version: 1, document: deck });
     expect((await attach("tpl", "imp")).statusCode).toBe(200);
-    expect((await publish("imp", { version: 1 })).statusCode).toBe(201);
+    expect((await publish("imp", { version: 1 }, 2)).statusCode).toBe(201);
     const rev = h.revisions[0];
     expect(rev.document).toEqual(deck);
     expect(rev.manifest).toMatchObject({ schemaVersion: 2, slideIds: ["s1", "s2"], slides: [{ fields: [{ nodeId: "head", kind: "text" }, { nodeId: "photo", kind: "image" }] }, { fields: [{ nodeId: "head", kind: "text" }] }] });

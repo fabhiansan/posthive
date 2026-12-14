@@ -4,9 +4,11 @@
 // Journey: /templates -> Upload Template; the entry has exactly three choices and no stepper (the .fig requirements show only for
 // .fig); Marketing is refused; .fig upload, three frames chosen in a known order; the review renders REAL previews (POST
 // /canvas/imports/:id/preview 200, data:image/png thumbnails + large image, import details + warnings); Import & Open Studio
-// (saving modal, then /canvas/<id>); the slide navigator (3 slides, delete slide 2, autosave PUT 200); the design's Make
-// template link (/canvas home) -> Template information (no stepper) -> save as DRAFT (one POST /templates, one attach, no
-// publish, redirect to /templates/<id>/publish); the publish page (summary, permissions, version, checklist, footer); confirm
+// (no saving modal, then /canvas/<id>); the slide navigator (3 slides, delete slide 2, autosave PUT 200); /canvas home shows no Make
+// template link for the unlinked design, and /templates/upload?design=<id> (where the design's Publish dialog hands over) shows
+// Template information (no stepper) -> Review template creates the DRAFT template (one POST /templates, one attach, one design
+// revision POST .../publish, no template status PATCH, landing on /templates/<id>); then that page's Publish link -> the publish
+// page (summary, permissions, version, checklist, footer); confirm
 // modal -> Yes, publish -> publishing modal advances -> /templates/<id> with Published status. Everything is removed at the end
 // in reverse order (unpublish, template, design) and verified through fresh GETs.
 // Needs the API (3001, CANVAS_PAINT_WRITE=1 and CANVAS_DECK_WRITE=1) and web (3000) dev servers, the seeded designer and
@@ -126,6 +128,7 @@ try {
   const attaches = [];
   const creates = [];
   const statusPatches = [];
+  const designPublishes = []; // the design's first revision (POST /canvas/designs/:id/publish)
   const previews = []; // every POST /canvas/imports/:id/preview, in order
   const assets = []; // every GET /canvas/imports/:id/assets/:hash
   page.on("request", (r) => {
@@ -133,6 +136,7 @@ try {
     if (r.method() === "PUT" && /\/canvas\/templates\/[^/]+\/design$/.test(pathname)) attaches.push(pathname);
     if (r.method() === "POST" && pathname === "/templates") creates.push(r.postData());
     if (r.method() === "PATCH" && /^\/templates\/[^/]+\/status$/.test(pathname)) statusPatches.push(r.postData());
+    if (r.method() === "POST" && /^\/canvas\/designs\/[^/]+\/publish$/.test(pathname)) designPublishes.push(pathname);
   });
   page.on("response", (r) => {
     const { pathname } = new URL(r.url());
@@ -448,21 +452,11 @@ try {
   measured.push(`INFO review preview: ${previews.length} POST(s) all 200, ordered POST 1 (ids ${last.ids.length}), art.slides=${deckBody.art.slides.length}, no "data:" in ${artText.length} chars of art; ${assets.length} asset GETs ${[...new Set(assets.map((a) => `${a.status} ${a.type}`))].join(", ")}; ${stages} canvases, ${dataImgs} data: <img>`);
   pass(`review: ${previews.length} preview POST(s) 200 (1 with the final ordered frameIds, art = 3-slide deck, no data: URL); one-frame answer is a single document; ${assets.length} import-asset GETs all 200 image/png; ready root with 1 role=img + Slide 1..3 in the chosen order; click and Enter/Space switch the main stage (aria-pressed + "Preview of <name>"); no <img>; details and warnings present; screen 3 at 3 sizes`);
 
-  // ── 6. Import & Open Studio: saving modal, then /canvas/<id> ─────────────────────────────────────────────────
-  // A production build converts so fast the modal is gone before a screenshot: hold the real convert call (it is still sent and answered) so screen 4 can be captured.
-  await page.route("**/canvas/imports/*/convert", async (route) => {
-    await new Promise((r) => setTimeout(r, 8000));
-    await route.continue();
-  });
+  // ── 6. Import & Open Studio: no saving modal, straight to /canvas/<id> ────────────────────────────────────────
   await page.getByRole("button", { name: "Import & Open Studio" }).click();
-  const saving = page.getByRole("alertdialog");
-  await saving.waitFor({ timeout: 15000 });
-  check(((await saving.innerText()) ?? "").includes("Saving…"), `the saving modal says "${await saving.innerText()}"`);
-  await capture("04", "saving", saving.getByText("Please wait while we save your design and changes."));
   await page.waitForURL((u) => /^\/canvas\/[^/]+$/.test(u.pathname), { timeout: CONVERT_MS });
-  await page.unroute("**/canvas/imports/*/convert");
   created.designId = new URL(page.url()).pathname.split("/").pop();
-  pass(`Import & Open Studio: the saving modal appeared (screen 4), then ${new URL(page.url()).pathname} (design ${created.designId})`);
+  pass(`Import & Open Studio: no saving modal, then ${new URL(page.url()).pathname} (design ${created.designId})`);
 
   const ids = (await api(page, "GET", `/canvas/designs/${created.designId}`)).json?.design?.document?.slideIds;
   check(Array.isArray(ids) && ids.length === 3, `the design's slideIds are ${JSON.stringify(ids)}`);
@@ -494,12 +488,12 @@ try {
   check(Array.isArray(doc?.slides) && doc.slides.length === 2 && JSON.stringify(doc.slideIds) === JSON.stringify([ids[0], ids[2]]), `stored deck after delete: slideIds ${JSON.stringify(doc?.slideIds)}, slides ${doc?.slides?.length} (expected ${JSON.stringify([ids[0], ids[2]])})`);
   pass("Studio: 3-slide navigator, switched to slide 2 and deleted it: 2 slides remain in order, autosave PUT 200, status Saved, stored slideIds match");
 
-  // ── 8. Make template from the design (Canvas home) -> Template information ────────────────────────────────────
+  // ── 8. The design's Publish dialog hands over to /templates/upload?design=<id> -> Template information ───────────
   await page.goto(`${WEB}/canvas`, { waitUntil: "domcontentloaded" });
-  const make = page.locator(`a[href="/templates/upload?design=${created.designId}"]`);
-  await make.waitFor({ timeout: 60000 });
-  check(((await make.textContent()) ?? "").includes("Make template"), `the design's action reads "${await make.textContent()}"`);
-  await make.click();
+  await page.getByText(/\S/).first().waitFor({ timeout: 60000 });
+  await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {});
+  check((await page.locator(`a[href="/templates/upload?design=${created.designId}"]`).count()) === 0, "Canvas home still links the unlinked design to the upload page (Make template)");
+  await page.goto(`${WEB}/templates/upload?design=${created.designId}`, { waitUntil: "domcontentloaded" });
   await page.waitForURL((u) => u.pathname === "/templates/upload" && u.searchParams.get("design") === created.designId, { timeout: 60000 });
   const category = page.locator("#upload-category");
   await category.waitFor({ timeout: 60000 });
@@ -517,20 +511,23 @@ try {
   await capture("05", "template-info", reviewBtn, true, async (w) => {
     if (w === 1440) await oneLine("screen 05", "Add the details Marketing needs");
   });
-  pass(`Make template (/canvas) opened /templates/upload?design=${created.designId}: Template information with the 2-slide design, no stepper, category "${free[0]}" chosen; screen 5 at 3 sizes`);
+  pass(`/canvas shows no Make template link; /templates/upload?design=${created.designId} opened Template information with the 2-slide design, no stepper, category "${free[0]}" chosen; screen 5 at 3 sizes`);
 
-  // ── 9. Save as draft: one POST, one attach, no publish, then the publish page ───────────────────────────────────
+  // ── 9. Review template: one POST, one attach, one design revision, no template publish, lands on Template Information, then its Publish link ──
   await reviewBtn.click();
-  await page.waitForURL((u) => /^\/templates\/[^/]+\/publish$/.test(u.pathname), { timeout: 60000 });
+  await page.waitForURL((u) => /^\/templates\/(?!upload$)[^/]+$/.test(u.pathname), { timeout: 60000 });
   created.templateId = new URL(page.url()).pathname.split("/")[2];
   check(creates.length === 1, `expected one POST /templates, saw ${creates.length}`);
   check(attaches.length === 1 && attaches[0] === `/canvas/templates/${created.templateId}/design`, `attach requests: ${JSON.stringify(attaches)}`);
+  check(designPublishes.length === 1 && designPublishes[0] === `/canvas/designs/${created.designId}/publish`, `design revision requests: ${JSON.stringify(designPublishes)}`);
   check(statusPatches.length === 0, `a publish request was sent while saving: ${JSON.stringify(statusPatches)}`);
   const draft = (await api(page, "GET", "/templates")).json?.templates?.find((t) => t.id === created.templateId);
   check(draft?.designId === created.designId && draft.published === false && draft.format === "carousel" && draft.slides === 2, `template after save: ${JSON.stringify(draft)}`);
-  pass(`Review template saved DRAFT ${created.templateId}: 1 POST /templates, 1 attach PUT, 0 status PATCH, published=false, redirected to /templates/${created.templateId}/publish`);
+  pass(`Review template created DRAFT ${created.templateId}: 1 POST /templates, 1 attach PUT, 1 design POST .../publish, 0 status PATCH, published=false, landed on /templates/${created.templateId}`);
 
-  // ── 10. Publish page, confirm modal, publishing modal, the template page ─────────────────────────────────────────
+  // ── 10. Template Information's Publish link, publish page, confirm modal, publishing modal, the template page ───
+  await page.getByRole("link", { name: "Publish", exact: true }).click();
+  await page.waitForURL((u) => u.pathname === `/templates/${created.templateId}/publish`, { timeout: 60000 });
   await page.getByRole("heading", { name: "Publish Template", level: 1 }).waitFor({ timeout: 60000 });
   const region = (name) => page.getByRole("region", { name, exact: true });
   for (const name of ["Template summary", "Publishing destination", "Permission overview", "Version information", "Review checklist"]) {

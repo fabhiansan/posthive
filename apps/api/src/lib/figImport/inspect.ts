@@ -2,6 +2,7 @@ import { Worker } from "node:worker_threads";
 import { FIG_LIMITS, FigError } from "./limits.js";
 import type { FigInspection } from "./types.js";
 
+// Guards only the inspect route's worker (one at a time, process-wide); native import sessions have their own per-scope limits.
 let busy = false;
 
 export function tryAcquireFigSlot(): (() => void) | null {

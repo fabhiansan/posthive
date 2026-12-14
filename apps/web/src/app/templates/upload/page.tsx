@@ -10,6 +10,7 @@ import { ImportStepper } from "@/components/import/ImportStepper";
 import { Spinner } from "@/components/Spinner";
 import { MarketingPreviewCard, TemplateMetaStrip } from "@/components/templates/upload/DetailsAside";
 import { FigSourceStep } from "@/components/templates/upload/FigSourceStep";
+import { FigWorkflowGuard } from "@/components/templates/upload/FigWorkflowGuard";
 import { PickList, type PickItem } from "@/components/templates/upload/PickList";
 import { RecentTemplates } from "@/components/templates/upload/RecentTemplates";
 import { SavingModal } from "@/components/templates/upload/SavingModal";
@@ -27,10 +28,13 @@ import { TrialUrgentBanner } from "@/components/TrialUrgentBanner";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { apiFetch } from "@/lib/api";
-import { attachDesign, canvasProblem, createDesignForTemplate, getDesign, isCanvasDeck } from "@/lib/canvas";
+import { attachDesign, canvasProblem, createDesignForTemplate, getDesign, isCanvasDeck, type RevisionInfo } from "@/lib/canvas";
 import { useCapabilities } from "@/lib/capabilities";
 import { figmaLinkError } from "@/lib/figmaLink";
+import { figRestore, samePicked } from "@/lib/figRestore";
+import { figStudioHref } from "@/lib/figWorkflow";
 import { formatText, platformsText } from "@/lib/template-library";
+import { needsRevision } from "@/lib/template-publish";
 import {
   HEADINGS,
   SAFE_ID,
@@ -55,7 +59,7 @@ import { useToast } from "@/components/Toast";
 const EMPTY_INFO: Info = { type: { pillar: null, category: null }, format: "", slides: "", platforms: [], cover: null, caption: "", link: "" };
 
 /** The design the template will be made from, once it is loaded. */
-interface Linked { id: string; name: string; deckSlides: number | null }
+interface Linked { id: string; name: string; deckSlides: number | null; template: { id: string } | null; latestRevision: RevisionInfo | null }
 
 const PRIMARY: Record<Entry, string> = { fig: "Continue with upload", choose: "Choose a template", blank: "Start blank" };
 const DESCRIPTION: Record<Entry, string> = {
@@ -67,7 +71,7 @@ const DESCRIPTION: Record<Entry, string> = {
 /**
  * Upload Template (designer only). Entry: three ways to start. A .fig goes upload (the file is sent when chosen) → review (a
  * real render of the chosen frames) → Import & Open Studio. A blank start, and a Canvas design (`?design=<id>`, from "Make
- * template"), meet at the template information step, which saves a DRAFT and goes on to the publish page. The page keeps the
+ * template"), meet at the template information step, which saves the template, publishes its first revision and goes on to Template Information. The page keeps the
  * state and the calls; the rules live in lib/template-upload.ts.
  */
 export default function UploadTemplatePage() {
@@ -88,6 +92,11 @@ function Wizard() {
   const fig = useFigImport();
 
   const designParam = params.get("design");
+  const reviewParam = params.get("step") === "review"; // Studio's Back: reopen Review for that design
+  // The picks saved at the last convert, read only in the restore effect: undefined = no bundle, null = pending marker (a convert was in flight or its answer was lost).
+  const [savedPicks, setSavedPicks] = useState<readonly string[] | null | undefined>(undefined);
+  // The bundle's session id, read once at restore: a live session also makes a restored Review guarded.
+  const [restoredImportId, setRestoredImportId] = useState<string | null>(null);
   const [entry, setEntry] = useState<Entry>("fig");
   const [step, setStep] = useState<StepId>("start");
   const [opening, setOpening] = useState(designParam !== null && SAFE_ID.test(designParam)); // a `?design=` is being opened
@@ -114,12 +123,17 @@ function Wizard() {
   const steps = stepsOf(at);
   const taken = useMemo(() => new Set((templates.data?.templates ?? []).map((t) => t.category)), [templates.data]);
   const deckSlides = linked?.deckSlides ?? null;
+  // The generated default cover: the latest revision's first preview. An uploaded cover (info.cover) only overrides it.
+  const revisionCover = linked?.latestRevision?.previewUrls?.[0] ?? null;
   const draft = { category: info.type.category, format: deckSlides !== null ? "carousel" : info.format, slides: info.slides, linkError: info.link.trim() ? figmaLinkError(info.link) : null, deckSlides, cover: info.cover };
   const infoOk = canSave(draft);
   const validPick = fig.picked.length > 0 && !isOverCap(fig.picked) && firstMismatch(fig.frames, fig.picked) === null;
   const preview = useFigPreview(fig.opened?.importId ?? null, fig.picked, step === "review" && validPick);
   const importing = fig.phase === "converting" || navigating;
   const busy = working || saving || fig.phase !== "idle" || navigating;
+  // A live session must not be abandoned by an in-app link or a Back without a confirm.
+  const figImportId = fig.opened?.importId ?? restoredImportId ?? null;
+  const figActive = figImportId !== null;
 
   useEffect(() => {
     if (firstRender.current) { firstRender.current = false; return; }
@@ -140,7 +154,7 @@ function Wizard() {
     try {
       const { design } = await getDesign(id);
       if (design.template && design.template.id !== progress.current.templateId) throw new Error("That design already belongs to a template.");
-      const next = { id: design.id, name: design.name, deckSlides: isCanvasDeck(design.document) ? design.document.slides.length : null };
+      const next = { id: design.id, name: design.name, deckSlides: isCanvasDeck(design.document) ? design.document.slides.length : null, template: design.template ? { id: design.template.id } : null, latestRevision: design.latestRevision };
       setLinked(next);
       if (next.deckSlides !== null) setInfo((i) => ({ ...i, format: "carousel", slides: String(next.deckSlides) }));
       return next;
@@ -161,7 +175,19 @@ function Wizard() {
     if (!designParam || !SAFE_ID.test(designParam)) return setOpening(false);
     if (template && SAFE_ID.test(template)) return router.replace(`/templates/${template}?design=${designParam}`);
     void loadDesign(designParam).then((ok) => {
-      if (ok) setStep("details");
+      if (ok && reviewParam) {
+        // Review again, never the details step: with no usable kept session the fallback card asks for the file, the design stays the target.
+        const bundle = figRestore.read(ok.id);
+        setEntry("fig");
+        setStep("review");
+        setSavedPicks(bundle ? bundle.picked : undefined);
+        setRestoredImportId(bundle?.importId ?? null);
+        if (bundle?.importId) void fig.restore(bundle);
+      } else if (ok) {
+        // A kept session guards the details step too (Studio's Back, a reload), so leaving it still asks.
+        setRestoredImportId(figRestore.read(ok.id)?.importId ?? null);
+        setStep("details");
+      }
       setOpening(false);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the role is known
@@ -216,19 +242,58 @@ function Wizard() {
     if (!bad) { progress.current.coverUrl = null; setInfo((i) => ({ ...i, cover: file })); }
   }
 
-  /** Import the chosen frames in one request, then open the Studio. The modal stays up until the page changes. */
+  /**
+   * Import the chosen frames in one request, then open the Studio. The modal stays up until the page changes. The server session
+   * is kept and the Studio's Back returns to this Review for the same design (`?design=<id>&step=review`, restored from the
+   * bundle). A design that already exists (`linked`) is updated, never duplicated; unchanged picks open it without converting.
+   */
   async function importAndOpen() {
     setProblem(null);
-    const report = await fig.convert();
+    const opened = fig.opened;
+    if (!opened) return;
+    const pageId = fig.pageId;
+    const picked = [...fig.picked];
+    const studio = (id: string) => {
+      const review = `/templates/upload?design=${id}&step=review`;
+      return { review, open: `/canvas/${id}?returnTo=${encodeURIComponent(review)}` };
+    };
+    // The design is read fresh before either path: a design that became a template since is no longer ours to open or update.
+    let target: { designId: string; version: number } | undefined;
+    if (linked) {
+      setWorking(true);
+      try {
+        const { design: fresh } = await getDesign(linked.id);
+        if (fresh.template) return setProblem("That design already belongs to a template, so it cannot be updated from an import.");
+        target = { designId: linked.id, version: fresh.version };
+      } catch (e) {
+        return setProblem(canvasProblem(e, "The design could not be opened."));
+      } finally {
+        setWorking(false);
+      }
+      const bundle = figRestore.read(linked.id);
+      if (bundle?.picked && bundle.importId === opened.importId && samePicked(bundle.picked, picked)) {
+        setNavigating(true);
+        fig.handOff();
+        return router.push(studio(linked.id).open);
+      }
+      // Pending marker: if the answer is lost, the restored Review never treats the picks as unchanged.
+      figRestore.write({ designId: linked.id, importId: opened.importId, opened, pageId, picked: null, version: target.version });
+    }
+    const report = await fig.convert(target, true); // Review keeps the session for Studio's Back
     if (!report) return;
+    if (target && report.designId !== target.designId) return setProblem("The import answered for a different design. Open the design from the library and try again.");
+    figRestore.write({ designId: report.designId, importId: opened.importId, opened, pageId, picked, version: report.version ?? null });
+    const next = studio(report.designId);
     setNavigating(true);
-    router.push(`/canvas/${report.designId}`);
+    fig.handOff();
+    router.replace(next.review); // the browser's Back lands on Review too
+    router.push(next.open);
   }
 
   /**
-   * Save order: cover upload, POST /templates, attach the design. NEVER publishes: `review` ends on the publish page, `open`
-   * (a blank start, no design yet) in a new Canvas design. TEMPLATE_HAS_DESIGN (the attach already happened) counts as done,
-   * so a retry resumes where the last try stopped.
+   * Save order: cover upload, POST /templates, attach the design, then (`review`) publish its first revision and open Template
+   * Information; `open` (a blank start, no design yet) ends in a new Canvas design. TEMPLATE_HAS_DESIGN on this template (the
+   * attach already happened) counts as done, so a retry resumes where the last try stopped.
    */
   async function save(mode: "review" | "open") {
     setSaving(true);
@@ -236,6 +301,11 @@ function Wizard() {
     const p = progress.current;
     try {
       if (!p.templateId) {
+        // Studio is the only place a revision (and its previews) is published; without one the template would have no preview.
+        if (mode === "review" && linked && needsRevision((await getDesign(linked.id)).design)) {
+          setSaveError("Open Canvas Studio and publish a revision before saving this template.");
+          return;
+        }
         if (info.cover && !p.coverUrl) {
           const form = new FormData();
           form.append("file", info.cover);
@@ -259,7 +329,13 @@ function Wizard() {
       }
       const id = p.templateId;
       if (linked && !p.attached) {
-        try { await attachDesign(id, linked.id); } catch (e) { if (refusalCode(e) !== "TEMPLATE_HAS_DESIGN") throw e; }
+        try {
+          await attachDesign(id, linked.id);
+        } catch (e) {
+          // Already attached counts as done, but only if it is attached to THIS template: never publish into another one.
+          if (refusalCode(e) !== "TEMPLATE_HAS_DESIGN") throw e;
+          if ((await getDesign(linked.id)).design.template?.id !== id) throw e;
+        }
         p.attached = true;
         router.replace(`/templates/upload?template=${id}&design=${linked.id}`);
       }
@@ -270,8 +346,8 @@ function Wizard() {
         }
         return router.push(designId ? `/canvas/${designId}?returnTo=/templates/${id}` : `/templates/${id}`);
       }
-      toast.success(`${info.type.category} template saved as a draft.`);
-      router.push(`/templates/${id}/publish`);
+      toast.success(`${info.type.category} template created, first revision published.`);
+      router.push(`/templates/${id}`);
     } catch (e) {
       setSaveError(canvasProblem(e, "The template could not be saved. Try again."));
     } finally {
@@ -336,7 +412,7 @@ function Wizard() {
     ) : (
       <UploadFooter status={status} dot>
         {linked ? (
-          <Button asChild variant="secondary"><Link href={`/canvas/${linked.id}`}>Back to editor</Link></Button>
+          <Button asChild variant="secondary"><Link href={figStudioHref(linked.id)}>Back to editor</Link></Button>
         ) : (
           <Button variant="secondary" disabled={busy || createdId !== null} onClick={back}>Back</Button>
         )}
@@ -401,10 +477,15 @@ function Wizard() {
             onRetry={() => void fig.open()}
             onPage={(id) => void fig.choosePage(id)}
           />
-          <UploadPreviewCard file={fig.file} frames={fig.frames} page={pageOf} />
+          <UploadPreviewCard file={fig.file} frames={fig.frames} page={pageOf} importId={fig.opened?.importId ?? null} />
         </div>
       )}
 
+      {step === "review" && linked && savedPicks !== undefined && (savedPicks === null || !samePicked(savedPicks, fig.picked)) && (
+        <InlineAlert tone="warning" role="status" icon={<InfoIcon />}>
+          Continuing updates this existing design with the frames selected here, including anything you saved in Studio.
+        </InlineAlert>
+      )}
       {step === "review" && (fig.opened ? (
         <>
           {fig.error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 type-body-r-s text-red-600">{fig.error}</div>}
@@ -447,11 +528,18 @@ function Wizard() {
           )}
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_26rem]">
             <TemplateInfoStep info={info} onChange={setInfo} taken={taken} deckSlides={deckSlides} coverError={coverError} locked={createdId !== null || saving} onCoverFile={onCoverFile} />
-            <MarketingPreviewCard info={info} deckSlides={deckSlides} />
+            <MarketingPreviewCard info={info} deckSlides={deckSlides} revisionCover={revisionCover} />
           </div>
         </>
       )}
 
+      <FigWorkflowGuard
+        active={figActive}
+        designId={linked?.id ?? null}
+        templateId={linked?.template?.id ?? null}
+        importId={figImportId}
+        onReleased={fig.stop}
+      />
       <ConfirmDialog
         open={leaving}
         onOpenChange={setLeaving}
@@ -462,7 +550,7 @@ function Wizard() {
         cancelLabel="Stay"
         onConfirm={leave}
       />
-      <SavingModal open={importing} />
+      <SavingModal open={saving} />
     </Shell>
   );
 }

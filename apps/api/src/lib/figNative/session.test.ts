@@ -55,6 +55,9 @@ async function stagedFile(): Promise<string> {
 
 const scope = { userId: "user_1", workspaceId: "ws_1" };
 const open = async () => openFigImport({ ...scope, stagedPath: await stagedFile(), fileName: "demo.fig", sha256: "", sizeBytes: 3 });
+const openAs = async (userId: string, workspaceId = "ws_1") =>
+  openFigImport({ userId, workspaceId, stagedPath: await stagedFile(), fileName: "demo.fig", sha256: "", sizeBytes: 3 });
+const tempOf = (importId: string) => path.join(root, `f3-${importId}`);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const exists = (file: string) => fs.stat(file).then(() => true, () => false);
 
@@ -82,11 +85,12 @@ afterEach(async () => {
   delete process.env.FIG_NATIVE_IDLE_TTL_MS;
   delete process.env.FIG_NATIVE_MAX_TTL_MS;
   delete process.env.FIG_NATIVE_OP_TIMEOUT_MS;
+  delete process.env.FIG_NATIVE_MAX_SESSIONS;
   await fs.rm(root, { recursive: true, force: true });
 });
 
 describe("figNative import sessions", () => {
-  it("allows one import at a time", async () => {
+  it("allows one import at a time per user and workspace", async () => {
     await open();
     await expect(open()).rejects.toMatchObject({ code: "FIG_BUSY" });
   });
@@ -143,6 +147,168 @@ describe("figNative import sessions", () => {
     const opened = await openFigImport({ ...scope, stagedPath: file, fileName: "demo.fig", sha256: "", sizeBytes: 3 });
     await releaseFigImport(opened.importId, { userId: "user_2", workspaceId: "ws_1" });
     await expect(fs.stat(file)).resolves.toBeTruthy();
+  });
+});
+
+describe("figNative per-scope sessions", () => {
+  const userA = { userId: "user_a", workspaceId: "ws_1" };
+  const userB = { userId: "user_b", workspaceId: "ws_1" };
+
+  it("lets two users of one workspace import side by side, and releasing one leaves the other intact", async () => {
+    const a = await openAs("user_a");
+    const b = await openAs("user_b");
+    expect(a.importId).not.toBe(b.importId);
+    expect(workers).toHaveLength(2);
+    expect(await exists(tempOf(a.importId))).toBe(true);
+    expect(await exists(tempOf(b.importId))).toBe(true);
+    expect(heartbeatFigImport(a.importId, userA).importId).toBe(a.importId);
+    expect(heartbeatFigImport(b.importId, userB).importId).toBe(b.importId);
+    await expect(convertImportFrame(a.importId, userA, "1:1")).resolves.toBeTruthy();
+    await expect(convertImportFrame(b.importId, userB, "1:1")).resolves.toBeTruthy();
+    await fs.writeFile(path.join(tempOf(b.importId), "asset.png"), "png");
+    await releaseFigImport(a.importId, userA);
+    await gone(tempOf(a.importId));
+    expect(terminated).toBe(1);
+    expect(heartbeatFigImport(b.importId, userB).importId).toBe(b.importId);
+    await expect(convertImportFrame(b.importId, userB, "1:1")).resolves.toBeTruthy();
+    expect(await fs.readFile(path.join(tempOf(b.importId), "asset.png"), "utf8")).toBe("png");
+  });
+
+  it("lets the same user import in another workspace", async () => {
+    await open();
+    await expect(openAs("user_1", "ws_2")).resolves.toBeTruthy();
+    await expect(open()).rejects.toMatchObject({ code: "FIG_BUSY" });
+  });
+
+  it("answers the same 404 for another scope's session and leaves it alone on a foreign release", async () => {
+    const a = await openAs("user_a");
+    const b = await openAs("user_b");
+    expect(() => heartbeatFigImport(a.importId, userB)).toThrowError(expect.objectContaining({ code: "FIG_NOT_FOUND", status: 404 }));
+    await expect(convertImportFrame(a.importId, userB, "1:1")).rejects.toMatchObject({ code: "FIG_NOT_FOUND" });
+    await releaseFigImport(a.importId, userB);
+    expect(terminated).toBe(0);
+    expect(heartbeatFigImport(a.importId, userA).importId).toBe(a.importId);
+    expect(heartbeatFigImport(b.importId, userB).importId).toBe(b.importId);
+  });
+
+  it("caps the live sessions (default 2) without evicting one, and frees a place on release", async () => {
+    const a = await openAs("user_a");
+    await openAs("user_b");
+    await expect(openAs("user_c")).rejects.toMatchObject({ code: "FIG_BUSY", status: 503 });
+    expect((await fs.readdir(root)).filter((name) => name.startsWith("f3-"))).toHaveLength(2);
+    expect(heartbeatFigImport(a.importId, userA).importId).toBe(a.importId); // nothing was evicted
+    process.env.FIG_NATIVE_MAX_SESSIONS = "2";
+    await releaseFigImport(a.importId, userA);
+    await expect(openAs("user_c")).resolves.toBeTruthy();
+    await expect(openAs("user_d")).rejects.toMatchObject({ code: "FIG_BUSY" });
+    process.env.FIG_NATIVE_MAX_SESSIONS = "3"; // read at each open
+    await expect(openAs("user_d")).resolves.toBeTruthy();
+  });
+
+  it("counts opens in flight against the cap", async () => {
+    process.env.FIG_NATIVE_MAX_SESSIONS = "2";
+    await openAs("user_a");
+    const results = await Promise.allSettled([openAs("user_b"), openAs("user_c")]);
+    expect(results.filter((item) => item.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((item) => item.status === "rejected")).toMatchObject([{ reason: { code: "FIG_BUSY" } }]);
+    expect((await fs.readdir(root)).filter((name) => name.startsWith("f3-"))).toHaveLength(2);
+  });
+
+  it("prunes expired sessions before the cap refuses", async () => {
+    process.env.FIG_NATIVE_MAX_SESSIONS = "2";
+    process.env.FIG_NATIVE_IDLE_TTL_MS = "20";
+    const a = await openAs("user_a");
+    const b = await openAs("user_b");
+    await sleep(40);
+    await expect(openAs("user_c")).resolves.toBeTruthy();
+    await gone(tempOf(a.importId));
+    await gone(tempOf(b.importId));
+    expect(terminated).toBe(2);
+  });
+
+  it("expires one session on the idle lease while the other keeps heartbeating", async () => {
+    process.env.FIG_NATIVE_IDLE_TTL_MS = "300";
+    const a = await openAs("user_a");
+    const b = await openAs("user_b");
+    await sleep(180);
+    heartbeatFigImport(b.importId, userB);
+    await sleep(180); // a: 360 ms idle, b: 180 ms
+    expect(await sweepFigNative(Date.now())).toBe(1);
+    await gone(tempOf(a.importId));
+    expect(await exists(tempOf(b.importId))).toBe(true);
+    expect(() => heartbeatFigImport(a.importId, userA)).toThrowError(expect.objectContaining({ code: "FIG_NOT_FOUND" }));
+    expect(heartbeatFigImport(b.importId, userB).importId).toBe(b.importId);
+    await expect(openAs("user_a")).resolves.toBeTruthy(); // a's scope is free again
+  });
+
+  it("ends one session at the hard maximum despite heartbeats while a younger one is unaffected", async () => {
+    process.env.FIG_NATIVE_IDLE_TTL_MS = "60000";
+    process.env.FIG_NATIVE_MAX_TTL_MS = "500";
+    const a = await openAs("user_a");
+    await sleep(200);
+    const b = await openAs("user_b");
+    heartbeatFigImport(a.importId, userA);
+    await sleep(340); // a: 540 ms old, b: 340 ms
+    heartbeatFigImport(b.importId, userB);
+    expect(await sweepFigNative(Date.now())).toBe(1);
+    await gone(tempOf(a.importId));
+    expect(() => heartbeatFigImport(a.importId, userA)).toThrowError(expect.objectContaining({ code: "FIG_NOT_FOUND" }));
+    expect(heartbeatFigImport(b.importId, userB).importId).toBe(b.importId);
+    expect(await exists(tempOf(b.importId))).toBe(true);
+  });
+
+  it("keeps a persisting session out of every other scope's way, and only it out of the sweep", async () => {
+    const a = await openAs("user_a");
+    beginFigPersist(a.importId, userA);
+    const b = await openAs("user_b");
+    await expect(convertImportFrame(b.importId, userB, "1:1")).resolves.toBeTruthy();
+    await expect(openAs("user_a")).rejects.toMatchObject({ code: "FIG_BUSY" });
+    process.env.FIG_NATIVE_IDLE_TTL_MS = "1";
+    await sleep(5);
+    expect(await sweepFigNative(Date.now())).toBe(1); // b only
+    await gone(tempOf(b.importId));
+    expect(await exists(tempOf(a.importId))).toBe(true);
+    expect(terminated).toBe(1);
+    endFigPersist(a.importId);
+    await releaseFigImport(a.importId, userA);
+    await gone(tempOf(a.importId));
+    expect(terminated).toBe(2);
+  });
+
+  it("does not let a late discard of an old session clear a newer one of the same scope", async () => {
+    process.env.FIG_NATIVE_IDLE_TTL_MS = "20";
+    const first = await openAs("user_a");
+    await sleep(40);
+    const second = await openAs("user_a"); // replaces the expired first
+    process.env.FIG_NATIVE_IDLE_TTL_MS = "60000";
+    await releaseFigImport(first.importId, userA);
+    expect(heartbeatFigImport(second.importId, userA).importId).toBe(second.importId);
+    expect(await exists(tempOf(second.importId))).toBe(true);
+  });
+
+  it("leaves the inspect slot alone in both directions", async () => {
+    const { tryAcquireFigSlot } = await import("../figImport/inspect.js");
+    const held = tryAcquireFigSlot();
+    expect(held).toBeTypeOf("function");
+    const a = await openAs("user_a"); // an inspect in flight does not block an open
+    expect(tryAcquireFigSlot()).toBeNull(); // and the inspect slot is still taken
+    held?.();
+    const free = tryAcquireFigSlot(); // an open session does not hold it
+    expect(free).toBeTypeOf("function");
+    free?.();
+    expect(heartbeatFigImport(a.importId, userA).importId).toBe(a.importId);
+  });
+
+  it("sweeps the temp dirs of every live session, not only one", async () => {
+    process.env.FIG_NATIVE_MAX_TTL_MS = "60000";
+    const a = await openAs("user_a");
+    const b = await openAs("user_b");
+    const old = new Date(Date.now() - 120_000);
+    await fs.utimes(tempOf(a.importId), old, old);
+    await fs.utimes(tempOf(b.importId), old, old);
+    expect(await sweepFigTempDirs()).toBe(0);
+    expect(await exists(tempOf(a.importId))).toBe(true);
+    expect(await exists(tempOf(b.importId))).toBe(true);
   });
 });
 
@@ -365,15 +531,30 @@ describe("figNative warm worker", () => {
     expect(second.timings.warmWorker).toBe(true);
   });
 
-  it("does not hold the import slot", async () => {
+  it("does not hold the inspect slot, and an inspect in flight does not block the warm worker's session", async () => {
     const { tryAcquireFigSlot } = await import("../figImport/inspect.js");
     prewarmFigWorker();
     const inspecting = tryAcquireFigSlot();
     expect(inspecting).toBeTypeOf("function"); // the idle warm worker did not take it
-    await expect(open()).rejects.toMatchObject({ code: "FIG_BUSY" });
-    expect(workers).toHaveLength(1); // a refused open leaves the warm worker for the next one
-    inspecting?.();
     await expect(open()).resolves.toMatchObject({ timings: { warmWorker: true } });
+    expect(workers).toHaveLength(1);
+    inspecting?.();
+  });
+
+  it("keeps at most one warm worker across several sessions and boots exactly one after the last release", async () => {
+    prewarmFigWorker();
+    const a = await openAs("user_a"); // takes the warm worker
+    const b = await openAs("user_b"); // no warm one left: on demand, and none is booted while sessions live
+    expect(workers).toHaveLength(2);
+    expect(b.timings.warmWorker).toBe(false);
+    await releaseFigImport(a.importId, { userId: "user_a", workspaceId: "ws_1" });
+    expect(workers).toHaveLength(2); // b is still open
+    await releaseFigImport(b.importId, { userId: "user_b", workspaceId: "ws_1" });
+    expect(workers).toHaveLength(3); // exactly one replacement
+    expect(terminated).toBe(2);
+    const c = await openAs("user_c");
+    expect(workers).toHaveLength(3);
+    expect(c.timings.warmWorker).toBe(true);
   });
 
   it.each([

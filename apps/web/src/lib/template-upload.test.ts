@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { FigFrameSummary } from "./canvas";
-import { canSave, disabledReason, firstMismatch, frameCounter, hasEditableLayer, moveId, selectAllIds, stepsOf, targetSize } from "./template-upload";
+import { canSave, disabledReason, figProblem, firstMismatch, frameCounter, hasEditableLayer, moveId, selectAllIds, stepsOf, targetSize } from "./template-upload";
+
+describe("figProblem", () => {
+  it("answers a retry sentence while the same import is still being saved", () => {
+    expect(figProblem({ data: { code: "IMPORT_IN_PROGRESS" } }, "fallback")).toBe("This import is still being saved. Wait a few seconds and try again.");
+  });
+});
 
 const f = (id: string, width: number, height: number, extra: Partial<FigFrameSummary> = {}): FigFrameSummary =>
   ({ id, name: id, kind: "FRAME", width, height, depth: 1, nodeCount: 1, textChars: 1, overCap: false, overTextCap: false, unsupportedEstimate: 0, ...extra });

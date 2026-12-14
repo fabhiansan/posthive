@@ -26,7 +26,14 @@ export type FigNativeErrorCode =
   | "DECK_TOO_LARGE"
   | "DECK_WRITE_DISABLED"
   | "IMPORT_TIMEOUT"
-  | "FIG_CONVERT_FAILED";
+  | "FIG_CONVERT_FAILED"
+  // Replacing the document of the design an earlier import made (the editable Review return).
+  | "DESIGN_NOT_FOUND"
+  | "DESIGN_LINKED"
+  | "DESIGN_PUBLISHED"
+  | "VERSION_CONFLICT"
+  // Convert idempotency: the same Idempotency-Key was sent for a different request.
+  | "IDEMPOTENCY_KEY_MISMATCH";
 
 export class FigNativeError extends Error {
   constructor(
