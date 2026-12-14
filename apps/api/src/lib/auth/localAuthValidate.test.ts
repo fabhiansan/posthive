@@ -146,10 +146,16 @@ describe("localAuthProvider.validateAccessToken: a REJECTED token is no user", (
     expect(await localAuthProvider.validateAccessToken(goodToken())).toBeNull();
   });
 
-  it("an idle-expired session is removed and the answer is null", async () => {
-    h.session = { ...h.session!, lastActiveAt: new Date(Date.now() - 2 * 3_600_000) };
+  it("a session past its absolute cap is removed and the answer is null", async () => {
+    h.session = { ...h.session!, expiresAt: new Date(Date.now() - 1000) };
     expect(await localAuthProvider.validateAccessToken(goodToken())).toBeNull();
     expect(h.calls.delete).toBe(1);
+  });
+
+  it("a session idle for days is still signed in", async () => {
+    h.session = { ...h.session!, lastActiveAt: new Date(Date.now() - 3 * 24 * 3_600_000) };
+    expect(await localAuthProvider.validateAccessToken(goodToken())).not.toBeNull();
+    expect(h.calls.delete).toBe(0);
   });
 });
 
@@ -161,7 +167,7 @@ describe("localAuthProvider.validateAccessToken: a database or unexpected failur
     ["removing an expired session", "delete"],
   ] as const)("the database fails while %s: the call rejects with that error (not null)", async (_what, which) => {
     if (which === "touch") h.session = { ...h.session!, lastActiveAt: new Date(Date.now() - 10 * 60_000) }; // older than the touch throttle
-    if (which === "delete") h.session = { ...h.session!, lastActiveAt: new Date(Date.now() - 2 * 3_600_000) };
+    if (which === "delete") h.session = { ...h.session!, expiresAt: new Date(Date.now() - 1000) };
     h.down[which] = true;
     await expect(localAuthProvider.validateAccessToken(goodToken())).rejects.toThrow(/Can't reach database/);
   });

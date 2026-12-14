@@ -9,7 +9,7 @@ export const REFRESH_COOKIE_NAME = "ss-refresh-token";
 /**
  * Present ("1") when the user logged in WITHOUT "Keep me logged in": the auth cookies are
  * then session cookies (gone when the browser closes) and rotation must keep them that way.
- * Server-side limits (1h idle, 7d cap) apply either way, so tampering with this cookie
+ * The server-side limit (7d cap) applies either way, so tampering with this cookie
  * only changes how long the browser keeps the user's own cookies.
  */
 export const SESSION_ONLY_COOKIE_NAME = "ss-session-only";

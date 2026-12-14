@@ -153,10 +153,6 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     return reply.send({ ok: true });
   });
 
-  // Heartbeat — the web app calls this while the user is active (typing in compose
-  // sends no API requests) so the 1h idle timeout does not fire mid-work.
-  app.post("/auth/ping", { preHandler: [withAuth] }, async (_req, reply) => reply.status(204).send());
-
   // ── Email verification ────────────────────────────────────────────────────
 
   // Consume verification token

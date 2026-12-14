@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 
 const h = vi.hoisted(() => ({
-  refresh: vi.fn(async () => {}),
+  refresh: vi.fn(async (): Promise<{ id: string } | null> => ({ id: "u1" })),
   replace: vi.fn(),
   search: new URLSearchParams(),
 }));
@@ -18,7 +18,8 @@ import AuthCallbackPage from "./page";
 
 beforeEach(() => {
   h.refresh.mockReset();
-  h.refresh.mockResolvedValue(undefined);
+  h.refresh.mockResolvedValue({ id: "u1" });
+  localStorage.clear();
   h.replace.mockReset();
   h.search = new URLSearchParams();
 });
@@ -42,6 +43,12 @@ describe("OAuth callback", () => {
     h.search = new URLSearchParams({ returnTo: "//evil.com" });
     render(<AuthCallbackPage />);
     await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/dashboard"));
+  });
+
+  it("lands where the same account left when the link names no page", async () => {
+    localStorage.setItem("ph_last_page", JSON.stringify({ userId: "u1", path: "/templates" }));
+    render(<AuthCallbackPage />);
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/templates"));
   });
 
   it("says so and links back to login when the session cannot be refreshed", async () => {

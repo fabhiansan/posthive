@@ -3,7 +3,6 @@ import { createSessionService } from "./sessionService.js";
 import { createMemorySessionStore } from "./memorySessionStore.js";
 import {
   ABSOLUTE_TTL_MS,
-  IDLE_TIMEOUT_MS,
   ROTATION_GRACE_MS,
   TOUCH_THROTTLE_MS,
 } from "./sessionPolicy.js";
@@ -27,8 +26,7 @@ function setup() {
 }
 
 describe("session policy values", () => {
-  it("uses idle 1h, absolute 7d", () => {
-    expect(IDLE_TIMEOUT_MS).toBe(60 * MIN);
+  it("has an absolute cap of 7d and no idle timeout", () => {
     expect(ABSOLUTE_TTL_MS).toBe(7 * 24 * 60 * MIN);
   });
 });
@@ -46,18 +44,10 @@ describe("authenticate", () => {
     expect(await ctx.service.authenticate("nope")).toBeNull();
   });
 
-  it("expires after the idle timeout with no activity", async () => {
+  it("stays signed in after a long time with no activity, until the absolute cap", async () => {
     const { sessionId } = await ctx.service.create("u1");
-    ctx.advance(IDLE_TIMEOUT_MS + 1);
-    expect(await ctx.service.authenticate(sessionId)).toBeNull();
-  });
-
-  it("stays alive while the user keeps making requests", async () => {
-    const { sessionId } = await ctx.service.create("u1");
-    for (let i = 0; i < 5; i++) {
-      ctx.advance(IDLE_TIMEOUT_MS - 10 * MIN);
-      expect(await ctx.service.authenticate(sessionId)).toEqual({ userId: "u1" });
-    }
+    ctx.advance(3 * 24 * 60 * MIN);
+    expect(await ctx.service.authenticate(sessionId)).toEqual({ userId: "u1" });
   });
 
   it("expires at the absolute timeout even when always active", async () => {
@@ -75,7 +65,7 @@ describe("authenticate", () => {
 
   it("deletes an expired session row", async () => {
     const { sessionId } = await ctx.service.create("u1");
-    ctx.advance(IDLE_TIMEOUT_MS + 1);
+    ctx.advance(ABSOLUTE_TTL_MS + 1);
     await ctx.service.authenticate(sessionId);
     expect(await ctx.store.findById(sessionId)).toBeNull();
   });
@@ -154,10 +144,10 @@ describe("refresh rotation", () => {
     expect(await ctx.service.refresh("garbage")).toBeNull();
   });
 
-  it("rejects refresh after the idle timeout", async () => {
+  it("still refreshes after a long time with no activity", async () => {
     const created = await ctx.service.create("u1");
-    ctx.advance(IDLE_TIMEOUT_MS + 1);
-    expect(await ctx.service.refresh(created.refreshToken)).toBeNull();
+    ctx.advance(3 * 24 * 60 * MIN);
+    expect(await ctx.service.refresh(created.refreshToken)).not.toBeNull();
   });
 
   it("rejects refresh after the absolute timeout", async () => {

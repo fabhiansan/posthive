@@ -13,7 +13,7 @@ import { TwoStepLogin } from "../../components/auth/TwoStepLogin";
 import { Input } from "../../components/ui/input";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
-import { safeReturnTo } from "../../lib/session";
+import { lastPageOf, safeReturnTo } from "../../lib/session";
 
 // `?error=` codes the API redirects back with after Google / LinkedIn sign-in.
 const OAUTH_ERRORS: Record<string, string> = {
@@ -31,7 +31,6 @@ function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const returnTo = safeReturnTo(searchParams.get("returnTo"));
-  const expired = searchParams.get("reason") === "expired";
   const passwordReset = searchParams.get("reset") === "1";
   const oauthError = OAUTH_ERRORS[searchParams.get("error") ?? ""] ?? null;
   const { refresh } = useAuth();
@@ -44,8 +43,9 @@ function LoginContent() {
   const [challenge, setChallenge] = useState<string | null>(null);
 
   async function enter() {
-    await refresh();
-    router.replace(returnTo ?? "/dashboard");
+    const user = await refresh();
+    // The address in the link wins; else the page this same account was on when it left; else the Dashboard
+    router.replace(returnTo ?? (user ? lastPageOf(user.id) : null) ?? "/dashboard");
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -83,11 +83,7 @@ function LoginContent() {
     );
   }
 
-  const info = expired
-    ? "Your session has ended. Please log in again."
-    : passwordReset
-      ? "Password updated. Log in with your new password."
-      : null;
+  const info = passwordReset ? "Password updated. Log in with your new password." : null;
 
   return (
     <AuthShell cta="signup" returnTo={returnTo}>

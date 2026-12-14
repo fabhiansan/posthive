@@ -5,6 +5,7 @@ import Link from "next/link";
 import { CheckIcon, CircleHelpIcon, SearchIcon } from "lucide-react";
 import { FilterChips } from "@/components/FilterChips";
 import { TemplateCover } from "@/components/templates/TemplateCover";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { cn } from "@/lib/cn";
@@ -50,6 +51,34 @@ export function TemplatePicker({ templates, loading, category, onPick, picked, c
   const categories = useMemo(() => [...new Set(passing.map((t) => t.category))], [passing]);
   const shown = chip === ALL ? passing : passing.filter((t) => t.category === chip);
   const current = normalizeCategory(category);
+  // The post already has its design from this template: show that design, not the choice of templates again (a person who
+  // left and came back, or logged in again, finds their work). "Change template" opens the grid.
+  const [changing, setChanging] = useState(false);
+  const hasDesign = Boolean(picked && canvasInstanceId && canvasTemplateId === picked.id);
+
+  if (hasDesign && picked && !changing) {
+    return (
+      <div className="flex flex-col gap-4 rounded-xl bg-brand-100/50 p-4">
+        <div>
+          <h3 className="type-body-sb-m text-fg">Path A · Your design</h3>
+          <p className="type-body-r-xs text-muted">This post has a design from the {picked.category} template. Continue where you left off.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="w-32 shrink-0 rounded-xl border border-border bg-surface p-2">
+            <TemplateCover template={picked} previewImage={savedPreviews[picked.id]} className="aspect-4/5" />
+          </div>
+          <div className="min-w-0 flex-1 basis-60">
+            <p className="truncate type-body-sb-s text-fg">{picked.category}</p>
+            <p className="truncate type-body-r-xs text-muted">{subLine(picked)}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" disabled={disabled} onClick={() => setChanging(true)}>Change template</Button>
+            <StudioButton template={picked} label="Continue in Studio" canvasInstanceId={canvasInstanceId} canvasTemplateId={canvasTemplateId} save={save} onOpened={onOpened} onBusy={onBusy} disabled={disabled} />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4 rounded-xl bg-brand-100/50 p-4">
@@ -58,7 +87,10 @@ export function TemplatePicker({ templates, loading, category, onPick, picked, c
           <h3 className="type-body-sb-m text-fg">Path A · Choose a template</h3>
           <p className="type-body-r-xs text-muted">Choose a design template to get started, or explore more in the template library.</p>
         </div>
-        <Link href="/templates" className="type-body-sb-xs text-brand-800 underline-offset-2 hover:underline">View all templates</Link>
+        <div className="flex flex-wrap items-center gap-3">
+          {hasDesign && <button type="button" className="type-body-sb-xs text-brand-800 underline-offset-2 hover:underline" onClick={() => setChanging(false)}>Back to my design</button>}
+          <Link href="/templates" className="type-body-sb-xs text-brand-800 underline-offset-2 hover:underline">View all templates</Link>
+        </div>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-[1fr_1fr_1.4fr]">

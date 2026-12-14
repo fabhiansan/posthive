@@ -68,7 +68,7 @@ export async function apiFetch<T>(
       res = await doFetch();
     } else if (refreshed === "expired") {
       // Refresh token is gone/expired/revoked: tell the app shell (login redirect or save-your-work dialog)
-      notifySessionExpired("expired");
+      notifySessionExpired();
     }
   }
 

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { resetDirtyForTests, setDirty } from "@/lib/session";
 
 const h = vi.hoisted(() => ({
   pathname: "/jobs",
@@ -305,6 +306,28 @@ describe("AppSidebar: dialogs and sign out", () => {
     await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(h.logout).toHaveBeenCalled());
     expect(h.replace).toHaveBeenCalledWith("/login");
+  });
+
+  it("Sign out with unsaved changes asks first, and Cancel keeps the person signed in", async () => {
+    setDirty("post-editor", true);
+    render(<Shell />);
+    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("You have unsaved changes")).toBeTruthy();
+    expect(h.logout).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(h.logout).not.toHaveBeenCalled();
+    resetDirtyForTests();
+  });
+
+  it("Log out anyway signs out and goes to /login", async () => {
+    setDirty("post-editor", true);
+    render(<Shell />);
+    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Log out anyway" }));
+    await waitFor(() => expect(h.logout).toHaveBeenCalled());
+    expect(h.replace).toHaveBeenCalledWith("/login");
+    resetDirtyForTests();
   });
 
   it("shows who is signed in", () => {

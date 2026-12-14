@@ -674,11 +674,37 @@ describe("Edit Content: Path A, the template and the Studio", () => {
     h.getInstance.mockResolvedValue({ instance: {} });
     render(<PostEditor jobId="p1" />);
     await ready();
-    await waitFor(() => expect(button("Open Studio Editor").disabled).toBe(false));
-    await userEvent.click(button("Open Studio Editor"));
+    await waitFor(() => expect(button("Continue in Studio").disabled).toBe(false));
+    await userEvent.click(button("Continue in Studio"));
     await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas/ckcccccccccccccccccccccc?post=p1"));
     expect(h.createInstance).not.toHaveBeenCalled();
     expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+  });
+
+  it("a post that already has its design shows that design, not the choice of templates; Change template opens the grid and back returns", async () => {
+    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: TEMPLATE.id }) });
+    h.getInstance.mockResolvedValue({ instance: {} });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(await screen.findByText("Path A · Your design")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Case Study/, pressed: true })).toBeNull();
+    expect(screen.queryByLabelText("Search template")).toBeNull();
+
+    await userEvent.click(button("Change template"));
+    expect(screen.getByLabelText("Search template")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Case Study/, pressed: true })).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: "Back to my design" }));
+    expect(screen.getByText("Path A · Your design")).toBeTruthy();
+    expect(screen.queryByLabelText("Search template")).toBeNull();
+  });
+
+  it("a post with no design yet still shows the grid of templates", async () => {
+    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional" }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(await screen.findByLabelText("Search template")).toBeTruthy();
+    expect(screen.queryByText("Path A · Your design")).toBeNull();
   });
 
   it("a design made from another template is not reopened for this one", async () => {
@@ -907,6 +933,7 @@ describe("the Studio's generated export on the draft", () => {
     current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasTemplateId: TEMPLATE.id, canvasInstanceId: EXPORT.instanceId, canvasExport: EXPORT }) });
     render(<PostEditor jobId="p1" />);
     await ready();
+    await userEvent.click(await screen.findByRole("button", { name: "Change template" }));
 
     const first = await screen.findByRole("button", { name: /Case Study/ });
     expect(first.querySelector("img")?.getAttribute("src")).toContain("d1.jpg");
@@ -924,6 +951,7 @@ describe("the Studio's generated export on the draft", () => {
     current = job({ content: JSON.stringify({ ...STORED, category: "Blog Post", pillar: "Educational", canvasTemplateId: second.id, canvasInstanceId: "ckeeeeeeeeeeeeeeeeeeeeeeee", canvasExport: EXPORT }) });
     render(<PostEditor jobId="p1" />);
     await ready();
+    await userEvent.click(await screen.findByRole("button", { name: "Change template" }));
 
     const card = await screen.findByRole("button", { name: /Blog Post/, pressed: true });
     expect(card.querySelector("img")?.getAttribute("src")).toContain("b.png");
@@ -938,6 +966,7 @@ describe("the Studio's generated export on the draft", () => {
     current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasTemplateId: TEMPLATE.id, canvasInstanceId: EXPORT.instanceId, canvasExport: EXPORT }) });
     render(<PostEditor jobId="p1" />);
     await ready();
+    await userEvent.click(await screen.findByRole("button", { name: "Change template" }));
 
     for (const pick of ["Blog Post", "Case Study", "Blog Post", "Case Study"]) {
       await userEvent.click(screen.getByRole("button", { name: new RegExp(pick) }));
@@ -952,6 +981,7 @@ describe("the Studio's generated export on the draft", () => {
     current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasTemplateId: TEMPLATE.id, canvasInstanceId: EXPORT.instanceId, canvasExport: EXPORT }) });
     render(<PostEditor jobId="p1" />);
     await ready();
+    await userEvent.click(await screen.findByRole("button", { name: "Change template" }));
     expect((await screen.findByRole("button", { name: /Case Study/, pressed: true })).querySelector("img")?.getAttribute("src")).toContain("d1.jpg");
 
     // focus twice: two refreshes of the same post, answered out of order
@@ -1007,6 +1037,7 @@ describe("the Studio's generated export on the draft", () => {
     current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasTemplateId: TEMPLATE.id, canvasInstanceId: EXPORT.instanceId, canvasExport: EXPORT }) });
     render(<PostEditor jobId="p1" />);
     await ready();
+    await userEvent.click(await screen.findByRole("button", { name: "Change template" }));
     const card = await screen.findByRole("button", { name: /Case Study/, pressed: true });
     expect(within(card).queryByText("No preview")).toBeNull();
     expect(card.querySelector("img")!.getAttribute("src")).toContain("/uploads/d1.jpg");

@@ -29,10 +29,8 @@ async function runCleanup(): Promise<void> {
   const cut30d = new Date(now - 30 * 24 * 60 * 60 * 1000);
   const cut7d  = new Date(now -  7 * 24 * 60 * 60 * 1000);
 
-  // Auth sessions past their absolute expiry or idle for over a day (idle limit is 1h)
-  await prisma.authSession.deleteMany({
-    where: { OR: [{ expiresAt: { lt: new Date(now) } }, { lastActiveAt: { lt: cut1d } }] },
-  });
+  // Auth sessions past their absolute expiry. Never by idle time: a session has no idle limit, only the 7-day cap.
+  await prisma.authSession.deleteMany({ where: { expiresAt: { lt: new Date(now) } } });
 
   // A login that waited for its code and never got it
   await prisma.totpChallenge.deleteMany({ where: { expiresAt: { lt: new Date(now) } } });

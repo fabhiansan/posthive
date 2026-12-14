@@ -22,11 +22,13 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { TrialBanner } from "@/components/TrialBanner";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Wordmark } from "@/components/Wordmark";
 import { useAuth } from "@/context/AuthContext";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { apiFetch } from "@/lib/api";
 import { canAccessPage, canManageAccounts } from "@/lib/permissions";
+import { hasUnsavedChanges } from "@/lib/session";
 import { FeedbackDialog } from "./FeedbackDialog";
 import { NewWorkspaceDialog } from "./NewWorkspaceDialog";
 import { VerifyEmailNotice, WhatsNewCard } from "./SidebarNotices";
@@ -108,6 +110,7 @@ export function AppSidebar() {
 
   const [newWorkspaceOpen, setNewWorkspaceOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [unread, setUnread] = useState(0);
 
   useEffect(() => {
@@ -116,9 +119,15 @@ export function AppSidebar() {
       .catch(() => {});
   }, []);
 
-  async function handleSignOut() {
+  async function signOut() {
     await logout();
     router.replace("/login");
+  }
+
+  // A form with changes not saved yet would be lost with the session: ask first
+  function handleSignOut() {
+    if (hasUnsavedChanges()) setLeaving(true);
+    else void signOut();
   }
 
   const groups = navGroupsFor(role, { approvalRequired: activeWorkspace?.approvalRequired });
@@ -196,13 +205,23 @@ export function AppSidebar() {
             </SidebarMenuItem>
           </SidebarMenu>
           <SidebarSeparator className="mx-0" />
-          <UserMenu name={user?.name} email={user?.email} avatarUrl={user?.avatarUrl} onSignOut={() => void handleSignOut()} />
+          <UserMenu name={user?.name} email={user?.email} avatarUrl={user?.avatarUrl} onSignOut={handleSignOut} />
         </SidebarFooter>
         <SidebarRail />
       </Sidebar>
 
       <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} onUnreadChange={setUnread} />
       <NewWorkspaceDialog open={newWorkspaceOpen} onOpenChange={setNewWorkspaceOpen} />
+      <ConfirmDialog
+        open={leaving}
+        onOpenChange={setLeaving}
+        tone="danger"
+        title="You have unsaved changes"
+        description="What you changed on this page is not saved. If you log out now it is lost."
+        confirmLabel="Log out anyway"
+        cancelLabel="Cancel"
+        onConfirm={signOut}
+      />
     </>
   );
 }

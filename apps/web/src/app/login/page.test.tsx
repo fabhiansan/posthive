@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 const h = vi.hoisted(() => ({
   login: vi.fn(),
   loginWithCode: vi.fn(),
-  refresh: vi.fn(async () => {}),
+  refresh: vi.fn(async (): Promise<{ id: string } | null> => ({ id: "u1" })),
   replace: vi.fn(),
   search: new URLSearchParams(),
 }));
@@ -27,6 +27,7 @@ beforeEach(() => {
   h.loginWithCode.mockResolvedValue({});
   h.replace.mockReset();
   h.search = new URLSearchParams();
+  localStorage.clear();
 });
 
 afterEach(cleanup);
@@ -49,6 +50,37 @@ describe("login page", () => {
   it("'Keep me logged in' starts on", () => {
     render(<LoginPage />);
     expect(screen.getByRole("checkbox", { name: "Keep me logged in" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("lands where the same account left, not on the dashboard", async () => {
+    localStorage.setItem("ph_last_page", JSON.stringify({ userId: "u1", path: "/jobs/abc/edit" }));
+    render(<LoginPage />);
+    await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Log in" }));
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/jobs/abc/edit"));
+  });
+
+  it("another account on the same browser starts at the dashboard", async () => {
+    localStorage.setItem("ph_last_page", JSON.stringify({ userId: "someone-else", path: "/jobs/abc/edit" }));
+    render(<LoginPage />);
+    await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Log in" }));
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/dashboard"));
+  });
+
+  it("an address in the link wins over the remembered page", async () => {
+    localStorage.setItem("ph_last_page", JSON.stringify({ userId: "u1", path: "/jobs/abc/edit" }));
+    h.search = new URLSearchParams({ returnTo: "/templates" });
+    render(<LoginPage />);
+    await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Log in" }));
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/templates"));
+  });
+
+  it("has no expired-session message, even when an old link asks for one", () => {
+    h.search = new URLSearchParams({ reason: "expired" });
+    render(<LoginPage />);
+    expect(screen.queryByText(/session has ended/i)).toBeNull();
   });
 
   it("logs in with remember = true by default and goes to /dashboard", async () => {

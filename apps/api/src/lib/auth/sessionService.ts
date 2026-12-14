@@ -60,7 +60,7 @@ export function createSessionService(deps: SessionServiceDeps) {
       return { sessionId: row.id, refreshToken };
     },
 
-    /** Validates a session id from the access JWT. Slides the idle window (throttled). */
+    /** Validates a session id from the access JWT. Records the last activity (throttled). */
     async authenticate(sessionId: string): Promise<{ userId: string } | null> {
       const row = await store.findById(sessionId);
       if (!row) return null;

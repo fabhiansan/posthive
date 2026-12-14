@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { useAuth } from "../../../context/AuthContext";
-import { safeReturnTo } from "../../../lib/session";
+import { lastPageOf, safeReturnTo } from "../../../lib/session";
 
 function CallbackContent() {
   const router = useRouter();
@@ -17,12 +17,12 @@ function CallbackContent() {
     if (ran.current) return;
     ran.current = true;
 
-    const returnTo = safeReturnTo(searchParams.get("returnTo")) ?? "/dashboard";
+    const requested = safeReturnTo(searchParams.get("returnTo"));
 
     // API already set cookies (both local and Supabase PKCE modes).
     // Just refresh the auth context and navigate.
     refresh()
-      .then(() => router.replace(returnTo))
+      .then((user) => router.replace(requested ?? (user ? lastPageOf(user.id) : null) ?? "/dashboard"))
       .catch(() => setFailed(true));
   }, [refresh, router, searchParams]);
 

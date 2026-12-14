@@ -23,6 +23,8 @@ type Props = {
   onOpened: (ids: { canvasInstanceId: string; canvasTemplateId: string }, postId: string) => Promise<void>;
   /** Told while the design is being made and saved on the post, so the page does not save the same post at the same time. */
   onBusy?: (busy: boolean) => void;
+  /** What the button says: "Open Studio Editor" for a first opening, "Continue in Studio" once the post has its design. */
+  label?: string;
   disabled?: boolean;
 };
 
@@ -31,7 +33,7 @@ type Props = {
  * pressing it again opens the same design, not another one. A template that has no Canvas design but a Figma link opens
  * that link; one with neither says so.
  */
-export function StudioButton({ template, canvasInstanceId, canvasTemplateId, save, onOpened, onBusy, disabled }: Props) {
+export function StudioButton({ template, canvasInstanceId, canvasTemplateId, save, onOpened, onBusy, label = "Open Studio Editor", disabled }: Props) {
   const router = useRouter();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -95,7 +97,7 @@ export function StudioButton({ template, canvasInstanceId, canvasTemplateId, sav
   return (
     <Button disabled={disabled || busy || alive === undefined} aria-busy={busy} onClick={() => void (alive ? reopen() : start())}>
       {busy ? <Spinner size="sm" label="Opening" /> : <PaletteIcon />}
-      Open Studio Editor
+      {label}
     </Button>
   );
 }

@@ -6,13 +6,14 @@ import { getSession, logout as apiLogout, type AuthUser } from "../lib/auth";
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
-  refresh: () => Promise<void>;
+  /** Reads the session again and answers who is signed in (null: nobody). */
+  refresh: () => Promise<AuthUser | null>;
   logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue>({
   user: null, loading: true,
-  refresh: async () => {}, logout: async () => {},
+  refresh: async () => null, logout: async () => {},
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -23,6 +24,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const u = await getSession();
     setUser(u);
     setLoading(false);
+    return u;
   }, []);
 
   const logout = useCallback(async () => {

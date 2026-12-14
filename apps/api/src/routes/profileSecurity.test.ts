@@ -140,9 +140,9 @@ describe("GET /user/devices", () => {
     expect(h.calls.find((c) => c.model === "authSession")!.args.where.userId).toBe("me");
   });
 
-  it("a session that has expired, or has been idle past the limit, is not a signed-in device", async () => {
+  it("a session past its cap is not a signed-in device, one idle for hours still is", async () => {
     h.sessions = [session("s-this"), session("s-dead", { expiresAt: ago(H) }), session("s-idle", { lastActiveAt: ago(2 * H) })];
-    expect((await get()).devices.map((d: { id: string }) => d.id)).toEqual(["s-this"]);
+    expect((await get()).devices.map((d: { id: string }) => d.id)).toEqual(["s-this", "s-idle"]);
   });
 
   it("a session from before the browser was recorded is just a browser", async () => {

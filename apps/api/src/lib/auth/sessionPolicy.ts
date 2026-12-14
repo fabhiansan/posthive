@@ -4,13 +4,11 @@ const MIN = 60 * 1000;
 
 /** Access JWT / cookie lifetime. Short so a leaked cookie dies fast. */
 export const ACCESS_TTL_MS = 15 * MIN;
-/** No request for this long = logged out. */
-export const IDLE_TIMEOUT_MS = 60 * MIN;
-/** Hard cap from login. Never extended by activity or rotation. */
+/** Hard cap from login. Never extended by activity or rotation. There is no idle timeout: a person stays signed in until this. */
 export const ABSOLUTE_TTL_MS = 7 * 24 * 60 * MIN;
 /** Old refresh token still accepted this long after rotation (parallel requests). */
 export const ROTATION_GRACE_MS = 30 * 1000;
-/** lastActiveAt is written at most this often, to avoid a DB write per request. */
+/** lastActiveAt is for display only (the profile page's device list), never for ending a session. It is written at most this often, to avoid a DB write per request. */
 export const TOUCH_THROTTLE_MS = 5 * MIN;
 
 export interface SessionRecord {
@@ -26,12 +24,10 @@ export interface SessionRecord {
   userAgent?: string | null;
 }
 
-export type SessionState = "active" | "idle_expired" | "absolute_expired";
+export type SessionState = "active" | "absolute_expired";
 
-export function sessionState(s: Pick<SessionRecord, "lastActiveAt" | "expiresAt">, now: Date): SessionState {
-  if (now.getTime() >= s.expiresAt.getTime()) return "absolute_expired";
-  if (now.getTime() - s.lastActiveAt.getTime() >= IDLE_TIMEOUT_MS) return "idle_expired";
-  return "active";
+export function sessionState(s: Pick<SessionRecord, "expiresAt">, now: Date): SessionState {
+  return now.getTime() >= s.expiresAt.getTime() ? "absolute_expired" : "active";
 }
 
 export type RefreshDecision = "rotate" | "grace" | "reuse" | "expired" | "invalid";
