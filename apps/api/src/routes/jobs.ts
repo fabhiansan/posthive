@@ -7,7 +7,7 @@ import { prisma } from "../lib/prisma.js";
 const sseConnections = new Map<string, number>();
 const SSE_MAX_PER_USER = 3;
 import { schedulePostJob, postJobQueue } from "../lib/queue.js";
-import { withAuth, getUser, getWorkspaceId, getWorkspaceRole, isManageRole, requireManageRole, isContentEditorRole, isContentRole, getWorkspaceAccess, requireContentEditorRole, isDraftVisibleTo, jobVisibilityWhere, CONTENT_EDITOR_FORBIDDEN, CONTENT_ROLE_FORBIDDEN, MANAGE_FORBIDDEN_MSG, ACCESS_COOKIE_NAME } from "../lib/auth/withAuth.js";
+import { withAuth, getUser, getWorkspaceId, getWorkspaceRole, isManageRole, requireManageRole, isContentEditorRole, getWorkspaceAccess, requireContentEditorRole, isDraftVisibleTo, jobVisibilityWhere, CONTENT_EDITOR_FORBIDDEN, CONTENT_ROLE_FORBIDDEN, MANAGE_FORBIDDEN_MSG, ACCESS_COOKIE_NAME } from "../lib/auth/withAuth.js";
 import { authProvider } from "../lib/auth/index.js";
 import { enforcePlan } from "../lib/enforcePlan.js";
 import { getPlan } from "../lib/plans.js";
@@ -797,7 +797,8 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
   });
 
   // Promote a draft to a scheduled job — this is the approve action.
-  // Only owner/admin may approve; a draft awaiting review gets approvalStatus=approved before entering the queue.
+  // Owner/admin approve; a draft awaiting review gets approvalStatus=approved before entering the queue. With approval OFF
+  // Marketing schedules a draft it may edit too (the editor's Schedule Post on a saved draft): there is nobody to approve.
   app.post("/jobs/:id/schedule", { preHandler: [withAuth] }, async (req, reply) => {
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
@@ -805,9 +806,15 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const body = z.object({ scheduledFor: z.string().datetime() }).safeParse(req.body);
     if (!body.success) return reply.status(400).send({ error: "scheduledFor is required" });
 
-    const role = await getWorkspaceRole(userId, workspaceId);
+    const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
     if (!isManageRole(role)) {
-      return reply.status(403).send({ error: MANAGE_FORBIDDEN_MSG, code: "FORBIDDEN" });
+      if (role !== "member" || approvalRequired) return reply.status(403).send({ error: MANAGE_FORBIDDEN_MSG, code: "FORBIDDEN" });
+      const own = await prisma.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true, scheduledFor: true, targets: { select: { accountId: true } } } });
+      if (!own) return reply.status(404).send({ error: "Job not found" });
+      // the same rule as an edit (a draft, not in review, not of a past quarter), and only to accounts this person may post to
+      const editable = canEditJob(role, own, false);
+      if (!editable.ok) return reply.status(editable.status).send({ error: editable.error, ...(editable.code ? { code: editable.code } : {}) });
+      if ((await accountsNotAllowed(userId, workspaceId, own.targets.map((t) => t.accountId))).length > 0) return reply.status(403).send(ACCOUNT_NOT_ALLOWED);
     }
     const result = await approvePost(userId, workspaceId, role, id, new Date(body.data.scheduledFor));
     if (isRefusal(result)) return reply.status(result.status).send(result.body);
@@ -1077,8 +1084,9 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const workspaceId = getWorkspaceId(req);
     const { id } = req.params as { id: string };
 
-    const role = await getWorkspaceRole(userId, workspaceId);
-    if (!isContentRole(role)) {
+    // With approval on the approvers only approve or reject: a failed post is retried by Marketing
+    const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
+    if (!isContentEditorRole(role, approvalRequired)) {
       return reply.status(403).send(CONTENT_ROLE_FORBIDDEN);
     }
     const job = await prisma.postJob.findFirst({
@@ -1130,9 +1138,9 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const job = await prisma.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true, content: true, userId: true, submittedById: true, designRequest: { select: { status: true, assigneeId: true } } } });
     if (!job) return reply.status(404).send({ error: "Job not found" });
     if (job.status === "running") return reply.status(409).send({ error: "Cannot delete a job that is currently running" });
-    const role = await getWorkspaceRole(userId, workspaceId);
-    // Tim Desain is read-only on content (docs/role-access-matrix.md); the approvers keep delete
-    if (!isContentRole(role)) {
+    // Tim Desain is read-only on content (docs/role-access-matrix.md); with approval on so are the approvers (they approve or reject)
+    const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
+    if (!isContentEditorRole(role, approvalRequired)) {
       return reply.status(403).send(CONTENT_ROLE_FORBIDDEN);
     }
     // In review: the snapshot the admin is looking at must not vanish under them (admins and the owner still can)
@@ -1181,9 +1189,9 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       select: { id: true, status: true, content: true, userId: true, submittedById: true, approvalStatus: true, designRequest: { select: { status: true, assigneeId: true } } },
     });
 
-    const role = await getWorkspaceRole(userId, workspaceId);
-    // Tim Desain is read-only on content (docs/role-access-matrix.md); the approvers keep delete
-    if (!isContentRole(role)) {
+    // Tim Desain is read-only on content (docs/role-access-matrix.md); with approval on so are the approvers (they approve or reject)
+    const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
+    if (!isContentEditorRole(role, approvalRequired)) {
       return reply.status(403).send(CONTENT_ROLE_FORBIDDEN);
     }
     const isAdmin = role === "owner" || role === "admin";

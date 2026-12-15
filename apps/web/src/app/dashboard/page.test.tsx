@@ -752,10 +752,10 @@ describe("dashboard page: acting on the content list", () => {
     render(<DashboardPage />);
     await userEvent.click(await screen.findByRole("checkbox", { name: "Select Plain draft" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "Select Draft in review" }));
-    await userEvent.click(within(bar()!).getByRole("button", { name: "Submit 1 of 2 for review" }));
+    await userEvent.click(within(bar()!).getByRole("button", { name: "Send 1 of 2 for approval" }));
     await waitFor(() => expect(asked("/jobs/submit-bulk", "POST")).toBe(1));
     expect(bodyOf("/jobs/submit-bulk")).toEqual({ ids: ["d1"] });
-    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Sent 1 for design review."));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Sent 1 to the admin for approval."));
   });
 
   it("a ticked row that the next answer no longer lists is not still ticked out of sight: Delete never reaches a post the person cannot see", async () => {
@@ -775,7 +775,7 @@ describe("dashboard page: acting on the content list", () => {
       throw new Error(`unexpected ${path}`);
     });
     await userEvent.click(screen.getByRole("row", { name: "Open Plain draft" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Submit for review" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Send for Approval" }));
     await waitFor(() => expect(screen.queryByText("Scheduled post")).toBeNull());
     expect(bar()).toBeNull();
   });

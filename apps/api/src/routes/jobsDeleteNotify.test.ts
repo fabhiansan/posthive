@@ -28,7 +28,7 @@ vi.mock("../lib/prisma.js", () => ({
 }));
 vi.mock("../lib/auth/withAuth.js", async () => {
   const real = await vi.importActual<typeof import("../lib/auth/withAuth.js")>("../lib/auth/withAuth.js");
-  return { ...real, withAuth: async () => {}, getUser: () => ({ id: h.viewer }), getWorkspaceId: () => "ws-1", getWorkspaceRole: async () => h.role };
+  return { ...real, withAuth: async () => {}, getUser: () => ({ id: h.viewer }), getWorkspaceId: () => "ws-1", getWorkspaceRole: async () => h.role, getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: false }) };
 });
 vi.mock("../lib/queue.js", () => ({ schedulePostJob: vi.fn(), postJobQueue: { remove: vi.fn(async () => {}) } }));
 vi.mock("../lib/mediaDelete.js", async () => {

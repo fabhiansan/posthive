@@ -259,7 +259,12 @@ export function pathOf(request: DesignRequestView | null | undefined, hasTemplat
 
 const waiting = (r: DesignRequestView) => `Waiting for the design from ${r.assignee ? shortName(r.assignee.name) : "the designer"}. Cancel the request to send this post on.`;
 
-/** Why Submit for Review is off right now (null: nothing stops it). The server checks all of this again. */
+/** What the button that sends a post to the admin says, everywhere (editor, drawer, the selection bar). */
+export const SUBMIT_LABEL = "Send for Approval";
+/** The message once a post is sent to the admin. */
+export const SENT_FOR_APPROVAL = "Sent to the admin for approval.";
+
+/** Why Send for Approval is off right now (null: nothing stops it). The server checks all of this again. */
 export function submitBlock(args: {
   approvalStatus: string | null | undefined;
   contentChanged: boolean;
@@ -305,19 +310,15 @@ export interface EditorActions {
 }
 
 /**
- * The buttons of the bar, by who is looking and where the post stands. Marketing under the review flow submits; an admin
- * schedules a draft or saves a scheduled post; Marketing without the flow can schedule only a NEW post (the server lets an
- * admin schedule an existing draft, not them), so on an existing draft they only save.
+ * The buttons of the bar, by who is looking and where the post stands. Marketing under the review flow sends to the admin
+ * (never Schedule Post: approving schedules it); without the flow Marketing and the admins schedule a draft; a scheduled
+ * post only saves.
  */
 export function actionsFor(a: { isNew: boolean; status: string; approvalStatus: string | null; canReview: boolean; canSubmitOwn: boolean }): EditorActions {
   if (!a.isNew && a.status !== "draft") return { secondary: null, primary: { kind: "save", label: "Save changes" } };
   // an admin reads a post in review in the review dialog; here they only edit it, and the review stays as it is
   if (!a.isNew && a.approvalStatus === "pending" && a.canReview) return { secondary: null, primary: { kind: "save", label: "Save changes" } };
-  const primary = a.canSubmitOwn
-    ? ({ kind: "submit", label: "Submit for Review" } as const)
-    : a.canReview || a.isNew
-      ? ({ kind: "schedule", label: "Schedule Post" } as const)
-      : null;
+  const primary = a.canSubmitOwn ? ({ kind: "submit", label: SUBMIT_LABEL } as const) : ({ kind: "schedule", label: "Schedule Post" } as const);
   return { secondary: "Save as Draft", primary };
 }
 

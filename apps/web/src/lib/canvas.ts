@@ -382,6 +382,7 @@ export const DESIGN_LIST_MAX = 200;
 export function canvasReturnPath(value: string | null | undefined, fallback: string): string {
   if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return fallback;
   if (/^\/templates\/upload\?design=[A-Za-z0-9_-]{1,64}(&step=review)?$/.test(value)) return value; // the template wizard's details or Review step
+  if (/^\/jobs\/[A-Za-z0-9_-]+\/edit\?new=1$/.test(value)) return value; // a post started in Add Content (it keeps that title)
   if (/[?#]/.test(value)) return fallback;
   const path = value.replace(/\/+$/, "");
   return /^\/(canvas|templates\/[A-Za-z0-9_-]+|jobs\/[A-Za-z0-9_-]+\/edit)$/.test(path) ? path : fallback;

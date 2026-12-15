@@ -70,7 +70,11 @@ export function StudioButton({ template, canvasInstanceId, canvasTemplateId, sav
     setBusy(true);
     onBusy?.(true);
     try {
-      router.push(await work());
+      const to = await work();
+      // A post started in Add Content (?new=1, read after the save made the draft) comes back to Add Content; any other
+      // post comes back to its edit page, the Studio's own default
+      const here = `${window.location.pathname}${window.location.search}`;
+      router.push(window.location.search === "?new=1" ? `${to}&returnTo=${encodeURIComponent(here)}` : to);
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : "The design could not be opened. Try again.");
     } finally {

@@ -32,7 +32,7 @@ import { WorkflowCard } from "./WorkflowCard";
  * (no `jobId`, the /compose address). One form: the basics, how the design is made (a template, or a designer), the
  * finished design, and on the right how it will look and where it stands.
  */
-export function PostEditor({ jobId = null }: { jobId?: string | null }) {
+export function PostEditor({ jobId = null, startedNew = false }: { jobId?: string | null; startedNew?: boolean }) {
   const editor = usePostEditor(jobId);
   const { activeWorkspace } = useWorkspace();
   const { form, set, job, stored, accounts, request, load, readOnlyReason, perms, pickedPath, setPickedPath, disabledA, disabledB, waitingForDesigner } = editor;
@@ -54,8 +54,10 @@ export function PostEditor({ jobId = null }: { jobId?: string | null }) {
 
   // A post of a quarter that is over is only shown here: the page says so instead of inviting an edit
   const viewing = !editor.isNew && job !== null && isPastQuarter(job.scheduledFor);
-  const crumbs = [{ label: "Content List", href: "/jobs" }, { label: editor.isNew ? "New content" : `${viewing ? "View" : "Edit"} content · ${crumbLabel(stored)}` }];
-  const title = editor.isNew ? "Add Content" : viewing ? "View Content" : "Edit Content";
+  // Started in Add Content (this page with no id, or ?new=1 after the draft was saved): it stays Add Content until it is sent
+  const adding = editor.isNew || ((jobId === null || startedNew) && job?.status === "draft" && !job.approvalStatus && !viewing);
+  const crumbs = [{ label: "Content List", href: "/jobs" }, { label: adding ? "New content" : `${viewing ? "View" : "Edit"} content · ${crumbLabel(stored)}` }];
+  const title = adding ? "Add Content" : viewing ? "View Content" : "Edit Content";
   const subtitle = viewing ? "The details of this post. Its quarter is over, so it can be read but no longer changed." : "Fill in the details, choose a design path, then submit to Admin for approval.";
 
 

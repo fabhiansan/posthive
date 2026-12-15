@@ -24,9 +24,12 @@ export function canEditContent(role: string | null | undefined, approvalRequired
   return !(approvalRequired && REVIEW_ROLES.includes(role));
 }
 
-/** Works on existing content: delete a post, retry a failed one. The approvers keep both even when they no longer edit. */
-export function canManagePosts(role: string | null | undefined): boolean {
-  return isAppRole(role) && CONTENT_ROLES.includes(role);
+/**
+ * Works on existing content: delete a post, retry a failed one. The same people as canEditContent: with approval on the
+ * approvers only approve or reject, so the Content List is read-only for them (the API refuses them too).
+ */
+export function canManagePosts(role: string | null | undefined, approvalRequired = false): boolean {
+  return canEditContent(role, approvalRequired);
 }
 
 /** Can approve/reject content in review. (Matrix: Review dan Approval) */
@@ -61,7 +64,7 @@ export function isOwnerRole(role: string | null | undefined): boolean {
 export interface Permissions {
   /** Creates and edits posts (not the approvers when the workspace needs approval). */
   canEditContent: boolean;
-  /** Deletes posts and retries failed ones: also the approvers. Marketing only its own (the drawer checks the author). */
+  /** Deletes posts and retries failed ones: Marketing (its own, the drawer checks the author), the approvers only with approval off. */
   canManagePosts: boolean;
   canReview: boolean;
   canManageTemplates: boolean;
@@ -79,7 +82,7 @@ export function permissionsFor(
 ): Permissions {
   return {
     canEditContent: canEditContent(role, approvalRequired),
-    canManagePosts: canManagePosts(role),
+    canManagePosts: canManagePosts(role, approvalRequired),
     canReview: canReview(role),
     canManageTemplates: canManageTemplates(role),
     canSubmitOwn: approvalRequired && canEditContent(role, approvalRequired) && !canReview(role),

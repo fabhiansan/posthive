@@ -108,6 +108,7 @@ vi.mock("../lib/auth/withAuth.js", async () => {
     getUser: () => ({ id: h.userId }),
     getWorkspaceId: () => h.workspace,
     getWorkspaceRole: async () => h.role,
+    getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: true }),
     requireManageRole: async () => (h.role === "owner" || h.role === "admin" ? null : { error: "Forbidden", code: "FORBIDDEN" }),
     requireContentEditorRole: async () => (h.role === "designer" ? { error: "Forbidden", code: "FORBIDDEN" } : null),
   };

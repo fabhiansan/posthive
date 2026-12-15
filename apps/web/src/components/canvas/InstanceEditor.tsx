@@ -27,6 +27,7 @@ import {
 } from "@/lib/canvas";
 import { attachDesignExport, designExportOf, discardDesignFile, formatFromMime, notifyDesignExportSaved, previewPlan, slideHash, uploadDesignFile, type DesignExportFile } from "@/lib/designExport";
 import { fetchJob } from "@/lib/jobActions";
+import { SENT_FOR_APPROVAL } from "@/lib/post-editor";
 import { packExport, type ExportChoice } from "@/lib/exportFiles";
 import type { CanvasEngine, LoadedImages } from "./useCanvasBootstrap";
 import { download, isTyping, slugOf } from "./CanvasEditor";
@@ -447,7 +448,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
         artifacts.push({ ...pack.artifact, files: urls });
       }
       await submitContent(postId, { instanceVersion: version, artifacts });
-      toast.success("Sent for review.");
+      toast.success(SENT_FOR_APPROVAL);
       router.push("/jobs");
     } catch (err) {
       // Nothing points at these bytes: the server rolled the whole submission back, so they must not be left behind.

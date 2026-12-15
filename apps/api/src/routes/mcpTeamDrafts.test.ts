@@ -199,11 +199,18 @@ describe("create_post: a post that goes to review is its first send", () => {
 });
 
 describe("delete_post: an approver's key deletes Marketing's post", () => {
-  it("is allowed even with approval on (the approvers keep delete), and tells the author and the sender, never the key's owner", async () => {
+  it("with approval off it is allowed, and tells the author and the sender, never the key's owner", async () => {
     h.job = stored({ status: "draft", submittedById: "rina" });
-    await handleTool("delete_post", { post_id: "p1" }, "dian", "ws-1", { role: "admin", approvalRequired: true });
+    await handleTool("delete_post", { post_id: "p1" }, "dian", "ws-1", { role: "admin", approvalRequired: false });
     expect(h.deleted).toEqual(["p1"]);
     expect(h.told.map((r) => [r.userId, r.kind, r.title])).toEqual([["head-of-marketing", "post_deleted", "T"], ["rina", "post_deleted", "T"]]);
+  });
+
+  it("with approval on the approvers only approve or reject: their key deletes nothing", async () => {
+    h.job = stored({ status: "draft", submittedById: "rina" });
+    await expect(handleTool("delete_post", { post_id: "p1" }, "dian", "ws-1", { role: "admin", approvalRequired: true })).rejects.toThrow(/admins approve or reject only/);
+    expect(h.deleted).toEqual([]);
+    expect(h.told).toEqual([]);
   });
 
   it("Marketing deleting its own draft tells nobody, and the design team may not delete", async () => {
@@ -212,7 +219,7 @@ describe("delete_post: an approver's key deletes Marketing's post", () => {
     expect(h.deleted).toEqual(["p1"]);
     expect(h.told).toEqual([]);
     h.deleted = [];
-    await expect(handleTool("delete_post", { post_id: "p1" }, "d", "ws-1", { role: "designer", approvalRequired: false })).rejects.toThrow(/deleted and retried by Admin and Marketing/);
+    await expect(handleTool("delete_post", { post_id: "p1" }, "d", "ws-1", { role: "designer", approvalRequired: false })).rejects.toThrow(/deleted and retried by Marketing/);
     expect(h.deleted).toEqual([]);
   });
 });

@@ -53,6 +53,7 @@ vi.mock("../lib/auth/withAuth.js", async () => {
     getUser: () => ({ id: "dian" }),
     getWorkspaceId: () => "ws-1",
     getWorkspaceRole: async () => h.role,
+    getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: true }),
     requireManageRole: async () => (real.isManageRole(h.role) ? null : { error: real.MANAGE_FORBIDDEN_MSG, code: "FORBIDDEN" }),
   };
 });

@@ -22,7 +22,7 @@ import {
 import { prisma } from "../lib/prisma.js";
 import { schedulePostJob } from "../lib/queue.js";
 import { withApiKey, canUseApi } from "../lib/auth/withApiKey.js";
-import { isManageRole, isContentEditorRole, isContentRole, isDraftVisibleTo, jobVisibilityWhere, CONTENT_EDITOR_FORBIDDEN_MSG, CONTENT_ROLE_FORBIDDEN_MSG, type DraftVisibilityJob } from "../lib/auth/withAuth.js";
+import { isManageRole, isContentEditorRole, isDraftVisibleTo, jobVisibilityWhere, CONTENT_EDITOR_FORBIDDEN_MSG, CONTENT_ROLE_FORBIDDEN_MSG, type DraftVisibilityJob } from "../lib/auth/withAuth.js";
 import { isPastQuarter, pastQuarterMessage } from "../lib/quarter.js";
 import { designReference, findExternalTemplate, listExternalTemplates } from "../lib/templates.js";
 import { firstSubmission } from "../lib/submitStamp.js";
@@ -758,7 +758,7 @@ export async function handleTool(
       if (job.status !== "pending" && job.status !== "draft") {
         throw new Error(`Cannot delete a post with status '${job.status}'. Only pending or draft posts can be deleted.`);
       }
-      if (!isContentRole(ctx.role)) throw new Error(CONTENT_ROLE_FORBIDDEN_MSG);
+      if (!isContentEditorRole(ctx.role, ctx.approvalRequired)) throw new Error(CONTENT_ROLE_FORBIDDEN_MSG);
       // Design-approval gate — member keys may only delete their own drafts
       if (forcedDraft && (job.userId !== userId || job.status !== "draft")) {
         throw new Error("Member API keys can only delete their own drafts.");

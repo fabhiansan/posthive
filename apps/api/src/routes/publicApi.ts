@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { withApiKey } from "../lib/auth/withApiKey.js";
-import { isManageRole, isContentEditorRole, isContentRole, isDraftVisibleTo, jobVisibilityWhere, CONTENT_EDITOR_FORBIDDEN, CONTENT_ROLE_FORBIDDEN } from "../lib/auth/withAuth.js";
+import { isManageRole, isContentEditorRole, isDraftVisibleTo, jobVisibilityWhere, CONTENT_EDITOR_FORBIDDEN, CONTENT_ROLE_FORBIDDEN } from "../lib/auth/withAuth.js";
 import { designReference, findExternalTemplate, listExternalTemplates } from "../lib/templates.js";
 import { firstSubmission } from "../lib/submitStamp.js";
 import { promoteRefusal } from "../lib/promoteGate.js";
@@ -453,7 +453,7 @@ export async function publicApiRoutes(
 
   // DELETE /api/v1/posts/:id — cancel a pending or draft post
   app.delete("/api/v1/posts/:id", { preHandler }, async (req, reply) => {
-    const { workspaceId, id: userId, role } = req.apiKeyUser!;
+    const { workspaceId, id: userId, role, approvalRequired } = req.apiKeyUser!;
     const { id } = req.params as { id: string };
 
     const job = await prisma.postJob.findFirst({ where: { id, workspaceId }, include: { designRequest: { select: { status: true, assigneeId: true } } } });
@@ -462,8 +462,8 @@ export async function publicApiRoutes(
       return reply.status(400).send({ error: `Cannot delete a post with status "${job.status}". Only pending or draft posts can be deleted.` });
     }
 
-    // Tim Desain is read-only on content (docs/role-access-matrix.md); the approvers keep delete
-    if (!isContentRole(role)) {
+    // Tim Desain is read-only on content (docs/role-access-matrix.md); with approval on so are the approvers
+    if (!isContentEditorRole(role, approvalRequired)) {
       return reply.status(403).send(CONTENT_ROLE_FORBIDDEN);
     }
     if (role !== "owner" && role !== "admin" && job.userId !== userId) {

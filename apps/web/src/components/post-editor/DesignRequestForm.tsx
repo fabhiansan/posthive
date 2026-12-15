@@ -182,7 +182,7 @@ export function DesignRequestForm({ request, publishAt, ensurePost, onChange, on
         {request.deadline && publish && publish.getTime() <= new Date(request.deadline).getTime() && (
           <InlineAlert tone="warning" className="border-0">The publishing time is now before the design deadline. Move one of them.</InlineAlert>
         )}
-        <p className="type-body-r-xs text-muted">This request is locked. Submit for Review is off until the design comes back or you cancel the request.</p>
+        <p className="type-body-r-xs text-muted">This request is locked. Send for Approval is off until the design comes back or you cancel the request.</p>
         <div>
           <Button variant="destructive-outline" disabled={busy !== null || disabled} onClick={() => setCancelling(true)}>
             <Undo2Icon />

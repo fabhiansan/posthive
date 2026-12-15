@@ -48,7 +48,7 @@ export function SelectionBar({ count, submittable, canEdit, canSubmitOwn, busy, 
                 no button, as in the drawer. Part of it: only that part is sent. */}
             {canSubmitOwn && canEdit && submittable > 0 && (
               <Button variant="olive" disabled={busy} onClick={onSubmit}>
-                {submittable < count ? `Submit ${submittable} of ${count} for review` : "Submit selected for review"}
+                {submittable < count ? `Send ${submittable} of ${count} for approval` : "Send selected for approval"}
               </Button>
             )}
           </div>

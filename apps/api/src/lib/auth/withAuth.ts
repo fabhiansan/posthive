@@ -128,9 +128,9 @@ export async function requireManageRole(userId: string, workspaceId: string): Pr
 
 // ── Content-role gates (docs/role-access-matrix.md) ──────────────────────────────
 
-// Roles that work on content at all (delete, retry a failed post): Admin (owner/admin) + Marketing (member).
-// Per spec, designer read-only: approve/reject only. Unknown/null roles are treated
-// like designer — they may still see their OWN drafts (jobVisibilityWhere).
+// Roles that read the content workspace (Plan Quartal): Admin (owner/admin) + Marketing (member). The design team and
+// unknown/null roles do not; they may still see their OWN drafts (jobVisibilityWhere). Delete and retry are writes:
+// isContentEditorRole decides them.
 export function isContentRole(role: string | null | undefined): boolean {
   return role === "owner" || role === "admin" || role === "member";
 }
@@ -147,8 +147,11 @@ export function isContentEditorRole(role: string | null | undefined, approvalReq
 export const CONTENT_EDITOR_FORBIDDEN_MSG = "Content is created and edited by Marketing. Approvers review it.";
 export const CONTENT_EDITOR_FORBIDDEN = { error: CONTENT_EDITOR_FORBIDDEN_MSG, code: "FORBIDDEN" } as const;
 
-/** Delete and retry: refused only to the design team and unknown roles (the approvers keep both). */
-export const CONTENT_ROLE_FORBIDDEN_MSG = "Posts are deleted and retried by Admin and Marketing only.";
+/**
+ * Delete and retry follow isContentEditorRole: with approval on the approvers only approve or reject, so the Content List is
+ * read-only for them; Marketing deletes and retries its own posts.
+ */
+export const CONTENT_ROLE_FORBIDDEN_MSG = "Posts are deleted and retried by Marketing. With approval on, admins approve or reject only.";
 export const CONTENT_ROLE_FORBIDDEN = { error: CONTENT_ROLE_FORBIDDEN_MSG, code: "FORBIDDEN" } as const;
 
 /** The person's role in the workspace and whether the workspace needs approval, in one query. */

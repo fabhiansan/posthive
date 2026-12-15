@@ -311,7 +311,7 @@ describe("SelectionBar", () => {
   it("with some ticked it counts them, and each button does its work", async () => {
     const { onSubmit, onDelete, onClear } = bar({ count: 3 });
     expect(screen.getByText(/3 selected/)).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Submit selected for review" }));
+    await userEvent.click(screen.getByRole("button", { name: "Send selected for approval" }));
     await userEvent.click(screen.getByRole("button", { name: "Delete 3" }));
     await userEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(onSubmit).toHaveBeenCalledOnce();
@@ -321,7 +321,7 @@ describe("SelectionBar", () => {
 
   it("the people who do not go through review have no Submit, and a review-only role has neither button", () => {
     bar({ count: 2, canSubmitOwn: false });
-    expect(screen.queryByRole("button", { name: "Submit selected for review" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send selected for approval" })).toBeNull();
     expect(screen.getByRole("button", { name: "Delete 2" })).toBeTruthy();
     cleanup();
     bar({ count: 2, canEdit: false, canSubmitOwn: false });
@@ -337,7 +337,7 @@ describe("SelectionBar", () => {
 
   it("with a mix, Submit says how many of the ticked ones it will send", async () => {
     const { onSubmit } = bar({ count: 4, submittable: 1 });
-    await userEvent.click(screen.getByRole("button", { name: "Submit 1 of 4 for review" }));
+    await userEvent.click(screen.getByRole("button", { name: "Send 1 of 4 for approval" }));
     expect(onSubmit).toHaveBeenCalledOnce();
   });
 
@@ -497,7 +497,7 @@ describe("ContentDrawer", () => {
 
     it("once every required field is there a draft also has Submit for review and Delete", async () => {
       await open(detail({ missing: [] }), { canSubmitOwn: true });
-      expect(buttons()).toEqual(["Delete", "Submit for review", "Close", "Edit Content"]);
+      expect(buttons()).toEqual(["Delete", "Send for Approval", "Close", "Edit Content"]);
     });
 
     it("a request that is with the designer takes Submit away and says who has it and by when (date and time, WIB); a saved brief does not", async () => {
@@ -505,7 +505,7 @@ describe("ContentDrawer", () => {
       expect(buttons()).toEqual(["Delete", "Close", "Edit Content"]);
       expect(within(screen.getByRole("dialog")).getByRole("status").textContent).toContain("Design requested · Rina S. · due Wed, 4 Mar 2026, 17:00 WIB");
       await open(detail({ missing: [], designRequest: { status: "draft", assignee: "Rina Sari", deadline: "2026-03-04T10:00:00.000Z", doneAt: null } }), { canSubmitOwn: true });
-      expect(buttons()).toEqual(["Delete", "Submit for review", "Close", "Edit Content"]);
+      expect(buttons()).toEqual(["Delete", "Send for Approval", "Close", "Edit Content"]);
     });
 
     it("a request with no deadline says so, and still takes Submit away", async () => {
@@ -529,7 +529,7 @@ describe("ContentDrawer", () => {
     it("a post sent back for changes has no Submit, complete or not: nothing changed since the reviewer said no", async () => {
       await open(detail({ approvalStatus: "rejected", missing: [] }), { canSubmitOwn: true });
       expect(buttons()).toEqual(["Delete", "Close", "Edit Content"]);
-      expect(screen.queryByRole("button", { name: "Submit for review" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Send for Approval" })).toBeNull();
       await open(detail({ approvalStatus: "rejected", missing: lacking }), { canSubmitOwn: true });
       expect(buttons()).toEqual(["Close", "Edit Content"]);
     });
@@ -546,19 +546,19 @@ describe("ContentDrawer", () => {
     it("once an edit has changed the content the server makes the post a plain draft again, and Submit is back", async () => {
       // what the detail answers after Marketing edits a post that was sent back: approval cleared, note cleared
       await open(detail({ approvalStatus: null, reviewNote: null, missing: [] }), { canSubmitOwn: true });
-      expect(buttons()).toEqual(["Delete", "Submit for review", "Close", "Edit Content"]);
+      expect(buttons()).toEqual(["Delete", "Send for Approval", "Close", "Edit Content"]);
     });
 
     it("a post in review has no Submit when it is opened again without a change: Delete, Close and Edit Content", async () => {
       await open(detail({ approvalStatus: "pending", missing: [] }), { canSubmitOwn: true });
       expect(buttons()).toEqual(["Delete", "Close", "Edit Content"]);
-      expect(screen.queryByRole("button", { name: "Submit for review" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Send for Approval" })).toBeNull();
     });
 
     it("an edit that pulls the post back to a draft brings Submit back: the server clears the review, so the post is a draft again", async () => {
       // what the server answers after a content edit by Marketing: status draft, no approval
       await open(detail({ approvalStatus: null, missing: [] }), { canSubmitOwn: true });
-      expect(screen.getByRole("button", { name: "Submit for review" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Send for Approval" })).toBeTruthy();
     });
 
     it("an edit that leaves a field empty (or empties one) takes Submit and Delete away again", async () => {
@@ -575,7 +575,7 @@ describe("ContentDrawer", () => {
 
     it("a colleague's draft (the head of marketing imported the plan) can be edited and submitted by the team, not only by its uploader", async () => {
       await open(detail({ mine: false, missing: [] }), { canSubmitOwn: true });
-      expect(buttons()).toEqual(["Submit for review", "Close", "Edit Content"]);
+      expect(buttons()).toEqual(["Send for Approval", "Close", "Edit Content"]);
       await open(detail({ mine: false, missing: lacking }), { canSubmitOwn: true });
       expect(buttons()).toEqual(["Close", "Edit Content"]);
       expect(within(screen.getByRole("dialog")).getByRole("status").textContent).toBe("Add an account and media to send for approval.");
@@ -609,7 +609,7 @@ describe("ContentDrawer", () => {
 
     it("the uploader keeps every button they had", async () => {
       await open(detail({ mine: true, missing: [] }), { canSubmitOwn: true });
-      expect(buttons()).toEqual(["Delete", "Submit for review", "Close", "Edit Content"]);
+      expect(buttons()).toEqual(["Delete", "Send for Approval", "Close", "Edit Content"]);
     });
 
     it("a role that cannot make content can only read: Close, and the footer says only 'Preview only'", async () => {
@@ -653,7 +653,7 @@ describe("ContentDrawer", () => {
     it("each button does its work", async () => {
       const { onEdit, onSubmit, onDelete, onClose } = await open(detail({ missing: [] }), { canSubmitOwn: true });
       await userEvent.click(screen.getByRole("button", { name: "Edit Content" }));
-      await userEvent.click(screen.getByRole("button", { name: "Submit for review" }));
+      await userEvent.click(screen.getByRole("button", { name: "Send for Approval" }));
       await userEvent.click(screen.getByRole("button", { name: "Delete" }));
       await userEvent.click(within(screen.getByRole("dialog").querySelector("footer")!).getByRole("button", { name: "Close" }));
       expect(onEdit).toHaveBeenCalledWith("p1");

@@ -43,7 +43,7 @@ export function WorkflowCard({ post, approvalFlow }: Props) {
       </ol>
       {approvalFlow && (
         <p className="type-body-r-xs text-muted">
-          Submit for Review moves this post to In Review. A change to its content there brings it back to Draft. A Revision Required answer unlocks it again.
+          Send for Approval moves this post to In Review. A change to its content there brings it back to Draft. A Revision Required answer unlocks it again.
         </p>
       )}
     </Card>

@@ -152,12 +152,12 @@ describe("permissionsFor", () => {
     expect(permissionsFor("member")).toEqual({ canEditContent: true, canManagePosts: true, canReview: false, canManageTemplates: false, canSubmitOwn: false });
   });
 
-  it("with approval on, the approvers only review: they cannot write, but still delete and retry posts; Marketing writes", () => {
+  it("with approval on, the approvers only review: they cannot write, delete or retry (the Content List is read-only); Marketing writes", () => {
     for (const r of ["owner", "admin"]) {
-      expect(permissionsFor(r, { approvalRequired: true }), r).toEqual({ canEditContent: false, canManagePosts: true, canReview: true, canManageTemplates: false, canSubmitOwn: false });
-      expect(permissionsFor(r, { approvalRequired: false }).canEditContent, r).toBe(true);
+      expect(permissionsFor(r, { approvalRequired: true }), r).toEqual({ canEditContent: false, canManagePosts: false, canReview: true, canManageTemplates: false, canSubmitOwn: false });
+      expect(permissionsFor(r, { approvalRequired: false }), r).toMatchObject({ canEditContent: true, canManagePosts: true });
     }
-    expect(permissionsFor("member", { approvalRequired: true }).canEditContent).toBe(true);
+    expect(permissionsFor("member", { approvalRequired: true })).toMatchObject({ canEditContent: true, canManagePosts: true });
     expect(permissionsFor("designer", { approvalRequired: true }).canManagePosts).toBe(false);
   });
 
@@ -205,7 +205,7 @@ describe("usePermissions", () => {
   it("falls back to the session role when there is no workspace yet", () => {
     const p = as(null, { sessionRole: "admin" });
     // the approval flag is not known yet: an approver is treated as in an approval workspace, so no write button flashes up
-    expect(p).toMatchObject({ canReview: true, canEditContent: false, canManagePosts: true });
+    expect(p).toMatchObject({ canReview: true, canEditContent: false, canManagePosts: false });
     expect(p.canAccess("/billing")).toBe(true);
     expect(p.canAccess("/compose")).toBe(false);
   });

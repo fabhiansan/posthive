@@ -27,6 +27,7 @@ import {
   scheduledOf,
   submitBlock,
   type PostForm,
+  SENT_FOR_APPROVAL,
 } from "@/lib/post-editor";
 import { useUnsavedChanges } from "@/lib/session";
 import { missingMessage } from "@/lib/submitReadiness";
@@ -257,7 +258,8 @@ export function usePostEditor(jobId: string | null) {
     const designs = formFromJob(saved).canvasDesigns;
     setInitial({ ...sent, canvasDesigns: designs });
     setForm((f) => ({ ...f, canvasDesigns: designs }));
-    window.history.replaceState(null, "", `/jobs/${created.id}/edit`);
+    // ?new=1: the page stays "Add Content" until the post is sent, also after a trip to the Studio or a reload
+    window.history.replaceState(null, "", `/jobs/${created.id}/edit?new=1`);
     return created.id;
   }
 
@@ -313,7 +315,7 @@ export function usePostEditor(jobId: string | null) {
         return;
       }
       await submitForReview(id);
-      success("Sent for design review: waiting for approval.");
+      success(SENT_FOR_APPROVAL);
       router.push("/jobs");
     });
 
@@ -324,7 +326,7 @@ export function usePostEditor(jobId: string | null) {
       toastError(outcome.message);
       return;
     }
-    success("Sent for design review: waiting for approval.");
+    success(SENT_FOR_APPROVAL);
     router.push("/jobs");
   }
 

@@ -13,6 +13,7 @@ import type { Job } from "@/lib/jobTypes";
 import { MISSING_LABEL, type MissingField } from "@/lib/submitReadiness";
 import type { DesignTemplate } from "@/lib/templates";
 import { usePermissions } from "@/lib/usePermissions";
+import { SENT_FOR_APPROVAL } from "@/lib/post-editor";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -123,7 +124,7 @@ export function useContentActions({ rows, reload, keepGone = true }: { rows: rea
   const sendForReview = (id: string) =>
     run(async () => {
       await submitForReview(id);
-      success("Sent for design review: waiting for approval.");
+      success(SENT_FOR_APPROVAL);
       setOpenId(null);
       reload();
     });
@@ -131,7 +132,7 @@ export function useContentActions({ rows, reload, keepGone = true }: { rows: rea
   const submitSelected = () =>
     run(async () => {
       const res = await submitMany(submittable);
-      if (res.submitted.length > 0) success(`Sent ${res.submitted.length} for design review.`);
+      if (res.submitted.length > 0) success(`Sent ${res.submitted.length} to the admin for approval.`);
       if (res.skipped.length > 0) {
         const first = res.skipped[0];
         const why = first.missing ? `missing ${first.missing.map((m) => MISSING_LABEL[m as MissingField] ?? m).join(", ")}` : first.reason.toLowerCase();

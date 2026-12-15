@@ -100,6 +100,7 @@ const ready = async () => screen.findByRole("heading", { name: "Edit Content" })
 const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
 
 beforeEach(() => {
+  window.history.replaceState(null, "", "/"); // Add mode moves the address to /jobs/<id>/edit?new=1
   h.apiFetch.mockReset();
   h.push.mockReset();
   Object.values(h.toast).forEach((f) => f.mockReset());
@@ -152,7 +153,7 @@ describe("Edit Content: Submit for Review", () => {
     render(<PostEditor jobId="p1" />);
     await ready();
     await waitFor(() => expect(screen.getByRole("status", { name: "" }).textContent).toContain("Add a format"));
-    expect(button("Submit for Review").disabled).toBe(true);
+    expect(button("Send for Approval").disabled).toBe(true);
   });
 
   it("a complete post: saves its change, sends it for review, and goes back to the list", async () => {
@@ -160,8 +161,8 @@ describe("Edit Content: Submit for Review", () => {
     render(<PostEditor jobId="p1" />);
     await ready();
     await userEvent.type(screen.getByLabelText(/Content description/), "!");
-    await waitFor(() => expect(button("Submit for Review").disabled).toBe(false));
-    await userEvent.click(button("Submit for Review"));
+    await waitFor(() => expect(button("Send for Approval").disabled).toBe(false));
+    await userEvent.click(button("Send for Approval"));
     await waitFor(() => expect(h.push).toHaveBeenCalledWith("/jobs"));
     expect(calls("/jobs/p1", "PATCH")).toHaveLength(1);
     expect(calls("/jobs/p1/submit")).toHaveLength(1);
@@ -172,8 +173,8 @@ describe("Edit Content: Submit for Review", () => {
     render(<PostEditor jobId="p1" />);
     await ready();
     await userEvent.type(screen.getByLabelText(/Content description/), "!");
-    await waitFor(() => expect(button("Submit for Review").disabled).toBe(false));
-    await userEvent.click(button("Submit for Review"));
+    await waitFor(() => expect(button("Send for Approval").disabled).toBe(false));
+    await userEvent.click(button("Send for Approval"));
     await waitFor(() => expect(calls("/jobs/p1/submit")).toHaveLength(1));
     expect(calls("/jobs/p1/schedule")).toHaveLength(0);
   });
@@ -185,7 +186,7 @@ describe("Edit Content: Submit for Review", () => {
     await ready();
     await userEvent.type(screen.getByLabelText(/Content description/), "!");
     expect(screen.queryByRole("button", { name: "Schedule Post" })).toBeNull();
-    await waitFor(() => expect(button("Submit for Review").disabled).toBe(false));
+    await waitFor(() => expect(button("Send for Approval").disabled).toBe(false));
   });
 
   it("a Studio post with no manual media is sent from this page: the design is drawn in the background", async () => {
@@ -200,9 +201,9 @@ describe("Edit Content: Submit for Review", () => {
     });
     render(<PostEditor jobId="p1" />);
     await ready();
-    await waitFor(() => expect(button("Submit for Review").disabled).toBe(false));
+    await waitFor(() => expect(button("Send for Approval").disabled).toBe(false));
     expect(screen.queryByText(/Add media/)).toBeNull();
-    await userEvent.click(button("Submit for Review"));
+    await userEvent.click(button("Send for Approval"));
     // Content Detail draws and sends; the Studio route is never opened for it (it stays the editor).
     const submitter = await screen.findByTestId("canvas-submitter");
     expect(submitter.getAttribute("data-instance")).toBe("ckcccccccccccccccccccccc");
@@ -219,11 +220,11 @@ describe("Edit Content: Submit for Review", () => {
     });
     render(<PostEditor jobId="p1" />);
     await ready();
-    await waitFor(() => expect(button("Submit for Review").disabled).toBe(false));
-    await userEvent.click(button("Submit for Review"));
+    await waitFor(() => expect(button("Send for Approval").disabled).toBe(false));
+    await userEvent.click(button("Send for Approval"));
     const working = await screen.findByRole("button", { name: "Working…" });
     expect((working as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.queryByRole("button", { name: "Submit for Review" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send for Approval" })).toBeNull();
     expect(screen.getAllByTestId("canvas-submitter")).toHaveLength(1);
   });
 
@@ -235,8 +236,8 @@ describe("Edit Content: Submit for Review", () => {
     });
     render(<PostEditor jobId="p1" />);
     await ready();
-    await waitFor(() => expect(button("Submit for Review").disabled).toBe(false));
-    await userEvent.click(button("Submit for Review"));
+    await waitFor(() => expect(button("Send for Approval").disabled).toBe(false));
+    await userEvent.click(button("Send for Approval"));
     await userEvent.click(await screen.findByRole("button", { name: "finish the send" }));
     await waitFor(() => expect(h.push).toHaveBeenCalledWith("/jobs"));
   });
@@ -249,20 +250,20 @@ describe("Edit Content: Submit for Review", () => {
     });
     render(<PostEditor jobId="p1" />);
     await ready();
-    await waitFor(() => expect(button("Submit for Review").disabled).toBe(false));
-    await userEvent.click(button("Submit for Review"));
+    await waitFor(() => expect(button("Send for Approval").disabled).toBe(false));
+    await userEvent.click(button("Send for Approval"));
     await userEvent.click(await screen.findByRole("button", { name: "fail the send" }));
     await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("The design could not be drawn."));
-    await waitFor(() => expect(button("Submit for Review")).toBeTruthy());
+    await waitFor(() => expect(button("Send for Approval")).toBeTruthy());
     expect(screen.queryByTestId("canvas-submitter")).toBeNull();
-    expect((button("Submit for Review") as HTMLButtonElement).disabled).toBe(false);
+    expect((button("Send for Approval") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("is off while the design is with the designer, naming them, and the Path A cards are off too", async () => {
     current = job({ designRequest: request() });
     render(<PostEditor jobId="p1" />);
     await ready();
-    expect(button("Submit for Review").disabled).toBe(true);
+    expect(button("Send for Approval").disabled).toBe(true);
     expect(screen.getByRole("status", { name: "" }).textContent).toContain("Waiting for the design from Rina S.");
     expect((screen.getByRole("radio", { name: /Path A/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getAllByText(/Design requested · Rina S\./).length).toBeGreaterThan(0);
@@ -278,7 +279,7 @@ describe("Edit Content: who sees which buttons", () => {
     window.addEventListener("ph:post-scheduled", heard);
     render(<PostEditor jobId="p1" />);
     await ready();
-    expect(screen.queryByRole("button", { name: "Submit for Review" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send for Approval" })).toBeNull();
     await userEvent.type(screen.getByLabelText(/Content description/), "!");
     await userEvent.click(button("Schedule Post"));
     await waitFor(() => expect(calls("/jobs/p1/schedule")).toHaveLength(1));
@@ -293,7 +294,7 @@ describe("Edit Content: who sees which buttons", () => {
     expect(await screen.findByRole("heading", { name: "View Content" })).toBeTruthy();
     expect(screen.getAllByText(/can be read but no longer changed/).length).toBeGreaterThan(0);
     expect(button("Read-only").disabled).toBe(true);
-    for (const name of ["Submit for Review", "Schedule Post", "Save as Draft"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    for (const name of ["Send for Approval", "Schedule Post", "Save as Draft"]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(screen.getByLabelText(/Content title/).matches(":disabled")).toBe(true);
     expect(screen.getByLabelText(/Content description/).matches(":disabled")).toBe(true);
     // the two design paths are shown, not pickable
@@ -307,7 +308,7 @@ describe("Edit Content: who sees which buttons", () => {
     await ready();
     expect((await screen.findAllByText(/Approved posts are locked/)).length).toBeGreaterThan(0);
     expect(button("Approved").disabled).toBe(true);
-    expect(screen.queryByRole("button", { name: "Submit for Review" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send for Approval" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Schedule Post" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Save as Draft" })).toBeNull();
     // a disabled fieldset disables what is in it (jsdom answers through :disabled, not the property)
@@ -319,7 +320,7 @@ describe("Edit Content: who sees which buttons", () => {
     render(<PostEditor jobId="p1" />);
     await ready();
     expect(button("In Review").disabled).toBe(true);
-    expect(screen.queryByRole("button", { name: "Submit for Review" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send for Approval" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Schedule Post" })).toBeNull();
   });
 
@@ -379,9 +380,9 @@ describe("Edit Content: nothing goes out while the designer has the design to ma
     await ready();
     await userEvent.type(screen.getByLabelText(/Content description/), "!");
     await waitFor(() => expect(screen.getByRole("status", { name: "" }).textContent).toContain("Send the design request to a designer, or pick Path A to add the design yourself."));
-    expect(button("Submit for Review").disabled).toBe(true);
+    expect(button("Send for Approval").disabled).toBe(true);
     await userEvent.click(screen.getByRole("radio", { name: /Path A/ }));
-    await waitFor(() => expect(button("Submit for Review").disabled).toBe(false));
+    await waitFor(() => expect(button("Send for Approval").disabled).toBe(false));
   });
 });
 
@@ -558,7 +559,7 @@ describe("Edit Content: Path B, the design request", () => {
     expect(screen.queryByRole("button", { name: "Cancel request" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Send Design Request" })).toBeNull();
     expect(screen.getAllByText(/Design done · Rina S\./).length).toBeGreaterThan(0);
-    expect(button("Submit for Review").disabled).toBe(false);
+    expect(button("Send for Approval").disabled).toBe(false);
   });
 
   it("the copywriting and the supporting-assets links are in the basics, filled from the post; changing one sends that key alone", async () => {
@@ -623,7 +624,7 @@ describe("Edit Content: Path B, the design request", () => {
     render(<PostEditor jobId="p1" />);
     await ready();
     expect(await screen.findByText(/is no longer in the design team/)).toBeTruthy();
-    expect(button("Submit for Review").disabled).toBe(true);
+    expect(button("Send for Approval").disabled).toBe(true);
   });
 });
 
@@ -651,7 +652,23 @@ describe("Edit Content: Path A, the template and the Studio", () => {
       draft: true,
       content: { title: "New idea", text: "A caption for the deck.", pillar: "Promotional", category: "Case Study" },
     });
-    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas/ckcccccccccccccccccccccc?post=p1"));
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas/ckcccccccccccccccccccccc?post=p1&returnTo=%2Fjobs%2Fp1%2Fedit%3Fnew%3D1"));
+    // the draft exists now, but the page is still Add Content: it stays that until the post is sent
+    expect(window.location.pathname + window.location.search).toBe("/jobs/p1/edit?new=1");
+    expect(screen.getByRole("heading", { name: "Add Content" })).toBeTruthy();
+  });
+
+  it("back from the Studio (?new=1) a post started in Add Content is still Add Content and can be sent for approval", async () => {
+    render(<PostEditor jobId="p1" startedNew />);
+    await ready();
+    expect(screen.getByRole("heading", { name: "Add Content" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Send for Approval" })).toBeTruthy();
+  });
+
+  it("an existing draft opened from the list is Edit Content", async () => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(screen.getByRole("heading", { name: "Edit Content" })).toBeTruthy();
   });
 
   it("saves what was typed first, makes the design, saves it on the post and opens the Studio in this tab", async () => {

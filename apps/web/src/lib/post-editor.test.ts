@@ -338,8 +338,8 @@ describe("actionsFor: the buttons of the bar", () => {
 
   it("Marketing under the review flow: Save as Draft and Submit for Review, new or existing", () => {
     const m = { ...base, canSubmitOwn: true };
-    expect(actionsFor({ ...m, isNew: true })).toEqual({ secondary: "Save as Draft", primary: { kind: "submit", label: "Submit for Review" } });
-    expect(actionsFor(m)).toEqual({ secondary: "Save as Draft", primary: { kind: "submit", label: "Submit for Review" } });
+    expect(actionsFor({ ...m, isNew: true })).toEqual({ secondary: "Save as Draft", primary: { kind: "submit", label: "Send for Approval" } });
+    expect(actionsFor(m)).toEqual({ secondary: "Save as Draft", primary: { kind: "submit", label: "Send for Approval" } });
     expect(actionsFor({ ...m, approvalStatus: "pending" }).primary?.kind).toBe("submit");
   });
 
@@ -352,9 +352,9 @@ describe("actionsFor: the buttons of the bar", () => {
     expect(actionsFor({ ...base, canReview: true, approvalStatus: "pending" })).toEqual({ secondary: null, primary: { kind: "save", label: "Save changes" } });
   });
 
-  it("Marketing without the review flow can schedule a new post, but on an existing draft only saves (the server allows no more)", () => {
+  it("Marketing without the review flow schedules a new post and a saved draft alike (no dead end after the Studio)", () => {
     expect(actionsFor({ ...base, isNew: true }).primary?.kind).toBe("schedule");
-    expect(actionsFor(base)).toEqual({ secondary: "Save as Draft", primary: null });
+    expect(actionsFor(base)).toEqual({ secondary: "Save as Draft", primary: { kind: "schedule", label: "Schedule Post" } });
   });
 });
 

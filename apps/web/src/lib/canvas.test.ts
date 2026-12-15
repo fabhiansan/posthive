@@ -787,6 +787,11 @@ describe("canvasReturnPath", () => {
     expect(canvasReturnPath("/jobs/p1/edit", "/fallback")).toBe("/jobs/p1/edit");
   });
 
+  it("keeps a post started in Add Content (?new=1, exactly), so it comes back to Add Content", () => {
+    expect(canvasReturnPath("/jobs/p1/edit?new=1", "/fallback")).toBe("/jobs/p1/edit?new=1");
+    for (const bad of ["/jobs/p1/edit?new=2", "/jobs/p1/edit?new=1&x=1", "/jobs/../edit?new=1", "//jobs/p1/edit?new=1"]) expect(canvasReturnPath(bad, "/fallback"), bad).toBe("/fallback");
+  });
+
   it("keeps the template wizard's details step for one design id", () => {
     expect(canvasReturnPath("/templates/upload?design=abc_1", "/canvas")).toBe("/templates/upload?design=abc_1");
   });

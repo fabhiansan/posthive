@@ -25,7 +25,7 @@ import {
   timeWib,
   type PostDetail,
 } from "@/lib/content-list";
-import { designLine } from "@/lib/post-editor";
+import { designLine, SUBMIT_LABEL } from "@/lib/post-editor";
 import { formatPlanDate } from "@/lib/import-rows";
 import { wibDateKey } from "@/lib/datetime";
 import { isPastQuarter, pastQuarterReason } from "@/lib/quarter";
@@ -80,7 +80,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
   const filter = post ? filterOf(post) : null;
 
   // Which buttons the footer has. Until the required fields are there a draft has only Close and Edit Content; once
-  // they are, Submit for review and Delete appear. A post that is already in review, out or failed is past that gate.
+  // they are, Send for Approval and Delete appear. A post that is already in review, out or failed is past that gate.
   // A draft belongs to the workspace, not to whoever uploaded it: a plan is imported by one person and kept by the
   // team, so every person who makes content may edit and submit it. Deleting and retrying stay with the person who made
   // the post, or an admin (the server refuses the rest).
@@ -261,7 +261,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
               </Button>
             )}
             {post && canRetry && <Button variant="secondary" className="border-neutral-500" onClick={() => onRetry(post.id)}>Retry failed</Button>}
-            {post && canSubmit && <Button variant="secondary" className="border-neutral-500" onClick={() => onSubmit(post.id)}>Submit for review</Button>}
+            {post && canSubmit && <Button variant="secondary" className="border-neutral-500" onClick={() => onSubmit(post.id)}>{SUBMIT_LABEL}</Button>}
             {post && canReview && filter === "review" && <Button variant="secondary" className="border-neutral-500" onClick={() => onReview(post.id)}>Review</Button>}
             <Button variant="secondary" className="border-neutral-500" onClick={onClose}>Close</Button>
             {/* an approved post is locked for a person who goes through review: the server refuses their edit */}

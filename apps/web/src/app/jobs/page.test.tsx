@@ -366,7 +366,7 @@ describe("Content List page", () => {
       await userEvent.click(within(screen.getByRole("dialog").querySelector("footer")!).getByRole("button", { name: "Close" }));
       complete = true; // the person filled the account and the media in the editor
       await userEvent.click(await screen.findByRole("row", { name: "Open Post 1" }));
-      await waitFor(() => expect(footer()).toEqual(["Delete", "Submit for review", "Close", "Edit Content"]));
+      await waitFor(() => expect(footer()).toEqual(["Delete", "Send for Approval", "Close", "Edit Content"]));
     });
 
     it("a post in review shows no Submit when it is opened again; once an edit pulls it back to a draft the button is back", async () => {
@@ -383,7 +383,7 @@ describe("Content List page", () => {
       await userEvent.click(within(screen.getByRole("dialog").querySelector("footer")!).getByRole("button", { name: "Close" }));
       state = { approvalStatus: null }; // the server reset the review when the content changed
       await userEvent.click(await screen.findByRole("row", { name: "Open Post 1" }));
-      await waitFor(() => expect(footer()).toEqual(["Delete", "Submit for review", "Close", "Edit Content"]));
+      await waitFor(() => expect(footer()).toEqual(["Delete", "Send for Approval", "Close", "Edit Content"]));
     });
 
     it("a post the reviewer sent back has no Submit when it is opened again; once an edit has cleared the rejection the button is back", async () => {
@@ -400,7 +400,7 @@ describe("Content List page", () => {
       await userEvent.click(within(screen.getByRole("dialog").querySelector("footer")!).getByRole("button", { name: "Close" }));
       state = { approvalStatus: null, reviewNote: null }; // the server cleared the rejection when the content changed
       await userEvent.click(await screen.findByRole("row", { name: "Open Post 1" }));
-      await waitFor(() => expect(footer()).toEqual(["Delete", "Submit for review", "Close", "Edit Content"]));
+      await waitFor(() => expect(footer()).toEqual(["Delete", "Send for Approval", "Close", "Edit Content"]));
     });
 
     it("Submit for review sends that post and closes the drawer", async () => {
@@ -408,9 +408,9 @@ describe("Content List page", () => {
       serve();
       render(<ContentListPage />);
       await userEvent.click(await screen.findByRole("row", { name: "Open Post 1" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Submit for review" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Send for Approval" }));
       await waitFor(() => expect(h.apiFetch).toHaveBeenCalledWith("/jobs/p1/submit", { method: "POST" }));
-      await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Sent for design review: waiting for approval."));
+      await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Sent to the admin for approval."));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     });
   });
@@ -502,9 +502,9 @@ describe("Content List page", () => {
       render(<ContentListPage />);
       await userEvent.click(await screen.findByRole("checkbox", { name: "Select Post 1" }));
       await userEvent.click(screen.getByRole("checkbox", { name: "Select Post 2" }));
-      await userEvent.click(screen.getByRole("button", { name: "Submit selected for review" }));
+      await userEvent.click(screen.getByRole("button", { name: "Send selected for approval" }));
       await waitFor(() => expect(h.apiFetch).toHaveBeenCalledWith("/jobs/submit-bulk", { method: "POST", body: JSON.stringify({ ids: ["p1", "p2"] }) }));
-      await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Sent 2 for design review."));
+      await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Sent 2 to the admin for approval."));
     });
 
     it("a row sent back for changes ticked alone leaves no Submit under the list; ticking a plain draft too brings it back for that one only", async () => {
@@ -518,7 +518,7 @@ describe("Content List page", () => {
       await userEvent.click(screen.getByRole("checkbox", { name: "Select Post 3" }));
       expect(screen.queryByRole("button", { name: /Submit/ })).toBeNull();
       await userEvent.click(screen.getByRole("checkbox", { name: "Select Post 2" }));
-      await userEvent.click(screen.getByRole("button", { name: "Submit 1 of 3 for review" }));
+      await userEvent.click(screen.getByRole("button", { name: "Send 1 of 3 for approval" }));
       // only the plain draft is sent: the sent-back post and the one in review are not asked about
       await waitFor(() => expect(h.apiFetch).toHaveBeenCalledWith("/jobs/submit-bulk", { method: "POST", body: JSON.stringify({ ids: ["p2"] }) }));
     });
@@ -529,10 +529,10 @@ describe("Content List page", () => {
       serve(() => answer({ items: [row(1, { approvalStatus: inReview ? "pending" : null })] }));
       render(<ContentListPage />);
       await userEvent.click(await screen.findByRole("checkbox", { name: "Select Post 1" }));
-      expect(screen.getByRole("button", { name: "Submit selected for review" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Send selected for approval" })).toBeTruthy();
       inReview = true; // sent from the drawer: the list is asked again and answers In Review
       await userEvent.click(await screen.findByRole("row", { name: "Open Post 1" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Submit for review" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Send for Approval" }));
       await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
       await waitFor(() => expect(screen.queryByRole("button", { name: /Submit selected|Submit \d/ })).toBeNull());
       expect(screen.getByRole("button", { name: "Delete 1" })).toBeTruthy();
@@ -555,7 +555,7 @@ describe("Content List page", () => {
         path === "/jobs/submit-bulk" ? { submitted: [], skipped: [{ id: "p1", title: "Post 1", reason: "Missing required fields", missing: ["caption"] }, { id: "p2", title: "Post 2", reason: "Not a draft" }] } : base(path, init as never));
       render(<ContentListPage />);
       await userEvent.click(await screen.findByRole("checkbox", { name: "Select Post 1" }));
-      await userEvent.click(screen.getByRole("button", { name: "Submit selected for review" }));
+      await userEvent.click(screen.getByRole("button", { name: "Send selected for approval" }));
       await waitFor(() => expect(h.toast.error).toHaveBeenCalled());
       expect(String(h.toast.error.mock.calls[0][0])).toMatch(/^Skipped 2: "Post 1" missing /);
       expect(String(h.toast.error.mock.calls[0][0])).toContain("and more");
@@ -1024,7 +1024,7 @@ describe("Content List drawer: a quarter that is over", () => {
     await drawer.findByText("A full caption");
     expect(drawer.queryByRole("button", { name: "Edit Content" })).toBeNull();
     expect(drawer.getByRole("button", { name: "View Content" })).toBeTruthy();
-    expect(drawer.queryByRole("button", { name: "Submit for review" })).toBeNull();
+    expect(drawer.queryByRole("button", { name: "Send for Approval" })).toBeNull();
     expect(drawer.getAllByRole("button", { name: "Close" }).length).toBeGreaterThan(0);
     expect(drawer.getByText(/Q1 2026, a quarter that is over/)).toBeTruthy();
   });
