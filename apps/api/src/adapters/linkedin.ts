@@ -199,6 +199,21 @@ async function uploadVideo(
   return videoUrn;
 }
 
+// A PDF is posted as a document (the Studio's LinkedIn carousel is one PDF, a page per slide): register the upload, PUT the file to the
+// address LinkedIn answers with, and the post carries the document's URN (Documents API: 100 MB, 300 pages).
+async function uploadDocument(token: string, owner: string, buffer: Buffer): Promise<string> {
+  const initRes = await liRequest("POST", "/rest/documents?action=initializeUpload", token, { initializeUploadRequest: { owner } });
+  if (!initRes.ok) throw new PublishError("LinkedIn document init failed", await initRes.text(), initRes.status);
+  const { value } = await initRes.json() as { value: { uploadUrl: string; document: string } };
+  const uploadRes = await fetch(value.uploadUrl, {
+    method: "PUT",
+    headers: { "Content-Type": "application/octet-stream", Authorization: `Bearer ${token}` },
+    body: new Uint8Array(buffer),
+  });
+  if (!uploadRes.ok) throw new PublishError("LinkedIn document upload failed", await uploadRes.text(), uploadRes.status);
+  return value.document;
+}
+
 let storageAdapter: StorageAdapter | null = null;
 export function setLinkedInStorage(s: StorageAdapter): void {
   storageAdapter = s;
@@ -232,35 +247,34 @@ export const linkedinAdapter: PlatformAdapter = {
     const author = authorOf(creds);
 
     const isVideo = (u: string) => /\.(mp4|mov|quicktime)$/i.test(u);
+    const isPdf = (u: string) => /\.pdf(\?|$)/i.test(u);
     const videoUrls = content.mediaUrls.filter(u => isVideo(u));
-    const imageUrls = content.mediaUrls.filter(u => !isVideo(u));
+    const pdfUrls = content.mediaUrls.filter(u => isPdf(u));
+    const imageUrls = content.mediaUrls.filter(u => !isVideo(u) && !isPdf(u));
 
     let mediaContent: Record<string, unknown> | undefined;
 
-    if (storageAdapter && videoUrls.length > 0) {
-      try {
-        const buffer = await storageAdapter.getBuffer(videoUrls[0]);
-        const videoUrn = await uploadVideo(token, author, buffer);
-        mediaContent = { media: { id: videoUrn } };
-      } catch (err) {
-        console.warn("[linkedin] video upload failed:", err);
-      }
+    // A failed media upload FAILS the post (the error is explained to the person, lib/publishError.ts): publishing the caption alone
+    // would put a post without its video or pictures on a company's page, and the run would be marked done.
+    if (storageAdapter && pdfUrls.length > 0) {
+      const documentUrn = await uploadDocument(token, author, await storageAdapter.getBuffer(pdfUrls[0]));
+      mediaContent = { media: { id: documentUrn, title: decodeURIComponent(pdfUrls[0].split(/[?#]/)[0].split("/").pop() ?? "document.pdf") } };
+    } else if (storageAdapter && videoUrls.length > 0) {
+      const buffer = await storageAdapter.getBuffer(videoUrls[0]);
+      const videoUrn = await uploadVideo(token, author, buffer);
+      mediaContent = { media: { id: videoUrn } };
     } else if (storageAdapter && imageUrls.length > 0) {
-      try {
-        const imageUrns = await Promise.all(
-          imageUrls.slice(0, 9).map(async (url) => {
-            const buffer = await storageAdapter!.getBuffer(url);
-            const ext = url.split(".").pop()?.toLowerCase() ?? "jpg";
-            const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
-            return uploadImage(token, author, buffer, mime);
-          })
-        );
-        mediaContent = imageUrns.length === 1
-          ? { media: { id: imageUrns[0] } }
-          : { multiImage: { images: imageUrns.map(id => ({ id, altText: "" })) } };
-      } catch (err) {
-        console.warn("[linkedin] image upload skipped (API tier does not support media):", err);
-      }
+      const imageUrns = await Promise.all(
+        imageUrls.slice(0, 9).map(async (url) => {
+          const buffer = await storageAdapter!.getBuffer(url);
+          const ext = url.split(".").pop()?.toLowerCase() ?? "jpg";
+          const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
+          return uploadImage(token, author, buffer, mime);
+        })
+      );
+      mediaContent = imageUrns.length === 1
+        ? { media: { id: imageUrns[0] } }
+        : { multiImage: { images: imageUrns.map(id => ({ id, altText: "" })) } };
     }
 
     // Posts API (/rest/posts) — available on Default Tier "Share on LinkedIn"

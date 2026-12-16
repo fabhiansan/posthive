@@ -55,3 +55,89 @@ describe("a carousel that mixes a picture and a video", () => {
     expect(carousel).toMatchObject({ media_type: "CAROUSEL", children: "c1,c2", caption: "Mix" });
   });
 });
+
+describe("a picture that is a PNG (the Studio draws PNG)", () => {
+  const png = async () => (await import("sharp")).default({ create: { width: 40, height: 40, channels: 3, background: "#33cc66" } }).png().toBuffer();
+
+  it("is published as a JPEG copy; the approved file itself is never touched", async () => {
+    const { setInstagramStorage } = await import("./instagram.js");
+    const uploaded: Array<{ mime: string; bytes: Buffer }> = [];
+    setInstagramStorage({
+      getBuffer: async () => await png(),
+      upload: async (bytes: Buffer, mime: string) => { uploaded.push({ mime, bytes }); return "/uploads/ig-copy.jpg"; },
+    } as never);
+    await instagramAdapter.createPost(account(), { text: "Hi", mediaUrls: ["/uploads/studio.png"], mediaType: "post" } as never);
+    expect(uploaded).toHaveLength(1);
+    expect(uploaded[0].mime).toBe("image/jpeg");
+    expect((await (await import("sharp")).default(uploaded[0].bytes).metadata()).format).toBe("jpeg");
+    expect(containers()[0]).toMatchObject({ image_url: "https://api.example.com/uploads/ig-copy.jpg" });
+  });
+
+  it("a JPEG goes out as it is, with nothing uploaded", async () => {
+    const { setInstagramStorage } = await import("./instagram.js");
+    const upload = vi.fn();
+    setInstagramStorage({ getBuffer: async () => Buffer.alloc(0), upload } as never);
+    await instagramAdapter.createPost(account(), { text: "", mediaUrls: ["/uploads/a.jpg"], mediaType: "post" } as never);
+    expect(upload).not.toHaveBeenCalled();
+    expect(containers()[0]).toMatchObject({ image_url: "https://api.example.com/uploads/a.jpg" });
+  });
+
+  it("every PNG of a carousel is converted, in order", async () => {
+    const { setInstagramStorage } = await import("./instagram.js");
+    let n = 0;
+    setInstagramStorage({ getBuffer: async () => await png(), upload: async () => `/uploads/copy${++n}.jpg` } as never);
+    await instagramAdapter.createPost(account(), { text: "", mediaUrls: ["/uploads/1.png", "/uploads/2.png"], mediaType: "post" } as never);
+    const [one, two, carousel] = containers();
+    expect([one.image_url, two.image_url]).toEqual(["https://api.example.com/uploads/copy1.jpg", "https://api.example.com/uploads/copy2.jpg"]);
+    expect(carousel.children).toBe("c1,c2");
+  });
+});
+
+describe("a PNG with a transparent background", () => {
+  it("becomes white in the JPEG copy, not black (a JPEG has no transparency)", async () => {
+    const sharp = (await import("sharp")).default;
+    const clear = await sharp({ create: { width: 8, height: 8, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).png().toBuffer();
+    const { setInstagramStorage } = await import("./instagram.js");
+    let copy: Buffer | null = null;
+    setInstagramStorage({ getBuffer: async () => clear, upload: async (b: Buffer) => { copy = b; return "/uploads/c.jpg"; } } as never);
+    await instagramAdapter.createPost(account(), { text: "", mediaUrls: ["/uploads/clear.png"], mediaType: "post" } as never);
+    const { data } = await sharp(copy!).raw().toBuffer({ resolveWithObject: true });
+    expect([...data.subarray(0, 3)].every((v) => v > 240)).toBe(true); // white, not 0,0,0
+  });
+});
+
+describe("the JPEG copies made for one post", () => {
+  const png = async () => (await import("sharp")).default({ create: { width: 8, height: 8, channels: 3, background: "#123456" } }).png().toBuffer();
+  const storage = (deleted: string[]) => {
+    let n = 0;
+    return { getBuffer: async () => await png(), upload: async () => `/uploads/copy${++n}.jpg`, delete: async (u: string) => void deleted.push(u) } as never;
+  };
+
+  it("are deleted once the post is published: nothing owns them, so no cleanup would ever remove them", async () => {
+    const { setInstagramStorage } = await import("./instagram.js");
+    const deleted: string[] = [];
+    setInstagramStorage(storage(deleted));
+    await instagramAdapter.createPost(account(), { text: "", mediaUrls: ["/uploads/1.png", "/uploads/2.png"], mediaType: "post" } as never);
+    expect(deleted.sort()).toEqual(["/uploads/copy1.jpg", "/uploads/copy2.jpg"]);
+  });
+
+  it("are deleted when the post fails too, and a failed delete never hides the real error", async () => {
+    const { setInstagramStorage } = await import("./instagram.js");
+    const deleted: string[] = [];
+    const s = storage(deleted) as unknown as { delete: (u: string) => Promise<void> };
+    const real = s.delete;
+    s.delete = async (u) => { await real(u); throw new Error("disk busy"); };
+    setInstagramStorage(s as never);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { message: "Media upload has failed" } }), { status: 400 })));
+    await expect(instagramAdapter.createPost(account(), { text: "", mediaUrls: ["/uploads/1.png"], mediaType: "post" } as never)).rejects.toThrow("Media upload has failed");
+    expect(deleted).toEqual(["/uploads/copy1.jpg"]);
+  });
+
+  it("a post with only JPEGs makes no copy, so deletes nothing", async () => {
+    const { setInstagramStorage } = await import("./instagram.js");
+    const deleted: string[] = [];
+    setInstagramStorage(storage(deleted));
+    await instagramAdapter.createPost(account(), { text: "", mediaUrls: ["/uploads/a.jpg"], mediaType: "post" } as never);
+    expect(deleted).toEqual([]);
+  });
+});

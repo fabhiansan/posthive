@@ -4,6 +4,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
+  submission: null as null | { artifacts: unknown },
+  submissionAsked: [] as unknown[],
   calls: [] as string[],
   /** what each postJobTarget.update wrote: the status and the reason a person reads in the drawer */
   targetWrites: [] as Array<Record<string, any>>,
@@ -50,6 +52,7 @@ vi.mock("../lib/prisma.js", () => {
         updateMany: note("postJobTarget.updateMany"),
         findMany: note("postJobTarget.findMany", () => [{ status: "post_done" }]),
       },
+      contentSubmission: { findFirst: vi.fn(async (args: unknown) => { h.submissionAsked.push(args); return h.submission; }) },
       user: { findUnique: note("user.findUnique", null) },
       upload: { deleteMany: note("upload.deleteMany") },
     },
@@ -83,6 +86,8 @@ beforeEach(() => {
   h.created = [];
   h.mirror = null;
   h.createPost.mockClear();
+  h.submission = null;
+  h.submissionAsked = [];
 });
 
 describe("runJob: the pictures of a post that went out", () => {
@@ -194,5 +199,33 @@ describe("runJob: a post that does not go out says why in words a person can use
   it("a platform that cuts its own text is not refused for being long", async () => {
     await runJob(withPlatform("tiktok", "x".repeat(5000)));
     expect(h.createPost).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("runJob: a Studio post publishes the files its admin approved", () => {
+  const ig = { platform: "instagram", format: "png", slides: 1, width: 1080, height: 1080, files: ["/uploads/approved.png"] };
+  const studio = { text: "Caption", mediaUrls: [] as string[], canvasInstanceId: "d1" };
+
+  it("the approved package is what the channel gets: this post used to go out with NO picture (\"requires at least one image\")", async () => {
+    h.submission = { artifacts: [ig] };
+    await runJob(job(studio));
+    expect(h.createPost.mock.calls[0][1].mediaUrls).toEqual(["/uploads/approved.png"]);
+  });
+
+  it("reads only the submission the admin approved, newest first", async () => {
+    h.submission = { artifacts: [ig] };
+    await runJob(job(studio));
+    expect(h.submissionAsked).toEqual([{ where: { postJobId: "job-1", status: "approved" }, orderBy: { number: "desc" }, select: { artifacts: true } }]);
+  });
+
+  it("a post that is not from the Studio asks for no submission and keeps its own files", async () => {
+    await runJob(job({ text: "Caption", mediaUrls: ["/uploads/own.jpg"] }));
+    expect(h.submissionAsked).toEqual([]);
+    expect(h.createPost.mock.calls[0][1].mediaUrls).toEqual(["/uploads/own.jpg"]);
+  });
+
+  it("a Studio post with no approved submission keeps what it has (nothing is invented)", async () => {
+    await runJob(job({ ...studio, mediaUrls: ["/uploads/own.jpg"] }));
+    expect(h.createPost.mock.calls[0][1].mediaUrls).toEqual(["/uploads/own.jpg"]);
   });
 });

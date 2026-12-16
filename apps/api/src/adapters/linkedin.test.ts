@@ -126,3 +126,63 @@ describe("a Company Page account", () => {
     vi.unstubAllEnvs();
   });
 });
+
+describe("a video that cannot be uploaded", () => {
+  it("fails the post with the reason, instead of publishing the text with no video (the team makes video content)", async () => {
+    const { setLinkedInStorage } = await import("./linkedin.js");
+    setLinkedInStorage({ getBuffer: async () => Buffer.from("video bytes") } as never);
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      h.calls.push({ url, headers: {} });
+      if (url.includes("/rest/videos?action=initializeUpload")) return answer(403, '{"message":"not allowed"}');
+      return answer(201, "", { "x-restli-id": "urn:li:share:1" });
+    }));
+    await expect(linkedinAdapter.createPost(account(), { text: "Hi", mediaUrls: ["/uploads/v.mp4"] })).rejects.toThrow(/LinkedIn video init failed/);
+    expect(h.calls.some((c) => c.url.includes("/rest/posts"))).toBe(false); // nothing was posted
+  });
+
+  it("a picture that cannot be uploaded still fails too, so a post with pictures never goes out as bare text", async () => {
+    const { setLinkedInStorage } = await import("./linkedin.js");
+    setLinkedInStorage({ getBuffer: async () => Buffer.from("png bytes") } as never);
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      h.calls.push({ url, headers: {} });
+      if (url.includes("/rest/images?action=initializeUpload")) return answer(403, '{"message":"no media tier"}');
+      return answer(201, "", { "x-restli-id": "urn:li:share:1" });
+    }));
+    await expect(linkedinAdapter.createPost(account(), { text: "Hi", mediaUrls: ["/uploads/a.png"] })).rejects.toThrow(/LinkedIn image init failed/);
+    expect(h.calls.some((c) => c.url.includes("/rest/posts"))).toBe(false);
+  });
+});
+
+describe("a PDF (the Studio's LinkedIn carousel is one PDF with a page per slide)", () => {
+  it("is posted as a document: initializeUpload, the file PUT to its upload URL, then content.media with the document URN", async () => {
+    const { setLinkedInStorage } = await import("./linkedin.js");
+    setLinkedInStorage({ getBuffer: async () => Buffer.from("%PDF-1.4 fake") } as never);
+    const sent: Array<{ url: string; method?: string; body?: string }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string; body?: unknown }) => {
+      sent.push({ url, method: init?.method, body: typeof init?.body === "string" ? init.body : undefined });
+      if (url.includes("/rest/documents?action=initializeUpload")) return answer(200, JSON.stringify({ value: { uploadUrl: "https://upload.example/doc", document: "urn:li:document:D1" } }));
+      if (url === "https://upload.example/doc") return answer(201, "");
+      return answer(201, "", { "x-restli-id": "urn:li:share:9" });
+    }));
+    await linkedinAdapter.createPost(account(), { text: "Deck", mediaUrls: ["/uploads/Deck-linkedin.pdf"] });
+    expect(sent.map((c) => `${c.method ?? "GET"} ${c.url.split("?")[0].replace("https://api.linkedin.com", "")}`)).toEqual([
+      "POST /rest/documents",
+      "PUT https://upload.example/doc",
+      "POST /rest/posts",
+    ]);
+    expect(JSON.parse(sent[0].body!)).toEqual({ initializeUploadRequest: { owner: "urn:li:person:1" } });
+    expect(JSON.parse(sent[2].body!).content).toEqual({ media: { id: "urn:li:document:D1", title: "Deck-linkedin.pdf" } });
+  });
+
+  it("a failed document upload fails the post, and no bare-text post is made", async () => {
+    const { setLinkedInStorage } = await import("./linkedin.js");
+    setLinkedInStorage({ getBuffer: async () => Buffer.from("%PDF-1.4") } as never);
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      urls.push(url);
+      return url.includes("/rest/documents") ? answer(403, '{"message":"forbidden"}') : answer(201, "", { "x-restli-id": "urn:li:share:9" });
+    }));
+    await expect(linkedinAdapter.createPost(account(), { text: "Deck", mediaUrls: ["/uploads/d.pdf"] })).rejects.toThrow(/LinkedIn document init failed/);
+    expect(urls.some((u) => u.includes("/rest/posts"))).toBe(false);
+  });
+});

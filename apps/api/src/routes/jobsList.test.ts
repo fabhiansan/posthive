@@ -38,8 +38,9 @@ vi.mock("../lib/prisma.js", () => {
         }),
         // a calendar's closest post (latest first = the one before the range), else one post by id
         findFirst: record("findFirst", (args) => {
-          const json = JSON.stringify(args);
-          return json.includes('"orderBy"') ? (json.includes('"desc"') ? h.prev : h.next) : h.job;
+          // only a top-level orderBy marks the calendar's closest post (a select may order its own relations)
+          const ordered = (args as { orderBy?: unknown }).orderBy;
+          return ordered ? (JSON.stringify(ordered).includes('"desc"') ? h.prev : h.next) : h.job;
         }),
         count: record("count", () => h.planCount),
       },
@@ -512,5 +513,23 @@ describe("GET /jobs/:id/detail", () => {
     h.job = detailRow({ content: JSON.stringify({ title: "T", designCopy: "javascript:alert(document.cookie)" }) });
     const json = (await app.inject({ method: "GET", url: "/jobs/p1/detail" })).json();
     expect(json.link).toBeNull();
+  });
+});
+
+describe("GET /jobs/:id/detail: the files of the submission", () => {
+  it("asks for the newest submission that is still alive (pending or approved), one row, files only", async () => {
+    h.job = detailRow();
+    await app.inject({ method: "GET", url: "/jobs/p1/detail" });
+    const select = (call("findFirst")[0].args as { select: { submissions?: unknown } }).select;
+    expect(select.submissions).toEqual({ where: { status: { in: ["pending", "approved"] } }, orderBy: { number: "desc" }, take: 1, select: { artifacts: true } });
+  });
+
+  it("answers the approved picture, not the older upload of the post", async () => {
+    h.job = detailRow({
+      content: JSON.stringify({ title: "T", mediaUrls: ["/uploads/old-character.jpg"], canvasInstanceId: "ckcccccccccccccccccccccc" }),
+      submissions: [{ artifacts: [{ platform: "instagram", format: "png", slides: 1, width: 1080, height: 1080, files: ["/uploads/approved.png"] }] }],
+    });
+    const json = (await app.inject({ method: "GET", url: "/jobs/p1/detail" })).json();
+    expect(json.media).toEqual(["/uploads/approved.png"]);
   });
 });

@@ -30,6 +30,7 @@ import { withoutCanvasKeys } from "../lib/jobEditRules.js";
 import { withMirrorTargets } from "../lib/mirroring.js";
 import type { PostResult, CommentResult } from "../adapters/types.js";
 import { mediaProblems } from "../lib/platformMedia.js";
+import { artifactsOf, publishedFiles } from "../lib/publishedMedia.js";
 
 const MAX_ATTEMPTS = 3;
 
@@ -105,7 +106,12 @@ export async function runJob(job: PostJob & { targets: FullTarget[] }): Promise<
     }
   }
 
-  const content: JobContent = JSON.parse(job.content);
+  const content: JobContent & { canvasInstanceId?: unknown } = JSON.parse(job.content);
+
+  // A post made in the Studio keeps its final pictures in the snapshot its admin approved, not in content.mediaUrls (lib/publishedMedia.ts)
+  const approved = typeof content.canvasInstanceId === "string"
+    ? artifactsOf((await prisma.contentSubmission.findFirst({ where: { postJobId: job.id, status: "approved" }, orderBy: { number: "desc" }, select: { artifacts: true } }))?.artifacts)
+    : null;
 
   // The accounts a group mirrors the post's source accounts to (Workspace Settings > Account groups) go out with it
   const mirrored = await withMirrorTargets(job.id, job.workspaceId, job.targets);
@@ -116,7 +122,7 @@ export async function runJob(job: PostJob & { targets: FullTarget[] }): Promise<
       const override = content.perAccount?.[target.accountId];
       const effectiveContent = {
         text: override?.text ?? content.text,
-        mediaUrls: content.mediaUrls ?? [],
+        mediaUrls: publishedFiles(content, target.account.platform, approved),
         altTexts: content.altTexts,
         mediaType: content.mediaType,
         youtubeType: content.youtubeType,

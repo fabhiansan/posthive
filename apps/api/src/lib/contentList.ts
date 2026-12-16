@@ -5,6 +5,7 @@
 import { normalizeCategory, pillarFor } from "./contentTypes.js";
 import { designHistory, type DesignEvent } from "./designHistory.js";
 import { contentOf, images, text } from "./dashboardData.js";
+import { artifactsOf, previewFiles } from "./publishedMedia.js";
 import { explainPublishError } from "./publishError.js";
 import { missingForReview, type MissingField } from "./submitReadiness.js";
 
@@ -119,6 +120,8 @@ export interface DetailRecord extends ListRecord {
   reviewedAt: Date | null;
   reviewedBy: { name: string } | null;
   user: { name: string } | null;
+  /** The newest submission still alive (pending or approved): its files are what the admin sees and what is published. */
+  submissions?: { artifacts: unknown }[];
   targets: { status: string; error: string | null; account: { platform: string; displayName: string } | null }[];
   submittedAt?: Date | null;
   designRequest: { status: string; deadline: Date | null; doneAt: Date | null; assignee: { name: string } | null; brief?: string; referenceUrl?: string | null; sentAt?: Date | null; figmaUrl?: string | null; designerNote?: string | null; revisionNote?: string | null; history?: unknown } | null;
@@ -213,7 +216,7 @@ export function toDetail(job: DetailRecord): PostDetail {
     caption: caption.slice(0, CAPTION_MAX),
     captionLength: caption.length,
     commentText: job.commentText,
-    media: images(content.mediaUrls).slice(0, 10),
+    media: images(previewFiles(content, artifactsOf(job.submissions?.[0]?.artifacts))).slice(0, 10),
     reviewNote: job.reviewNote,
     source: importSourceOf(content),
     activity: activityOf(job, content),

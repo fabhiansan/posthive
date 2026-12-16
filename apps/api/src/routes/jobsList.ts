@@ -31,6 +31,8 @@ const DETAIL_SELECT = {
   reviewedBy: { select: { name: true } },
   user: { select: { name: true } },
   targets: { select: { status: true, error: true, account: { select: { platform: true, displayName: true } } } },
+  // the files the admin approved (or is looking at): the drawer shows these, the publisher sends these (lib/publishedMedia.ts)
+  submissions: { where: { status: { in: ["pending", "approved"] } }, orderBy: { number: "desc" }, take: 1, select: { artifacts: true } },
   designRequest: { select: { status: true, deadline: true, doneAt: true, brief: true, referenceUrl: true, sentAt: true, figmaUrl: true, designerNote: true, revisionNote: true, history: true, assignee: { select: { name: true } } } },
 } satisfies Prisma.PostJobSelect;
 

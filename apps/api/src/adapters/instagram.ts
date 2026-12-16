@@ -2,6 +2,7 @@ import type { Account } from "@prisma/client";
 import { decrypt, encrypt } from "../lib/encryption.js";
 import type { AnalyticsResult, CommentResult, PlatformAdapter, PostResult } from "./types.js";
 import { prisma } from "../lib/prisma.js";
+import type { StorageAdapter } from "../lib/storage.js";
 
 const API = "https://graph.instagram.com/v21.0";
 
@@ -99,20 +100,36 @@ function isVideoUrl(url: string): boolean {
   return /\.(mp4|mov|quicktime)(\?|$)/i.test(url);
 }
 
-export const instagramAdapter: PlatformAdapter = {
-  name: "instagram",
+// Instagram publishes JPEG pictures only (Meta, IG User Media), and the Studio draws PNG. A PNG is published as a JPEG COPY made here:
+// the file the admin approved is never touched. Nothing owns a copy (no Upload row), so no cleanup would ever find it: createPost
+// deletes the copies it made when it is done, whether the post went out or not.
+let storageAdapter: StorageAdapter | null = null;
+export function setInstagramStorage(s: StorageAdapter): void {
+  storageAdapter = s;
+}
 
-  async refreshTokenIfNeeded(account) {
-    return refreshIfNeeded(account);
-  },
+const isPng = (url: string): boolean => /\.png(\?|$)/i.test(url);
 
-  async createPost(account, { text, mediaUrls, altTexts, mediaType, locationId }) {
+async function asJpeg(url: string, publicUrl: string, copies: string[]): Promise<string> {
+  if (!storageAdapter || !isPng(url)) return publicUrl;
+  const sharp = (await import("sharp")).default;
+  // flatten: a JPEG has no transparency, so what was transparent becomes white (instead of black)
+  const jpeg = await sharp(await storageAdapter.getBuffer(url)).flatten({ background: "#ffffff" }).jpeg({ quality: 92 }).toBuffer();
+  const copy = await storageAdapter.upload(jpeg, "image/jpeg");
+  copies.push(copy);
+  return copy.startsWith("http") ? copy : `${process.env.PUBLIC_API_URL ?? ""}${copy}`;
+}
+
+type PostInput = Parameters<PlatformAdapter["createPost"]>[1];
+
+/** Publishes the post. `copies` collects the JPEG copies made on the way, for createPost to delete. */
+async function publish(account: Account, { text, mediaUrls, altTexts, mediaType, locationId }: PostInput, copies: string[]): Promise<PostResult> {
     const { accessToken, userId } = getCredentials(account);
 
     const PUBLIC_API_URL = process.env.PUBLIC_API_URL ?? "";
-    const absoluteUrls = (mediaUrls ?? []).map((url) =>
-      url.startsWith("http") ? url : `${PUBLIC_API_URL}${url}`
-    );
+    // one after the other: slide order is the order of the list, and ten full-size PNGs are not decoded in memory at once
+    const absoluteUrls: string[] = [];
+    for (const url of mediaUrls ?? []) absoluteUrls.push(await asJpeg(url, url.startsWith("http") ? url : `${PUBLIC_API_URL}${url}`, copies));
 
     // One video on its own is a Reel, whatever was asked: Meta's IG User Media reference lists only CAROUSEL, REELS and STORIES, and
     // VIDEO only as a carousel child. share_to_feed shows the Reel in the feed too, which is what a "feed video" used to be.
@@ -191,6 +208,27 @@ const res = await apiPost<{ id: string }>(`/${userId}/media`, accessToken, body)
     await waitForContainer(userId, accessToken, containerId);
     const postId = await publishContainer(userId, accessToken, containerId);
     return { platformPostId: postId, replyContext: { postId, userId } };
+}
+
+export const instagramAdapter: PlatformAdapter = {
+  name: "instagram",
+
+  async refreshTokenIfNeeded(account) {
+    return refreshIfNeeded(account);
+  },
+
+  async createPost(account, input) {
+    const copies: string[] = [];
+    try {
+      return await publish(account, input, copies);
+    } finally {
+      // Instagram has fetched the pictures by the time its container is FINISHED. A failed delete never hides the post's own result.
+      for (const copy of copies) {
+        try {
+          await storageAdapter?.delete(copy);
+        } catch { /* a copy that stays costs disk; the post's own result matters more */ }
+      }
+    }
   },
 
   async createComment(account, replyContext, comment) {

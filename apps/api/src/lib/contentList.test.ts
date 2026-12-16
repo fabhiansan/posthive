@@ -299,3 +299,17 @@ describe("toDetail: what is still missing before review", () => {
     expect(toDetail(j).missing).toEqual(["caption", "media"]);
   });
 });
+
+describe("toDetail: the drawer shows the pictures the admin approved", () => {
+  const approved = { platform: "instagram", format: "png", slides: 1, width: 1080, height: 1080, files: ["/uploads/approved.png"] };
+
+  it("a Studio post shows its approved package, not an older upload in mediaUrls (the three-screens bug)", () => {
+    const d = toDetail(detail({ content: { title: "T", mediaUrls: ["/uploads/old-character.jpg"], canvasInstanceId: "ckcccccccccccccccccccccc" }, submissions: [{ artifacts: [approved] }] }));
+    expect(d.media).toEqual(["/uploads/approved.png"]);
+  });
+
+  it("a post with no submission shows its own pictures", () => {
+    expect(toDetail(detail({ content: { mediaUrls: ["/uploads/a.jpg"] } })).media).toEqual(["/uploads/a.jpg"]);
+    expect(toDetail(detail({ content: { mediaUrls: ["/uploads/a.jpg"] }, submissions: [] })).media).toEqual(["/uploads/a.jpg"]);
+  });
+});
