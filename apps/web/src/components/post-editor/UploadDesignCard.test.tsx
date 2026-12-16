@@ -2,7 +2,7 @@
 // Card C takes a video for Instagram too: checked in the browser (type, size, length) before it is uploaded, shown as a video, and a
 // file a channel cannot take is named with the same sentence the server answers.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const h = vi.hoisted(() => ({ uploads: [] as string[], seconds: 30 as number | null, next: 0 }));
@@ -92,5 +92,46 @@ describe("Card C: what a channel cannot take", () => {
     alone.unmount();
     card({ mediaUrls: ["/uploads/a.jpg"], platforms: ["instagram", "linkedin"] });
     expect(screen.queryByText(/can't go to every channel/)).toBeNull();
+  });
+});
+
+describe("Card C: the ratio of a picture is a warning, read from the picture itself", () => {
+  const loaded = (alt: string, width: number, height: number) => {
+    const img = screen.getByAltText(alt) as HTMLImageElement;
+    Object.defineProperty(img, "naturalWidth", { value: width, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: height, configurable: true });
+    fireEvent.load(img);
+  };
+
+  it("a square picture on Instagram: the warning appears once the picture has loaded, and nothing is blocked", () => {
+    card({ mediaUrls: ["/uploads/a.jpg"] });
+    expect(screen.queryByText(/not 4:5/)).toBeNull(); // not measured yet
+    loaded("File 1", 1080, 1080);
+    expect(screen.getByText("File 1 is 1080 × 1080, not 4:5 (1080 × 1350), the size designs are made at for Instagram and LinkedIn. Check the preview: it may be cropped.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove file 1" })).toBeTruthy();
+  });
+
+  it("a 9:16 picture: Instagram will refuse it, and the card says so", () => {
+    card({ mediaUrls: ["/uploads/a.jpg"] });
+    loaded("File 1", 1080, 1920);
+    expect(screen.getByText(/Instagram takes pictures from 4:5 to 1\.91:1, so it will refuse this one/)).toBeTruthy();
+  });
+
+  it("a 4:5 picture gives no warning, and neither does a post with no Instagram or LinkedIn channel", () => {
+    const { unmount } = card({ mediaUrls: ["/uploads/a.jpg"] });
+    loaded("File 1", 1080, 1350);
+    expect(screen.queryByText(/not 4:5|refuse this one/)).toBeNull();
+    unmount();
+    card({ mediaUrls: ["/uploads/a.jpg"], platforms: ["bluesky"] });
+    loaded("File 1", 1080, 1080);
+    expect(screen.queryByText(/not 4:5/)).toBeNull();
+  });
+
+  it("each picture is measured on its own, and the numbers are the file numbers of the other warnings", () => {
+    card({ format: "carousel", mediaUrls: ["/uploads/a.jpg", "/uploads/b.jpg"] });
+    loaded("File 1", 1080, 1350);
+    loaded("File 2", 1080, 1080);
+    expect(screen.queryByText(/File 1 is/)).toBeNull();
+    expect(screen.getByText(/File 2 is 1080 × 1080/)).toBeTruthy();
   });
 });

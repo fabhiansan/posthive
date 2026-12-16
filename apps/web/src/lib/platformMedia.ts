@@ -30,3 +30,38 @@ export function platformMediaProblems(mediaUrls: readonly string[], platforms: r
   }
   return problems;
 }
+
+// ── The ratio of a picture ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Designs for Instagram and LinkedIn are 4:5 (1080 × 1350). Instagram takes 4:5 up to 1.91:1 (Meta, IG User Media) and refuses the
+// rest. The ratio is read from the picture in the browser (the server never opens a file when it checks a post), so this is a warning
+// on the page, never a block. A rounding of a pixel or two is still 4:5.
+
+const DESIGN_RATIO = 4 / 5;
+const IG_MIN_RATIO = 4 / 5; // width / height
+const IG_MAX_RATIO = 1.91;
+const TOLERANCE = 0.01;
+
+export interface PictureSize {
+  /** The file's number on the post (1-based), the same number the other warnings use. */
+  n: number;
+  width: number;
+  height: number;
+}
+
+/** One sentence per picture that is not 4:5. `null` marks a picture that has not loaded yet: it is skipped. */
+export function ratioProblems(pictures: ReadonlyArray<PictureSize | null>, platforms: readonly string[]): string[] {
+  const channels = new Set(platforms);
+  const onInstagram = channels.has("instagram");
+  if (!onInstagram && !channels.has("linkedin")) return [];
+  const problems: string[] = [];
+  for (const p of pictures) {
+    if (!p || p.width <= 0 || p.height <= 0) continue;
+    const ratio = p.width / p.height;
+    if (Math.abs(ratio - DESIGN_RATIO) / DESIGN_RATIO <= TOLERANCE) continue;
+    const refused = onInstagram && (ratio < IG_MIN_RATIO - TOLERANCE * IG_MIN_RATIO || ratio > IG_MAX_RATIO);
+    problems.push(refused
+      ? `File ${p.n} is ${p.width} × ${p.height}. Instagram takes pictures from 4:5 to 1.91:1, so it will refuse this one. Crop it to 4:5 (1080 × 1350).`
+      : `File ${p.n} is ${p.width} × ${p.height}, not 4:5 (1080 × 1350), the size designs are made at for Instagram and LinkedIn. Check the preview: it may be cropped.`);
+  }
+  return problems;
+}

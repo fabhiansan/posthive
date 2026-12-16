@@ -12,7 +12,7 @@ import { cn } from "@/lib/cn";
 import type { DesignExport } from "@/lib/designExport";
 import { designImageProblems, pruneDesigns, type PostDesign } from "@/lib/designImage";
 import { IMAGE_TYPES, MAX_FILES, MAX_IMAGE_MB, MAX_VIDEO_MB, VIDEO_TYPES, designLinkProblem, isVideoUrl, mediaFileProblem, readVideoSeconds, videoLengthProblem, type PostFormat } from "@/lib/post-editor";
-import { platformMediaProblems } from "@/lib/platformMedia";
+import { platformMediaProblems, ratioProblems, type PictureSize } from "@/lib/platformMedia";
 import { DESIGN_DISCLOSURE } from "./ApprovedDesignPicker";
 
 type Props = {
@@ -46,10 +46,17 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
   const [problems, setProblems] = useState<string[]>([]);
   const [touched, setTouched] = useState(false);
   const [detaching, setDetaching] = useState(false);
+  // the size of each uploaded picture, read from the picture once it has loaded (the server never opens a file when it checks a post)
+  const [sizes, setSizes] = useState<Record<string, { width: number; height: number }>>({});
   const designUrls = new Set(canvasDesigns.map((d) => d.mediaUrl));
   const designProblems = designImageProblems(canvasDesigns, platforms);
   // what a channel cannot take among the files (a transparent PNG on Instagram, a video on LinkedIn); the server refuses the same
   const fileProblems = platformMediaProblems(mediaUrls, platforms, designUrls);
+  // 4:5 is the size designs are made at for Instagram and LinkedIn: a warning, never a block
+  const ratioWarnings = ratioProblems(
+    mediaUrls.map((url, i): PictureSize | null => (!sizes[url] ? null : { n: i + 1, ...sizes[url] })),
+    platforms,
+  );
   const single = format === "single";
   const link = touched ? designLinkProblem(designFigmaUrl) : null;
 
@@ -191,6 +198,13 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
       {canvasDesigns.length > 0 && (
         <p className="type-body-r-xs text-muted">{DESIGN_DISCLOSURE}</p>
       )}
+      {ratioWarnings.length > 0 && (
+        <InlineAlert tone="warning" title="A picture is not 4:5">
+          <ul className="list-disc space-y-1 pl-4">
+            {ratioWarnings.map((p) => <li key={p}>{p}</li>)}
+          </ul>
+        </InlineAlert>
+      )}
       {fileProblems.length > 0 && (
         <InlineAlert tone="warning" title="Some files can't go to every channel you picked">
           <ul className="list-disc space-y-1 pl-4">
@@ -220,7 +234,16 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
                   </>
                 ) : (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={assetUrl(url)} alt={`File ${n}`} loading="lazy" className="size-full object-cover" />
+                  <img
+                    src={assetUrl(url)}
+                    alt={`File ${n}`}
+                    loading="lazy"
+                    className="size-full object-cover"
+                    onLoad={(e) => {
+                      const { naturalWidth: width, naturalHeight: height } = e.currentTarget;
+                      setSizes((all) => (all[url]?.width === width && all[url]?.height === height ? all : { ...all, [url]: { width, height } }));
+                    }}
+                  />
                 )}
                 {!single && <span className="absolute bottom-1 left-1 rounded-md bg-neutral-900/70 px-1.5 type-body-sb-xxs text-white">{n}</span>}
                 {designUrls.has(url) && <span className="absolute right-1 bottom-1 rounded-md bg-neutral-900/70 px-1.5 type-body-sb-xxs text-white">Canvas</span>}
