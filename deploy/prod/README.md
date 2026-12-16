@@ -205,7 +205,9 @@ docker compose up -d api
 - `AUTH_PROVIDER=local`, `STORAGE_PROVIDER=local`, `TZ=UTC`.
 - Platform credentials that are actually set: `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`,
   `INSTAGRAM_REDIRECT_URI`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`,
-  `LINKEDIN_REDIRECT_URI`. The API crashes at import if `INSTAGRAM_APP_*` are undefined, even empty.
+  `LINKEDIN_REDIRECT_URI`. For LinkedIn Company Pages (its own app with the Community Management API) also
+  `LINKEDIN_ORG_CLIENT_ID`, `LINKEDIN_ORG_CLIENT_SECRET`, `LINKEDIN_ORG_REDIRECT_URI` (`.../auth/linkedin/org/callback`);
+  without them the Company Page option shows as not set up. The API crashes at import if `INSTAGRAM_APP_*` are undefined, even empty.
 - `SECURE_COOKIES=false` is redundant here: the container runs with `NODE_ENV=production`, which
   already forces `Secure` cookies. Keep it `false` only if you must test over plain HTTP somewhere
   that is not production.
