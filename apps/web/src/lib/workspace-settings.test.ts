@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  approvalNote,
   groupLine,
   groupPill,
   groupsCell,
@@ -127,5 +128,19 @@ describe("Team tab", () => {
 
   it("an invited address says when it was sent", () => {
     expect(invitedLine("2026-11-12T03:00:00.000Z")).toBe("Sent 12 Nov 2026");
+  });
+});
+
+describe("approval follows the team", () => {
+  it("a workspace with Marketing needs approval: the approvers only review, and the note says it cannot be switched", () => {
+    const note = approvalNote(true);
+    expect(note.title).toBe("Approval is on");
+    expect(note.text).toMatch(/Marketing/);
+    expect(note.text).toMatch(/view, approve and reject/i);
+  });
+  it("a workspace with no Marketing yet says what turns approval on", () => {
+    const note = approvalNote(false);
+    expect(note.title).toBe("Approval is off");
+    expect(note.text).toMatch(/invite.*Marketing/i);
   });
 });

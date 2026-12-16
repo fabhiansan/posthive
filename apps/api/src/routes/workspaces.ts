@@ -14,7 +14,6 @@ const createBody = z.object({
 
 const updateBody = z.object({
   name: z.string().min(1).max(80).trim().optional(),
-  approvalRequired: z.boolean().optional(),
 });
 
 const inviteBody = z.object({
@@ -48,13 +47,17 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
             plan: true,
             planStatus: true,
             trialEndsAt: true,
-            approvalRequired: true,
             createdAt: true,
             _count: { select: { members: true } },
           },
         },
       },
     });
+
+    // Which of these workspaces have Marketing (team mode, the same rule as TEAM_SELECT): one grouped query on the workspaceId index
+    const teams = new Set(
+      (await prisma.workspaceMember.groupBy({ by: ["workspaceId"], where: { workspaceId: { in: memberships.map((m) => m.workspace.id) }, role: "member" } })).map((g) => g.workspaceId),
+    );
 
     const activeWorkspaceId = (await prisma.user.findUnique({
       where: { id: userId },
@@ -73,7 +76,8 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
         joinedAt: m.joinedAt,
         isActive: m.workspace.id === activeWorkspaceId,
         createdAt: m.workspace.createdAt,
-        approvalRequired: m.workspace.approvalRequired,
+        // team mode (has Marketing): the approvers only review. Worked out here, never stored (lib/auth/teamMode.ts)
+        approvalRequired: teams.has(m.workspace.id),
         // the same rule as the members list: an admin is never limited
         allGroups: m.allGroups || m.role === "owner" || m.role === "admin",
       })),
@@ -120,13 +124,13 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     return reply.send({ ok: true, activeWorkspaceId: id });
   });
 
-  // PATCH /workspaces/:id — rename workspace / toggle approval (owner/admin only)
+  // PATCH /workspaces/:id — rename workspace (owner/admin only). Approval is not a switch any more: it follows the team (teamMode.ts)
   app.patch("/workspaces/:id", { preHandler: [withAuth] }, async (req, reply) => {
     const { id: userId } = getUser(req);
     const { id } = req.params as { id: string };
     const parsed = updateBody.safeParse(req.body);
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
-    if (parsed.data.name === undefined && parsed.data.approvalRequired === undefined) {
+    if (parsed.data.name === undefined) {
       return reply.status(400).send({ error: "Nothing to update" });
     }
 
@@ -142,9 +146,8 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       where: { id },
       data: {
         ...(parsed.data.name ? { name: parsed.data.name } : {}),
-        ...(parsed.data.approvalRequired !== undefined ? { approvalRequired: parsed.data.approvalRequired } : {}),
       },
-      select: { id: true, name: true, approvalRequired: true },
+      select: { id: true, name: true },
     });
 
     return reply.send({ workspace });

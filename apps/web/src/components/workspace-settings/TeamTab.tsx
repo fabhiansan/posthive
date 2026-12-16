@@ -13,13 +13,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/cn";
 import { initialsOf } from "@/lib/dashboard-format";
 import {
-  APPROVAL_HELP,
   ROLE_NOTES,
+  approvalNote,
   cancelInvite,
   groupsCell,
   inviteMember,
@@ -27,7 +26,6 @@ import {
   removeMember,
   resendInvite,
   roleLabel,
-  setApprovalRequired,
   teamCounts,
   updateMember,
   type AccountGroup,
@@ -44,8 +42,6 @@ type Props = {
   isAdmin: boolean;
   isOwner: boolean;
   approvalRequired: boolean;
-  /** Ask the workspace again after the switch changed (the rest of the app reads it from there). */
-  onApprovalChanged: () => void;
   reload: () => void;
 };
 
@@ -257,14 +253,12 @@ function Person({ name, email, avatarUrl, you }: { name: string; email: string; 
 }
 
 /** People, their role and the account groups they may post to; the invites that are still open; what each role does. */
-export function TeamTab({ workspaceId, team, groups, isAdmin, isOwner, approvalRequired, onApprovalChanged, reload }: Props) {
+export function TeamTab({ workspaceId, team, groups, isAdmin, isOwner, approvalRequired, reload }: Props) {
   const { success, error: toastError } = useToast();
   const [inviting, setInviting] = useState(false);
   const [managing, setManaging] = useState<TeamMember | null>(null);
   const [cancelling, setCancelling] = useState<TeamInvite | null>(null);
   const [busyInvite, setBusyInvite] = useState<string | null>(null);
-  const [approval, setApproval] = useState(approvalRequired);
-  const [approvalBusy, setApprovalBusy] = useState(false);
   const counts = teamCounts(team);
   const noSeat = team.seats !== null && team.seats.available === 0;
 
@@ -278,21 +272,6 @@ export function TeamTab({ workspaceId, team, groups, isAdmin, isOwner, approvalR
       toastError(errorText(e));
     } finally {
       setBusyInvite(null);
-    }
-  }
-
-  async function changeApproval(next: boolean) {
-    setApproval(next);
-    setApprovalBusy(true);
-    try {
-      await setApprovalRequired(workspaceId, next);
-      onApprovalChanged();
-      success(next ? "Design review is on." : "Design review is off.");
-    } catch (e) {
-      setApproval(!next);
-      toastError(errorText(e));
-    } finally {
-      setApprovalBusy(false);
     }
   }
 
@@ -401,12 +380,9 @@ export function TeamTab({ workspaceId, team, groups, isAdmin, isOwner, approvalR
       </div>
 
       {isAdmin && (
-        <Card className="flex-row items-center justify-between gap-4 p-5">
-          <div className="min-w-0">
-            <h3 className="type-body-sb-m text-fg">Design review</h3>
-            <p className="mt-0.5 max-w-3xl type-body-r-xs text-neutral-500">{APPROVAL_HELP}</p>
-          </div>
-          <Switch checked={approval} disabled={approvalBusy} onCheckedChange={changeApproval} aria-label="Require approval for Marketing's posts" />
+        <Card className="gap-1 p-5">
+          <h3 className="type-body-sb-m text-fg">{approvalNote(approvalRequired).title}</h3>
+          <p className="max-w-3xl type-body-r-xs text-neutral-500">{approvalNote(approvalRequired).text}</p>
         </Card>
       )}
 

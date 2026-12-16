@@ -123,6 +123,11 @@ const savedContent = () => JSON.parse((call("update")[0].args as { data: { conte
 const SENT = { designRequest: { status: "sent" } };
 
 describe("a design request that is with the designer blocks sending the post on", () => {
+  // Sending for approval is a team-mode action: the workspace has Marketing, so approval is on
+  beforeEach(() => {
+    h.approval = true;
+  });
+
   it("submit: 409 IN_DESIGN and nothing is written", async () => {
     h.job = draft(SENT);
     const res = await app.inject({ method: "POST", url: "/jobs/p1/submit" });
@@ -222,6 +227,11 @@ describe("approving is the owner's and the admin's: the design team may not", ()
 });
 
 describe("sending a post for review tells the owners and admins", () => {
+  // Sending for approval is a team-mode action: the workspace has Marketing, so approval is on
+  beforeEach(() => {
+    h.approval = true;
+  });
+
   it("submit: one fact for the post", async () => {
     h.job = draft();
     expect((await app.inject({ method: "POST", url: "/jobs/p1/submit" })).statusCode).toBe(200);

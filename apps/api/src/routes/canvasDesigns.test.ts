@@ -818,6 +818,10 @@ describe("media lock protocol with canvasDesigns (Gate S)", () => {
 
 // ── publishing: a channel that cannot take the picture ──────────────────────
 describe("platform compatibility of an approved design (the PNG is never converted)", () => {
+  beforeEach(() => {
+    h.approval = true; // submitting needs team mode (the workspace has Marketing)
+  });
+
   it("POST /jobs (scheduling, not a draft) to Instagram is refused 409 with the reason; a draft is allowed", async () => {
     seed(1);
     const url = stored(1);

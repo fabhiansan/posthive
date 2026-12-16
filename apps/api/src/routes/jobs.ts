@@ -262,13 +262,12 @@ async function rejectPost(userId: string, workspaceId: string, id: string, note:
 
 export async function jobRoutes(app: FastifyInstance, { storage }: { storage: StorageAdapter }): Promise<void> {
 
-  // Design-approval gate — when workspace.approvalRequired is on, non-manage
+  // Design-approval gate — in team mode (the workspace has Marketing: lib/auth/teamMode.ts) non-manage
   // roles (marketing members) cannot schedule directly; their posts become
   // drafts awaiting review instead of entering the queue.
   const needsReviewGate = async (userId: string, workspaceId: string): Promise<boolean> => {
-    if (isManageRole(await getWorkspaceRole(userId, workspaceId))) return false;
-    const ws = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { approvalRequired: true } });
-    return ws?.approvalRequired ?? false;
+    const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
+    return !isManageRole(role) && approvalRequired;
   };
 
   // Create a new scheduled job
@@ -925,8 +924,8 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const body = submitBodySchema.safeParse(req.body ?? {});
     if (!body.success) return reply.status(400).send({ error: "The submission's files could not be read.", code: "ARTIFACTS_INVALID" });
 
-    const ws = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { approvalRequired: true } });
-    if (!ws?.approvalRequired) return reply.status(400).send({ error: "Approval is not enabled for this workspace" });
+    const access = await getWorkspaceAccess(userId, workspaceId);
+    if (!access.approvalRequired) return reply.status(400).send({ error: "Approval is not enabled for this workspace" });
 
     const job = await prisma.postJob.findFirst({
       where: { id, workspaceId },
@@ -935,7 +934,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     if (!job) return reply.status(404).send({ error: "Job not found" });
     if (job.status !== "draft") return reply.status(409).send({ error: "Only drafts can be submitted for review" });
     if (job.approvalStatus === "pending") return reply.status(409).send({ error: "Already awaiting review" });
-    const role = await getWorkspaceRole(userId, workspaceId);
+    const role = access.role;
     // Submitting is a content-editor action (designer reviews, never submits)
     // Any draft of the workspace: a plan is imported by one person and kept by the team
     if (!isContentEditorRole(role, true)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
@@ -1052,10 +1051,9 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const body = z.object({ ids: z.array(z.string().cuid()).min(1).max(100) }).safeParse(req.body);
     if (!body.success) return reply.status(400).send({ error: "ids must be 1-100 job ids" });
 
-    const ws = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { approvalRequired: true } });
-    if (!ws?.approvalRequired) return reply.status(400).send({ error: "Approval is not enabled for this workspace" });
-    const role = await getWorkspaceRole(userId, workspaceId);
-    if (!isContentEditorRole(role, true)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
+    const access = await getWorkspaceAccess(userId, workspaceId);
+    if (!access.approvalRequired) return reply.status(400).send({ error: "Approval is not enabled for this workspace" });
+    if (!isContentEditorRole(access.role, true)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
 
     const jobs = await prisma.postJob.findMany({
       where: { id: { in: body.data.ids }, workspaceId },

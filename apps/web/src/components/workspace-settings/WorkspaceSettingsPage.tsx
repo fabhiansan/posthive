@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useMemo } from "react";
+import { Suspense, useCallback, useMemo } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { RefreshCwIcon } from "lucide-react";
 import { InlineAlert } from "@/components/InlineAlert";
@@ -84,14 +84,19 @@ function SettingsOf({ workspace: activeWorkspace }: { workspace: Workspace }) {
   };
 
   const wsId = activeWorkspace.id;
+  // Who is in the team decides whether approval is on, so the rest of the app is asked again after a change here
+  const reloadTeam = useCallback(() => {
+    reload();
+    refresh();
+  }, [reload, refresh]);
   const body = useMemo(() => {
     if (!data) return null;
     if (tab === "groups") return <GroupsTab accounts={data.accounts} groups={data.groups.groups} stats={data.groups.stats} canManage={canManage} reload={reload} />;
     if (tab === "team") {
-      return <TeamTab workspaceId={wsId} team={data.team} groups={data.groups.groups} isAdmin={isAdmin} isOwner={isOwner} approvalRequired={activeWorkspace.approvalRequired ?? false} onApprovalChanged={refresh} reload={reload} />;
+      return <TeamTab workspaceId={wsId} team={data.team} groups={data.groups.groups} isAdmin={isAdmin} isOwner={isOwner} approvalRequired={activeWorkspace.approvalRequired ?? false} reload={reloadTeam} />;
     }
     return <PlatformTab accounts={data.accounts} stats={data.stats} groups={data.groups.groups} plan={data.plan} canManage={canManage} reload={reload} />;
-  }, [data, tab, wsId, isAdmin, isOwner, canManage, activeWorkspace.approvalRequired, reload, refresh]);
+  }, [data, tab, wsId, isAdmin, isOwner, canManage, activeWorkspace.approvalRequired, reload, reloadTeam]);
 
   return (
     // The shell clips its content, so the page scrolls inside this box

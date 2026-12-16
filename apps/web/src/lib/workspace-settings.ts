@@ -125,8 +125,6 @@ export const cancelInvite = (workspaceId: string, inviteId: string) => apiFetch(
 export const removeMember = (workspaceId: string, memberId: string) => apiFetch(`/workspaces/${workspaceId}/members/${memberId}`, { method: "DELETE" });
 export const updateMember = (workspaceId: string, memberId: string, patch: { role?: RoleChoice; allGroups?: boolean; groupIds?: string[] }) =>
   apiFetch(`/workspaces/${workspaceId}/members/${memberId}`, { method: "PATCH", body: JSON.stringify(patch) });
-export const setApprovalRequired = (workspaceId: string, approvalRequired: boolean) =>
-  apiFetch(`/workspaces/${workspaceId}`, { method: "PATCH", body: JSON.stringify({ approvalRequired }) });
 
 // ── Words ───────────────────────────────────────────────────────────────────
 
@@ -236,5 +234,11 @@ export function teamCounts(data: TeamData): { members: number; admins: number; i
 /** "Sent 12 Nov 2026" under an invited address. */
 export const invitedLine = (createdAt: string): string => `Sent ${formatPlanDate(wibDateKey(new Date(createdAt)))}`;
 
-/** The design-review switch: what it means for Marketing, in the app's words (only an owner or an admin approves). */
-export const APPROVAL_HELP = "When on, Marketing's posts go to an owner or an admin for approval before they are scheduled. The approvers review; they do not edit what they approve.";
+/**
+ * Approval is not a switch: a workspace with at least one Marketing member needs it (the API works that out on every request).
+ * The note on the Team tab says which one this workspace is in, and why.
+ */
+export const approvalNote = (approvalRequired: boolean): { title: string; text: string } =>
+  approvalRequired
+    ? { title: "Approval is on", text: "This workspace has Marketing, so its posts go to an owner or an admin before they are scheduled. Owners and admins view, approve and reject; they do not write or edit posts." }
+    : { title: "Approval is off", text: "Approval starts when a person joins as Marketing. Until then the owner writes and schedules posts. Invite someone as Marketing to turn it on." };

@@ -43,7 +43,7 @@ async function main() {
 
   await prisma.$transaction(async (tx) => {
     const workspace = await tx.workspace.create({
-      data: { name: "Lilt Dev", plan: "team", planStatus: "active", approvalRequired: true, allowTrial: false },
+      data: { name: "Lilt Dev", plan: "team", planStatus: "active", allowTrial: false },
     });
     for (const p of PEOPLE) {
       const user = await tx.user.create({

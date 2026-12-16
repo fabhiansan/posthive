@@ -338,6 +338,11 @@ describe("POST /jobs: the pictures of a new post", () => {
 const submit = () => app.inject({ method: "POST", url: "/jobs/p1/submit" });
 
 describe("POST /jobs/:id/submit: a colleague sends the head's draft for review", () => {
+  // Sending for approval is a team-mode action: the workspace has Marketing, so approval is on
+  beforeEach(() => {
+    h.approval = true;
+  });
+
   it("is allowed when the draft has everything the review needs", async () => {
     h.job = draft();
     const res = await submit();
@@ -440,6 +445,11 @@ describe("POST /jobs/:id/submit: a colleague sends the head's draft for review",
 });
 
 describe("POST /jobs/submit-bulk: a colleague sends several of the head's drafts at once", () => {
+  // Sending for approval is a team-mode action: the workspace has Marketing, so approval is on
+  beforeEach(() => {
+    h.approval = true;
+  });
+
   const ids = ["ckaaaaaaaaaaaaaaaaaaaaaaa", "ckbbbbbbbbbbbbbbbbbbbbbbb", "ckccccccccccccccccccccccc"];
   const bulk = () => app.inject({ method: "POST", url: "/jobs/submit-bulk", payload: { ids } });
 
@@ -508,6 +518,11 @@ describe("POST /jobs/submit-bulk: a colleague sends several of the head's drafts
 });
 
 describe("POST /jobs: with approval on, Marketing saves a draft and sends it for approval; it never schedules on create", () => {
+  // Sending for approval is a team-mode action: the workspace has Marketing, so approval is on
+  beforeEach(() => {
+    h.approval = true;
+  });
+
   const create = (payload: object) =>
     app.inject({ method: "POST", url: "/jobs", payload: { content: { text: "Caption" }, accountIds: ["ckaaaaaaaaaaaaaaaaaaaaaaa"], ...payload } });
   const created = () => (call("create")[0].args as { data: Record<string, unknown> }).data;
@@ -536,6 +551,11 @@ describe("POST /jobs: with approval on, Marketing saves a draft and sends it for
 });
 
 describe("the history of a post: who did what, written by the routes", () => {
+  // Sending for approval is a team-mode action: the workspace has Marketing, so approval is on
+  beforeEach(() => {
+    h.approval = true;
+  });
+
   const rows = (action: string) => fakeActivity.rows.filter((r) => r.action === action) as Array<{ actorId: string; postJobId: string; workspaceId: string; fields: string[]; changes: Record<string, { from: unknown; to: unknown }> | null; note: string | null }>;
 
   it("an edit records the person, the fields that changed, and the value before and after", async () => {

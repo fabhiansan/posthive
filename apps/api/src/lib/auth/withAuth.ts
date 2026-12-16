@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { authProvider } from "./index.js";
 import { prisma } from "../prisma.js";
 import { createAuthGuard } from "./authGuard.js";
+import { inTeamMode, TEAM_SELECT } from "./teamMode.js";
 import type { AuthUser } from "./types.js";
 
 export {
@@ -154,13 +155,13 @@ export const CONTENT_EDITOR_FORBIDDEN = { error: CONTENT_EDITOR_FORBIDDEN_MSG, c
 export const CONTENT_ROLE_FORBIDDEN_MSG = "Posts are deleted and retried by Marketing. With approval on, admins approve or reject only.";
 export const CONTENT_ROLE_FORBIDDEN = { error: CONTENT_ROLE_FORBIDDEN_MSG, code: "FORBIDDEN" } as const;
 
-/** The person's role in the workspace and whether the workspace needs approval, in one query. */
+/** The person's role in the workspace and whether the workspace needs approval (it has Marketing: teamMode.ts), in one query. */
 export async function getWorkspaceAccess(userId: string, workspaceId: string): Promise<{ role: string | null; approvalRequired: boolean }> {
   const membership = await prisma.workspaceMember.findUnique({
     where: { workspaceId_userId: { workspaceId, userId } },
-    select: { role: true, workspace: { select: { approvalRequired: true } } },
+    select: { role: true, workspace: { select: TEAM_SELECT } },
   });
-  return { role: membership?.role ?? null, approvalRequired: membership?.workspace?.approvalRequired ?? false };
+  return { role: membership?.role ?? null, approvalRequired: inTeamMode(membership?.workspace) };
 }
 
 /** Returns 403 payload if the user may not create/edit content, null if allowed. */

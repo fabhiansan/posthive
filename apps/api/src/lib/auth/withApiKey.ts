@@ -1,6 +1,7 @@
 import type { FastifyRequest, FastifyReply } from "fastify";
 import crypto from "crypto";
 import { prisma } from "../prisma.js";
+import { inTeamMode, TEAM_SELECT } from "./teamMode.js";
 
 export interface ApiKeyUser {
   id: string;
@@ -9,7 +10,7 @@ export interface ApiKeyUser {
   planStatus: string;
   /** Key owner's workspace role — owner | admin | designer | member (null if left the workspace) */
   role: string | null;
-  /** Workspace-level design-approval toggle */
+  /** The workspace has Marketing, so approval is mandatory (teamMode.ts) */
   approvalRequired: boolean;
 }
 
@@ -39,7 +40,7 @@ export async function withApiKey(req: FastifyRequest, reply: FastifyReply): Prom
     where: { keyHash },
     include: {
       user: { select: { id: true } },
-      workspace: { select: { id: true, plan: true, planStatus: true, approvalRequired: true } },
+      workspace: { select: { id: true, plan: true, planStatus: true, ...TEAM_SELECT } },
     },
   });
 
@@ -65,7 +66,7 @@ export async function withApiKey(req: FastifyRequest, reply: FastifyReply): Prom
     plan: apiKey.workspace.plan,
     planStatus: apiKey.workspace.planStatus,
     role: membership?.role ?? null,
-    approvalRequired: apiKey.workspace.approvalRequired,
+    approvalRequired: inTeamMode(apiKey.workspace),
   };
 
   // Also expose on workspaceId so shared route helpers work

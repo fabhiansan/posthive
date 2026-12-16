@@ -82,7 +82,7 @@ model Workspace {
   allowTrial       Boolean   @default(true) // false after first trial used (abuse prevention)
   allowReels       Boolean   @default(true) // Instagram Reels & Stories (Pro/Team only; default true so existing workspaces keep access)
   allowOverrides   Boolean   @default(true) // per-platform text/comment overrides (Pro/Team only; default true so existing workspaces keep access)
-  approvalRequired Boolean   @default(false) // member posts must be approved by owner/admin/designer before scheduling
+  approvalRequired Boolean   @default(false) // NOT READ any more: approval follows the team (a member with role "member" = approval on, lib/auth/teamMode.ts). Kept for rollback.
 
   webhookUrl String? // outbound webhook fired on post publish
 
@@ -248,7 +248,7 @@ model PostJob {
   commentText  String?
   dryRun       Boolean   @default(false)
 
-  // Design-team approval — only used when Workspace.approvalRequired is on.
+  // Design-team approval — only used when the workspace has Marketing (team mode, lib/auth/teamMode.ts).
   // null = approval not required / plain user draft.
   // "pending" = waiting for review (status stays "draft", never enqueued)
   // "approved" = approved and promoted to pending

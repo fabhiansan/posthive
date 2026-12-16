@@ -1,5 +1,5 @@
-// Workspace Settings > Team: the member list with team and groups, who may change what, invites that carry groups, resend, and the
-// approval switch that can be turned OFF (it used to answer "Nothing to update" for false).
+// Workspace Settings > Team: the member list with team and groups, who may change what, invites that carry groups, resend, and
+// the approval rule: it follows the team (a workspace with Marketing needs approval) and is no longer a switch.
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +13,10 @@ const h = vi.hoisted(() => ({
   ops: [] as string[],
   created: [] as Array<Record<string, unknown>>,
   wsUpdates: [] as Array<Record<string, unknown>>,
+  /** Workspaces that have a Marketing member (what the grouped query answers). */
+  marketing: [] as string[],
+  memberships: [] as Array<Record<string, unknown>>,
+  grouped: [] as unknown[],
   mails: [] as unknown[],
 }));
 
@@ -21,7 +25,8 @@ vi.mock("../lib/prisma.js", () => {
     workspaceMember: {
       findUnique: vi.fn(async () => ({ id: "m1", role: h.role })),
       findFirst: vi.fn(async () => h.target),
-      findMany: vi.fn(async () => h.members),
+      findMany: vi.fn(async (a: { where?: { userId?: string } }) => (a.where?.userId ? h.memberships : h.members)),
+      groupBy: vi.fn(async (a: unknown) => { h.grouped.push(a); return h.marketing.map((workspaceId) => ({ workspaceId })); }),
       update: vi.fn(async () => void h.ops.push("member.update")),
     },
     workspaceMemberGroup: {
@@ -31,7 +36,7 @@ vi.mock("../lib/prisma.js", () => {
     accountGroup: { count: vi.fn(async (a: { where: { id: { in: string[] } } }) => h.validGroups ?? a.where.id.in.length) },
     workspace: {
       findUnique: vi.fn(async () => ({ id: "ws-1", name: "Lilt Dev", plan: "team" })),
-      update: vi.fn(async (a: { data: Record<string, unknown> }) => { h.wsUpdates.push(a.data); return { id: "ws-1", name: "Lilt Dev", approvalRequired: a.data.approvalRequired ?? true }; }),
+      update: vi.fn(async (a: { data: Record<string, unknown> }) => { h.wsUpdates.push(a.data); return { id: "ws-1", name: "Lilt Dev" }; }),
     },
     user: { findUnique: vi.fn(async () => null) },
     workspaceInvite: {
@@ -71,6 +76,9 @@ beforeEach(() => {
   h.ops = [];
   h.created = [];
   h.wsUpdates = [];
+  h.marketing = [];
+  h.grouped = [];
+  h.memberships = [];
   h.mails = [];
   h.members = [
     { id: "m1", userId: "dian", role: "owner", allGroups: false, joinedAt: new Date("2026-01-01"), user: { id: "dian", name: "Dian P.", email: "d@x", avatarUrl: null }, groups: [] },
@@ -198,23 +206,39 @@ describe("POST /workspaces/:id/invites/:inviteId/resend", () => {
   });
 });
 
-describe("PATCH /workspaces/:id: the approval switch", () => {
+describe("approval follows the team", () => {
   const patchWs = (payload: object) => app.inject({ method: "PATCH", url: "/workspaces/ws-1", payload });
+  const membership = (id: string) => ({ role: "owner", allGroups: true, joinedAt: new Date("2026-01-01"), workspace: { id, name: id, plan: "team", planStatus: "active", trialEndsAt: null, createdAt: new Date("2026-01-01"), _count: { members: 2 } } });
+  const list = async () => (await app.inject({ method: "GET", url: "/workspaces" })).json().workspaces as Array<{ id: string; approvalRequired: boolean; memberCount: number }>;
 
-  it("can be turned OFF: false is a value, not 'nothing to update'", async () => {
-    const res = await patchWs({ approvalRequired: false });
-    expect(res.statusCode).toBe(200);
-    expect(h.wsUpdates).toEqual([{ approvalRequired: false }]);
+  it("GET /workspaces: a workspace with Marketing needs approval, one without does not", async () => {
+    h.memberships = [membership("ws-team"), membership("ws-solo")];
+    h.marketing = ["ws-team"];
+    expect((await list()).map((w) => [w.id, w.approvalRequired, w.memberCount])).toEqual([["ws-team", true, 2], ["ws-solo", false, 2]]);
   });
 
-  it("can be turned on, and the name can still be changed", async () => {
-    expect((await patchWs({ approvalRequired: true })).statusCode).toBe(200);
-    expect((await patchWs({ name: "Braga" })).statusCode).toBe(200);
-    expect(h.wsUpdates).toEqual([{ approvalRequired: true }, { name: "Braga" }]);
+  it("GET /workspaces: the last Marketing person left, so the owner is not read-only any more", async () => {
+    h.memberships = [membership("ws-team")];
+    h.marketing = [];
+    expect((await list())[0].approvalRequired).toBe(false);
   });
 
-  it("an empty body is still nothing to update", async () => {
-    expect((await patchWs({})).statusCode).toBe(400);
+  it("GET /workspaces: asks for Marketing of all the person's workspaces in ONE query", async () => {
+    h.memberships = [membership("a"), membership("b"), membership("c")];
+    await list();
+    expect(h.grouped).toEqual([{ by: ["workspaceId"], where: { workspaceId: { in: ["a", "b", "c"] }, role: "member" } }]);
+  });
+
+  it("there is no switch: PATCH ignores approvalRequired, and a body with only that is 'nothing to update'", async () => {
+    expect((await patchWs({ approvalRequired: false })).statusCode).toBe(400);
     expect(h.wsUpdates).toEqual([]);
+    expect((await patchWs({ name: "Braga", approvalRequired: false })).statusCode).toBe(200);
+    expect(h.wsUpdates).toEqual([{ name: "Braga" }]);
+  });
+
+  it("the name can still be changed, and an empty body is still nothing to update", async () => {
+    expect((await patchWs({ name: "Braga" })).statusCode).toBe(200);
+    expect(h.wsUpdates).toEqual([{ name: "Braga" }]);
+    expect((await patchWs({})).statusCode).toBe(400);
   });
 });
