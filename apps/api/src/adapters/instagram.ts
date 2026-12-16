@@ -114,9 +114,10 @@ export const instagramAdapter: PlatformAdapter = {
       url.startsWith("http") ? url : `${PUBLIC_API_URL}${url}`
     );
 
-    const hasVideo = absoluteUrls.some(isVideoUrl);
-    const hasMixed = absoluteUrls.length > 1 && absoluteUrls.some(isVideoUrl) && absoluteUrls.some(u => !isVideoUrl(u));
-    const type = mediaType ?? (hasVideo && !hasMixed ? "reel" : "post");
+    // One video on its own is a Reel, whatever was asked: Meta's IG User Media reference lists only CAROUSEL, REELS and STORIES, and
+    // VIDEO only as a carousel child. share_to_feed shows the Reel in the feed too, which is what a "feed video" used to be.
+    const singleVideo = absoluteUrls.length === 1 && isVideoUrl(absoluteUrls[0]);
+    const type = mediaType === "story" ? "story" : singleVideo || mediaType === "reel" ? "reel" : "post";
 
     // ── Story ──────────────────────────────────────────────────────────────
     if (type === "story") {
@@ -138,6 +139,7 @@ export const instagramAdapter: PlatformAdapter = {
       const body: Record<string, string> = {
         media_type: "REELS",
         video_url: videoUrl,
+        share_to_feed: "true",
       };
       if (text) body.caption = text;
       const { id: containerId } = await apiPost<{ id: string }>(`/${userId}/media`, accessToken, body);
@@ -154,12 +156,10 @@ export const instagramAdapter: PlatformAdapter = {
     let containerId: string;
 
     if (absoluteUrls.length === 1) {
-      const isVid = isVideoUrl(absoluteUrls[0]);
-      const body: Record<string, string> = isVid
-        ? { media_type: "VIDEO", video_url: absoluteUrls[0] }
-        : { image_url: absoluteUrls[0] };
+      // one picture (one video went out as a Reel above)
+      const body: Record<string, string> = { image_url: absoluteUrls[0] };
       if (text) body.caption = text;
-      if (!isVid && altTexts?.[0]) body.accessibility_caption = altTexts[0];
+      if (altTexts?.[0]) body.accessibility_caption = altTexts[0];
       if (locationId) body.location_id = locationId;
 const res = await apiPost<{ id: string }>(`/${userId}/media`, accessToken, body);
       containerId = res.id;

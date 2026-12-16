@@ -31,15 +31,18 @@ export function PreviewCard({ form, accounts, workspaceName, templateName, reque
   const active = tabs.includes(platform as never) ? platform : (tabs[0] ?? platform);
   // the ticked account of that platform, else a stand-in named after the workspace so the card still shows how it will look
   const account: Account = accounts.find((a) => a.platform === active && form.accountIds.includes(a.id)) ?? { id: "preview", platform: active, displayName: workspaceName };
-  const images = form.mediaUrls.filter((u) => !isVideoUrl(u));
+  // the uploaded files, pictures and videos: a video is shown playing, as it will be posted
+  const uploads = form.mediaUrls;
   const studio = designExportImages(designExport);
-  // the latest Studio save is what the person is working on: it wins over pictures uploaded by hand
-  const previews = studio.length > 0 ? studio : images;
-  const media: UploadedImage[] = previews.map((url, i) => ({ url, previewUrl: assetUrl(url), name: studio.length > 0 ? `Studio ${i + 1}` : `File ${i + 1}` }));
+  // the latest Studio save is what the person is working on: it wins over files uploaded by hand
+  const previews = studio.length > 0 ? studio : uploads;
+  const media: UploadedImage[] = previews.map((url, i) => ({ url, previewUrl: assetUrl(url), name: studio.length > 0 ? `Studio ${i + 1}` : `File ${i + 1}`, isVideo: isVideoUrl(url) }));
+  // one video on its own goes to Instagram as a Reel (adapters/instagram.ts), so it is previewed as one
+  const igMediaType = media.length === 1 && media[0].isVideo ? "reel" : "post";
   const channels = tabs.map(platformLabel).join(" · ");
   const design = designExport
     ? designExport.format === "carousel" ? `${designExport.slides} slides · Studio` : "Single image · Studio"
-    : images.length > 0 ? `${images.length} ${images.length === 1 ? "file" : "files"}` : request ? (request.status === "done" ? designLine(request) : `Requested · ${requestLine(request)}`) : "—";
+    : uploads.length > 0 ? `${uploads.length} ${uploads.length === 1 ? "file" : "files"}` : request ? (request.status === "done" ? designLine(request) : `Requested · ${requestLine(request)}`) : "—";
 
   return (
     <Card className="gap-4 border-0 p-5" role="region" aria-labelledby="preview-heading">
@@ -57,7 +60,7 @@ export function PreviewCard({ form, accounts, workspaceName, templateName, reque
       />
 
       <div className="min-w-0 overflow-hidden rounded-xl">
-        <PlatformPreview account={account} text={form.text} commentText="" mediaItems={media} igMediaType="post" />
+        <PlatformPreview account={account} text={form.text} commentText="" mediaItems={media} igMediaType={igMediaType} />
         {media.length === 0 && (
           <p className="mt-2 rounded-xl border border-dashed border-border px-4 py-6 text-center type-body-r-xs text-muted">
             {designExport ? "This Studio design was saved as a PDF. Open it from Upload design." : "Design preview. Choose a template or upload a design."}
@@ -67,7 +70,7 @@ export function PreviewCard({ form, accounts, workspaceName, templateName, reque
 
       <dl className="divide-y divide-border rounded-xl bg-red-50/40 px-4 py-2">
         <div className={ROW}><dt className="text-muted">Title</dt><dd className="min-w-0 break-words text-fg">{form.title || "—"}</dd></div>
-        <div className={ROW}><dt className="text-muted">Format</dt><dd className="text-fg">{formatLine(form.format, images.length) ?? "—"}</dd></div>
+        <div className={ROW}><dt className="text-muted">Format</dt><dd className="text-fg">{formatLine(form.format, uploads.length, media.length === 1 && media[0].isVideo === true) ?? "—"}</dd></div>
         <div className={ROW}><dt className="text-muted">Platform</dt><dd className="text-fg">{channels || "—"}</dd></div>
         <div className={ROW}><dt className="text-muted">Design</dt><dd className="min-w-0 break-words text-fg">{design}</dd></div>
         <div className={ROW}><dt className="text-muted">Template</dt><dd className="text-fg">{templateName ?? "—"}</dd></div>

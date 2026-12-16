@@ -18,6 +18,7 @@ import {
   FORMAT_OPTIONS,
   designLinkProblem,
   formatLine,
+  isVideoUrl,
   legacyNotes,
   withMainCaption,
   type PostForm,
@@ -63,7 +64,7 @@ export function BasicInfoCard({ form, set, stored, post, accounts, canConnect, l
   const notes = legacyNotes(form, accounts, post?.commentText);
   const today = wibDateKey(new Date());
   const files = form.mediaUrls.length;
-  const line = formatLine(form.format, files);
+  const line = formatLine(form.format, files, files === 1 && isVideoUrl(form.mediaUrls[0]));
 
   return (
     <Card className="gap-5 border-0 p-5" role="region" aria-labelledby="basic-heading">

@@ -102,7 +102,7 @@ beforeEach(() => {
   h.admins = [];
 });
 
-const STORED = { title: "T", text: "Caption", category: "Blog Post", format: "single", mediaUrls: ["/uploads/a.png"], youtubeTags: ["geo"], assetNotes: "from the plan" };
+const STORED = { title: "T", text: "Caption", category: "Blog Post", format: "single", mediaUrls: ["/uploads/a.jpg"], youtubeTags: ["geo"], assetNotes: "from the plan" };
 
 const draft = (patch: Record<string, unknown> = {}) => ({
   id: "p1",

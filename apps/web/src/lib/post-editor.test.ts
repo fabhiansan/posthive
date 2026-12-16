@@ -14,6 +14,8 @@ import {
   formFromJob,
   formatLine,
   imageProblem,
+  mediaFileProblem,
+  videoLengthProblem,
   isVideoUrl,
   legacyNotes,
   pathOf,
@@ -426,5 +428,33 @@ describe("imageProblem: a wrong file never leaves the browser", () => {
     expect(imageProblem({ name: "a.jpg", type: "image/jpeg", size: 10_000_000 })).toBeNull();
     expect(imageProblem({ name: "a.gif", type: "image/gif", size: 100 })).toBe("a.gif is not a PNG or JPG file.");
     expect(imageProblem({ name: "big.png", type: "image/png", size: 10_000_001 })).toBe("big.png is over 10 MB.");
+  });
+});
+
+describe("formatLine names a single video", () => {
+  it("a single post of one video is not 'Single image'", () => {
+    expect(formatLine("single", 1, true)).toBe("Single video");
+    expect(formatLine("single", 1)).toBe("Single image");
+    expect(formatLine("carousel", 3, true)).toBe("Carousel · 3 slides");
+  });
+});
+
+describe("a video for Instagram: checked in the browser before it is uploaded", () => {
+  it("takes MP4 and MOV up to 100 MB; a picture keeps its own 10 MB rule", () => {
+    expect(mediaFileProblem({ name: "v.mp4", type: "video/mp4", size: 100_000_000 })).toBeNull();
+    expect(mediaFileProblem({ name: "v.mov", type: "video/quicktime", size: 5_000_000 })).toBeNull();
+    expect(mediaFileProblem({ name: "v.mp4", type: "video/mp4", size: 100_000_001 })).toBe("v.mp4 is over 100 MB.");
+    expect(mediaFileProblem({ name: "v.webm", type: "video/webm", size: 1 })).toBe("v.webm is not a PNG, JPG, MP4 or MOV file.");
+    expect(mediaFileProblem({ name: "a.jpg", type: "image/jpeg", size: 10_000_001 })).toBe("a.jpg is over 10 MB.");
+    expect(mediaFileProblem({ name: "a.png", type: "image/png", size: 1 })).toBeNull();
+  });
+
+  it("is 3 seconds to 15 minutes long (Instagram's Reels limits); a length the browser could not read is not judged", () => {
+    expect(videoLengthProblem("v.mp4", 3)).toBeNull();
+    expect(videoLengthProblem("v.mp4", 900)).toBeNull();
+    expect(videoLengthProblem("v.mp4", 2.9)).toBe("v.mp4 is 2.9 seconds long. Instagram takes videos of 3 seconds to 15 minutes.");
+    expect(videoLengthProblem("v.mp4", 901)).toBe("v.mp4 is 15 min 1 s long. Instagram takes videos of 3 seconds to 15 minutes.");
+    expect(videoLengthProblem("v.mp4", null)).toBeNull();
+    expect(videoLengthProblem("v.mp4", Number.NaN)).toBeNull();
   });
 });

@@ -86,7 +86,7 @@ beforeEach(() => {
 });
 
 describe("runJob: the pictures of a post that went out", () => {
-  const content = { text: "Caption", mediaUrls: ["https://pub-x.r2.dev/a.jpg", "https://pub-x.r2.dev/b.webp"], youtubeThumbnailUrl: "https://pub-x.r2.dev/t.jpg" };
+  const content = { text: "Caption", mediaUrls: ["https://pub-x.r2.dev/a.jpg", "https://pub-x.r2.dev/b.jpg"], youtubeThumbnailUrl: "https://pub-x.r2.dev/t.jpg" };
 
   it("keep their upload rows, so a later cleanup or a duplicate of the post still knows the files", async () => {
     await runJob(job(content));

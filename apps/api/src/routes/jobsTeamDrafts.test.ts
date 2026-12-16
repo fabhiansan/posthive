@@ -121,10 +121,10 @@ afterAll(async () => {
   await app.close();
 });
 beforeEach(() => {
-  // a.png belongs to the head of marketing (it is on the draft); new.png was uploaded by the colleague who is editing
+  // a.jpg belongs to the head of marketing (it is on the draft); new.jpg was uploaded by the colleague who is editing
   h.uploads = fakeUploads([
-    { url: "/uploads/a.png", userId: "head-of-marketing", claimedAt: new Date() },
-    { url: "/uploads/new.png", userId: "colleague", claimedAt: null },
+    { url: "/uploads/a.jpg", userId: "head-of-marketing", claimedAt: new Date() },
+    { url: "/uploads/new.jpg", userId: "colleague", claimedAt: null },
   ]);
   h.role = "member";
   h.approval = false;
@@ -147,7 +147,7 @@ const draft = (patch: Record<string, unknown> = {}) => ({
   userId: "head-of-marketing",
   scheduledFor: new Date("2030-03-07T01:00:00Z"),
   commentText: null,
-  content: JSON.stringify({ title: "T", text: "Caption", category: "Blog Post", format: "single", mediaUrls: ["/uploads/a.png"] }),
+  content: JSON.stringify({ title: "T", text: "Caption", category: "Blog Post", format: "single", mediaUrls: ["/uploads/a.jpg"] }),
   targets: [{ accountId: "acc-1", account: { platform: "instagram" } }],
   designRequest: null,
   ...patch,
@@ -242,19 +242,19 @@ describe("PATCH /jobs/:id: a colleague edits a draft the head of marketing uploa
   // disappears and the drawer shows an empty box.
   it("a picture added in an edit is claimed by the editor, so the orphan cleaner leaves it alone", async () => {
     h.job = draft();
-    await patch({ mediaUrls: ["/uploads/a.png", "/uploads/new.png"] });
+    await patch({ mediaUrls: ["/uploads/a.jpg", "/uploads/new.jpg"] });
     const claim = call("upload.updateMany");
     expect(claim).toHaveLength(1);
     const args = claim[0].args as { where: Record<string, unknown>; data: { claimedAt: unknown } };
     // only the picture that is new in this edit is claimed, by the editor; the one the draft already held is only locked
-    expect(args.where).toEqual({ url: { in: ["/uploads/new.png"] }, userId: "colleague" });
+    expect(args.where).toEqual({ url: { in: ["/uploads/new.jpg"] }, userId: "colleague" });
     expect(args.data.claimedAt).toBeInstanceOf(Date);
-    expect(h.uploads!.rows.get("/uploads/new.png")!.claimedAt).toBeInstanceOf(Date);
+    expect(h.uploads!.rows.get("/uploads/new.jpg")!.claimedAt).toBeInstanceOf(Date);
   });
 
   it("a picture that was removed (or never uploaded by the editor) is refused with a 409 and the post is not changed", async () => {
     h.job = draft();
-    const res = await patch({ mediaUrls: ["/uploads/a.png", "/uploads/gone.png"] });
+    const res = await patch({ mediaUrls: ["/uploads/a.jpg", "/uploads/gone.jpg"] });
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: "MEDIA_UNAVAILABLE" });
     h.uploads!.rows.set("/uploads/theirs.png", { url: "/uploads/theirs.png", userId: "someone-else", claimedAt: null });
@@ -276,10 +276,10 @@ describe("PATCH /jobs/:id: a colleague edits a draft the head of marketing uploa
   it("a file a colleague removes from the draft goes when it is the author's and nothing else uses it, so no row points at a deleted file", async () => {
     h.job = draft();
     await patch({ mediaUrls: [] });
-    expect(storage.delete).toHaveBeenCalledWith("/uploads/a.png");
+    expect(storage.delete).toHaveBeenCalledWith("/uploads/a.jpg");
     const where = (call("upload.deleteMany")[0].args as { where: Record<string, unknown> }).where;
-    expect(where).toEqual({ url: { in: ["/uploads/a.png"] } });
-    expect(h.uploads!.rows.has("/uploads/a.png")).toBe(false);
+    expect(where).toEqual({ url: { in: ["/uploads/a.jpg"] } });
+    expect(h.uploads!.rows.has("/uploads/a.jpg")).toBe(false);
   });
 });
 
@@ -290,11 +290,11 @@ describe("POST /jobs: the pictures of a new post", () => {
 
   it("are claimed by the person who made it, in the transaction that stores the post", async () => {
     h.viewer = "head-of-marketing";
-    const res = await create(["/uploads/a.png"]);
+    const res = await create(["/uploads/a.jpg"]);
     expect(res.statusCode).toBe(201);
     const claim = call("upload.updateMany");
     expect(claim).toHaveLength(1);
-    expect((claim[0].args as { where: unknown }).where).toEqual({ url: { in: ["/uploads/a.png"] }, userId: "head-of-marketing" });
+    expect((claim[0].args as { where: unknown }).where).toEqual({ url: { in: ["/uploads/a.jpg"] }, userId: "head-of-marketing" });
     // the lock comes before the post is written: the order is lock, claim, create
     const order = h.uploads!.log.map((l) => l.fn);
     expect(order[0]).toBe("lock");
@@ -303,7 +303,7 @@ describe("POST /jobs: the pictures of a new post", () => {
 
   it("a picture the person did not upload, or that was removed, refuses the post with a 409 and stores nothing", async () => {
     h.viewer = "head-of-marketing";
-    expect((await create(["/uploads/new.png"])).statusCode).toBe(409); // another person's upload
+    expect((await create(["/uploads/new.jpg"])).statusCode).toBe(409); // another person's upload
     expect((await create(["/uploads/never.png"])).statusCode).toBe(409); // no such upload
     expect(call("create")).toHaveLength(0);
   });
@@ -322,8 +322,8 @@ describe("POST /jobs: the pictures of a new post", () => {
     h.viewer = "head-of-marketing";
     process.env.PUBLIC_API_URL = "https://api.example.test";
     try {
-      expect((await create(["https://api.example.test/uploads/a.png"])).statusCode).toBe(201);
-      expect(JSON.parse((call("create")[0].args as { data: { content: string } }).data.content).mediaUrls).toEqual(["/uploads/a.png"]);
+      expect((await create(["https://api.example.test/uploads/a.jpg"])).statusCode).toBe(201);
+      expect(JSON.parse((call("create")[0].args as { data: { content: string } }).data.content).mediaUrls).toEqual(["/uploads/a.jpg"]);
     } finally {
       delete process.env.PUBLIC_API_URL;
     }

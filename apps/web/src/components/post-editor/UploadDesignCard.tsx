@@ -11,7 +11,8 @@ import { apiFetch, assetUrl } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { DesignExport } from "@/lib/designExport";
 import { designImageProblems, pruneDesigns, type PostDesign } from "@/lib/designImage";
-import { IMAGE_TYPES, MAX_FILES, MAX_IMAGE_MB, designLinkProblem, imageProblem, isVideoUrl, type PostFormat } from "@/lib/post-editor";
+import { IMAGE_TYPES, MAX_FILES, MAX_IMAGE_MB, MAX_VIDEO_MB, VIDEO_TYPES, designLinkProblem, isVideoUrl, mediaFileProblem, readVideoSeconds, videoLengthProblem, type PostFormat } from "@/lib/post-editor";
+import { platformMediaProblems } from "@/lib/platformMedia";
 import { DESIGN_DISCLOSURE } from "./ApprovedDesignPicker";
 
 type Props = {
@@ -33,7 +34,8 @@ type Props = {
 };
 
 /**
- * Card C: the finished design as PNG or JPG (one file per slide of a carousel), the files the Studio saved for this draft, and
+ * Card C: the finished design as PNG or JPG, or a video (MP4 or MOV: one on its own is an Instagram Reel, and a carousel may mix
+ * pictures and videos), one file per slide of a carousel; the files the Studio saved for this draft; and
  * optionally the Figma link to its source. Posts from before Path A may also carry approved Canvas designs among the pictures;
  * those are still marked and warned about, but the picker is no longer offered here.
  */
@@ -46,29 +48,37 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
   const [detaching, setDetaching] = useState(false);
   const designUrls = new Set(canvasDesigns.map((d) => d.mediaUrl));
   const designProblems = designImageProblems(canvasDesigns, platforms);
+  // what a channel cannot take among the files (a transparent PNG on Instagram, a video on LinkedIn); the server refuses the same
+  const fileProblems = platformMediaProblems(mediaUrls, platforms, designUrls);
   const single = format === "single";
-  const images = mediaUrls.filter((u) => !isVideoUrl(u));
   const link = touched ? designLinkProblem(designFigmaUrl) : null;
 
   async function upload(files: File[]) {
     if (files.length === 0) return;
     const found: string[] = [];
-    // a single image takes the one file; a carousel takes as many as it has slides
+    // a single post takes the one file (a picture or a video); a carousel takes as many as it has slides
     const wanted = single ? files.slice(0, 1) : files;
-    if (single && files.length > 1) found.push("A single image takes one file. The first one is used.");
-    // a post takes at most MAX_FILES pictures, the ones already there included
-    const room = Math.max(0, MAX_FILES - images.length);
+    if (single && files.length > 1) found.push("A single post takes one file. The first one is used.");
+    // a post takes at most MAX_FILES files, pictures and videos, the ones already there included
+    const room = Math.max(0, MAX_FILES - mediaUrls.length);
     if (!single && wanted.length > room) found.push(`A post takes ${MAX_FILES} files at most. ${room === 0 ? "Remove one first." : `Only the first ${room} are used.`}`);
-    const ok = (single ? wanted : wanted.slice(0, room)).filter((f) => {
-      const problem = imageProblem(f);
-      if (problem) found.push(problem);
-      return !problem;
-    });
-    setProblems(found);
-    if (ok.length === 0) return;
-
     setWorking(true);
     onBusy(true);
+    const ok: File[] = [];
+    for (const f of single ? wanted : wanted.slice(0, room)) {
+      // a video's length is read here, before its upload: a 2-second clip never leaves the browser
+      const problem = mediaFileProblem(f) ?? (VIDEO_TYPES.includes(f.type) ? videoLengthProblem(f.name, await readVideoSeconds(f)) : null);
+      if (problem) found.push(problem);
+      else ok.push(f);
+    }
+    setProblems([...found]);
+    if (ok.length === 0) {
+      setWorking(false);
+      onBusy(false);
+      if (input.current) input.current.value = "";
+      return;
+    }
+
     const added: string[] = [];
     // one after the other: the order the person chose is the order of the slides
     for (const file of ok) {
@@ -82,7 +92,8 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
       }
     }
     setProblems([...found]);
-    if (added.length > 0) change(single ? [...mediaUrls.filter(isVideoUrl), ...added] : [...mediaUrls, ...added]);
+    // a single post holds one file: the new one replaces whatever was there, a picture or a video
+    if (added.length > 0) change(single ? added : [...mediaUrls, ...added]);
     setWorking(false);
     onBusy(false);
     if (input.current) input.current.value = "";
@@ -101,7 +112,7 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
     <Card className="gap-4 border-0 p-5" role="region" aria-labelledby="upload-heading">
       <div className="flex items-baseline justify-between gap-3">
         <h2 id="upload-heading" className="type-body-sb-m text-fg">C · Upload design</h2>
-        <p className="min-w-0 truncate text-right type-body-r-xs text-muted">PNG or JPG · works with or without a template</p>
+        <p className="min-w-0 truncate text-right type-body-r-xs text-muted">PNG, JPG or a video · works with or without a template</p>
       </div>
 
       <div
@@ -113,12 +124,12 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
         {working ? <Spinner label="Uploading" /> : <CloudUploadIcon aria-hidden="true" className="size-7 text-neutral-500" />}
         <p className="type-body-sb-s text-fg">{working ? "Uploading…" : "Drag & drop your finished design here"}</p>
         <p className="type-body-r-xs text-muted">
-          PNG or JPG · up to {MAX_IMAGE_MB} MB · {single ? "one file" : "carousel = one file per slide"}
+          PNG or JPG up to {MAX_IMAGE_MB} MB · MP4 or MOV up to {MAX_VIDEO_MB} MB · {single ? "one file" : "carousel = one file per slide"}
         </p>
         <div className="flex flex-wrap justify-center gap-2">
           <Button variant="secondary" size="sm" disabled={disabled || working} onClick={() => input.current?.click()}>Browse files</Button>
         </div>
-        <input ref={input} type="file" accept={IMAGE_TYPES.join(",")} multiple={!single} hidden disabled={disabled} aria-label="Choose design files" onChange={(e) => void upload(Array.from(e.target.files ?? []))} />
+        <input ref={input} type="file" accept={[...IMAGE_TYPES, ...VIDEO_TYPES].join(",")} multiple={!single} hidden disabled={disabled} aria-label="Choose design files" onChange={(e) => void upload(Array.from(e.target.files ?? []))} />
       </div>
 
       {designExport && designExport.files.length > 0 && (
@@ -180,6 +191,13 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
       {canvasDesigns.length > 0 && (
         <p className="type-body-r-xs text-muted">{DESIGN_DISCLOSURE}</p>
       )}
+      {fileProblems.length > 0 && (
+        <InlineAlert tone="warning" title="Some files can't go to every channel you picked">
+          <ul className="list-disc space-y-1 pl-4">
+            {fileProblems.map((p) => <li key={p}>{p}</li>)}
+          </ul>
+        </InlineAlert>
+      )}
       {designProblems.length > 0 && (
         <InlineAlert tone="warning" title="An approved design can't go to every channel you picked">
           <ul className="list-disc space-y-1 pl-4">
@@ -190,23 +208,23 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
 
       {mediaUrls.length > 0 && (
         <ol aria-label="Uploaded files" className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-          {mediaUrls.map((url) => {
+          {mediaUrls.map((url, i) => {
             const video = isVideoUrl(url);
-            const n = images.indexOf(url) + 1;
+            const n = i + 1; // the same numbers as the warnings ("File 2 is a PNG…"), pictures and videos alike
             return (
               <li key={url} className="group relative aspect-square overflow-hidden rounded-xl bg-neutral-50">
                 {video ? (
-                  <div className="flex size-full flex-col items-center justify-center gap-1 p-2 text-center text-muted">
-                    <FileVideoIcon aria-hidden="true" className="size-5" />
-                    <span className="type-body-r-xxs">Video from the old editor</span>
-                  </div>
+                  <>
+                    <video src={assetUrl(url)} muted playsInline preload="metadata" aria-label={`Video, file ${n}`} className="size-full bg-neutral-900 object-cover" />
+                    <FileVideoIcon aria-hidden="true" className="absolute top-1 left-1 size-4 text-white drop-shadow" />
+                  </>
                 ) : (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={assetUrl(url)} alt={`File ${n}`} loading="lazy" className="size-full object-cover" />
                 )}
-                {!video && !single && <span className="absolute bottom-1 left-1 rounded-md bg-neutral-900/70 px-1.5 type-body-sb-xxs text-white">{n}</span>}
+                {!single && <span className="absolute bottom-1 left-1 rounded-md bg-neutral-900/70 px-1.5 type-body-sb-xxs text-white">{n}</span>}
                 {designUrls.has(url) && <span className="absolute right-1 bottom-1 rounded-md bg-neutral-900/70 px-1.5 type-body-sb-xxs text-white">Canvas</span>}
-                <Button variant="secondary" size="icon-sm" aria-label={video ? "Remove the video" : `Remove file ${n}`} disabled={disabled} onClick={() => remove(url)} className="absolute top-1 right-1 size-6">
+                <Button variant="secondary" size="icon-sm" aria-label={video ? `Remove the video, file ${n}` : `Remove file ${n}`} disabled={disabled} onClick={() => remove(url)} className="absolute top-1 right-1 size-6">
                   <XIcon />
                 </Button>
               </li>
@@ -233,7 +251,7 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
         </div>
         <div className="rounded-xl bg-red-50/60 px-4 py-3">
           <p className="type-body-sb-xs text-fg">Workflow 2 · Using an existing design</p>
-          <p className="type-body-r-xs text-muted">Skip the template and upload a finished PNG/JPG directly</p>
+          <p className="type-body-r-xs text-muted">Skip the template and upload a finished PNG/JPG, or an MP4/MOV video</p>
         </div>
       </div>
     </Card>

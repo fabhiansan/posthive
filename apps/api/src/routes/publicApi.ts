@@ -12,7 +12,8 @@ import { compressForPlatform } from "../lib/compress.js";
 import { ALLOWED_IMAGE_TYPES, type StorageAdapter } from "../lib/storage.js";
 import { attachUploads, lockForCopy, lockUploads, MediaUnavailable, mediaProblem, releaseMedia, withUploads } from "../lib/mediaDelete.js";
 import { contentMediaUrls, mediaUrlList } from "../lib/mediaUrl.js";
-import { canvasDesignMetadataProblem, designImageProblems, designsOfContent, isCanvasDesignUploadPath, pruneDesigns } from "../lib/designImage.js";
+import { canvasDesignMetadataProblem, designsOfContent, isCanvasDesignUploadPath, pruneDesigns } from "../lib/designImage.js";
+import { mediaProblems } from "../lib/platformMedia.js";
 import { deletionRows, notify } from "../lib/notifications.js";
 import { editEntry, logActivity, promotionAction } from "../lib/postActivity.js";
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
@@ -389,7 +390,7 @@ export async function publicApiRoutes(
     if (metadataProblem) return reply.status(409).send({ error: metadataProblem, code: "DESIGN_METADATA_REQUIRED" });
     const finalPlatforms = nextPlatforms ?? job.targets.map((t) => t.account.platform);
     const finalPlatformsBefore = job.targets.map((t) => t.account.platform);
-    const designProblems = designImageProblems(finalContent, finalPlatforms);
+    const designProblems = mediaProblems(finalContent, finalPlatforms);
     if (designProblems.length > 0)
       return reply.status(409).send({ error: designProblems.join(" "), code: "DESIGN_IMAGE_INCOMPATIBLE", problems: designProblems });
 
@@ -524,7 +525,7 @@ export async function publicApiRoutes(
     // the design is with the designer, or there is no account to post to
     const refused = promoteRefusal(job);
     if (refused) return reply.status(refused.status).send(refused.body);
-    const designProblems = designImageProblems(job.content, job.targets.map((t) => t.account.platform));
+    const designProblems = mediaProblems(job.content, job.targets.map((t) => t.account.platform));
     if (designProblems.length > 0)
       return reply.status(409).send({ error: designProblems.join(" "), code: "DESIGN_IMAGE_INCOMPATIBLE", problems: designProblems });
 

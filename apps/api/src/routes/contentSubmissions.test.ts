@@ -143,7 +143,7 @@ const storage = {
 };
 
 const content = (patch: Record<string, unknown> = {}) =>
-  JSON.stringify({ title: "When Data Leads!", text: "Caption", category: "Case Study", format: "carousel", mediaUrls: ["/uploads/manual.png"], canvasInstanceId: INSTANCE, ...patch });
+  JSON.stringify({ title: "When Data Leads!", text: "Caption", category: "Case Study", format: "carousel", mediaUrls: ["/uploads/manual.jpg"], canvasInstanceId: INSTANCE, ...patch });
 
 const post = (patch: Partial<Post> = {}) => {
   const p: Post = {
@@ -233,7 +233,7 @@ describe("POST /jobs/:id/submit — the snapshot and its platform files", () => 
       { accountId: "a2", platform: "instagram", displayName: "Lilt IG" },
     ]);
     expect(submission.artifacts).toEqual([linkedinPdf(), instagramPngs()]);
-    expect((submission.mediaUrls as string[]).sort()).toEqual(["/uploads/li.pdf", "/uploads/manual.png", "/uploads/s1.png", "/uploads/s2.png"]);
+    expect((submission.mediaUrls as string[]).sort()).toEqual(["/uploads/li.pdf", "/uploads/manual.jpg", "/uploads/s1.png", "/uploads/s2.png"]);
     expect(h.submissions).toHaveLength(1);
     expect([...h.uploads!.rows.values()].every((r) => r.claimedAt !== null)).toBe(true);
     expect(h.notified.at(-1)).toEqual(["ws-1", "review_submitted", ["p1"], "u-me"]);

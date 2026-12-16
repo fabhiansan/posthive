@@ -29,7 +29,8 @@ import { LIMITS, readInstanceOverrides } from "../lib/canvas.js";
 import { ARTIFACT_PLATFORMS, artifactBytesProblem, artifactProblem, artifactUrls, submitBodySchema } from "../lib/contentSubmission.js";
 import { isRefusal, type Refusal } from "../lib/canvasHttp.js";
 import { resolveDesigns } from "../lib/canvasDesigns.js";
-import { canvasDesignMetadataProblem, designImageProblems, designsOfContent, isCanvasDesignUploadPath } from "../lib/designImage.js";
+import { canvasDesignMetadataProblem, designsOfContent, isCanvasDesignUploadPath } from "../lib/designImage.js";
+import { mediaProblems } from "../lib/platformMedia.js";
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
 import { DELETE_REASON_MAX, deletionRows, notify, notifyAdmins } from "../lib/notifications.js";
 import { emailAdminsReviewSubmitted } from "../lib/reviewEmail.js";
@@ -42,7 +43,7 @@ const canvasDesignsBody = z.array(z.object({ submissionId: z.string().regex(LIMI
 
 /** A post that is about to move toward publishing cannot carry an approved design a channel cannot take: say which and why (409), never publish it silently. */
 const incompatible = (content: unknown, platforms: Iterable<string>) => {
-  const problems = designImageProblems(content, platforms);
+  const problems = mediaProblems(content, platforms);
   return problems.length === 0 ? null : { status: 409, body: { error: problems.join(" "), code: "DESIGN_IMAGE_INCOMPATIBLE", problems } };
 };
 
@@ -1082,7 +1083,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
         skipped.push({ id, title, reason: "Open the post: its design is sent from the Studio" });
       } else {
         const missing = missingForReview(readinessInput(job));
-        const designProblems = designImageProblems(job.content, readinessInput(job).targetPlatforms);
+        const designProblems = mediaProblems(job.content, readinessInput(job).targetPlatforms);
         if (missing.length > 0) skipped.push({ id, title, reason: "Missing required fields", missing });
         else if (designProblems.length > 0) skipped.push({ id, title, reason: designProblems.join(" ") });
         else submit.push(id);

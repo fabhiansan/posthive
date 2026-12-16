@@ -35,7 +35,7 @@ export function pruneDesigns(entries: StoredDesign[], mediaUrls: string[]): Stor
 /** A URL written by the Canvas-design upload route. Its prefix is server-owned provenance, not an ordinary upload. */
 export const isCanvasDesignUploadPath = (url: unknown): url is string => typeof url === "string" && url.startsWith("/uploads/canvas-designs/");
 
-const asContent = (content: unknown): Record<string, unknown> | null => {
+export const asContent = (content: unknown): Record<string, unknown> | null => {
   const parsed = (() => {
     if (typeof content !== "string") return content;
     try { return JSON.parse(content) as unknown; } catch { return null; }

@@ -30,7 +30,8 @@ import { attachUploads, lockForCopy, lockUploads, MediaUnavailable, withUploads 
 import { contentMediaUrls, mediaUrlList } from "../lib/mediaUrl.js";
 import { promoteRefusal } from "../lib/promoteGate.js";
 import { withoutCanvasKeys } from "../lib/jobEditRules.js";
-import { canvasDesignMetadataProblem, designImageProblems, isCanvasDesignUploadPath } from "../lib/designImage.js";
+import { canvasDesignMetadataProblem, isCanvasDesignUploadPath } from "../lib/designImage.js";
+import { mediaProblems } from "../lib/platformMedia.js";
 import { deletionRows, notify } from "../lib/notifications.js";
 import { editEntry, logActivity, promotionAction } from "../lib/postActivity.js";
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
@@ -610,7 +611,7 @@ export async function handleTool(
       // the design is with the designer, or there is no account to post to
       const refused = promoteRefusal(job);
       if (refused) throw new Error(refused.body.error);
-      const designProblems = designImageProblems(job.content, job.targets.map((t) => t.account.platform));
+      const designProblems = mediaProblems(job.content, job.targets.map((t) => t.account.platform));
       if (designProblems.length > 0) throw new Error(designProblems.join(" "));
 
       const updated = await prisma.postJob.update({

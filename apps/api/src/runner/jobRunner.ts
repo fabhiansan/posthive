@@ -26,10 +26,10 @@ import { getPlan } from "../lib/plans.js";
 import { sendPostFailedEmail } from "../lib/mailer.js";
 import { notify } from "../lib/notifications.js";
 import { explainPublishError, textLimitProblem } from "../lib/publishError.js";
-import { designImageProblems } from "../lib/designImage.js";
 import { withoutCanvasKeys } from "../lib/jobEditRules.js";
 import { withMirrorTargets } from "../lib/mirroring.js";
 import type { PostResult, CommentResult } from "../adapters/types.js";
+import { mediaProblems } from "../lib/platformMedia.js";
 
 const MAX_ATTEMPTS = 3;
 
@@ -137,7 +137,7 @@ export async function runJob(job: PostJob & { targets: FullTarget[] }): Promise<
       const effectiveComment = override?.commentText !== undefined ? override.commentText : job.commentText;
       // An approved Canvas design this channel cannot take (T7) is a failure with the reason, never a silent bad upload. The app's own routes
       // refuse it earlier; this is the backstop for a post that got here another way (the public API, MCP, a channel changed afterwards).
-      const designProblem = designImageProblems(content, [target.account.platform]).join(" ") || null;
+      const designProblem = mediaProblems(content, [target.account.platform]).join(" ") || null;
       return runTarget(target, effectiveContent, effectiveComment, job.dryRun, designProblem);
     })
   );

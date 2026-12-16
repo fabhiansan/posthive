@@ -42,7 +42,8 @@ export async function compressForPlatform(
   }
 
   // For JPEG/PNG/WebP: resize first, then iteratively reduce quality until it fits
-  let img = sharp(buffer).resize(
+  // .rotate() first: it applies the EXIF orientation a phone writes, which the re-encode below would otherwise drop (a portrait photo stored sideways)
+  let img = sharp(buffer).rotate().resize(
     opts.maxWidth ?? 4096,
     opts.maxHeight ?? 4096,
     { fit: "inside", withoutEnlargement: true }

@@ -330,10 +330,10 @@ export function actionsFor(a: { isNew: boolean; status: string; approvalStatus: 
 
 // ── What the cards say ──────────────────────────────────────────────────────
 
-/** "Carousel · 5 slides", "Single image", or null while no format is picked. */
-export function formatLine(format: PostFormat | "", files: number): string | null {
+/** "Carousel · 5 slides", "Single image" (or "Single video" when the one file is a video), or null while no format is picked. */
+export function formatLine(format: PostFormat | "", files: number, video = false): string | null {
   if (!format) return null;
-  if (format === "single") return "Single image";
+  if (format === "single") return video ? "Single video" : "Single image";
   return files > 0 ? `Carousel · ${files} ${files === 1 ? "slide" : "slides"}` : "Carousel";
 }
 
@@ -420,4 +420,42 @@ export function imageProblem(file: { name: string; type: string; size: number })
   if (!IMAGE_TYPES.includes(file.type)) return `${file.name} is not a PNG or JPG file.`;
   if (file.size > MAX_IMAGE_MB * 1_000_000) return `${file.name} is over ${MAX_IMAGE_MB} MB.`;
   return null;
+}
+
+// A video for Instagram (a Reel, or a carousel slide). Instagram takes MOV or MP4 of 3 seconds to 15 minutes (Meta, IG User Media);
+// the upload route keeps its own 100 MB ceiling. The length is read from the file in the browser (the server has no video tool).
+export const VIDEO_TYPES = ["video/mp4", "video/quicktime"];
+export const MAX_VIDEO_MB = 100;
+const MIN_VIDEO_SECONDS = 3;
+const MAX_VIDEO_SECONDS = 15 * 60;
+
+/** Why a picture or a video cannot be uploaded to the post (null: fine). */
+export function mediaFileProblem(file: { name: string; type: string; size: number }): string | null {
+  if (!VIDEO_TYPES.includes(file.type)) return IMAGE_TYPES.includes(file.type) ? imageProblem(file) : `${file.name} is not a PNG, JPG, MP4 or MOV file.`;
+  return file.size > MAX_VIDEO_MB * 1_000_000 ? `${file.name} is over ${MAX_VIDEO_MB} MB.` : null;
+}
+
+const lengthText = (s: number) => (s < 60 ? `${Math.round(s * 10) / 10} seconds` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
+
+/** Why a video is too short or too long for Instagram; null when it fits or when the browser could not read its length. */
+export function videoLengthProblem(name: string, seconds: number | null): string | null {
+  if (seconds === null || !Number.isFinite(seconds)) return null;
+  if (seconds >= MIN_VIDEO_SECONDS && seconds <= MAX_VIDEO_SECONDS) return null;
+  return `${name} is ${lengthText(seconds)} long. Instagram takes videos of 3 seconds to 15 minutes.`;
+}
+
+/** The length of a video file in seconds, read by the browser; null when it cannot tell (the server then decides alone). */
+export function readVideoSeconds(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    const done = (seconds: number | null) => {
+      URL.revokeObjectURL(url);
+      resolve(seconds);
+    };
+    video.preload = "metadata";
+    video.onloadedmetadata = () => done(video.duration);
+    video.onerror = () => done(null);
+    video.src = url;
+  });
 }
