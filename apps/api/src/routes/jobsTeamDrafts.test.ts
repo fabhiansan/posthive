@@ -90,6 +90,14 @@ vi.mock("../lib/auth/withAuth.js", async () => {
     requireContentEditorRole: async () => (h.role === "designer" ? { error: "Content is created and edited by Admin and Marketing only.", code: "FORBIDDEN" } : null),
   };
 });
+// the e-mail to the approvers is tested in lib/reviewEmail.test.ts; here only that the routes ask for it
+const emailed = vi.hoisted(() => ({ calls: [] as unknown[][], fail: false }));
+vi.mock("../lib/reviewEmail.js", () => ({
+  emailAdminsReviewSubmitted: (...a: unknown[]) => {
+    emailed.calls.push(a);
+    return emailed.fail ? Promise.reject(new Error("resend down")) : Promise.resolve();
+  },
+}));
 vi.mock("../lib/queue.js", () => ({ schedulePostJob: vi.fn(), postJobQueue: { remove: vi.fn(async () => {}) } }));
 vi.mock("../lib/enforcePlan.js", () => ({ enforcePlan: async () => null }));
 vi.mock("../lib/templates.js", () => ({ withoutTemplateMedia: async (urls: string[]) => urls }));
@@ -123,6 +131,8 @@ beforeEach(() => {
   h.jobs = [];
   h.calls = [];
   h.updateError = null;
+  emailed.calls = [];
+  emailed.fail = false;
   storage.delete.mockClear();
 });
 
@@ -332,6 +342,24 @@ describe("POST /jobs/:id/submit: a colleague sends the head's draft for review",
     expect(call("update")[0].args).toMatchObject({ data: { approvalStatus: "pending" } });
   });
 
+  it("asks for the e-mail to the approvers, for this post and from this sender", async () => {
+    h.job = draft();
+    expect((await submit()).statusCode).toBe(200);
+    expect(emailed.calls).toEqual([["ws-1", ["p1"], "colleague"]]);
+  });
+
+  it("a send that is refused (missing field) e-mails nobody", async () => {
+    h.job = draft({ content: JSON.stringify({ title: "Only a title" }) });
+    expect((await submit()).statusCode).toBeGreaterThanOrEqual(400);
+    expect(emailed.calls).toHaveLength(0);
+  });
+
+  it("an e-mail that fails never fails the send", async () => {
+    emailed.fail = true;
+    h.job = draft();
+    expect((await submit()).statusCode).toBe(200);
+  });
+
   it("records who sent it, when, and that this is one more send (round 2 after a revision)", async () => {
     h.job = draft();
     await submit();
@@ -434,6 +462,18 @@ describe("POST /jobs/submit-bulk: a colleague sends several of the head's drafts
       expect.objectContaining({ id: ids[0], reason: "Sent back for changes: change it first" }),
       expect.objectContaining({ id: ids[2], reason: "Not a draft" }),
     ]);
+  });
+
+  it("e-mails the approvers once for the whole batch, with the posts that were sent and not the skipped ones", async () => {
+    h.jobs = [draft({ id: ids[0] }), draft({ id: ids[1], content: JSON.stringify({ title: "Only a title" }) }), draft({ id: ids[2] })];
+    await bulk();
+    expect(emailed.calls).toEqual([["ws-1", [ids[0], ids[2]], "colleague"]]);
+  });
+
+  it("a batch where nothing was sent e-mails nobody", async () => {
+    h.jobs = [draft({ id: ids[0], status: "pending" })];
+    await bulk();
+    expect(emailed.calls).toHaveLength(0);
   });
 
   it("stamps every submitted draft with who sent it and one more send", async () => {

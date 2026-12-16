@@ -474,3 +474,49 @@ export async function sendDesignDoneEmail(to: string, a: { postTitle: string; de
   }
   await resend.emails.send({ from: FROM, to, subject: `${a.designerName} sent the design for “${a.postTitle}” — Lilt`, html });
 }
+
+/** One post in the e-mail to the approvers. Every field is already plain text or an id; the template escapes it. */
+export interface ReviewEmailPost {
+  id: string;
+  title: string;
+  /** "Thu, 7 Mar 2030, 08:00 WIB", or null for a post with no date yet. */
+  when: string | null;
+  channels: string[];
+  format: "single" | "carousel" | null;
+  excerpt: string;
+}
+
+/**
+ * The approvers hear that Marketing sent posts for approval. One post links to that post in the Content List (the drawer
+ * has the Review button); several are one list and link to the review queue. Names, titles and captions are typed by people,
+ * so they reach the page escaped. Throws when Resend refuses the mail: it answers `{ error }`, it does not throw by itself.
+ */
+export async function sendReviewSubmittedEmail(to: string, a: { senderName: string; posts: ReviewEmailPost[] }): Promise<void> {
+  const sender = escapeHtml(a.senderName);
+  const one = a.posts.length === 1;
+  const row = (p: ReviewEmailPost) => {
+    const meta = [p.channels.map((c) => platformName(c)).join(", "), p.format, p.when].filter(Boolean).map((m) => escapeHtml(String(m))).join(" · ");
+    return infoBox(`
+      <p style="font-size:14px;font-weight:600;color:#ededed;margin:0 0 4px;">${escapeHtml(p.title)}</p>
+      ${meta ? `<p style="font-size:11.5px;color:#7a7a7a;margin:0 0 8px;">${meta}</p>` : ""}
+      ${p.excerpt ? `<p style="font-size:13px;line-height:1.6;color:#b5b5b5;margin:0;">${escapeHtml(p.excerpt)}</p>` : ""}
+    `);
+  };
+  const href = one ? `${APP_URL}/jobs?open=${encodeURIComponent(a.posts[0].id)}` : `${APP_URL}/tasks`;
+  const body = `
+    ${eyebrow("Waiting for approval")}
+    ${heading(one ? `${sender} sent a post for approval.` : `${sender} sent ${a.posts.length} posts for approval.`)}
+    ${a.posts.slice(0, 10).map(row).join("")}
+    ${a.posts.length > 10 ? bodyText(`and ${a.posts.length - 10} more.`) : ""}
+    ${ctaButton(href, one ? "Review the post" : "Open the review queue")}
+  `;
+  const html = emailShell("linear-gradient(90deg,#FFD43B,#fde68a)", body, `You received this because you approve posts in this workspace. <a href="${APP_URL}/tasks" style="color:#555;">Open My Task</a>.`);
+  const subject = one ? `${a.senderName} sent “${a.posts[0].title}” for approval — Lilt` : `${a.senderName} sent ${a.posts.length} posts for approval — Lilt`;
+
+  if (!resend) {
+    console.log(`[mailer] Review e-mail for ${to}: ${a.posts.length} post(s) from ${a.senderName}`);
+    return;
+  }
+  const { error } = await resend.emails.send({ from: FROM, to, subject, html });
+  if (error) throw new Error(`Resend refused the review e-mail: ${error.message}`);
+}

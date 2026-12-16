@@ -32,6 +32,7 @@ import { resolveDesigns } from "../lib/canvasDesigns.js";
 import { canvasDesignMetadataProblem, designImageProblems, designsOfContent, isCanvasDesignUploadPath } from "../lib/designImage.js";
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
 import { DELETE_REASON_MAX, deletionRows, notify, notifyAdmins } from "../lib/notifications.js";
+import { emailAdminsReviewSubmitted } from "../lib/reviewEmail.js";
 
 // The approved Canvas designs on a post (T7): only the id of the approved submission and the picture's address are read from the client.
 // What is stored (and the size in bytes) comes from the server's own records, see lib/canvasDesigns.ts. It is NOT in CONTENT_KEYS: PATCH
@@ -1011,6 +1012,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
         return { updated, submission };
       }, { timeout: 30_000 });
       await notifyAdmins(workspaceId, "review_submitted", [id], userId);
+      void emailAdminsReviewSubmitted(workspaceId, [id], userId); // the nudge: never awaited, never fails the send
       return reply.send({ ...updated, submission });
     } catch (err) {
       // P2025: no row matches any more: another send (or the reviewer) got there between the check above and this write
@@ -1073,6 +1075,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
         data: { approvalStatus: "pending", reviewNote: null, reviewedByUserId: null, reviewedAt: null, ...nextSubmission(userId) },
       });
       await notifyAdmins(workspaceId, "review_submitted", submit, userId);
+      void emailAdminsReviewSubmitted(workspaceId, submit, userId); // one e-mail per admin for the whole batch
     }
     return reply.send({ submitted: submit, skipped });
   });
