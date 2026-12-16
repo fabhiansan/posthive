@@ -1,6 +1,7 @@
 // The Studio export on a compose draft (Path A): what it stores, who may store it, the deck metadata, and what a
 // re-save releases. Prisma is a small stateful fake; the Upload lock protocol runs on lib/fakeUploads.ts, and the
 // atomic jsonb_set is applied to the fake content exactly as the real SQL would.
+import { fakeActivity } from "../lib/fakeActivity.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -62,6 +63,7 @@ vi.mock("../lib/prisma.js", () => {
   });
   return {
     prisma: {
+    postActivity: fakeActivity.table,
       postJob: {
         findFirst: vi.fn(async ({ where }: { where: { id: string; workspaceId: string } }) => {
           const p = h.posts.get(where.id);
@@ -168,6 +170,7 @@ beforeAll(async () => {
 afterAll(async () => void (await app.close()));
 
 beforeEach(() => {
+  fakeActivity.reset();
   h.userId = "u-me";
   h.workspace = "ws-1";
   h.role = "member";
@@ -220,6 +223,15 @@ describe("POST /jobs/:id/design-export", () => {
       files: [{ format: "pdf", mediaUrl: "/uploads/a.pdf" }, { format: "png", mediaUrl: "/uploads/s1.png", slide: 1 }, { format: "png", mediaUrl: "/uploads/s2.png", slide: 2 }],
     });
     expect(h.uploads!.rows.get("/uploads/s1.png")!.claimedAt).not.toBeNull();
+    // the history says who saved the design from the Studio
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "p1", action: "design_saved", actorId: "u-me", workspaceId: "ws-1" }]);
+  });
+
+  it("a design that is refused (not a plain draft) leaves no history", async () => {
+    post({ status: "pending" });
+    instance();
+    expect((await attach(body([{ format: "pdf", mediaUrl: "/uploads/a.pdf" }, ...imageFiles()]))).statusCode).toBeGreaterThanOrEqual(400);
+    expect(fakeActivity.rows).toHaveLength(0);
   });
 
   it("keeps the design saved for each template, so saving another template never takes the first card's preview away", async () => {

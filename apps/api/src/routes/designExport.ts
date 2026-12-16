@@ -9,6 +9,7 @@ import { LIMITS, isCanvasDeck, readInstanceOverrides } from "../lib/canvas.js";
 import { INSTANCE } from "../lib/canvasHttp.js";
 import { MAX_EXPORT_FILES, MAX_EXPORT_SLIDES, designExportOf, designExportProblem, designPreviewsOf, type DesignExport } from "../lib/designExport.js";
 import type { StorageAdapter } from "../lib/storage.js";
+import { logActivity } from "../lib/postActivity.js";
 
 const fileBody = z.object({
   format: z.enum(["png", "jpeg", "pdf"]),
@@ -192,6 +193,7 @@ export async function designExportRoutes(app: FastifyInstance, { storage }: { st
         req.log.warn({ err }, "the previous design export was not cleaned up");
       }
     }
+    await logActivity({ workspaceId, postJobId: id, actorId: userId, entries: [{ action: "design_saved" }] });
     return reply.status(201).send({ canvasExport: value });
   });
 

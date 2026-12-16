@@ -1,6 +1,7 @@
 // What deleting a post, many posts, or an upload does to the FILES. The point: a file that something else still uses survives, whoever
 // deletes; and nothing but an Upload row of an allowed owner ever reaches storage.delete. The Upload table and the posts are stateful
 // fakes, so "the other post still holds it" is real state, not a stubbed answer.
+import { fakeActivity } from "../lib/fakeActivity.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -33,6 +34,7 @@ vi.mock("../lib/prisma.js", () => {
   });
   return {
     prisma: {
+    postActivity: fakeActivity.table,
       postJob: {
         findFirst: vi.fn(async ({ where }: { where: { id: string; workspaceId: string } }) => {
           const p = h.posts.get(where.id);

@@ -1,6 +1,7 @@
 // T7: approved Canvas designs on a post. The two Canvas routes (list, picture upload) and what POST/PATCH /jobs, the publishing steps and the
 // runner do with content.canvasDesigns. Prisma is a stateful fake (submissions, reviews, posts, uploads), so "approved", "mine" and "this
 // workspace" are decided by real rows, and the Upload lock protocol runs on the shared fake (lib/fakeUploads.ts).
+import { fakeActivity } from "../lib/fakeActivity.js";
 import multipart from "@fastify/multipart";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -150,6 +151,7 @@ vi.mock("../lib/prisma.js", () => {
     },
     account: { findMany: vi.fn(async ({ where }: { where: { id: { in: string[] }; workspaceId: string } }) => h.accounts.filter((a) => where.id.in.includes(a.id) && a.workspaceId === where.workspaceId)) },
     workspace: { findUnique: vi.fn(async () => ({ plan: "team", approvalRequired: true })) },
+    postActivity: fakeActivity.table,
     $transaction: async (fn: (t: unknown) => unknown) => fn(tx()),
   };
   return { prisma: db };

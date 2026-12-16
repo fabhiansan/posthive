@@ -4,6 +4,7 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StorageAdapter } from "../lib/storage.js";
+import { fakeActivity } from "../lib/fakeActivity.js";
 
 const h = vi.hoisted(() => ({
   role: "member" as string,
@@ -25,6 +26,7 @@ vi.mock("../lib/prisma.js", () => ({
         return { id: "new", status: args.data.status, scheduledFor: args.data.scheduledFor, targets: [] };
       }),
     },
+    postActivity: fakeActivity.table,
   },
 }));
 vi.mock("../lib/queue.js", () => ({ schedulePostJob: vi.fn(async () => {}), postJobQueue: {} }));
@@ -50,6 +52,7 @@ beforeEach(() => {
   h.role = "member";
   h.approval = true;
   h.created = [];
+  fakeActivity.reset();
 });
 
 const FUTURE = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -58,6 +61,24 @@ const post = () =>
   app.inject({ method: "POST", url: "/api/v1/posts", payload: { content: "A caption", accountIds: ["acc-1"], scheduledFor: FUTURE } });
 const useTemplate = () =>
   app.inject({ method: "POST", url: "/api/v1/templates/t1/use", payload: { accountIds: ["acc-1"], contentOverride: "A caption", draft: false, scheduledFor: FUTURE } });
+
+describe("the history of a post made through the public API", () => {
+  it("POST /api/v1/posts records who created it (the person behind the key)", async () => {
+    expect((await post()).statusCode).toBe(201);
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "new", action: "created", actorId: "putri", workspaceId: "ws-1" }]);
+  });
+
+  it("a template post records it too", async () => {
+    expect((await useTemplate()).statusCode).toBe(201);
+    expect(fakeActivity.actions()).toEqual(["created"]);
+  });
+
+  it("a refused create (an admin key under approval) records nothing", async () => {
+    h.role = "admin";
+    expect((await post()).statusCode).toBe(403);
+    expect(fakeActivity.rows).toHaveLength(0);
+  });
+});
 
 describe.each([
   ["POST /api/v1/posts", post],

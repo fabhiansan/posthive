@@ -3,6 +3,7 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StorageAdapter } from "../lib/storage.js";
+import { fakeActivity } from "../lib/fakeActivity.js";
 
 const h = vi.hoisted(() => ({
   job: null as null | Record<string, any>,
@@ -22,6 +23,7 @@ vi.mock("../lib/prisma.js", () => ({
   prisma: {
     account: { findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => h.accounts.filter((a) => where.id.in.includes(a.id))) },
     postJob: {
+      delete: vi.fn(async () => ({})),
       findFirst: vi.fn(async () => h.job),
       update: vi.fn(async (args: { data: Record<string, any> }) => {
         h.updates.push(args);
@@ -33,6 +35,7 @@ vi.mock("../lib/prisma.js", () => ({
       }),
     },
     postJobTarget: { deleteMany: h.targetDeletes, createMany: h.targetCreates },
+    postActivity: fakeActivity.table,
   },
 }));
 vi.mock("../lib/queue.js", () => ({ schedulePostJob: vi.fn(async () => {}), postJobQueue: { remove: vi.fn(async () => {}) } }));
@@ -82,6 +85,7 @@ beforeEach(() => {
   h.released = [];
   h.locked = [];
   h.missingCanvas = false;
+  fakeActivity.reset();
   h.targetDeletes.mockClear();
   h.targetCreates.mockClear();
   vi.mocked(schedulePostJob).mockClear();
@@ -173,6 +177,54 @@ describe("public API T7 compatibility and provenance gates", () => {
     expect([res.statusCode, res.json().code]).toEqual([409, "DESIGN_IMAGE_INCOMPATIBLE"]);
     expect(h.updates).toHaveLength(0);
     expect(schedulePostJob).not.toHaveBeenCalled();
+  });
+
+  it("PATCH records who edited the caption, from and to; the person is the one behind the key", async () => {
+    h.job = job({ content: JSON.stringify({ text: "Caption" }) });
+    const res = await app.inject({ method: "PATCH", url: "/api/v1/posts/p1", payload: { content: "New caption" } });
+    expect(res.statusCode).toBe(200);
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "p1", action: "edited", actorId: "u1", fields: ["text"], changes: { text: { from: "Caption", to: "New caption" } } }]);
+  });
+
+  it("PATCH with the same caption records nothing, and a refused PATCH records nothing", async () => {
+    h.job = job({ content: JSON.stringify({ text: "Caption" }) });
+    await app.inject({ method: "PATCH", url: "/api/v1/posts/p1", payload: { content: "Caption" } });
+    expect(fakeActivity.rows).toHaveLength(0);
+    await app.inject({ method: "PATCH", url: "/api/v1/posts/p1", payload: { content: "Edited", accountIds: ["missing"] } });
+    expect(fakeActivity.rows).toHaveLength(0);
+  });
+
+  it("PATCH records a new date and a changed channel too", async () => {
+    h.accounts = [{ id: "acc-9", platform: "instagram" }];
+    h.job = job({ content: JSON.stringify({ text: "Caption" }) });
+    await app.inject({ method: "PATCH", url: "/api/v1/posts/p1", payload: { scheduledFor: future(), accountIds: ["acc-9"] } });
+    expect(fakeActivity.rows[0].fields).toEqual(expect.arrayContaining(["scheduledFor", "accounts"]));
+  });
+
+  it("approve records \"scheduled\" for a draft nobody sent for review, and \"approved\" for one that was", async () => {
+    h.job = job({ status: "draft", designRequest: null });
+    await app.inject({ method: "POST", url: "/api/v1/posts/p1/approve", payload: { scheduledFor: future() } });
+    expect(fakeActivity.rows).toMatchObject([{ action: "scheduled", actorId: "u1" }]);
+    fakeActivity.reset();
+    h.job = job({ status: "draft", approvalStatus: "pending", designRequest: null });
+    await app.inject({ method: "POST", url: "/api/v1/posts/p1/approve", payload: { scheduledFor: future() } });
+    expect(fakeActivity.rows).toMatchObject([{ action: "approved", actorId: "u1" }]);
+  });
+
+  it("DELETE records who deleted the post, after it is gone; a refused delete records nothing", async () => {
+    h.job = job({ status: "pending" });
+    await app.inject({ method: "DELETE", url: "/api/v1/posts/p1" });
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "p1", action: "deleted", actorId: "u1" }]);
+    fakeActivity.reset();
+    h.job = job({ status: "done" }); // a published post cannot be deleted
+    expect((await app.inject({ method: "DELETE", url: "/api/v1/posts/p1" })).statusCode).toBe(400);
+    expect(fakeActivity.rows).toHaveLength(0);
+  });
+
+  it("a refused approve records nothing", async () => {
+    h.job = job({ status: "draft", designRequest: null, targets: [{ id: "t1", account: { platform: "instagram" } }] });
+    await app.inject({ method: "POST", url: "/api/v1/posts/p1/approve", payload: { scheduledFor: future() } });
+    expect(fakeActivity.rows).toHaveLength(0);
   });
 
   it("approve still schedules a compatible draft", async () => {

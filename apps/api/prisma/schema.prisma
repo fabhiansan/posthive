@@ -752,6 +752,25 @@ model Notification {
   @@index([userId, workspaceId, readAt])
 }
 
+// What happened to a post, who did it and when: the history in the Content List drawer (owner, admin and Marketing; never the
+// design team). Insert-only. No foreign keys on purpose: the history stays when the post is deleted, and a removed person is
+// only a name that is no longer found. `fields` + `changes` say what an edit changed ({ field: { from, to } }, text cut to
+// 500 characters); `note` is the reason of a send-back or a delete. Rows older than a year are removed by the cleanup cron.
+model PostActivity {
+  id          String   @id @default(cuid())
+  workspaceId String
+  postJobId   String
+  actorId     String?
+  action      String // created | edited | submitted | approved | scheduled | rejected | design_saved | deleted
+  fields      String[]
+  changes     Json?
+  note        String?
+  createdAt   DateTime @default(now())
+
+  @@index([postJobId, createdAt])
+  @@index([createdAt])
+}
+
 // Anonymous + pre-login visitor session — one row per browser session.
 // Updated as the visitor navigates; flushed on tab close or login.
 model Session {

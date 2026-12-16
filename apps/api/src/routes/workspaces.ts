@@ -203,8 +203,9 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       select: { id: true },
     });
 
-    // Cascade handled by schema (accounts, jobs, templates, members)
-    await prisma.workspace.delete({ where: { id } });
+    // Cascade handled by schema (accounts, jobs, templates, members). The post history has no foreign key (it outlives a deleted
+    // post), so the cascade does not reach it: it goes in the same transaction, first, so a workspace that stays keeps its history.
+    await prisma.$transaction([prisma.postActivity.deleteMany({ where: { workspaceId: id } }), prisma.workspace.delete({ where: { id } })]);
 
     // Reset activeWorkspaceId for all affected members (including owner)
     await Promise.all(affectedUsers.map(async (u) => {

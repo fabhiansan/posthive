@@ -1,6 +1,7 @@
 // The MCP update_post tool follows the same rule as the app: a draft belongs to the workspace (a quarter plan is
 // imported by one person and kept by the team), a scheduled post stays with the person who made it.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeActivity } from "../lib/fakeActivity.js";
 
 const h = vi.hoisted(() => ({
   job: null as null | Record<string, unknown>,
@@ -29,6 +30,7 @@ vi.mock("../lib/prisma.js", () => {
       }),
     },
     notification: { createMany: vi.fn(async (args: { data: Array<Record<string, unknown>> }) => void h.told.push(...args.data)) },
+    postActivity: fakeActivity.table,
     upload: { updateMany: vi.fn(async () => ({ count: 0 })) },
     $transaction: async (fn: (tx: unknown) => unknown) => fn(db),
     $queryRaw: vi.fn(async () => h.missingCanvas ? [] : [{ url: "/uploads/canvas-designs/s1/p.png", userId: "head-of-marketing", claimedAt: new Date() }]),
@@ -36,6 +38,10 @@ vi.mock("../lib/prisma.js", () => {
   return { prisma: db };
 });
 vi.mock("../lib/queue.js", () => ({ schedulePostJob: vi.fn() }));
+vi.mock("../lib/templates.js", async () => {
+  const real = await vi.importActual<typeof import("../lib/templates.js")>("../lib/templates.js");
+  return { ...real, findExternalTemplate: vi.fn(async () => ({ id: "t1", name: "Case Study", pillar: "Promotional", category: "Case Study", linkUrl: null, previewUrl: null })) };
+});
 vi.mock("../lib/auth/withApiKey.js", () => ({ withApiKey: async () => {}, canUseApi: () => true }));
 
 import { handleTool } from "./mcp.js";
@@ -62,7 +68,67 @@ beforeEach(() => {
   h.deleted = [];
   h.told = [];
   h.missingCanvas = false;
+  fakeActivity.reset();
   vi.mocked(schedulePostJob).mockClear();
+});
+
+describe("the history of a post changed through MCP", () => {
+  it("update_post records who edited it and the caption from and to", async () => {
+    h.job = stored();
+    await update({ role: "member", approvalRequired: true });
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "p1", action: "edited", actorId: "colleague", fields: ["text"], changes: { text: { from: "Caption", to: "Edited caption" } } }]);
+  });
+
+  it("an update that changes nothing (the same caption) records nothing", async () => {
+    h.job = stored();
+    await handleTool("update_post", { post_id: "p1", content: "Caption" }, "colleague", "ws-1", { role: "member", approvalRequired: true });
+    expect(fakeActivity.rows).toHaveLength(0);
+  });
+
+  it("an update that is refused records nothing", async () => {
+    h.job = stored({ approvalStatus: "pending" });
+    await expect(update({ role: "designer", approvalRequired: true })).rejects.toThrow();
+    expect(fakeActivity.rows).toHaveLength(0);
+  });
+
+  it("create_post records the creation by the person behind the key", async () => {
+    await handleTool("create_post", { content: "Caption", account_ids: ["acc-1"] }, "colleague", "ws-1", { role: "member", approvalRequired: true });
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "new", action: "created", actorId: "colleague" }]);
+  });
+
+  it("approve_draft records \"scheduled\" when nobody had to approve, and \"approved\" when it was in review", async () => {
+    const future = new Date(Date.now() + 7 * 86_400_000).toISOString();
+    h.job = stored({ targets: [{ id: "t1", account: { platform: "linkedin" } }], designRequest: null });
+    await handleTool("approve_draft", { post_id: "p1", scheduled_time: future }, "admin", "ws-1", { role: "admin", approvalRequired: false });
+    expect(fakeActivity.actions()).toEqual(["scheduled"]);
+    fakeActivity.reset();
+    h.job = stored({ approvalStatus: "pending", targets: [{ id: "t1", account: { platform: "linkedin" } }], designRequest: null });
+    await handleTool("approve_draft", { post_id: "p1", scheduled_time: future }, "admin", "ws-1", { role: "admin", approvalRequired: true });
+    expect(fakeActivity.rows).toMatchObject([{ action: "approved", actorId: "admin" }]);
+  });
+
+  it("duplicate_post records the copy as created by the person behind the key", async () => {
+    h.job = stored({ targets: [{ accountId: "acc-1", mirrored: false }] });
+    await handleTool("duplicate_post", { post_id: "p1" }, "colleague", "ws-1", { role: "member", approvalRequired: true });
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "new", action: "created", actorId: "colleague" }]);
+  });
+
+  it("create_from_template records the creation", async () => {
+    await handleTool("create_from_template", { template_id: "t1", account_ids: ["acc-1"] }, "colleague", "ws-1", { role: "member", approvalRequired: true });
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "new", action: "created", actorId: "colleague" }]);
+  });
+
+  it("delete_post records the delete after the post is gone", async () => {
+    h.job = stored();
+    await handleTool("delete_post", { post_id: "p1" }, "head-of-marketing", "ws-1", { role: "member", approvalRequired: false });
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "p1", action: "deleted", actorId: "head-of-marketing" }]);
+  });
+
+  it("a delete that is refused (another person's post) records nothing", async () => {
+    h.job = stored();
+    await expect(handleTool("delete_post", { post_id: "p1" }, "colleague", "ws-1", { role: "member", approvalRequired: false })).rejects.toThrow();
+    expect(fakeActivity.rows).toHaveLength(0);
+  });
 });
 
 describe("update_post: a quarter that is over", () => {

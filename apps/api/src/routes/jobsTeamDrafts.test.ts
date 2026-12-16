@@ -1,6 +1,7 @@
 // A draft belongs to the workspace, not to the person who uploaded it. A quarter plan is imported by one person (the
 // head of marketing) and kept by the team: when they have other work, a colleague must be able to edit the drafts and
 // send them for review. These tests drive the routes that used to say "You can only edit/submit your own posts".
+import { fakeActivity } from "../lib/fakeActivity.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -27,6 +28,7 @@ vi.mock("../lib/prisma.js", () => {
     });
   return {
     prisma: {
+    postActivity: fakeActivity.table,
       postJob: {
         findFirst: record("findFirst", () => h.job),
         findMany: record("findMany", () => h.jobs),
@@ -133,6 +135,7 @@ beforeEach(() => {
   h.updateError = null;
   emailed.calls = [];
   emailed.fail = false;
+  fakeActivity.reset();
   storage.delete.mockClear();
 });
 
@@ -529,5 +532,76 @@ describe("POST /jobs: with approval on, Marketing saves a draft and sends it for
       expect((await create({ scheduledFor: "2030-01-01T01:00:00.000Z" })).statusCode).toBe(201);
       expect(created()).toMatchObject({ status: "pending" });
     }
+  });
+});
+
+describe("the history of a post: who did what, written by the routes", () => {
+  const rows = (action: string) => fakeActivity.rows.filter((r) => r.action === action) as Array<{ actorId: string; postJobId: string; workspaceId: string; fields: string[]; changes: Record<string, { from: unknown; to: unknown }> | null; note: string | null }>;
+
+  it("an edit records the person, the fields that changed, and the value before and after", async () => {
+    h.job = draft();
+    await patch({ title: "A better title", text: "Caption" }); // the caption is sent with the value it already has
+    expect(rows("edited")).toHaveLength(1);
+    expect(rows("edited")[0]).toMatchObject({ actorId: "colleague", postJobId: "p1", workspaceId: "ws-1", fields: ["title"], changes: { title: { from: "T", to: "A better title" } } });
+  });
+
+  it("a re-save of the same values records nothing", async () => {
+    h.job = draft();
+    await patch({ title: "T", text: "Caption" });
+    expect(fakeActivity.rows).toHaveLength(0);
+  });
+
+  it("a new date, a new comment and a changed channel are recorded as fields too", async () => {
+    h.job = draft();
+    await patch({ scheduledFor: "2030-04-01T01:00:00.000Z", commentText: "First comment", accountIds: ["ckaaaaaaaaaaaaaaaaaaaaaaa"] });
+    const [row] = rows("edited");
+    expect(row.fields.sort()).toEqual(["accounts", "commentText", "scheduledFor"]);
+    expect(row.changes!.scheduledFor).toEqual({ from: "2030-03-07T01:00:00.000Z", to: "2030-04-01T01:00:00.000Z" });
+  });
+
+  it("an edit that is refused (a post in review is read-only for Marketing) records nothing", async () => {
+    h.job = draft({ approvalStatus: "pending" });
+    expect((await patch({ text: "Edited" })).statusCode).toBe(403);
+    expect(fakeActivity.rows).toHaveLength(0);
+  });
+
+  it("opening the Studio (the link to its design) is not an edit", async () => {
+    h.job = draft();
+    await patch({ canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: "ckddddddddddddddddddddddd" });
+    expect(fakeActivity.rows).toHaveLength(0);
+  });
+
+  it("a send for approval records who sent it", async () => {
+    h.job = draft();
+    await submit();
+    expect(fakeActivity.actions("p1")).toEqual(["submitted"]);
+    expect(rows("submitted")[0].actorId).toBe("colleague");
+  });
+
+  it("a bulk send records one row for each post that went, and none for the skipped", async () => {
+    const ids = ["ckaaaaaaaaaaaaaaaaaaaaaaa", "ckbbbbbbbbbbbbbbbbbbbbbbb"];
+    h.jobs = [draft({ id: ids[0] }), draft({ id: ids[1], content: JSON.stringify({ title: "Only a title" }) })];
+    await app.inject({ method: "POST", url: "/jobs/submit-bulk", payload: { ids } });
+    expect(fakeActivity.rows.map((r) => [r.postJobId, r.action])).toEqual([[ids[0], "submitted"]]);
+  });
+
+  it("a bulk send writes its history in ONE insert, however many posts it holds (no query per post)", async () => {
+    const ids = ["ckaaaaaaaaaaaaaaaaaaaaaaa", "ckbbbbbbbbbbbbbbbbbbbbbbb", "ckccccccccccccccccccccccc"];
+    h.jobs = ids.map((id) => draft({ id }));
+    await app.inject({ method: "POST", url: "/jobs/submit-bulk", payload: { ids } });
+    expect(fakeActivity.rows).toHaveLength(3);
+    expect(fakeActivity.inserts).toBe(1);
+  });
+
+  it("a created draft records its author, and a refused create records nothing", async () => {
+    h.role = "member";
+    h.approval = true;
+    const ok = await app.inject({ method: "POST", url: "/jobs", payload: { draft: true, accountIds: ["ckaaaaaaaaaaaaaaaaaaaaaaa"], content: { text: "Caption" } } });
+    expect(ok.statusCode).toBe(201);
+    expect(fakeActivity.actions()).toEqual(["created"]);
+    fakeActivity.reset();
+    const refused = await app.inject({ method: "POST", url: "/jobs", payload: { draft: false, scheduledFor: "2030-01-01T01:00:00.000Z", accountIds: ["ckaaaaaaaaaaaaaaaaaaaaaaa"], content: { text: "Caption" } } });
+    expect(refused.statusCode).toBe(403);
+    expect(fakeActivity.rows).toHaveLength(0);
   });
 });

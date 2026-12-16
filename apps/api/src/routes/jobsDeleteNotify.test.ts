@@ -1,5 +1,6 @@
 // An owner or an admin deleting a post tells Marketing: the author and the sender (once each, never the person who deleted it), with
 // the reason, and the designer of a request that was still with them. The post is gone, so each row carries its own title.
+import { fakeActivity } from "../lib/fakeActivity.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +14,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock("../lib/prisma.js", () => ({
   prisma: {
+    postActivity: fakeActivity.table,
     // the REAL notify runs: it drops a row for the person who did it, which is part of what is tested
     notification: { createMany: vi.fn(async (args: { data: Array<Record<string, unknown>> }) => void h.notified.push(...args.data)) },
     postJob: {
@@ -70,6 +72,7 @@ const bulk = (payload: object) => app.inject({ method: "DELETE", url: "/jobs/bul
 const ID = (n: number) => `c${String(n).padStart(24, "0")}`;
 
 beforeEach(() => {
+  fakeActivity.reset();
   h.role = "admin";
   h.viewer = "dian";
   h.rows = new Map();
@@ -122,6 +125,12 @@ describe("DELETE /jobs/:id by an approver", () => {
     ]);
   });
 
+  it("keeps a history row of the delete (who, and the reason) after the post is gone", async () => {
+    put(post(ID(1)));
+    await del(ID(1), { reason: "Wrong brand colours" });
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: ID(1), action: "deleted", actorId: "dian", note: "Wrong brand colours" }]);
+  });
+
   it("works with no body at all, and then there is no reason", async () => {
     put(post(ID(1)));
     expect((await del(ID(1))).statusCode).toBe(204);
@@ -161,6 +170,13 @@ describe("DELETE /jobs/:id by an approver", () => {
 });
 
 describe("DELETE /jobs/bulk by an approver", () => {
+  it("keeps one history row for each post that was deleted", async () => {
+    put(post(ID(1)), post(ID(2)));
+    await bulk({ ids: [ID(1), ID(2)], reason: "Campaign cancelled" });
+    expect(fakeActivity.rows.map((r) => [r.postJobId, r.action, r.note])).toEqual([[ID(1), "deleted", "Campaign cancelled"], [ID(2), "deleted", "Campaign cancelled"]]);
+    expect(fakeActivity.inserts).toBe(1); // one insert for the whole batch, not one per post
+  });
+
   it("one row per post and person, with the one shared reason; a running post is neither deleted nor announced", async () => {
     put(post(ID(1)), post(ID(2), { userId: "marketing-2", submittedById: "rina" }), post(ID(3), { status: "running" }));
     const res = await bulk({ ids: [ID(1), ID(2), ID(3)], reason: "Campaign cancelled" });

@@ -2,6 +2,7 @@
 // every query so the tests can say "this designer's own, in this workspace" and "a task Marketing sees is the answer, not the draft".
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeActivity } from "../lib/fakeActivity.js";
 
 const h = vi.hoisted(() => ({
   role: "designer" as string | null,
@@ -35,6 +36,7 @@ vi.mock("../lib/prisma.js", () => {
         findFirst: record("dr.findFirst", () => h.task),
         updateMany: record("dr.updateMany", () => ({ count: h.updated })),
       },
+      postActivity: fakeActivity.table,
       user: { findUnique: record("user.findUnique", (args) => ((args as { select: { email?: true } }).select.email ? { email: "rina@x.co" } : { name: "Dewi K." })) },
       $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx),
     },
@@ -62,6 +64,7 @@ afterAll(async () => {
   await app.close();
 });
 beforeEach(() => {
+  fakeActivity.reset();
   h.role = "designer";
   h.calls = [];
   h.task = null;
@@ -206,6 +209,19 @@ describe("PUT /design-tasks/:postId/draft", () => {
 
 describe("POST /design-tasks/:postId/done", () => {
   const done = (body: object = { figmaUrl: LINK, note: "Slide 3 uses the new map" }) => app.inject({ method: "POST", url: "/design-tasks/p1/done", payload: body });
+
+  it("records who answered with the design: the designer, on this post", async () => {
+    h.task = row();
+    await done();
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "p1", action: "design_saved", actorId: "dewi", workspaceId: "ws-1" }]);
+  });
+
+  it("a task answered a moment earlier by someone else (the update matches no row, 409) records nothing", async () => {
+    h.task = row();
+    h.updated = 0;
+    expect((await done()).statusCode).toBe(409);
+    expect(fakeActivity.rows).toHaveLength(0);
+  });
 
   it("locks the task, copies the link to the post, tells Marketing and e-mails them", async () => {
     h.task = row();

@@ -20,6 +20,7 @@ import { checkFigmaLink } from "../lib/figmaCheck.js";
 import { isFigmaDesignUrl } from "../lib/figmaLink.js";
 import { sendDesignDoneEmail } from "../lib/mailer.js";
 import { notify } from "../lib/notifications.js";
+import { logActivity } from "../lib/postActivity.js";
 
 const FORBIDDEN = { error: "My Task is for the design team.", code: "FORBIDDEN" } as const;
 const NOT_FOUND = { error: "Task not found", code: "NOT_FOUND" } as const;
@@ -160,6 +161,8 @@ export async function designTaskRoutes(app: FastifyInstance): Promise<void> {
         return true;
       });
       if (!answered) return reply.status(409).send(TASK_DONE);
+      // the designer filled the post's design link: the history says who
+      await logActivity({ workspaceId: who.workspaceId, postJobId: postId, actorId: who.userId, entries: [{ action: "design_saved" }] });
 
       // Marketing: the person who sent the request, else the post's author
       const recipientId = task.createdById ?? task.postJob.userId;

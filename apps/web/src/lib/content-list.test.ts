@@ -3,6 +3,8 @@ import { CONTENT_STATUS } from "./content-status";
 import {
   LIST_STATUS,
   activityText,
+  historyChange,
+  historyLead,
   approvalLabel,
   boardFooter,
   calendarFooter,
@@ -251,6 +253,44 @@ describe("footerLine", () => {
 
   it("one post is '1 post'", () => {
     expect(footerLine(1, 1, "done", counts({ all: 1, done: 1 }))).toBe("Showing 1 of 1 post");
+  });
+});
+
+describe("the history of a post", () => {
+  const entry = (patch: Record<string, unknown> = {}) => ({ id: "h1", action: "edited", by: "Dewi Kusuma", at: "2026-11-14T02:00:00.000Z", fields: ["title"], changes: { title: { from: "Old", to: "New" } }, note: null, ...patch }) as Parameters<typeof historyLead>[0];
+
+  it("says who did what, by a short name, and a person who is no longer found as 'Someone'", () => {
+    expect(historyLead(entry({ action: "submitted", fields: [], changes: null }))).toBe("Sent for approval by Dewi K.");
+    expect(historyLead(entry({ action: "approved", by: null }))).toBe("Approved by Someone");
+    expect(historyLead(entry({ action: "scheduled" }))).toBe("Scheduled by Dewi K.");
+    expect(historyLead(entry({ action: "created" }))).toBe("Created by Dewi K.");
+    expect(historyLead(entry({ action: "design_saved" }))).toBe("Design saved from the Studio by Dewi K.");
+    expect(historyLead(entry({ action: "deleted" }))).toBe("Deleted by Dewi K.");
+  });
+
+  it("an edit names the fields it changed, in the words of the page", () => {
+    expect(historyLead(entry())).toBe("Edited the title by Dewi K.");
+    expect(historyLead(entry({ fields: ["title", "text", "scheduledFor"] }))).toBe("Edited the title, caption and publishing date by Dewi K.");
+    expect(historyLead(entry({ fields: ["mystery"] }))).toBe("Edited mystery by Dewi K."); // a field this page has no word for keeps its own name
+    expect(historyLead(entry({ fields: ["canvasDesigns", "youtubeTags"] }))).toBe("Edited the design pictures and YouTube tags by Dewi K."); // fields the API and the Studio write
+  });
+
+  it("a send-back and a delete carry their reason", () => {
+    expect(historyLead(entry({ action: "rejected", note: "Fix the hook" }))).toBe("Sent back by Dewi K.: Fix the hook");
+    expect(historyLead(entry({ action: "deleted", note: "Wrong date" }))).toBe("Deleted by Dewi K.: Wrong date");
+  });
+
+  it("a change reads as before and after, text in quotes, an empty value as 'empty', a list by its length", () => {
+    expect(historyChange("title", { from: "Old", to: "New" })).toBe("Title: “Old” → “New”");
+    expect(historyChange("text", { from: null, to: "Hello" })).toBe("Caption: empty → “Hello”");
+    expect(historyChange("mediaUrls", { from: ["/a.png"], to: ["/a.png", "/b.png"] })).toBe("Pictures: 1 → 2");
+    expect(historyChange("scheduledFor", { from: "2030-03-07T01:00:00.000Z", to: "2030-04-01T01:00:00.000Z" })).toBe("Publishing date: 07 Mar 2030, 08:00 → 01 Apr 2030, 08:00");
+  });
+
+  it("a value the page cannot write plainly is not dumped as JSON", () => {
+    expect(historyChange("perAccount", { from: { a: 1 }, to: { a: 2 } })).toBe("Per-channel text: changed");
+    expect(historyChange("canvasDesigns", { from: [{ a: 1 }], to: [{ a: 2 }] })).toBe("Design pictures: changed");
+    expect(historyChange("accounts", { from: ["linkedin"], to: "changed" })).toBe("Channels: changed");
   });
 });
 

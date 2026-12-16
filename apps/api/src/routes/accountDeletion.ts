@@ -105,6 +105,14 @@ async function deleteAccountData(tx: Tx, userId: string): Promise<Deleted> {
   // 4. What is left of theirs, plus everything in the workspaces they own, is deleted (the rule before this change).
   const ownedClause = owned.length ? [{ workspaceId: { in: owned } }] : [];
   const jobsGone: Prisma.PostJobWhereInput = { OR: [{ userId }, ...ownedClause] };
+  // The edit history of the posts that are about to go, and of the workspaces they owned: it has no foreign key, so it would
+  // stay. Done here, after the hand-over (a post handed to an owner is no longer "theirs" and keeps its history) and before the
+  // posts are deleted (this is how the rows are found).
+  await tx.$executeRaw`DELETE FROM "PostActivity" WHERE "workspaceId" = ANY(${owned}::text[])
+    OR "postJobId" IN (SELECT "id" FROM "PostJob" WHERE "userId" = ${userId})`;
+  // What stays (a post handed to an owner): the person's name comes off it, and the reasons they wrote (a send-back note, a delete
+  // reason) are erased, like the review notes of step 8.
+  await tx.$executeRaw`UPDATE "PostActivity" SET "actorId" = NULL, "note" = NULL WHERE "actorId" = ${userId}`;
   const accountsGone: Prisma.AccountWhereInput = { OR: [{ userId }, ...ownedClause] };
   const doomedAccounts = await tx.account.findMany({ where: accountsGone, select: { id: true, avatarUrl: true } });
   if (doomedAccounts.length) {

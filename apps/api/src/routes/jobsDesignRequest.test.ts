@@ -1,6 +1,7 @@
 // What a design request and the new content keys (format, designFigmaUrl, canvas) change in routes/jobs.ts:
 // a post whose design is with the designer cannot be sent on, and an edit keeps every key it does not send.
 // Same fake database as jobsTeamDrafts.test.ts.
+import { fakeActivity } from "../lib/fakeActivity.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -23,6 +24,7 @@ vi.mock("../lib/prisma.js", () => {
     });
   return {
     prisma: {
+    postActivity: fakeActivity.table,
       postJob: {
         findFirst: record("findFirst", () => h.job),
         findMany: record("findMany", () => h.jobs),

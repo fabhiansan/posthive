@@ -1,6 +1,7 @@
 // Submit for Review (Step 5): the immutable snapshot and its platform files, the lock, resubmission history, and the
 // decision the admin gives the snapshot. Prisma is a small stateful fake; the Upload lock protocol runs on
 // lib/fakeUploads.ts.
+import { fakeActivity } from "../lib/fakeActivity.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -75,6 +76,7 @@ vi.mock("../lib/prisma.js", () => {
   });
   const why = (where: { status?: string }) => where.status;
   return {    prisma: {
+    postActivity: fakeActivity.table,
       workspace: { findUnique: async () => ({ approvalRequired: h.approvalRequired }) },
       postJob: {
         findFirst: async ({ where }: { where: { id: string; workspaceId: string } }) => {

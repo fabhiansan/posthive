@@ -14,6 +14,7 @@ import { attachUploads, lockForCopy, lockUploads, MediaUnavailable, mediaProblem
 import { contentMediaUrls, mediaUrlList } from "../lib/mediaUrl.js";
 import { canvasDesignMetadataProblem, designImageProblems, designsOfContent, isCanvasDesignUploadPath, pruneDesigns } from "../lib/designImage.js";
 import { deletionRows, notify } from "../lib/notifications.js";
+import { editEntry, logActivity, promotionAction } from "../lib/postActivity.js";
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
 
 const preHandler = [withApiKey];
@@ -171,6 +172,7 @@ export async function publicApiRoutes(
     }
 
     if (!staysDraft) await schedulePostJob(job.id, scheduledFor!);
+    await logActivity({ workspaceId, postJobId: job.id, actorId: userId, entries: [{ action: "created" }] });
 
     return reply.status(201).send({
       id: job.id,
@@ -386,6 +388,7 @@ export async function publicApiRoutes(
     const metadataProblem = canvasDesignMetadataProblem(finalContent);
     if (metadataProblem) return reply.status(409).send({ error: metadataProblem, code: "DESIGN_METADATA_REQUIRED" });
     const finalPlatforms = nextPlatforms ?? job.targets.map((t) => t.account.platform);
+    const finalPlatformsBefore = job.targets.map((t) => t.account.platform);
     const designProblems = designImageProblems(finalContent, finalPlatforms);
     if (designProblems.length > 0)
       return reply.status(409).send({ error: designProblems.join(" "), code: "DESIGN_IMAGE_INCOMPATIBLE", problems: designProblems });
@@ -438,6 +441,24 @@ export async function publicApiRoutes(
       await schedulePostJob(id, new Date(body.scheduledFor));
     }
 
+    // who edited what: the content keys that changed (from and to), the date, the first comment and the channels
+    const contentOf = (json: string): Record<string, unknown> => { try { return JSON.parse(json) as Record<string, unknown>; } catch { return {}; } };
+    const keys = ["text", "mediaUrls", "altTexts", "mediaType", "youtubeType", "perAccount"];
+    const nowContent = contentOf(updated.content);
+    const wasContent = contentOf(job.content);
+    await logActivity({
+      workspaceId,
+      postJobId: id,
+      actorId: userId,
+      entries: [editEntry({
+        before: wasContent,
+        after: Object.fromEntries(keys.filter((k) => k in nowContent || k in wasContent).map((k) => [k, nowContent[k]])),
+        scheduledFor: body.scheduledFor !== undefined ? { from: job.scheduledFor, to: updated.scheduledFor } : undefined,
+        commentText: body.commentText !== undefined ? { from: job.commentText, to: updated.commentText } : undefined,
+        accounts: nextAccountIds !== undefined ? { from: finalPlatformsBefore, changed: true } : undefined,
+      })],
+    });
+
     const parsed = JSON.parse(updated.content);
     return reply.send({
       id: updated.id,
@@ -471,6 +492,7 @@ export async function publicApiRoutes(
     }
 
     await prisma.postJob.delete({ where: { id } });
+    await logActivity({ workspaceId, postJobId: id, actorId: userId, entries: [{ action: "deleted" }] });
     // An approver's key deletes Marketing's post: Marketing is told, as in the app
     if (isManageRole(role)) await notify(deletionRows(workspaceId, userId, job, null));
     return reply.send({ ok: true });
@@ -517,6 +539,7 @@ export async function publicApiRoutes(
       },
     });
     await schedulePostJob(updated.id, scheduledFor);
+    await logActivity({ workspaceId, postJobId: updated.id, actorId: req.apiKeyUser!.id, entries: [{ action: promotionAction(job.approvalStatus) }] });
     if (job.approvalStatus === "pending") {
       await notify([{ workspaceId, userId: job.submittedById ?? job.userId, kind: "post_approved", postJobId: updated.id, actorId: req.apiKeyUser!.id }]);
     }
@@ -573,6 +596,7 @@ export async function publicApiRoutes(
       throw err;
     }
 
+    await logActivity({ workspaceId, postJobId: duplicate.id, actorId: userId, entries: [{ action: "created" }] });
     return reply.status(201).send({
       id: duplicate.id,
       status: duplicate.status,
@@ -676,6 +700,7 @@ export async function publicApiRoutes(
     });
 
     if (!staysDraft) await schedulePostJob(job.id, scheduledFor);
+    await logActivity({ workspaceId, postJobId: job.id, actorId: userId, entries: [{ action: "created" }] });
 
     return reply.status(201).send({
       id: job.id,

@@ -1,6 +1,7 @@
 // Who schedules, deletes and retries, by the workspace's approval switch. With approval ON the approvers only approve or
 // reject (the Content List is read-only for them) and Marketing never schedules. With approval OFF there is nobody to
 // approve, so Marketing schedules a saved draft itself (the editor's Schedule Post after the Studio).
+import { fakeActivity } from "../lib/fakeActivity.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -20,6 +21,7 @@ vi.mock("../lib/prisma.js", () => {
   };
   return {
     prisma: {
+    postActivity: fakeActivity.table,
       postJob: {
         findFirst: vi.fn(async (args: { where: { id: string } }) => h.rows.get(args.where.id) ?? null),
         findMany: vi.fn(async (args: { where: { id: { in: string[] } } }) => args.where.id.in.flatMap((id) => (h.rows.has(id) ? [h.rows.get(id)] : []))),
@@ -90,6 +92,7 @@ const draft = (patch: Record<string, unknown> = {}) => ({
 const schedule = () => app.inject({ method: "POST", url: "/jobs/p1/schedule", payload: { scheduledFor: FUTURE.toISOString() } });
 
 beforeEach(() => {
+  fakeActivity.reset();
   h.role = "member";
   h.approval = false;
   h.rows = new Map([["p1", draft()]]);
@@ -107,10 +110,24 @@ describe("POST /jobs/:id/schedule by Marketing", () => {
     expect(h.scheduled).toHaveLength(1);
   });
 
+  it("records it as scheduled, not approved: with approval off nobody approved anything", async () => {
+    await schedule();
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "p1", action: "scheduled", actorId: "rina" }]);
+  });
+
+  it("an admin's approval of a post that was in review is recorded as approved", async () => {
+    h.role = "admin";
+    h.approval = true;
+    h.rows.set("p1", draft({ approvalStatus: "pending", submittedById: "rina" }));
+    await schedule();
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "p1", action: "approved", actorId: "rina" }]);
+  });
+
   it("with approval on is refused: Marketing sends for approval, the admin's approval schedules", async () => {
     h.approval = true;
     expect((await schedule()).statusCode).toBe(403);
     expect(h.scheduled).toEqual([]);
+    expect(fakeActivity.rows).toHaveLength(0); // a refused approval leaves no history
   });
 
   it("a post in review is not Marketing's to schedule, even with approval switched off since", async () => {

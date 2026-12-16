@@ -15,6 +15,9 @@ const h = vi.hoisted(() => ({
   job: null as unknown,
   next: null as unknown,
   prev: null as unknown,
+  /** the history rows the fake table holds, newest first as the route asks for them */
+  history: [] as Array<Record<string, unknown>>,
+  users: [] as Array<{ id: string; name: string }>,
 }));
 
 vi.mock("../lib/prisma.js", () => {
@@ -41,6 +44,8 @@ vi.mock("../lib/prisma.js", () => {
         count: record("count", () => h.planCount),
       },
       contentPlan: { findFirst: record("plan", () => h.plan) },
+      postActivity: { findMany: record("history", () => h.history) },
+      user: { findMany: record("users", () => h.users) },
     },
   };
 });
@@ -66,6 +71,8 @@ afterAll(async () => {
   await app.close();
 });
 beforeEach(() => {
+  h.history = [];
+  h.users = [];
   h.role = "member";
   h.calls = [];
   h.groups = [];
@@ -383,6 +390,58 @@ const detailRow = (patch: Record<string, unknown> = {}) => ({
   user: { name: "Putri" },
   targets: [],
   ...patch,
+});
+
+describe("GET /jobs/:id/detail: the history of the post", () => {
+  const row = (patch: Record<string, unknown> = {}) => ({ id: "h1", action: "edited", actorId: "user-2", fields: ["title"], changes: { title: { from: "a", to: "b" } }, note: null, createdAt: new Date("2030-03-01T02:00:00Z"), ...patch });
+  const detail = async () => (await app.inject({ method: "GET", url: "/jobs/p1/detail" })).json();
+
+  it("is oldest first, names who did it, and says what an edit changed", async () => {
+    h.job = detailRow();
+    h.users = [{ id: "user-2", name: "Dewi Kusuma" }];
+    h.history = [row({ id: "h2", action: "submitted", fields: [], changes: null, createdAt: new Date("2030-03-02T02:00:00Z") }), row()]; // newest first, as asked
+    expect((await detail()).history).toEqual([
+      { id: "h1", action: "edited", by: "Dewi Kusuma", at: "2030-03-01T02:00:00.000Z", fields: ["title"], changes: { title: { from: "a", to: "b" } }, note: null },
+      { id: "h2", action: "submitted", by: "Dewi Kusuma", at: "2030-03-02T02:00:00.000Z", fields: [], changes: null, note: null },
+    ]);
+  });
+
+  it("is asked for this post in this workspace only, newest 100", async () => {
+    h.job = detailRow();
+    await detail();
+    expect(call("history")[0].args).toMatchObject({ where: { postJobId: "p1", workspaceId: "ws-1" }, orderBy: { createdAt: "desc" }, take: 100 });
+  });
+
+  it.each(["owner", "admin", "member"])("%s sees it", async (role) => {
+    h.role = role;
+    h.job = detailRow({ userId: "user-1" });
+    expect(Array.isArray((await detail()).history)).toBe(true);
+  });
+
+  it("the design team does not get it, and nothing is read for them (G9)", async () => {
+    h.role = "designer";
+    h.job = detailRow({ status: "pending" });
+    const json = await detail();
+    expect(json).not.toHaveProperty("history");
+    expect(call("history")).toHaveLength(0);
+    expect(call("users")).toHaveLength(0);
+  });
+
+  it("a person who has left shows as a name that is no longer found, not as an error", async () => {
+    h.job = detailRow();
+    h.users = [];
+    h.history = [row({ actorId: "gone" }), row({ id: "h3", actorId: null, action: "approved", fields: [], changes: null })];
+    expect((await detail()).history.map((e: { by: string | null }) => e.by)).toEqual([null, null]);
+  });
+
+  it("a history that cannot be read does not break the drawer", async () => {
+    h.job = detailRow();
+    const { prisma } = await import("../lib/prisma.js");
+    vi.mocked(prisma.postActivity.findMany).mockRejectedValueOnce(new Error("db down"));
+    const res = await app.inject({ method: "GET", url: "/jobs/p1/detail" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().history).toEqual([]);
+  });
 });
 
 describe("GET /jobs/:id/detail", () => {

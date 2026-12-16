@@ -233,6 +233,33 @@ describe("DELETE /user: other people's workspaces", () => {
     expect(handOver).toBeLessThan(h.log.indexOf("postJob.deleteMany"));
   });
 
+  it("deletes the history of the posts that go and of the workspaces they owned, BEFORE those posts are gone; a handed-over post keeps its history", async () => {
+    memberOf(); // a shared workspace too, so a hand-over really happens first
+    await del({ password: "right-password" });
+    const gone = rawWith('DELETE FROM "PostActivity"')!;
+    expect(gone).toBeTruthy();
+    expect(gone.sql).toContain('"workspaceId" = ANY(');
+    expect(gone.sql).toContain('FROM "PostJob"'); // the posts that are about to be deleted, found while they still exist
+    expect(gone.values).toContainEqual(["own"]); // only the owned workspace: not wA / wB, where the posts were handed over
+    expect(gone.values).toContain("me");
+    const at = h.log.findIndex((l) => l.startsWith('sql: DELETE FROM "PostActivity"'));
+    expect(at).toBeGreaterThan(-1);
+    expect(at).toBeLessThan(h.log.indexOf("postJob.deleteMany"));
+    // after the hand-over (a post handed to an owner is no longer "userId = me", so its history is not found and stays)
+    const handOver = h.log.findIndex((l) => l.startsWith('sql: UPDATE "PostJob" p SET'));
+    expect(handOver).toBeGreaterThan(-1); // it happened
+    expect(at).toBeGreaterThan(handOver);
+  });
+
+  it("takes the person's name off the history rows that stay, and erases the reasons they wrote", async () => {
+    await del({ password: "right-password" });
+    const scrub = rawWith('UPDATE "PostActivity"')!;
+    expect(scrub).toBeTruthy();
+    expect(scrub.sql).toContain('"actorId" = NULL');
+    expect(scrub.sql).toContain('"note" = NULL');
+    expect(scrub.values).toEqual(["me"]);
+  });
+
   it("with no shared workspace there is no hand-over at all", async () => {
     h.memberships = [{ workspaceId: "own", role: "owner" }];
     await del({ password: "right-password" });

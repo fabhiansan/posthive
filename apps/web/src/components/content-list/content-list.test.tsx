@@ -478,6 +478,30 @@ describe("ContentDrawer", () => {
     expect(screen.getByText("Content information")).toBeTruthy();
   });
 
+  describe("History: who changed what and when", () => {
+    const row = (patch: Record<string, unknown> = {}) => ({ id: "h1", action: "edited", by: "Dewi Kusuma", at: "2026-11-14T02:00:00.000Z", fields: ["title"], changes: { title: { from: "Old", to: "New" } }, note: null, ...patch });
+
+    it("lists the changes newest first, with the person, the time and the field from and to", async () => {
+      await open(detail({ history: [row({ id: "h1" }), row({ id: "h2", action: "submitted", fields: [], changes: null, at: "2026-11-15T03:00:00.000Z" })] as never }));
+      const section = screen.getByRole("heading", { name: "History" }).closest("section")!;
+      const items = within(section).getAllByRole("listitem").filter((li) => li.parentElement?.tagName === "OL");
+      expect(items[0].textContent).toContain("Sent for approval by Dewi K.");
+      expect(items[1].textContent).toContain("Edited the title by Dewi K.");
+      expect(items[1].textContent).toContain("Title: “Old” → “New”");
+      expect(items[1].textContent).toContain("14 Nov 2026");
+    });
+
+    it("says so when nothing was recorded yet", async () => {
+      await open(detail({ history: [] as never }));
+      expect(screen.getByText("No change has been recorded for this post yet.")).toBeTruthy();
+    });
+
+    it("has no History section when the server sent none (the design team's view)", async () => {
+      await open(detail());
+      expect(screen.queryByRole("heading", { name: "History" })).toBeNull();
+    });
+  });
+
   /** The buttons of the footer, by name. */
   const buttons = () => within(screen.getByRole("dialog").querySelector("footer")!).queryAllByRole("button").map((b) => b.textContent);
   const lacking: PostDetail["missing"] = ["accounts", "media"];

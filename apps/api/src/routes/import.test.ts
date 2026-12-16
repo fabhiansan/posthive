@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import multipart from "@fastify/multipart";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeActivity } from "../lib/fakeActivity.js";
 
 const h = vi.hoisted(() => ({
   accounts: [] as Array<{ id: string; platform: string; displayName: string }>,
@@ -21,6 +22,7 @@ vi.mock("../lib/prisma.js", () => ({
         return { id: "plan-1" };
       }),
     },
+    postActivity: fakeActivity.table,
     postJob: {
       findMany: vi.fn(async () => h.taken),
       create: vi.fn(async (args: unknown) => {
@@ -72,6 +74,7 @@ beforeEach(() => {
   h.taken = [];
   h.created = [];
   h.plans = [];
+  fakeActivity.reset();
 });
 
 const post = (url: string, file: { name: string; text: string }, fields?: Record<string, string>) =>
@@ -183,6 +186,18 @@ describe("POST /jobs/import/commit", () => {
     expect(res.statusCode).toBe(201);
     expect(res.json().summary).toEqual({ totalRows: 2, created: 2 });
     expect(h.created).toHaveLength(2);
+  });
+
+  it("records every imported post as created by the importer, in ONE insert", async () => {
+    const res = await post("/jobs/import/commit", own, { include: "[2,3]" });
+    expect(res.statusCode).toBe(201);
+    expect(fakeActivity.rows.map((r) => [r.postJobId, r.action, r.actorId, r.workspaceId])).toEqual([["job-1", "created", "user-1", "ws-1"], ["job-2", "created", "user-1", "ws-1"]]);
+    expect(fakeActivity.inserts).toBe(1);
+  });
+
+  it("an import that saved nothing (refused) records nothing", async () => {
+    await post("/jobs/import/commit", own, { include: "[]" });
+    expect(fakeActivity.rows).toHaveLength(0);
   });
 
   it("saves the plan with the name Marketing typed, the file and the importer, and points every post at it", async () => {

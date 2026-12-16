@@ -30,6 +30,7 @@ import {
   type RowErrors,
 } from "../lib/import/reviewRows.js";
 import { MAX_XLSX_SCAN_COLUMNS, XlsxParseError, parsePlanningXlsx } from "../lib/import/planningXlsx.js";
+import { logActivityFor } from "../lib/postActivity.js";
 
 class ImportUploadError extends Error {
   readonly statusCode: number;
@@ -484,6 +485,9 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
           if (clashes.length === 0) throw error;
           return refuse(clashes, 409);
         }
+
+        // one history row for each imported post, in one insert (a plan holds up to hundreds of them)
+        await logActivityFor({ workspaceId, postJobIds: created.map((c) => c.id), actorId: userId, entries: [{ action: "created" }] });
 
         return reply.status(201).send({
           summary: { totalRows: parsed.totalDataRows, created: created.length },

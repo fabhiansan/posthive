@@ -16,6 +16,7 @@ import type { StorageAdapter } from "./storage.js";
 import { sendCleanupSummaryEmail } from "./mailer.js";
 import { releaseMedia } from "./mediaDelete.js";
 import { contentMediaUrls } from "./mediaUrl.js";
+import { purgeOldActivity } from "./postActivity.js";
 
 let storageAdapter: StorageAdapter | null = null;
 export function setCleanupStorage(s: StorageAdapter): void { storageAdapter = s; }
@@ -28,6 +29,10 @@ async function runCleanup(): Promise<void> {
 
   const cut30d = new Date(now - 30 * 24 * 60 * 60 * 1000);
   const cut7d  = new Date(now -  7 * 24 * 60 * 60 * 1000);
+
+  // The edit history of posts, a year (never throws: a failure here must not stop the rest of the cleanup)
+  const historyPurged = await purgeOldActivity(now);
+  if (historyPurged > 0) console.log(`[cleanup-cron] post history: ${historyPurged} row(s) older than a year deleted`);
 
   // Auth sessions past their absolute expiry. Never by idle time: a session has no idle limit, only the 7-day cap.
   await prisma.authSession.deleteMany({ where: { expiresAt: { lt: new Date(now) } } });

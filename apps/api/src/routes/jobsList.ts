@@ -6,6 +6,7 @@ import { bucketJobCounts, jobFilterWhere, type JobCounts } from "../lib/jobFilte
 import { CALENDAR_LIMIT, MAX_CALENDAR_DAYS, QUARTER_LIMIT, addDays, isDateKey, rangeWhere, wibStart } from "../lib/dashboardData.js";
 import { LIST_PAGE_MAX, LIST_PAGE_SIZE, toDetail, toListItem } from "../lib/contentList.js";
 import { isQuarterKey, quarterCounts, quarterKey, quarterWhere, type QuarterKey } from "../lib/quarter.js";
+import { historyOf } from "../lib/postActivity.js";
 
 const LIST_SELECT = {
   id: true,
@@ -186,7 +187,8 @@ export async function jobsListRoutes(app: FastifyInstance): Promise<void> {
       if (!job || !isDraftVisibleTo(role, userId, job)) return reply.status(404).send({ error: "Job not found" });
       // `mine`: the server lets a person delete or retry only their own post (an admin any), so the drawer offers those
       // only on posts that are theirs. Editing and submitting a draft is open to the team: it is not about who made it.
-      return reply.send({ ...toDetail(job), mine: job.userId === userId });
+      const history = await historyOf(role, workspaceId, id);
+      return reply.send({ ...toDetail(job), mine: job.userId === userId, ...(history ? { history } : {}) });
     },
   );
 }

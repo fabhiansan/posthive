@@ -32,6 +32,7 @@ import { promoteRefusal } from "../lib/promoteGate.js";
 import { withoutCanvasKeys } from "../lib/jobEditRules.js";
 import { canvasDesignMetadataProblem, designImageProblems, isCanvasDesignUploadPath } from "../lib/designImage.js";
 import { deletionRows, notify } from "../lib/notifications.js";
+import { editEntry, logActivity, promotionAction } from "../lib/postActivity.js";
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
 
 async function withMcpGate(req: FastifyRequest, reply: FastifyReply): Promise<void> {
@@ -494,6 +495,7 @@ export async function handleTool(
       }));
 
       if (!isDraft) await schedulePostJob(job.id, scheduledFor);
+      await logActivity({ workspaceId, postJobId: job.id, actorId: userId, entries: [{ action: "created" }] });
 
       return ok({
         id: job.id,
@@ -622,6 +624,7 @@ export async function handleTool(
         },
       });
       await schedulePostJob(updated.id, scheduledFor);
+      await logActivity({ workspaceId, postJobId: updated.id, actorId: userId, entries: [{ action: promotionAction(job.approvalStatus) }] });
       if (job.approvalStatus === "pending") {
         await notify([{ workspaceId, userId: job.submittedById ?? job.userId, kind: "post_approved", postJobId: updated.id, actorId: userId }]);
       }
@@ -703,6 +706,20 @@ export async function handleTool(
           },
         }),
       );
+      const contentOf = (json: string): Record<string, unknown> => { try { return JSON.parse(json) as Record<string, unknown>; } catch { return {}; } };
+      const wasContent = contentOf(job.content);
+      const nowContent = contentOf(finalContent);
+      await logActivity({
+        workspaceId,
+        postJobId: postId,
+        actorId: userId,
+        entries: [editEntry({
+          before: wasContent,
+          after: Object.fromEntries(["text", "perAccount"].filter((k) => k in nowContent || k in wasContent).map((k) => [k, nowContent[k]])),
+          scheduledFor: updateData.scheduledFor ? { from: job.scheduledFor, to: updateData.scheduledFor as Date } : undefined,
+          commentText: updateData.commentText !== undefined ? { from: job.commentText, to: (updateData.commentText as string | null) || null } : undefined,
+        })],
+      });
       return ok({ id: updated.id, status: updated.status, scheduledFor: updated.scheduledFor });
     }
 
@@ -741,6 +758,7 @@ export async function handleTool(
           }),
       );
 
+      await logActivity({ workspaceId, postJobId: duplicate.id, actorId: userId, entries: [{ action: "created" }] });
       return ok({
         id: duplicate.id,
         status: duplicate.status,
@@ -767,6 +785,7 @@ export async function handleTool(
         throw new Error("You can only delete your own posts.");
       }
       await prisma.postJob.delete({ where: { id: postId } });
+      await logActivity({ workspaceId, postJobId: postId, actorId: userId, entries: [{ action: "deleted" }] });
       if (isManageRole(ctx.role)) await notify(deletionRows(workspaceId, userId, job, null));
       return ok({ ok: true, deleted: postId });
     }
@@ -846,6 +865,7 @@ export async function handleTool(
       });
 
       if (!isDraft) await schedulePostJob(job.id, scheduledFor);
+      await logActivity({ workspaceId, postJobId: job.id, actorId: userId, entries: [{ action: "created" }] });
 
       return ok({
         id: job.id,

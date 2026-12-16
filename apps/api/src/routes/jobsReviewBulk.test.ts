@@ -1,5 +1,6 @@
 // POST /jobs/review-bulk: the approver answers many posts at once. Each post is answered on its own with the rules of the
 // single routes; one that cannot be approved is reported, never pushed through. Same fake database as jobsDesignRequest.test.ts.
+import { fakeActivity } from "../lib/fakeActivity.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -33,6 +34,7 @@ vi.mock("../lib/prisma.js", () => {
   };
   return {
     prisma: {
+    postActivity: fakeActivity.table,
       postJob: {
         // the bulk route's one read of every id, then each post's own read
         findMany: record("findMany", (args) => {
@@ -98,6 +100,7 @@ const post = (id: string, patch: Record<string, unknown> = {}) => ({
 });
 
 beforeEach(() => {
+  fakeActivity.reset();
   h.role = "admin";
   h.rows = new Map();
   h.calls = [];
@@ -155,6 +158,12 @@ describe("approve", () => {
       { workspaceId: "ws-1", userId: "rina", kind: "post_approved", postJobId: "p1", actorId: "dian" },
       { workspaceId: "ws-1", userId: "budi", kind: "post_approved", postJobId: "p2", actorId: "dian" },
     ]);
+  });
+
+  it("records who approved each post that was scheduled, and nothing for one that was skipped", async () => {
+    put(post("p1"), post("p2", { scheduledFor: PAST }));
+    await bulk({ ids: ["p1", "p2"], action: "approve" });
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "p1", action: "approved", actorId: "dian" }]);
   });
 
   it("a post whose date has passed is skipped, never moved to now, and the others still go", async () => {
@@ -223,6 +232,12 @@ describe("reject", () => {
     ]);
     expect(h.notified.map((n) => (n as { userId: string; kind: string }).kind)).toEqual(["post_sent_back", "post_sent_back"]);
     expect(h.scheduled).toHaveLength(0); // sending back never queues a publish
+  });
+
+  it("records who sent each post back, with the note, and nothing for a post that was skipped", async () => {
+    put(post("p1"), post("p2", { approvalStatus: "rejected" }));
+    await bulk({ ids: ["p1", "p2"], action: "reject", note: "Fix the timeline" });
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "p1", action: "rejected", actorId: "dian", note: "Fix the timeline", workspaceId: "ws-1" }]);
   });
 
   it("a date that has passed is no reason to refuse a reject", async () => {

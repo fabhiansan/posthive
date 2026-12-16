@@ -33,6 +33,7 @@ import { canvasDesignMetadataProblem, designImageProblems, designsOfContent, isC
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
 import { DELETE_REASON_MAX, deletionRows, notify, notifyAdmins } from "../lib/notifications.js";
 import { emailAdminsReviewSubmitted } from "../lib/reviewEmail.js";
+import { editEntry, logActivity, logActivityFor, promotionAction } from "../lib/postActivity.js";
 
 // The approved Canvas designs on a post (T7): only the id of the approved submission and the picture's address are read from the client.
 // What is stored (and the size in bytes) comes from the server's own records, see lib/canvasDesigns.ts. It is NOT in CONTENT_KEYS: PATCH
@@ -216,6 +217,7 @@ async function approvePost(userId: string, workspaceId: string, role: string | n
   if (!updated) return ALREADY_ANSWERED;
 
   await schedulePostJob(id, scheduledFor);
+  await logActivity({ workspaceId, postJobId: id, actorId: userId, entries: [{ action: promotionAction(job.approvalStatus) }] });
   // approving a post that was in review answers the person who sent it
   if (job.approvalStatus === "pending") {
     await notify([{ workspaceId, userId: job.submittedById ?? job.userId, kind: "post_approved", postJobId: id, actorId: userId }]);
@@ -253,6 +255,7 @@ async function rejectPost(userId: string, workspaceId: string, id: string, note:
     throw err;
   });
   if (!updated) return ALREADY_ANSWERED;
+  await logActivity({ workspaceId, postJobId: id, actorId: userId, entries: [{ action: "rejected", note }] });
   await notify([{ workspaceId, userId: job.submittedById ?? job.userId, kind: "post_sent_back", postJobId: id, actorId: userId }]);
   return { job: updated };
 }
@@ -394,6 +397,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     if (!draft) {
       await schedulePostJob(job.id, new Date(scheduledFor!));
     }
+    await logActivity({ workspaceId, postJobId: job.id, actorId: userId, entries: [{ action: "created" }] });
 
     return reply.status(201).send(job);
   });
@@ -783,6 +787,23 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       }
     }
 
+    // The history of this edit: the content keys that changed (from and to), the date, the comment and the channels. Written
+    // after the edit succeeded, from the content as it was read before (`current`) and as it is now.
+    const after = (() => { try { return JSON.parse(updated.content) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } })();
+    const keys = [...Object.keys(changes), ...(typeChanged ? ["pillar", "category"] : [])];
+    await logActivity({
+      workspaceId,
+      postJobId: id,
+      actorId: userId,
+      entries: [editEntry({
+        before: current,
+        after: Object.fromEntries(keys.map((k) => [k, after[k]])),
+        scheduledFor: body.data.scheduledFor ? { from: job.scheduledFor, to: new Date(body.data.scheduledFor) } : undefined,
+        commentText: body.data.commentText !== undefined ? { from: job.commentText, to: body.data.commentText || null } : undefined,
+        accounts: { from: job.targets.map((t) => t.account?.platform ?? t.accountId), changed: accountsChanged },
+      })],
+    });
+
     if (body.data.scheduledFor) {
       const blocked = await enforcePlan(userId, workspaceId, "scheduling");
       if (blocked) return reply.status(402).send(blocked);
@@ -1011,6 +1032,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
         });
         return { updated, submission };
       }, { timeout: 30_000 });
+      await logActivity({ workspaceId, postJobId: id, actorId: userId, entries: [{ action: "submitted" }] });
       await notifyAdmins(workspaceId, "review_submitted", [id], userId);
       void emailAdminsReviewSubmitted(workspaceId, [id], userId); // the nudge: never awaited, never fails the send
       return reply.send({ ...updated, submission });
@@ -1074,6 +1096,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
         where: { id: { in: submit }, workspaceId, status: "draft", OR: SUBMITTABLE, ...NOT_IN_DESIGN },
         data: { approvalStatus: "pending", reviewNote: null, reviewedByUserId: null, reviewedAt: null, ...nextSubmission(userId) },
       });
+      await logActivityFor({ workspaceId, postJobIds: submit, actorId: userId, entries: [{ action: "submitted" }] });
       await notifyAdmins(workspaceId, "review_submitted", submit, userId);
       void emailAdminsReviewSubmitted(workspaceId, submit, userId); // one e-mail per admin for the whole batch
     }
@@ -1159,6 +1182,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
 
     // Targets are deleted automatically via onDelete: Cascade
     await prisma.postJob.delete({ where: { id } });
+    await logActivity({ workspaceId, postJobId: id, actorId: userId, entries: [{ action: "deleted", note: reason.data.reason ?? null }] });
 
     // An approver deleted it: Marketing (and a designer still on it) are told, with the reason. Never the person's own delete.
     if (isManageRole(role)) await notify(deletionRows(workspaceId, userId, job, reason.data.reason ?? null));
@@ -1222,6 +1246,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
 
     // Bulk delete — targets cascade
     const { count } = await prisma.postJob.deleteMany({ where: { id: { in: deletableIds } } });
+    await logActivityFor({ workspaceId, postJobIds: deletableIds, actorId: userId, entries: [{ action: "deleted", note: reason ?? null }] });
 
     // An approver deleted these: each author and sender is told, with the one shared reason
     if (isAdmin) await notify(jobs.filter((j) => deletableIds.includes(j.id)).flatMap((j) => deletionRows(workspaceId, userId, j, reason ?? null)));

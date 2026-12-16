@@ -85,6 +85,8 @@ export interface PostDetail extends ListItem {
   reviewNote: string | null;
   source: { fileName: string; importedAt: string } | null;
   activity: ActivityEntry[];
+  /** Who changed what and when (owner, admin and Marketing only; the design team gets none). */
+  history?: HistoryEntry[];
   /** The viewer made this post. */
   mine: boolean;
   /** What the post still lacks before it can be sent for review (the server's own rule); empty = complete. */
@@ -441,6 +443,84 @@ export function longDate(iso: string): string {
   const d = new Date(iso);
   const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Jakarta", weekday: "short" }).format(d);
   return `${weekday}, ${formatPlanDate(wibDateKey(d))}`;
+}
+
+// ── The history of a post (the server's PostActivity) ────────────────────────
+
+/** One row of the history, as GET /jobs/:id/detail sends it (oldest first). */
+export interface HistoryEntry {
+  id: string;
+  action: string;
+  /** The person's name; null when it is not found (the person left). */
+  by: string | null;
+  at: string;
+  fields: string[];
+  changes: Record<string, { from: unknown; to: unknown }> | null;
+  note: string | null;
+}
+
+/** What each field is called on the Edit Content page. A field this table does not know keeps its own name. */
+const FIELD_WORDS: Record<string, string> = {
+  title: "title",
+  text: "caption",
+  commentText: "first comment",
+  pillar: "pillar",
+  category: "category",
+  format: "format",
+  mediaUrls: "pictures",
+  scheduledFor: "publishing date",
+  accounts: "channels",
+  designFigmaUrl: "design link",
+  designCopy: "design copy link",
+  assetNotes: "asset link",
+  perAccount: "per-channel text",
+  canvasDesigns: "design pictures",
+  youtubeTags: "YouTube tags",
+};
+const FIELD_TITLES: Record<string, string> = { ...FIELD_WORDS, mediaUrls: "Pictures", text: "Caption" };
+const fieldWord = (f: string) => FIELD_WORDS[f] ?? f;
+
+const ACTION_WORDS: Record<string, string> = {
+  created: "Created",
+  submitted: "Sent for approval",
+  approved: "Approved",
+  scheduled: "Scheduled",
+  rejected: "Sent back",
+  design_saved: "Design saved from the Studio",
+  deleted: "Deleted",
+};
+
+/** The sentence of one row: "Edited the title and caption by Dewi K.", "Sent back by Dewi K.: Fix the hook". */
+export function historyLead(e: HistoryEntry): string {
+  const who = e.by ? shortName(e.by) : "Someone";
+  const known = e.fields.every((f) => f in FIELD_WORDS);
+  const edited = e.fields.length === 0 ? "the post" : `${known ? "the " : ""}${listWords(e.fields.map(fieldWord))}`;
+  const lead = e.action === "edited" ? `Edited ${edited} by ${who}` : `${ACTION_WORDS[e.action] ?? e.action} by ${who}`;
+  return e.note ? `${lead}: ${e.note}` : lead;
+}
+
+const listWords = (words: string[]) => (words.length <= 1 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`);
+
+const isDateField = (f: string) => f === "scheduledFor";
+
+/** A value written plainly: text in quotes, a list by its length, a date in WIB, nothing as "empty". */
+function plain(field: string, v: unknown): string | null {
+  if (v === null || v === undefined || v === "") return "empty";
+  if (typeof v === "string") {
+    if (isDateField(field) && !Number.isNaN(Date.parse(v))) return `${formatPlanDate(wibDateKey(new Date(v)))}, ${formatTime(new Date(v))}`;
+    return `“${v}”`;
+  }
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  if (Array.isArray(v) && v.every((x) => typeof x === "string" || typeof x === "number")) return String(v.length);
+  return null; // an object or a mixed list: not dumped as JSON
+}
+
+/** "Title: “Old” → “New”", or "Channels: changed" when a value cannot be said plainly. */
+export function historyChange(field: string, c: { from: unknown; to: unknown }): string {
+  const title = (FIELD_TITLES[field] ?? field).replace(/^./, (x) => x.toUpperCase());
+  const from = plain(field, c.from);
+  const to = plain(field, c.to);
+  return from === null || to === null || field === "accounts" ? `${title}: changed` : `${title}: ${from} → ${to}`;
 }
 
 /** "08:00 WIB" */

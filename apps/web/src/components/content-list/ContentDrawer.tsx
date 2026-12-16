@@ -18,6 +18,8 @@ import {
   approvalLabel,
   captionLimit,
   filterOf,
+  historyChange,
+  historyLead,
   longDate,
   pillOf,
   publishingLabel,
@@ -244,6 +246,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
                 </Card>
                 <Card className="p-4 sm:p-5"><DesignSection key={post.id} post={post} template={template} category={category} /></Card>
                 <Card className="p-4 sm:p-5"><ActivitySection post={post} /></Card>
+                {post.history && <Card className="p-4 sm:p-5"><HistorySection post={post} /></Card>}
               </div>
             </>
           )}
@@ -353,6 +356,39 @@ function DesignStatus({ post }: { post: PostDetail }) {
       <p className="type-body-r-xs text-muted">{stage === 4 ? "Approved by Admin" : stage === 3 ? "Design revision requested by Marketing" : stage === 2 ? post.approvalStatus === "pending" ? "Waiting for Admin approval" : post.approvalStatus === "rejected" ? "Returned to Marketing by Admin" : "Waiting for Marketing to submit to Admin" : stage === 1 ? "Designer is working on the design" : "Request sent to designer"}</p>
     </> : <p className="type-body-r-s text-muted">{r ? "Brief saved · request not sent" : "No designer assignment"}</p>}
   </Card>;
+}
+
+/** Who changed what and when. Newest first: the person opening a post wants the last change, not the first. */
+function HistorySection({ post }: { post: PostDetail }) {
+  const entries = [...(post.history ?? [])].reverse();
+  return (
+    <section aria-labelledby={`history-title-${post.id}`}>
+      <div className="flex items-baseline justify-between gap-3">
+        <h3 id={`history-title-${post.id}`} className="type-body-sb-m text-fg">History</h3>
+        <p className="type-body-r-xs text-muted-foreground">Newest first</p>
+      </div>
+      {entries.length === 0 ? (
+        <p className="mt-3 type-body-r-s text-muted">No change has been recorded for this post yet.</p>
+      ) : (
+        <ol className="mt-3 space-y-2.5">
+          {entries.map((e) => (
+            <li key={e.id} className="relative border-l border-border pb-4 pl-5 type-body-r-s text-fg last:border-transparent last:pb-0">
+              <span aria-hidden="true" className="absolute top-1 -left-1 size-2 rounded-full bg-neutral-500" />
+              <p className="break-words">{historyLead(e)}</p>
+              <p className="mt-1 type-body-r-xs text-muted">{longDate(e.at)} · {timeWib(e.at)}</p>
+              {e.action === "edited" && e.changes && (
+                <ul className="mt-2 space-y-1 rounded-lg bg-bg p-3 type-body-r-xs text-muted">
+                  {Object.entries(e.changes).map(([field, change]) => (
+                    <li key={field} className="break-words">{historyChange(field, change)}</li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
 }
 
 function ActivitySection({ post }: { post: PostDetail }) {
