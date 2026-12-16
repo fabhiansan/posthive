@@ -10,7 +10,8 @@ import { apiFetch } from "@/lib/api";
 import { PasswordInput } from "@/components/PasswordInput";
 import { PlatformIcon } from "@/components/PlatformIcon";
 
-import { MASTODON_AUTH_URL, PIXELFED_AUTH_URL, type ConnectDialog } from "@/lib/platform-connect";
+import { useCapabilities } from "@/lib/capabilities";
+import { LINKEDIN_AUTH_URL, LINKEDIN_PAGES_AUTH_URL, MASTODON_AUTH_URL, PIXELFED_AUTH_URL, type ConnectDialog } from "@/lib/platform-connect";
 
 // ── Bluesky connect dialog ────────────────────────────────────────────────────
 export function BlueskyDialog({ onClose, onConnected }: { onClose: () => void; onConnected: () => void }) {
@@ -509,6 +510,7 @@ export function NostrDialog({ onClose, onConnected }: { onClose: () => void; onC
 
 /** The dialog named by `open` (none when null); `onConnected` runs after an account was connected here, so the list can be asked again. */
 export function ConnectDialogs({ open, onClose, onConnected }: { open: ConnectDialog | null; onClose: () => void; onConnected: (platform: string) => void }) {
+  if (open === "linkedin") return <LinkedInConnectDialog onClose={onClose} />;
   if (open === "bluesky") return <BlueskyDialog onClose={onClose} onConnected={() => onConnected("bluesky")} />;
   if (open === "telegram") return <TelegramDialog onClose={onClose} onConnected={() => onConnected("telegram")} />;
   if (open === "lemmy") return <LemmyDialog onClose={onClose} onConnected={() => onConnected("lemmy")} />;
@@ -693,6 +695,51 @@ export function ThreadsTokenDialog({ onClose, onConnected }: { onClose: () => vo
             <button type="submit" disabled={connecting || !token.trim()} className="btn-primary flex-1">{connecting ? "Connecting…" : "Connect via token"}</button>
           </div>
         </form>
+      </div>
+    </div>
+  );
+}
+
+// ── LinkedIn: a personal profile or a Company Page (two apps, each may be missing on this server) ──
+export function LinkedInConnectDialog({ onClose, from }: { onClose: () => void; from?: "onboarding" }) {
+  const caps = useCapabilities();
+  const qs = from ? `?from=${from}` : "";
+  const options = [
+    { key: "personal", title: "Personal profile", sub: "Post as yourself", url: `${LINKEDIN_AUTH_URL}${qs}`, ready: caps.linkedinPersonal },
+    { key: "pages", title: "Company Page", sub: "Post as a Page you manage", url: `${LINKEDIN_PAGES_AUTH_URL}${qs}`, ready: caps.linkedinPages },
+  ];
+  return (
+    <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="card w-full max-w-md p-6 shadow-2xl">
+        <div className="flex items-center justify-between mb-5">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-xl flex items-center justify-center">
+              <PlatformIcon platform="linkedin" size={18} />
+            </div>
+            <p className="type-body-sb-s text-fg">Connect LinkedIn</p>
+          </div>
+          <button onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-muted transition-colors hover:bg-neutral-100 hover:text-fg">
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <div className="flex flex-col gap-2.5">
+          {options.map((o) =>
+            o.ready ? (
+              <a key={o.key} href={o.url} className="card flex flex-col rounded-xl p-3.5 transition-all hover:border-neutral-300">
+                <span className="type-body-sb-s text-fg">{o.title}</span>
+                <span className="type-body-r-xs text-muted">{o.sub}</span>
+              </a>
+            ) : (
+              <div key={o.key} aria-disabled="true" className="card flex flex-col rounded-xl bg-bg p-3.5 opacity-60">
+                <span className="type-body-sb-s text-fg">{o.title}</span>
+                <span className="type-body-r-xs text-muted">Not set up on this server yet</span>
+              </div>
+            ),
+          )}
+        </div>
       </div>
     </div>
   );

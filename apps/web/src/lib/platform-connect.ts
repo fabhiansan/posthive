@@ -119,7 +119,7 @@ export type PlatformId = (typeof PLATFORM_ORDER)[number];
  */
 export const VISIBLE_PLATFORMS: readonly PlatformId[] = ["instagram", "linkedin"];
 
-export type ConnectDialog = "bluesky" | "telegram" | "lemmy" | "nostr" | "mastodon" | "pixelfed";
+export type ConnectDialog = "linkedin" | "bluesky" | "telegram" | "lemmy" | "nostr" | "mastodon" | "pixelfed";
 
 /** How a platform connects: a full-page trip through its OAuth, a dialog (a password, a token, an instance), or not yet. */
 export type ConnectMethod = { kind: "oauth"; url: string } | { kind: "dialog"; dialog: ConnectDialog } | { kind: "unavailable"; reason: string };
@@ -128,7 +128,7 @@ export const CONNECT: Record<PlatformId, ConnectMethod> = {
   bluesky: { kind: "dialog", dialog: "bluesky" },
   threads: { kind: "oauth", url: THREADS_AUTH_URL },
   instagram: { kind: "oauth", url: INSTAGRAM_AUTH_URL },
-  linkedin: { kind: "oauth", url: LINKEDIN_PAGES_AUTH_URL },
+  linkedin: { kind: "dialog", dialog: "linkedin" },
   youtube: { kind: "oauth", url: YOUTUBE_AUTH_URL },
   facebook: { kind: "oauth", url: FACEBOOK_AUTH_URL },
   mastodon: { kind: "dialog", dialog: "mastodon" },

@@ -8,8 +8,8 @@ import { Wordmark } from "../../components/Wordmark";
 import { DateTimePicker } from "../../components/DateTimePicker";
 import { fromWibInput, toWibInput, wibDateKey } from "../../lib/datetime";
 import { cn } from "../../lib/cn";
-import { CONNECT, PLATFORM_META, VISIBLE_PLATFORMS } from "../../lib/platform-connect";
-import { oauthErrorText } from "../../components/accounts/ConnectDialogs";
+import { CONNECT, PLATFORM_META, VISIBLE_PLATFORMS, type PlatformId } from "../../lib/platform-connect";
+import { LinkedInConnectDialog, oauthErrorText } from "../../components/accounts/ConnectDialogs";
 import { LinkedInPagesDialog, useLinkedInPick } from "../../components/accounts/LinkedInPagesDialog";
 import confetti from "canvas-confetti";
 
@@ -93,11 +93,15 @@ const PLANS = [
 
 /** What onboarding offers to connect: every OAuth platform of VISIBLE_PLATFORMS (one list decides here and in Settings). */
 const CONNECT_SUB: Record<string, string> = { instagram: "Business or Creator account" };
-const OAUTH_PLATFORMS = VISIBLE_PLATFORMS.flatMap((platform) => {
+type ConnectOption = { platform: PlatformId; label: string; sub: string; url: string | null };
+const OAUTH_PLATFORMS = VISIBLE_PLATFORMS.flatMap((platform): ConnectOption[] => {
   const method = CONNECT[platform];
-  return method.kind === "oauth"
-    ? [{ platform, label: PLATFORM_META[platform].label, sub: CONNECT_SUB[platform] ?? `${PLATFORM_META[platform].label} OAuth`, url: method.url }]
-    : [];
+  const label = PLATFORM_META[platform].label;
+  const sub = CONNECT_SUB[platform] ?? `${label} OAuth`;
+  if (method.kind === "oauth") return [{ platform, label, sub, url: method.url }];
+  // LinkedIn asks first: a profile or a Company Page (a dialog, not one address)
+  if (method.kind === "dialog" && method.dialog === "linkedin") return [{ platform, label, sub: "Profile or Company Page", url: null }];
+  return [];
 });
 
 // ── Step indicator ─────────────────────────────────────────────────────────────
@@ -181,6 +185,7 @@ function OnboardingContent() {
   const oauthError = searchParams.get("error");
   // Several LinkedIn Pages: the API sends the person back here to choose which ones to connect
   const { linkedinPick, closeLinkedInPick } = useLinkedInPick("/onboarding?step=2");
+  const [linkedinDialog, setLinkedinDialog] = useState(false);
 
   useEffect(() => {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -308,6 +313,7 @@ function OnboardingContent() {
         </div>
       )}
 
+      {linkedinDialog && <LinkedInConnectDialog from="onboarding" onClose={() => setLinkedinDialog(false)} />}
       {linkedinPick && <LinkedInPagesDialog {...linkedinPick} onClose={closeLinkedInPick} onConnected={fetchAccounts} />}
 
       {/* ── Step 2: Connect accounts ──────────────────────────────────────────── */}
@@ -377,11 +383,13 @@ function OnboardingContent() {
             <>
               {/* OAuth platforms 2-column grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-6">
-                {OAUTH_PLATFORMS.map(({ platform, label, sub, url }) => (
-                  <a
+                {OAUTH_PLATFORMS.map(({ platform, label, sub, url }) => {
+                  const Tag = url ? "a" : "button";
+                  return (
+                  <Tag
                     key={platform}
-                    href={`${url}?from=onboarding`}
-                    className="card flex items-center gap-3 p-3.5 rounded-xl transition-all hover:border-neutral-300"
+                    {...(url ? { href: `${url}?from=onboarding` } : { type: "button" as const, onClick: () => setLinkedinDialog(true) })}
+                    className="card flex items-center gap-3 p-3.5 rounded-xl text-left transition-all hover:border-neutral-300"
                   >
                     <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 bg-bg">
                       <PlatformIcon platform={platform} size={18} />
@@ -393,8 +401,9 @@ function OnboardingContent() {
                     <span className="type-body-sb-xs px-2 py-0.5 rounded-full shrink-0 border border-border bg-bg text-muted">
                       Connect
                     </span>
-                  </a>
-                ))}
+                  </Tag>
+                  );
+                })}
               </div>
             </>
           )}

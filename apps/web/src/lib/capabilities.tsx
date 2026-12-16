@@ -16,15 +16,20 @@ export interface Health {
   build: string | null;
   paintWrite: boolean;
   deckWrite: boolean;
+  /** Whether the server has the LinkedIn profile app / Company Pages app set up (an old API leaves them out). */
+  linkedinPersonal?: boolean;
+  linkedinPages?: boolean;
 }
 
 /** What the UI runs on. */
 export interface Capabilities {
   paintWrite: boolean;
   deckWrite: boolean;
+  linkedinPersonal: boolean;
+  linkedinPages: boolean;
 }
 
-export const OPTIMISTIC: Capabilities = { paintWrite: true, deckWrite: true };
+export const OPTIMISTIC: Capabilities = { paintWrite: true, deckWrite: true, linkedinPersonal: true, linkedinPages: true };
 
 /** The tab is behind only when the server reports a different, non-empty build id. */
 export function buildMismatch(serverBuild: string | null | undefined, localBuild: string | undefined): boolean {
@@ -65,7 +70,7 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
         .then((h) => {
           if (!live) return;
           setLatest(h);
-          setInitial((c) => c ?? { paintWrite: !!h.paintWrite, deckWrite: !!h.deckWrite });
+          setInitial((c) => c ?? { paintWrite: !!h.paintWrite, deckWrite: !!h.deckWrite, linkedinPersonal: h.linkedinPersonal ?? true, linkedinPages: h.linkedinPages ?? true });
         })
         .catch(() => {}); // a failed poll changes nothing: the API gate is the authority
     };

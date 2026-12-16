@@ -137,7 +137,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <ReloadBanner />
           <Toaster />
         </CapabilitiesProvider>
-        <Analytics />
+        {process.env.VERCEL ? <Analytics /> : null}
         <Script id="posthive-console" strategy="afterInteractive">{`
           console.log('%c Lilt ','background:#5b63d3;color:#fff;font-size:16px;font-weight:700;padding:6px 14px;border-radius:6px;font-family:sans-serif;');
           console.log('%cHey! Lilt is open source (AGPL-3.0).','font-size:13px;color:#ededed;');

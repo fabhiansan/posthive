@@ -536,6 +536,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       const roleBlocked = await requireAccountsRole(userId, workspaceId);
       if (roleBlocked) return reply.redirect(buildRedirect(redirectBase, { error: roleBlocked.error }));
     }
+    // shortcut: a profile and a Page with the exact same display name overwrite each other (matched by name, not by urn)
     const existing = await prisma.account.findFirst({ where: workspaceId ? { platform: "linkedin", displayName, workspaceId } : { platform: "linkedin", displayName, userId } });
     if (!existing && workspaceId) {
       const blocked = await enforcePlan(userId, workspaceId, "accounts");

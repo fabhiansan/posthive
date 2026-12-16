@@ -16,16 +16,16 @@ describe("the platforms", () => {
   });
 
   it("an OAuth platform goes to its own address; a login or token goes through a dialog", () => {
-    expect(CONNECT.linkedin).toMatchObject({ kind: "oauth", url: expect.stringMatching(/\/auth\/linkedin\/org$/) });
+    expect(CONNECT.linkedin).toEqual({ kind: "dialog", dialog: "linkedin" });
     expect(CONNECT.bluesky).toEqual({ kind: "dialog", dialog: "bluesky" });
     expect(CONNECT.mastodon).toEqual({ kind: "dialog", dialog: "mastodon" });
     expect(CONNECT.googlebusiness.kind).toBe("unavailable");
   });
 
-  it("only Instagram and LinkedIn are offered to connect for now, each through its OAuth", () => {
+  it("only Instagram and LinkedIn are offered to connect for now, Instagram through its OAuth, LinkedIn through a dialog", () => {
     expect(VISIBLE_PLATFORMS).toEqual(["instagram", "linkedin"]);
     expect(CONNECT.instagram).toMatchObject({ kind: "oauth", url: expect.stringMatching(/\/auth\/instagram$/) });
-    expect(CONNECT.linkedin).toMatchObject({ kind: "oauth", url: expect.stringMatching(/\/auth\/linkedin\/org$/) });
+    expect(CONNECT.linkedin).toEqual({ kind: "dialog", dialog: "linkedin" });
   });
 
   it("a platform that renews its token has a reconnect address for when it does not", () => {

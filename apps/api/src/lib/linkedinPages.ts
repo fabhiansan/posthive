@@ -39,6 +39,11 @@ export function orgAppConfig(env: NodeJS.ProcessEnv = process.env): { clientId: 
   return clientId && clientSecret && redirectUri ? { clientId, clientSecret, redirectUri } : null;
 }
 
+/** Whether the personal-profile app (LINKEDIN_*) is configured; /health tells the web, so "Connect LinkedIn" can say so before the trip. */
+export function personalAppConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.LINKEDIN_CLIENT_ID?.trim() && env.LINKEDIN_CLIENT_SECRET?.trim() && env.LINKEDIN_REDIRECT_URI?.trim());
+}
+
 /** The ids of the organizations the person may post for, from an organizationAcls answer: approved, a posting role, once each. */
 export function postingOrgIds(elements: ReadonlyArray<{ organization?: string; role?: string; state?: string }>): string[] {
   const ids: string[] = [];
