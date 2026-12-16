@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
 import { loginUrl } from "../lib/session";
@@ -10,11 +10,14 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  // Someone who was signed in here and no longer is (logout, session ended) logs in to the Dashboard
+  const wasSignedIn = useRef(false);
+  if (user) wasSignedIn.current = true;
 
   useEffect(() => {
     if (!loading && !user) {
-      // Keep where the user was, but not for the plain /login case
-      router.replace(loginUrl(pathname + window.location.search));
+      // Only a link opened while signed out (an e-mail link, an invite) comes back to its own page
+      router.replace(wasSignedIn.current ? "/login" : loginUrl(pathname + window.location.search));
     }
   }, [user, loading, router, pathname]);
 

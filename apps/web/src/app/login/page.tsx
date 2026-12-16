@@ -13,7 +13,7 @@ import { TwoStepLogin } from "../../components/auth/TwoStepLogin";
 import { Input } from "../../components/ui/input";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
-import { lastPageOf, safeReturnTo } from "../../lib/session";
+import { safeReturnTo } from "../../lib/session";
 
 // `?error=` codes the API redirects back with after Google / LinkedIn sign-in.
 const OAUTH_ERRORS: Record<string, string> = {
@@ -43,9 +43,9 @@ function LoginContent() {
   const [challenge, setChallenge] = useState<string | null>(null);
 
   async function enter() {
-    const user = await refresh();
-    // The address in the link wins; else the page this same account was on when it left; else the Dashboard
-    router.replace(returnTo ?? (user ? lastPageOf(user.id) : null) ?? "/dashboard");
+    await refresh();
+    // Only an address in the link (an e-mail link, an invite) wins; every other login starts on the Dashboard
+    router.replace(returnTo ?? "/dashboard");
   }
 
   async function handleSubmit(e: React.FormEvent) {

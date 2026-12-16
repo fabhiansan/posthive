@@ -26,34 +26,6 @@ export function loginUrl(returnTo?: string | null): string {
   return safe ? `/login?returnTo=${encodeURIComponent(safe)}` : "/login";
 }
 
-// ── The page a person was on, kept in this browser ──────────────────────────
-// A logout (or a sign-in that ended) and a new login must not send the person back to the Dashboard: the same account
-// lands where it left. Only a same-site path is kept (never a token or form content), under the account's id, so
-// another account on the same browser starts at the Dashboard.
-
-const LAST_PAGE_KEY = "ph_last_page";
-
-/** Pages whose address carries a one-time flow (the OAuth approval of the Claude connector): never a place to come back to. */
-const NOT_REMEMBERED = /^\/mcp-connect(\/|\?|#|$)/;
-
-export function rememberLastPage(userId: string, path: string): void {
-  const safe = safeReturnTo(path);
-  if (!safe || NOT_REMEMBERED.test(safe)) return;
-  try {
-    localStorage.setItem(LAST_PAGE_KEY, JSON.stringify({ userId, path: safe }));
-  } catch { /* storage full or blocked: the person simply lands on the Dashboard */ }
-}
-
-/** Where this account was last, or null (another account, nothing kept, or an unsafe value). */
-export function lastPageOf(userId: string): string | null {
-  try {
-    const kept = JSON.parse(localStorage.getItem(LAST_PAGE_KEY) ?? "null") as { userId?: unknown; path?: unknown } | null;
-    return kept && kept.userId === userId && typeof kept.path === "string" ? safeReturnTo(kept.path) : null;
-  } catch {
-    return null;
-  }
-}
-
 // ── Unsaved-changes registry ────────────────────────────────────────────────
 // Pages with in-progress forms register here so a session expiry can warn
 // instead of silently throwing the user to /login.

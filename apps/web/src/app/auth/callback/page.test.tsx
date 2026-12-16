@@ -45,10 +45,10 @@ describe("OAuth callback", () => {
     await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/dashboard"));
   });
 
-  it("lands where the same account left when the link names no page", async () => {
+  it("starts on the dashboard when the link names no page, whatever an older build remembered", async () => {
     localStorage.setItem("ph_last_page", JSON.stringify({ userId: "u1", path: "/templates" }));
     render(<AuthCallbackPage />);
-    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/templates"));
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/dashboard"));
   });
 
   it("says so and links back to login when the session cannot be refreshed", async () => {

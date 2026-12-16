@@ -8,8 +8,6 @@ import {
   resetDirtyForTests,
   notifySessionExpired,
   onSessionExpired,
-  rememberLastPage,
-  lastPageOf,
 } from "./session";
 
 afterEach(() => resetDirtyForTests());
@@ -78,36 +76,5 @@ describe("sign-out events", () => {
     off();
     notifySessionExpired();
     expect(fn).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("the page a person was on", () => {
-  beforeEach(() => localStorage.clear());
-
-  it("comes back for the same account", () => {
-    rememberLastPage("u1", "/jobs/abc/edit?tab=design#c");
-    expect(lastPageOf("u1")).toBe("/jobs/abc/edit?tab=design#c");
-  });
-  it("is not given to another account on the same browser", () => {
-    rememberLastPage("u1", "/jobs/abc/edit");
-    expect(lastPageOf("u2")).toBeNull();
-  });
-  it("the latest page replaces the one before", () => {
-    rememberLastPage("u1", "/jobs");
-    rememberLastPage("u1", "/templates");
-    expect(lastPageOf("u1")).toBe("/templates");
-  });
-  it("never keeps an unsafe address, the auth pages or the one-time connector approval", () => {
-    rememberLastPage("u1", "/jobs");
-    for (const bad of ["//evil.com", "https://evil.com", "/login", "/register?x=1", "/mcp-connect?client_id=1"]) {
-      rememberLastPage("u1", bad);
-      expect(lastPageOf("u1")).toBe("/jobs");
-    }
-  });
-  it("ignores a value somebody planted in storage", () => {
-    localStorage.setItem("ph_last_page", JSON.stringify({ userId: "u1", path: "//evil.com" }));
-    expect(lastPageOf("u1")).toBeNull();
-    localStorage.setItem("ph_last_page", "not json");
-    expect(lastPageOf("u1")).toBeNull();
   });
 });

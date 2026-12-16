@@ -52,12 +52,13 @@ describe("login page", () => {
     expect(screen.getByRole("checkbox", { name: "Keep me logged in" }).getAttribute("aria-checked")).toBe("true");
   });
 
-  it("lands where the same account left, not on the dashboard", async () => {
+  it("a page an older build remembered is ignored: login starts on the dashboard", async () => {
     localStorage.setItem("ph_last_page", JSON.stringify({ userId: "u1", path: "/jobs/abc/edit" }));
     render(<LoginPage />);
     await fill();
     await userEvent.click(screen.getByRole("button", { name: "Log in" }));
-    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/jobs/abc/edit"));
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/dashboard"));
+    expect(h.replace).not.toHaveBeenCalledWith("/jobs/abc/edit");
   });
 
   it("another account on the same browser starts at the dashboard", async () => {
@@ -68,7 +69,7 @@ describe("login page", () => {
     await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/dashboard"));
   });
 
-  it("an address in the link wins over the remembered page", async () => {
+  it("an address in the link (an e-mail link, an invite) is still honoured", async () => {
     localStorage.setItem("ph_last_page", JSON.stringify({ userId: "u1", path: "/jobs/abc/edit" }));
     h.search = new URLSearchParams({ returnTo: "/templates" });
     render(<LoginPage />);

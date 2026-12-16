@@ -1,37 +1,27 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { Modal } from "./Modal";
-import { hasUnsavedChanges, loginUrl, onSessionExpired, rememberLastPage } from "../lib/session";
-import { useAuth } from "../context/AuthContext";
+import { hasUnsavedChanges, loginUrl, onSessionExpired } from "../lib/session";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 
 /**
- * Mounted once inside AuthGuard. Does two things:
- *  1. Remembers the page the person is on (per account, in this browser), so a new login lands there and not on the Dashboard.
- *  2. When the server ends the session (its 7-day cap, or it was revoked): redirects to /login (with returnTo), or, if a
- *     form has unsaved changes, asks first so nothing is lost silently.
- * There is no idle timeout: someone who stops typing is not signed out.
+ * Mounted once inside AuthGuard. When the server ends the session (its 7-day cap, or it was revoked): redirects to /login, or,
+ * if a form has unsaved changes, asks first so nothing is lost silently. The next login lands on the Dashboard: no page is
+ * remembered. There is no idle timeout: someone who stops typing is not signed out.
  */
 export function SessionWatcher() {
   const router = useRouter();
-  const pathname = usePathname();
-  const { user } = useAuth();
   const [pending, setPending] = useState(false);
   const redirected = useRef(false);
-
-  const userId = user?.id;
-  useEffect(() => {
-    if (userId) rememberLastPage(userId, pathname + window.location.search);
-  }, [userId, pathname]);
 
   const goToLogin = useCallback(() => {
     if (redirected.current) return;
     redirected.current = true;
-    router.replace(loginUrl(pathname + window.location.search));
-  }, [router, pathname]);
+    router.replace("/login");
+  }, [router]);
 
   const handleExpired = useCallback(() => {
     if (hasUnsavedChanges()) setPending(true);
