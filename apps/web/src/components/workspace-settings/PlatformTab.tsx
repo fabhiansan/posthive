@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { CONNECT, PLATFORM_META, VISIBLE_PLATFORMS, canRefreshProfile, connectBlockedReason, reconnectUrlOf, type ConnectDialog, type ConnectedAccount, type PlanStatus } from "@/lib/platform-connect";
+import { CONNECT, PLATFORM_META, VISIBLE_PLATFORMS, canRefreshProfile, connectBlockedReason, connectTarget, reconnectUrlOf, type ConnectDialog, type ConnectedAccount, type PlanStatus } from "@/lib/platform-connect";
 import { NOT_CONNECTED_LINE, accountHandle, groupLine, platformCounts, platformState, reconnectBanner, type AccountGroup } from "@/lib/workspace-settings";
 
 type Props = {
@@ -136,8 +136,8 @@ export function PlatformTab({ accounts, stats, groups, plan, canManage, reload }
     }
   }
 
-  // "Connect account" in the heading: the first platform that is not connected yet and can be
-  const firstFree = available.find((p) => CONNECT[p].kind !== "unavailable");
+  // "Connect account" in the heading: the first platform that is not connected yet and can be, or LinkedIn for one more profile or Page
+  const firstFree = connectTarget(VISIBLE_PLATFORMS, connectedPlatforms);
 
   return (
     <>

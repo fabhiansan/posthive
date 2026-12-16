@@ -27,7 +27,7 @@ beforeAll(() => {
 });
 
 import { decrypt } from "./encryption.js";
-import { listPostingPages, orgAppConfig, personalAppConfigured, pageCredentials, pagesOfPick, postingOrgIds, savePick, takePick } from "./linkedinPages.js";
+import { linkedinHealth, listPostingPages, orgAppConfig, personalAppConfigured, pageCredentials, pagesOfPick, postingOrgIds, savePick, takePick } from "./linkedinPages.js";
 
 const tokens = { accessToken: "secret-token", refreshToken: "secret-refresh", expiresIn: 3600, refreshExpiresIn: 86400 };
 const pages = [
@@ -101,6 +101,15 @@ describe("the account of a Page", () => {
   it("the Page app is set up only with all three settings", () => {
     expect(orgAppConfig({ LINKEDIN_ORG_CLIENT_ID: "id", LINKEDIN_ORG_CLIENT_SECRET: "s", LINKEDIN_ORG_REDIRECT_URI: "https://x/cb" })).toEqual({ clientId: "id", clientSecret: "s", redirectUri: "https://x/cb" });
     expect(orgAppConfig({ LINKEDIN_ORG_CLIENT_ID: "id", LINKEDIN_ORG_CLIENT_SECRET: " " })).toBeNull();
+  });
+
+  it("/health tells the web which of the two apps is set up, each on its own settings", () => {
+    const personal = { LINKEDIN_CLIENT_ID: "id", LINKEDIN_CLIENT_SECRET: "s", LINKEDIN_REDIRECT_URI: "https://x/cb" };
+    const pages = { LINKEDIN_ORG_CLIENT_ID: "id", LINKEDIN_ORG_CLIENT_SECRET: "s", LINKEDIN_ORG_REDIRECT_URI: "https://x/org" };
+    expect(linkedinHealth({})).toEqual({ linkedinPersonal: false, linkedinPages: false });
+    expect(linkedinHealth(personal)).toEqual({ linkedinPersonal: true, linkedinPages: false });
+    expect(linkedinHealth(pages)).toEqual({ linkedinPersonal: false, linkedinPages: true });
+    expect(linkedinHealth({ ...personal, ...pages })).toEqual({ linkedinPersonal: true, linkedinPages: true });
   });
 
   it("the personal app is set up only with all three settings", () => {

@@ -269,6 +269,14 @@ describe("the design request on the page", () => {
     expect(pathOf(undefined, false)).toBeNull();
   });
 
+  it("a Studio design is Path A even when an old brief was cancelled, but a request the designer has or finished stays B", () => {
+    expect(pathOf(request({ status: "draft" }), false, true)).toBe("A");
+    expect(pathOf(request({ status: "draft" }), false, false)).toBe("B");
+    expect(pathOf(request({ status: "sent" }), false, true)).toBe("B");
+    expect(pathOf(request({ status: "done" }), false, true)).toBe("B");
+    expect(pathOf(null, false, true)).toBe("A");
+  });
+
   it("Submit is blocked while the request is with the designer, naming them; a saved brief does not block", () => {
     const sent = submitBlock({ approvalStatus: null, contentChanged: false, request: request() });
     expect(sent).toContain("Waiting for the design from Rina S.");

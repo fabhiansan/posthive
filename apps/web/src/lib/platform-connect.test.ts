@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CONNECT, PLATFORM_META, PLATFORM_ORDER, RECONNECT_URLS, VISIBLE_PLATFORMS, canRefreshProfile, reconnectUrlOf, connectBlockedReason, needsReconnectNow, tokenStatus, type PlanStatus } from "./platform-connect";
+import { CONNECT, PLATFORM_META, PLATFORM_ORDER, RECONNECT_URLS, VISIBLE_PLATFORMS, canRefreshProfile, connectTarget, reconnectUrlOf, connectBlockedReason, needsReconnectNow, tokenStatus, type PlanStatus } from "./platform-connect";
 
 const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
 const plan = (patch: Partial<PlanStatus> = {}): PlanStatus => ({ plan: "creator", maxAccounts: 3, accountsUsed: 1, planStatus: "active", twitterPostsThisMonth: 0, maxTwitterPostsPerMonth: null, ...patch });
@@ -26,6 +26,14 @@ describe("the platforms", () => {
     expect(VISIBLE_PLATFORMS).toEqual(["instagram", "linkedin"]);
     expect(CONNECT.instagram).toMatchObject({ kind: "oauth", url: expect.stringMatching(/\/auth\/instagram$/) });
     expect(CONNECT.linkedin).toEqual({ kind: "dialog", dialog: "linkedin" });
+  });
+
+  it("Connect account opens the first platform with no account; with both connected, LinkedIn stays open for one more profile or Page", () => {
+    expect(connectTarget(VISIBLE_PLATFORMS, new Set())).toBe("instagram");
+    expect(connectTarget(VISIBLE_PLATFORMS, new Set(["instagram"]))).toBe("linkedin");
+    expect(connectTarget(VISIBLE_PLATFORMS, new Set(["linkedin"]))).toBe("instagram");
+    expect(connectTarget(VISIBLE_PLATFORMS, new Set(["instagram", "linkedin"]))).toBe("linkedin");
+    expect(connectTarget(["instagram"], new Set(["instagram"]))).toBeNull(); // a platform that takes one account has no second Connect
   });
 
   it("a platform that renews its token has a reconnect address for when it does not", () => {

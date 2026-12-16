@@ -251,8 +251,14 @@ export function designLine(r: { status: string; assignee: { name: string } | str
   return `Design requested · ${requestLine(r)}`;
 }
 
-/** Which path the post is on, worked out and never stored: a request means B, else a published template for the category means A. */
-export function pathOf(request: DesignRequestView | null | undefined, hasTemplate: boolean): "A" | "B" | null {
+/**
+ * Which path the post is on, worked out and never stored: a request the designer has (sent) or finished (done) means B; a
+ * design made in the Studio means A, even when an old brief was saved or cancelled; else any request means B, and a
+ * published template for the category means A.
+ */
+export function pathOf(request: DesignRequestView | null | undefined, hasTemplate: boolean, hasStudio = false): "A" | "B" | null {
+  if (request && (request.status === "sent" || request.status === "done")) return "B";
+  if (hasStudio) return "A";
   if (request) return "B";
   return hasTemplate ? "A" : null;
 }

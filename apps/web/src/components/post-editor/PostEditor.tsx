@@ -97,7 +97,7 @@ export function PostEditor({ jobId = null, startedNew = false }: { jobId?: strin
                 <DesignPathCard
                   picked={pickedPath}
                   onPick={setPickedPath}
-                  initial={pathOf(request, editor.template !== null)}
+                  initial={pathOf(request, editor.template !== null, Boolean(stored.canvasInstanceId))}
                   disabledA={disabledA}
                   disabledB={disabledB}
                   locked={locked}

@@ -42,7 +42,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
+  // `quiet`: a refresh in the background keeps what the person has when it fails, instead of emptying the page
+  const load = useCallback(async (quiet = false) => {
     if (!user) {
       setWorkspaces([]);
       setLoading(false);
@@ -52,7 +53,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const data = await apiFetch<{ workspaces: Workspace[] }>("/workspaces");
       setWorkspaces(data.workspaces ?? []);
     } catch {
-      setWorkspaces([]);
+      if (!quiet) setWorkspaces([]);
     } finally {
       setLoading(false);
     }
@@ -61,6 +62,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  // An admin can switch approval on or off while a Marketing tab stays open: that tab would keep the old rule (Schedule
+  // Post instead of Send for Approval) until a reload. Coming back to the tab asks again, at most once a minute.
+  useEffect(() => {
+    if (!user) return;
+    let last = Date.now();
+    const onVisible = () => {
+      if (document.visibilityState !== "visible" || Date.now() - last < 60_000) return;
+      last = Date.now();
+      void load(true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [user, load]);
 
   const activeWorkspace = workspaces.find((w) => w.isActive) ?? workspaces[0] ?? null;
 
@@ -71,7 +86,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <WorkspaceContext.Provider value={{ workspaces, activeWorkspace, loading, refresh: load, switchWorkspace }}>
+    <WorkspaceContext.Provider value={{ workspaces, activeWorkspace, loading, refresh: () => void load(), switchWorkspace }}>
       {children}
     </WorkspaceContext.Provider>
   );

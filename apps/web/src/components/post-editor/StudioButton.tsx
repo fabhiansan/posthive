@@ -72,9 +72,9 @@ export function StudioButton({ template, canvasInstanceId, canvasTemplateId, sav
     try {
       const to = await work();
       // A post started in Add Content (?new=1, read after the save made the draft) comes back to Add Content; any other
-      // post comes back to its edit page, the Studio's own default
-      const here = `${window.location.pathname}${window.location.search}`;
-      router.push(window.location.search === "?new=1" ? `${to}&returnTo=${encodeURIComponent(here)}` : to);
+      // post comes back to its edit page, the Studio's own default. Only ?new=1 is carried back: the Studio accepts nothing else.
+      const startedNew = new URLSearchParams(window.location.search).get("new") === "1";
+      router.push(startedNew ? `${to}&returnTo=${encodeURIComponent(`${window.location.pathname}?new=1`)}` : to);
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : "The design could not be opened. Try again.");
     } finally {

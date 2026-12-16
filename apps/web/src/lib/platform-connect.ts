@@ -119,6 +119,18 @@ export type PlatformId = (typeof PLATFORM_ORDER)[number];
  */
 export const VISIBLE_PLATFORMS: readonly PlatformId[] = ["instagram", "linkedin"];
 
+/** Platforms that take several accounts of the same kind (a profile and each Company Page), so Connect stays open once one is connected. */
+const MULTI_ACCOUNT: ReadonlySet<string> = new Set(["linkedin"]);
+
+/**
+ * What the Connect account button opens: the first platform with no account yet that can be connected, else one that takes more
+ * accounts of the same platform (LinkedIn: a profile and any number of Pages), else nothing.
+ */
+export function connectTarget(visible: readonly PlatformId[], connected: ReadonlySet<string>): PlatformId | null {
+  const free = visible.find((p) => !connected.has(p) && CONNECT[p].kind !== "unavailable");
+  return free ?? visible.find((p) => MULTI_ACCOUNT.has(p) && CONNECT[p].kind !== "unavailable") ?? null;
+}
+
 export type ConnectDialog = "linkedin" | "bluesky" | "telegram" | "lemmy" | "nostr" | "mastodon" | "pixelfed";
 
 /** How a platform connects: a full-page trip through its OAuth, a dialog (a password, a token, an instance), or not yet. */

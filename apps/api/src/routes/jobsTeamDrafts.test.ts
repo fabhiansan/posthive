@@ -464,21 +464,30 @@ describe("POST /jobs/submit-bulk: a colleague sends several of the head's drafts
   });
 });
 
-describe("POST /jobs: a member's post that goes straight to review is its first send", () => {
+describe("POST /jobs: with approval on, Marketing saves a draft and sends it for approval; it never schedules on create", () => {
   const create = (payload: object) =>
     app.inject({ method: "POST", url: "/jobs", payload: { content: { text: "Caption" }, accountIds: ["ckaaaaaaaaaaaaaaaaaaaaaaa"], ...payload } });
   const created = () => (call("create")[0].args as { data: Record<string, unknown> }).data;
 
-  it("a scheduled post of a member under the approval flow waits for review, as send number 1 by that member", async () => {
-    expect((await create({ scheduledFor: "2030-01-01T01:00:00.000Z" })).statusCode).toBe(201);
-    expect(created()).toMatchObject({ status: "draft", approvalStatus: "pending", submittedById: "colleague", submitCount: 1 });
-    expect(created().submittedAt).toBeInstanceOf(Date);
+  it("a member's schedule is refused with SUBMIT_REQUIRED, and nothing is written (no \"in review\" post without a snapshot)", async () => {
+    const res = await create({ scheduledFor: "2030-01-01T01:00:00.000Z" });
+    expect([res.statusCode, res.json().code]).toEqual([403, "SUBMIT_REQUIRED"]);
+    expect(call("create")).toHaveLength(0);
   });
 
-  it("a plain draft was not sent for review, so it carries no stamp", async () => {
+  it("a member's plain draft is saved as a draft with no review stamp", async () => {
     expect((await create({ draft: true })).statusCode).toBe(201);
-    expect(created()).toMatchObject({ approvalStatus: null });
+    expect(created()).toMatchObject({ status: "draft" });
+    expect(created()).not.toHaveProperty("approvalStatus");
     expect(created()).not.toHaveProperty("submittedAt");
-    expect(created()).not.toHaveProperty("submitCount");
+  });
+
+  it("an owner or admin schedules as before (they are the approvers)", async () => {
+    for (const role of ["owner", "admin"]) {
+      h.calls = [];
+      h.role = role;
+      expect((await create({ scheduledFor: "2030-01-01T01:00:00.000Z" })).statusCode).toBe(201);
+      expect(created()).toMatchObject({ status: "pending" });
+    }
   });
 });

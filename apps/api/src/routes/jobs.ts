@@ -19,7 +19,7 @@ import { bucketJobCounts, jobFilterWhere } from "../lib/jobFilters.js";
 import { CANVAS_KEYS, IN_REVIEW, canEditJob, sameContent, shouldResetReview } from "../lib/jobEditRules.js";
 import { promoteRefusal } from "../lib/promoteGate.js";
 import { missingForReview, type MissingField } from "../lib/submitReadiness.js";
-import { firstSubmission, nextSubmission } from "../lib/submitStamp.js";
+import { nextSubmission } from "../lib/submitStamp.js";
 import { CATEGORIES, PILLARS, pillarFor, type Category, type Pillar } from "../lib/contentTypes.js";
 import { safeLink, titleOf } from "../lib/contentList.js";
 import { realDate } from "../lib/dashboardData.js";
@@ -287,6 +287,12 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     if (!draft && accountIds.length === 0) {
       return reply.status(400).send({ error: "Pick at least one account" });
     }
+    // With approval on, Marketing never schedules a new post straight away: it goes out only after an admin approves it, and
+    // Send for Approval (POST /jobs/:id/submit) is what keeps the snapshot and the Studio's files. Creating it here as "in
+    // review" would leave a post in the admin's queue with neither.
+    if (!draft && (await needsReviewGate(userId, workspaceId))) {
+      return reply.status(403).send({ error: "Save this post as a draft, then send it for approval. An admin schedules it.", code: "SUBMIT_REQUIRED" });
+    }
     const { pillar, category, canvasDesigns: sentDesigns, ...postContent } = content;
     const type = pillar !== undefined || category !== undefined ? contentType(pillar, category) : null;
     if (type && "error" in type) return reply.status(400).send({ error: type.error });
@@ -302,10 +308,6 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const storedContent = resolved.designs.length > 0 ? { ...postContent, canvasDesigns: resolved.designs } : postContent;
     const metadataProblem = canvasDesignMetadataProblem(storedContent);
     if (metadataProblem) return reply.status(400).send({ error: metadataProblem, code: "DESIGN_METADATA_REQUIRED" });
-
-    // Approval gate — member posts in approval-enabled workspaces stay drafts
-    // awaiting design review; scheduledFor is kept as the requested time.
-    const needsReview = !draft && (await needsReviewGate(userId, workspaceId));
 
     // Non-scheduling gates (reels, overrides, images) — no race risk, check outside tx
     if (content.mediaType === "reel" || content.mediaType === "story") {
@@ -354,7 +356,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     try {
       job = await prisma.$transaction(async (tx) => {
       await attachUploads(tx, [...attached, ...external], { userId, external });
-      if (!draft && !needsReview) {
+      if (!draft) {
         // Lock per workspace — serializes concurrent scheduling requests (Postgres only)
         if (!process.env.DATABASE_URL?.startsWith("file:")) {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${workspaceId}))`;
@@ -365,9 +367,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       return tx.postJob.create({
         data: {
           scheduledFor: scheduledFor ? new Date(scheduledFor) : null,
-          status: draft || needsReview ? "draft" : "pending",
-          approvalStatus: needsReview ? "pending" : null,
-          ...(needsReview ? firstSubmission(userId) : {}),
+          status: draft ? "draft" : "pending",
           // Pillar is derived from the category, never trusted from the client
           content: JSON.stringify(type ? { ...storedContent, ...type } : storedContent),
           commentText: commentText ?? null,
@@ -390,7 +390,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     if (planError) return reply.status(402).send(planError);
     if (!job) return reply.status(500).send({ error: "Failed to create job" });
 
-    if (!draft && !needsReview) {
+    if (!draft) {
       await schedulePostJob(job.id, new Date(scheduledFor!));
     }
 

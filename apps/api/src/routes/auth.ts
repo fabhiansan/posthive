@@ -13,7 +13,7 @@ import { safeReturnTo } from "../lib/auth/returnTo.js";
 import { getDiscordChannels, encryptDiscordCredentials } from "../adapters/discord.js";
 import { tumblrRequestTokenAuth, tumblrAccessTokenAuth, tumblrApiAuthHeader, encryptTumblrCredentials } from "../adapters/tumblr.js";
 import { downloadAndStoreAvatar } from "../lib/avatarStore.js";
-import { LI_ORG_SCOPES, listPostingPages, orgAppConfig, pageCredentials, pagesOfPick, savePick, takePick, type LinkedInPage, type OrgTokens } from "../lib/linkedinPages.js";
+import { LI_ORG_SCOPES, listPostingPages, orgAppConfig, personalAppConfigured, pageCredentials, pagesOfPick, savePick, takePick, type LinkedInPage, type OrgTokens } from "../lib/linkedinPages.js";
 import { listGBPLocations } from "../adapters/googlebusiness.js";
 import { encryptTikTokCredentials } from "../adapters/tiktok.js";
 import { isSsrfBlocked } from "../lib/ssrf.js";
@@ -438,6 +438,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.get("/auth/linkedin", { preHandler: [withAuth] }, async (req, reply) => {
     const { id: userId } = getUser(req);
     const { from } = req.query as Record<string, string>;
+    if (!personalAppConfigured()) {
+      return reply.redirect(buildRedirect(from === "onboarding" ? `${WEB_URL}/onboarding?step=2` : `${WEB_URL}/accounts`, { error: "linkedin_not_configured" }));
+    }
     const nonce = randomBytes(32).toString("hex");
     await prisma.oAuthState.create({ data: { userId, nonce, expiresAt: new Date(Date.now() + 10 * 60 * 1000) } });
     const state = Buffer.from(JSON.stringify({ userId, from, nonce })).toString("base64url");

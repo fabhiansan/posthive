@@ -386,6 +386,41 @@ describe("Edit Content: nothing goes out while the designer has the design to ma
   });
 });
 
+describe("a Studio design wins over a cancelled brief", () => {
+  it("back from the Studio, a post whose request was cancelled (a saved brief) is on Path A and can be sent", async () => {
+    current = job({
+      designRequest: request({ status: "draft" }),
+      content: JSON.stringify({ ...STORED, canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: TEMPLATE.id }),
+    });
+    render(<PostEditor jobId="p1" startedNew />);
+    await screen.findByRole("heading", { name: "Add Content" });
+    await waitFor(() => expect(button("Send for Approval").disabled).toBe(false));
+    expect(screen.getByRole("radio", { name: /Path A/ }).getAttribute("aria-checked")).toBe("true");
+  });
+});
+
+describe("Add Content: a member with approval on sees Send for Approval, never Schedule Post", () => {
+  it("has no Schedule Post and the sending button is Send for Approval", async () => {
+    render(<PostEditor />);
+    await screen.findByRole("heading", { name: "Add Content" });
+    expect(screen.queryByRole("button", { name: "Schedule Post" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send for Approval" })).toBeTruthy();
+  });
+});
+
+describe("Add Content: the Studio comes back to Add Content whatever else is in the address", () => {
+  it("a post opened at /jobs/p1/edit?new=1&utm=x still carries returnTo, with only ?new=1 (the one address the Studio accepts)", async () => {
+    h.createInstance.mockResolvedValue({ instance: { id: "ckcccccccccccccccccccccc" } });
+    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional" }) });
+    window.history.replaceState(null, "", "/jobs/p1/edit?new=1&utm=x");
+    render(<PostEditor jobId="p1" startedNew />);
+    await screen.findByRole("heading", { name: "Add Content" });
+    await userEvent.click(await screen.findByRole("button", { name: "Open Studio Editor" }));
+    await waitFor(() => expect(h.push).toHaveBeenCalled());
+    expect(h.push.mock.calls[0][0]).toBe("/canvas/ckcccccccccccccccccccccc?post=p1&returnTo=%2Fjobs%2Fp1%2Fedit%3Fnew%3D1");
+  });
+});
+
 describe("Edit Content: Path B, the design request", () => {
   const PATH_B = /Path B · Assign to Designer/;
 

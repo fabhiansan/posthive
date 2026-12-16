@@ -165,6 +165,11 @@ describe("toDetail", () => {
     mediaUrls: ["/uploads/a.png", "javascript:x", "/uploads/../x.png", "/uploads/clip.mp4"],
   };
 
+  it("says whether the post has a Studio design, which the drawer cannot send by itself", () => {
+    expect(toDetail(detail({ content: { ...imported, canvasInstanceId: "ckcccccccccccccccccccccc" } })).studio).toBe(true);
+    expect(toDetail(detail({ content: imported })).studio).toBe(false);
+  });
+
   it("is the post of the drawer", () => {
     const d = toDetail(detail({ content: imported, targets: [{ status: "pending", error: null, account: { platform: "linkedin", displayName: "Braga Geo" } }] }));
     expect(d.title).toBe("When Environmental Data Leads to Enforcement");

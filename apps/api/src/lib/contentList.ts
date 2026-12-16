@@ -138,6 +138,8 @@ export interface ActivityEntry {
 export interface PostDetail extends ListItem {
   assets: { link: string | null; text: string };
   designPath: "A" | "B" | null;
+  /** The post has a Studio (Canvas) design: Send for Approval needs that design's files, which only the editor draws. */
+  studio: boolean;
   designInfo: { brief: string; referenceUrl: string | null; sentAt: string | null; revisionNote: string | null; designerNote: string | null; inProgress: boolean; history: DesignEvent[] } | null;
   pillar: string | null;
   /** Who is asked about the post: the plan's PIC, else the person who made it. */
@@ -194,6 +196,7 @@ export function toDetail(job: DetailRecord): PostDetail {
   return {
     ...item,
     assets: { link: safeLink(content.assetNotes), text: safeLink(content.assetNotes) ? "" : text(content.assetNotes).slice(0, 500) },
+    studio: Boolean(content.canvasInstanceId),
     designPath: job.designRequest ? "B" : content.canvasInstanceId || (Array.isArray(content.canvasDesigns) && content.canvasDesigns.length) ? "A" : null,
     designInfo: job.designRequest ? {
       brief: job.designRequest.brief ?? "",

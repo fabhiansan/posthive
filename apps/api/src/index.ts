@@ -71,7 +71,7 @@ import { canvasRoutes } from "./routes/canvas.js";
 import { isPrivateAssetStorage } from "./lib/canvasAssets.js";
 import { prewarmFigWorker } from "./lib/figNative/session.js";
 import { deckWriteEnabled, paintWriteEnabled } from "./lib/canvas.js";
-import { orgAppConfig, personalAppConfigured } from "./lib/linkedinPages.js";
+import { linkedinHealth } from "./lib/linkedinPages.js";
 import { designExportRoutes } from "./routes/designExport.js";
 import { publicUploadsStatic } from "./lib/canvasAssets.js";
 import { withAuth } from "./lib/auth/withAuth.js";
@@ -228,7 +228,7 @@ async function main() {
   await app.register(accountGroupRoutes);
   await app.register(canvasRoutes, { storage });
 
-  app.get("/health", async () => ({ ok: true, build: process.env.GIT_SHA ?? null, paintWrite: paintWriteEnabled(), deckWrite: deckWriteEnabled(), linkedinPersonal: personalAppConfigured(), linkedinPages: orgAppConfig() !== null }));
+  app.get("/health", async () => ({ ok: true, build: process.env.GIT_SHA ?? null, paintWrite: paintWriteEnabled(), deckWrite: deckWriteEnabled(), ...linkedinHealth() }));
 
   // Admin — manually trigger cleanup (dev + admin only)
   app.post("/admin/run-cleanup", async (req, reply) => {

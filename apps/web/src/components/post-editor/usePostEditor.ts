@@ -219,7 +219,7 @@ export function usePostEditor(jobId: string | null) {
   const disabledB = status !== "draft" ? "Only a draft can be sent to a designer." : approvalStatus === "pending" ? "This post is in review. It can be designed again if the admin sends it back." : null;
   const disabledA = request?.status === "sent" ? "The design is with the designer. Cancel the request to use a template." : null;
   // Path B: the finished design comes from the designer, so nothing goes out (and Upload design stays hidden) until it is Done
-  const waitingForDesigner = shownPath(pickedPath, pathOf(request, template !== null), disabledA, disabledB) === "B" && request?.status !== "done";
+  const waitingForDesigner = shownPath(pickedPath, pathOf(request, template !== null, Boolean(stored.canvasInstanceId)), disabledA, disabledB) === "B" && request?.status !== "done";
 
   const link = saveBlock(form, initial);
   const primaryBlock =

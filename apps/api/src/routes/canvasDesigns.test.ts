@@ -823,6 +823,7 @@ describe("platform compatibility of an approved design (the PNG is never convert
     const content = { mediaUrls: [url], canvasDesigns: [{ submissionId: SUB(1), mediaUrl: url }] };
     const draftRes = await create(content, { accountIds: [acc] });
     expect(draftRes.statusCode).toBe(201);
+    h.role = "owner"; // with approval on only an approver schedules on create; Marketing sends a saved draft for approval instead
     const res = await app.inject({ method: "POST", url: "/jobs", payload: { draft: false, scheduledFor: "2030-01-01T00:00:00.000Z", accountIds: [acc], content: { text: "x", ...content } } });
     expect([res.statusCode, body(res).code]).toEqual([409, "DESIGN_IMAGE_INCOMPATIBLE"]);
     expect(body(res).problems[0]).toMatch(/Instagram.*JPEG/);

@@ -261,7 +261,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
               </Button>
             )}
             {post && canRetry && <Button variant="secondary" className="border-neutral-500" onClick={() => onRetry(post.id)}>Retry failed</Button>}
-            {post && canSubmit && <Button variant="secondary" className="border-neutral-500" onClick={() => onSubmit(post.id)}>{SUBMIT_LABEL}</Button>}
+            {post && canSubmit && <Button variant="secondary" className="border-neutral-500" onClick={() => (post.studio ? onEdit(post.id) : onSubmit(post.id))}>{SUBMIT_LABEL}</Button>}
             {post && canReview && filter === "review" && <Button variant="secondary" className="border-neutral-500" onClick={() => onReview(post.id)}>Review</Button>}
             <Button variant="secondary" className="border-neutral-500" onClick={onClose}>Close</Button>
             {/* an approved post is locked for a person who goes through review: the server refuses their edit */}

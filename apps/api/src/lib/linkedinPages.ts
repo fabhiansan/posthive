@@ -44,6 +44,11 @@ export function personalAppConfigured(env: NodeJS.ProcessEnv = process.env): boo
   return Boolean(env.LINKEDIN_CLIENT_ID?.trim() && env.LINKEDIN_CLIENT_SECRET?.trim() && env.LINKEDIN_REDIRECT_URI?.trim());
 }
 
+/** What the web may know before it offers a LinkedIn connect: which of the two apps this server has set up (public, no secrets). */
+export function linkedinHealth(env: NodeJS.ProcessEnv = process.env): { linkedinPersonal: boolean; linkedinPages: boolean } {
+  return { linkedinPersonal: personalAppConfigured(env), linkedinPages: orgAppConfig(env) !== null };
+}
+
 /** The ids of the organizations the person may post for, from an organizationAcls answer: approved, a posting role, once each. */
 export function postingOrgIds(elements: ReadonlyArray<{ organization?: string; role?: string; state?: string }>): string[] {
   const ids: string[] = [];

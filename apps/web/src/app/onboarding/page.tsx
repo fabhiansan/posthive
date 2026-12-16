@@ -226,9 +226,8 @@ function OnboardingContent() {
     if (!postText.trim() || selectedIds.length === 0) return;
     setScheduling(true);
     setScheduleError(null);
-    try {
-      const asDraft = billingEnabled;
-      await apiFetch("/jobs", {
+    const create = (asDraft: boolean) =>
+      apiFetch("/jobs", {
         method: "POST",
         body: JSON.stringify({
           scheduledFor: asDraft ? undefined : fromWibInput(scheduledFor).toISOString(),
@@ -237,6 +236,14 @@ function OnboardingContent() {
           accountIds: selectedIds,
         }),
       });
+    try {
+      try {
+        await create(billingEnabled);
+      } catch (err) {
+        // A workspace that needs approval never schedules on create: keep the first post as a draft, to send for approval later
+        if ((err as { data?: { code?: string } }).data?.code !== "SUBMIT_REQUIRED") throw err;
+        await create(true);
+      }
       if (billingEnabled) goStep(4);
       else router.replace("/dashboard");
     } catch (err) {

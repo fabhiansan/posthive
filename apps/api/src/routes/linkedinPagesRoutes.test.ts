@@ -107,6 +107,19 @@ async function connect(user = "u1"): Promise<URL> {
   return new URL(back.headers.location as string);
 }
 
+describe("GET /auth/linkedin (the personal profile)", () => {
+  it("says it is not set up instead of sending the person to LinkedIn with an empty client", async () => {
+    const res = await app.inject({ method: "GET", url: "/auth/linkedin", headers: { "x-user": "u1" } });
+    expect(res.statusCode).toBe(302);
+    expect(new URL(res.headers.location as string).searchParams.get("error")).toBe("linkedin_not_configured");
+  });
+
+  it("from onboarding the answer lands back in onboarding", async () => {
+    const res = await app.inject({ method: "GET", url: "/auth/linkedin?from=onboarding", headers: { "x-user": "u1" } });
+    expect(String(res.headers.location)).toContain("/onboarding?step=2");
+  });
+});
+
 describe("GET /auth/linkedin/org", () => {
   it("sends the person to LinkedIn with the Page app and the organization scopes", async () => {
     const res = await app.inject({ method: "GET", url: "/auth/linkedin/org", headers: { "x-user": "u1" } });

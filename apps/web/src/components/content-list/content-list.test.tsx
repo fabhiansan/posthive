@@ -555,6 +555,20 @@ describe("ContentDrawer", () => {
       expect(screen.queryByRole("button", { name: "Send for Approval" })).toBeNull();
     });
 
+    it("a post with a Studio design opens the editor from Send for Approval: only the editor can draw the design's files", async () => {
+      const { onEdit, onSubmit } = await open(detail({ missing: [], studio: true }), { canSubmitOwn: true });
+      await userEvent.click(screen.getByRole("button", { name: "Send for Approval" }));
+      expect(onEdit).toHaveBeenCalledWith("p1");
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    it("a post without a Studio design is sent from the drawer as before", async () => {
+      const { onEdit, onSubmit } = await open(detail({ missing: [], studio: false }), { canSubmitOwn: true });
+      await userEvent.click(screen.getByRole("button", { name: "Send for Approval" }));
+      expect(onSubmit).toHaveBeenCalledWith("p1");
+      expect(onEdit).not.toHaveBeenCalled();
+    });
+
     it("an edit that pulls the post back to a draft brings Submit back: the server clears the review, so the post is a draft again", async () => {
       // what the server answers after a content edit by Marketing: status draft, no approval
       await open(detail({ approvalStatus: null, missing: [] }), { canSubmitOwn: true });
