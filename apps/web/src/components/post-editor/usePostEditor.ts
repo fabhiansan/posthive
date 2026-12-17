@@ -249,8 +249,9 @@ export function usePostEditor(jobId: string | null) {
     [form, initial, missing, primaryKind, primaryBlock],
   );
   const draftProblems = useMemo(() => actionProblems({ form, initial, missing: [], kind: "draft", blocks: [] }), [form, initial]);
-  /** Which button was pressed last: the box lists that button's reasons. */
+  /** Which button was pressed last: its reasons mark the fields, and the pop-up lists them while it is `open`. */
   const [pressed, setPressed] = useState<"primary" | "draft" | null>(null);
+  const [open, setOpen] = useState(false);
   const problems = pressed === "draft" ? draftProblems : pressed === "primary" ? primaryProblems : [];
   const marked = useMemo(() => new Set<EditorField>(problems.flatMap((p) => (p.field ? [p.field] : []))), [problems]);
 
@@ -315,7 +316,7 @@ export function usePostEditor(jobId: string | null) {
     }
   }
 
-  /** Presses a button: with something wrong it lists every reason, marks the fields, scrolls to the first, and runs nothing. */
+  /** Presses a button: with something wrong it marks the fields, opens the pop-up that lists every reason, and runs nothing. */
   function press(which: "primary" | "draft", list: ActionProblem[], go: () => void): void {
     if (list.length === 0) {
       setPressed(null);
@@ -323,7 +324,16 @@ export function usePostEditor(jobId: string | null) {
       return;
     }
     setPressed(which);
-    const field = firstField(list);
+    setOpen(true);
+  }
+
+  function closeProblems() {
+    setOpen(false);
+  }
+
+  /** Once the pop-up is gone (however it was closed): to the first field still wrong. Nothing moves when no reason belongs to a field. */
+  function goToProblem() {
+    const field = firstField(problems);
     const target = field ? document.getElementById(FIELD_DOM_ID[field]) : null;
     target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
     target?.focus?.({ preventScroll: true });
@@ -441,7 +451,7 @@ export function usePostEditor(jobId: string | null) {
     // what the page may do
     isNew, postId, status, approvalStatus, readOnlyReason, lockedActionLabel, approvalFlow, dateOnly, missing, actions, template, perms,
     // why a button cannot go on: the lines of the box (only after a press), the marked fields, and the guarded buttons
-    problems, marked, pressPrimary: () => press("primary", primaryProblems, () => void (actions.primary?.kind === "submit" ? submit() : actions.primary?.kind === "schedule" ? schedule() : savePrimary())), pressDraft: () => press("draft", draftProblems, () => void saveDraft()),
+    problems, marked, problemsOpen: open, closeProblems, goToProblem, pressPrimary: () => press("primary", primaryProblems, () => void (actions.primary?.kind === "submit" ? submit() : actions.primary?.kind === "schedule" ? schedule() : savePrimary())), pressDraft: () => press("draft", draftProblems, () => void saveDraft()),
     // actions
     ensurePost, ensureSaved, persist, saveDraft, savePrimary, submit, schedule, noteCanvas, detachDesignExport,
     canvasSend, finishCanvasSend,

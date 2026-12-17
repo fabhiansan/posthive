@@ -98,8 +98,12 @@ const calls = (path: string, method?: string) =>
 const bodyOf = (path: string, method: string) => JSON.parse(calls(path, method)[0][1].body);
 const ready = async () => screen.findByRole("heading", { name: "Edit Content" });
 const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
-/** The box above the action bar: every reason the pressed button could not go on. Null while there is none. */
-const problemsBox = () => document.getElementById("action-problems");
+/** The pop-up that lists every reason the pressed button could not go on. Null while it is closed. */
+const problemsBox = () => screen.queryByRole("dialog", { name: "Finish these first" });
+const closeProblems = async () => {
+  await userEvent.click(screen.getByRole("button", { name: "Show me" }));
+  await waitFor(() => expect(problemsBox()).toBeNull());
+};
 
 beforeEach(() => {
   window.history.replaceState(null, "", "/"); // Add mode moves the address to /jobs/<id>/edit?new=1
@@ -165,7 +169,7 @@ describe("Edit Content: a button that cannot go on says why when it is pressed",
     expect(screen.getByLabelText(/Content title/).getAttribute("aria-invalid")).toBeNull();
   });
 
-  it("pressing it lists EVERY empty field, marks each one, focuses the first, and sends nothing", async () => {
+  it("pressing it lists EVERY empty field, marks each one, and sends nothing", async () => {
     current = job({ content: JSON.stringify(withFields({ title: "", format: undefined })) });
     render(<PostEditor jobId="p1" />);
     await ready();
@@ -174,7 +178,6 @@ describe("Edit Content: a button that cannot go on says why when it is pressed",
     expect(box.getByText("Add a content title.")).toBeTruthy();
     expect(box.getByText("Choose a format.")).toBeTruthy();
     expect(screen.getByLabelText(/Content title/).getAttribute("aria-invalid")).toBe("true");
-    expect(screen.getByLabelText(/Content title/)).toBe(document.activeElement); // the first field on the page
     expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
     expect(calls("/jobs/p1/submit")).toHaveLength(0);
   });
@@ -184,14 +187,15 @@ describe("Edit Content: a button that cannot go on says why when it is pressed",
     render(<PostEditor jobId="p1" />);
     await ready();
     await userEvent.click(button("Send for Approval"));
+    await closeProblems();
     await userEvent.type(screen.getByLabelText(/Content title/), "A title");
-    expect(within(alertBox()).queryByText("Add a content title.")).toBeNull();
-    expect(within(alertBox()).getByText("Choose a format.")).toBeTruthy();
-    expect(screen.getByLabelText(/Content title/).getAttribute("aria-invalid")).toBeNull();
+    expect(screen.getByLabelText(/Content title/).getAttribute("aria-invalid")).toBeNull(); // the mark goes as the field is filled
+    expect(screen.getByLabelText(/Content format/).getAttribute("aria-invalid")).toBe("true");
     await userEvent.selectOptions(screen.getByLabelText(/Content format/), "single");
-    expect(document.getElementById("action-problems")).toBeNull();
+    expect(screen.getByLabelText(/Content format/).getAttribute("aria-invalid")).toBeNull();
     await userEvent.click(button("Send for Approval"));
     await waitFor(() => expect(calls("/jobs/p1/submit")).toHaveLength(1));
+    expect(problemsBox()).toBeNull();
   });
 
   it("a reason that is about the whole post (the design is with the designer) is listed too, with no field to mark", async () => {
@@ -229,12 +233,70 @@ describe("Edit Content: a button that cannot go on says why when it is pressed",
     expect(calls("/jobs/p1/schedule")).toHaveLength(0);
   });
 
-  it("a button stays pressable even while the box lists reasons, so the person can press again after fixing one", async () => {
+  it("the reasons are in a small pop-up you can close, never a box that stays on the page", async () => {
+    current = job({ content: JSON.stringify(withFields({ title: "", format: undefined })) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEvent.click(button("Send for Approval"));
+    const dialog = screen.getByRole("dialog", { name: "Finish these first" });
+    expect(within(dialog).getByText("Add a content title.")).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Show me" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // nothing of it is left on the page, but the marks stay
+    expect(document.getElementById("action-problems")).toBeNull();
+    expect(screen.getByLabelText(/Content title/).getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it.each([
+    ["Show me", async () => userEvent.click(screen.getByRole("button", { name: "Show me" }))],
+    ["the X", async () => userEvent.click(screen.getByRole("button", { name: "Close" }))],
+    ["Esc", async () => userEvent.keyboard("{Escape}")],
+  ])("closing it with %s takes the person to the first field that is empty", async (_how, close) => {
     current = job({ content: JSON.stringify(withFields({ title: "", format: undefined })) });
     render(<PostEditor jobId="p1" />);
     await ready();
     await userEvent.click(button("Send for Approval"));
-    expect(problemsBox()).not.toBeNull();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByLabelText(/Content title/)).not.toBe(document.activeElement); // nothing moves while the pop-up is open
+    await close();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.getByLabelText(/Content title/)).toBe(document.activeElement));
+  });
+
+  it("it opens again on every press while something is still missing, with the list as it is now", async () => {
+    current = job({ content: JSON.stringify(withFields({ title: "", format: undefined })) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(button("Send for Approval"));
+    await userEvent.click(screen.getByRole("button", { name: "Show me" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await userEvent.type(screen.getByLabelText(/Content title/), "A title");
+    await userEvent.click(button("Send for Approval"));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByText("Add a content title.")).toBeNull();
+    expect(within(dialog).getByText("Choose a format.")).toBeTruthy();
+  });
+
+  it("a reason that is not a field opens the pop-up too, and closing it moves nothing", async () => {
+    current = job({ designRequest: request() });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    const before = document.activeElement;
+    await userEvent.click(button("Send for Approval"));
+    expect(within(screen.getByRole("dialog")).getByText(/Waiting for the design from Rina S\./)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Show me" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).not.toBe(screen.getByLabelText(/Content title/));
+    expect(document.activeElement === before || document.activeElement === document.body || document.activeElement?.tagName === "BUTTON").toBe(true);
+  });
+
+  it("a button stays pressable after the pop-up was closed, so the person can press again after fixing one", async () => {
+    current = job({ content: JSON.stringify(withFields({ title: "", format: undefined })) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(button("Send for Approval"));
+    await closeProblems();
     expect(button("Send for Approval").disabled).toBe(false);
     expect(button("Save as Draft").disabled).toBe(false);
   });
@@ -286,6 +348,7 @@ describe("Edit Content: a button that cannot go on says why when it is pressed",
     render(<PostEditor jobId="p1" />);
     await ready();
     await userEvent.click(button("Send for Approval"));
+    await closeProblems();
     expect(screen.getByLabelText(/Content title/).getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByLabelText(/Content description/).getAttribute("aria-invalid")).toBe("true");
     await userEvent.type(screen.getByLabelText(/Content description/), "Hello");
@@ -422,6 +485,7 @@ describe("Edit Content: Submit for Review", () => {
     await userEvent.click(button("Send for Approval"));
     expect(problemsBox()!.textContent).toContain("Waiting for the design from Rina S.");
     expect(calls("/jobs/p1/submit")).toHaveLength(0);
+    await closeProblems();
     expect((screen.getByRole("radio", { name: /Path A/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getAllByText(/Design requested · Rina S\./).length).toBeGreaterThan(0);
   });
@@ -547,15 +611,18 @@ describe("Edit Content: who sees which buttons", () => {
         await userEvent.click(button("Schedule Post"));
         expect(problemsBox()!.textContent).toContain("Sent back for changes. Edit the post to schedule it.");
         expect(calls("/jobs/p1/schedule")).toHaveLength(0);
+        await closeProblems();
 
-        // only the date or time moved: not a content change
+        // only the date or time moved: not a content change, so pressing again says the same
         await userEvent.selectOptions(screen.getByLabelText("Publishing hour"), "10");
-        expect(problemsBox()!.textContent).toContain("Sent back for changes. Edit the post to schedule it.");
-
-        // a real edit clears the reason (the box goes), and the schedule goes through the same save-then-schedule route
-        await userEvent.type(screen.getByLabelText(/Content description/), "!");
-        await waitFor(() => expect(problemsBox()).toBeNull());
         await userEvent.click(button("Schedule Post"));
+        expect(problemsBox()!.textContent).toContain("Sent back for changes. Edit the post to schedule it.");
+        await closeProblems();
+
+        // a real edit clears the reason, and the schedule goes through the same save-then-schedule route
+        await userEvent.type(screen.getByLabelText(/Content description/), "!");
+        await userEvent.click(button("Schedule Post"));
+        expect(problemsBox()).toBeNull();
         await waitFor(() => expect(calls("/jobs/p1/schedule")).toHaveLength(1));
         expect(bodyOf("/jobs/p1", "PATCH")).toMatchObject({ text: "Caption here.!" });
         await waitFor(() => expect(h.push).toHaveBeenCalledWith("/jobs"));
@@ -762,8 +829,11 @@ describe("Edit Content: nothing goes out while the designer has the design to ma
     await userEvent.click(button("Send for Approval"));
     expect(problemsBox()!.textContent).toContain("Send the design request to a designer, or pick Path A to add the design yourself.");
     expect(calls("/jobs/p1/submit")).toHaveLength(0);
+    await closeProblems();
     await userEvent.click(screen.getByRole("radio", { name: /Path A/ }));
-    await waitFor(() => expect(problemsBox()).toBeNull()); // the reason is gone with the path that caused it
+    await userEvent.click(button("Send for Approval"));
+    expect(problemsBox()).toBeNull(); // the reason is gone with the path that caused it
+    await waitFor(() => expect(calls("/jobs/p1/submit")).toHaveLength(1));
   });
 });
 

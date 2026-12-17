@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { InlineAlert } from "@/components/InlineAlert";
+import { TriangleAlertIcon } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { PostEditor } from "./usePostEditor";
@@ -12,7 +13,7 @@ import type { PostEditor } from "./usePostEditor";
 export function ActionBar({ editor }: { editor: PostEditor }) {
   const router = useRouter();
   const [discarding, setDiscarding] = useState(false);
-  const { actions, busy, dirty, uploading, opening, problems, readOnlyReason, lockedActionLabel, canvasSend } = editor;
+  const { actions, busy, dirty, uploading, opening, problems, problemsOpen, readOnlyReason, lockedActionLabel, canvasSend } = editor;
   const working = busy !== null || uploading || opening || canvasSend !== null;
   const primary = actions.primary;
 
@@ -25,15 +26,7 @@ export function ActionBar({ editor }: { editor: PostEditor }) {
   const saveOnly = primary?.kind === "save";
 
   return (
-    <div className="z-10 flex flex-col gap-3 lg:sticky lg:bottom-0">
-      {problems.length > 0 && (
-        <InlineAlert tone="warning" title="Finish these first" id="action-problems">
-          <ul className="list-disc space-y-1 pl-4">
-            {problems.map((p) => <li key={p.text}>{p.text}</li>)}
-          </ul>
-        </InlineAlert>
-      )}
-    <Card className="flex-row flex-wrap items-center gap-x-4 gap-y-3 border-0 px-5 py-4 shadow-sm">
+    <Card className="z-10 flex-row flex-wrap items-center gap-x-4 gap-y-3 border-0 px-5 py-4 shadow-sm lg:sticky lg:bottom-0">
       <p id="action-reason" role="status" className={reason ? "min-w-0 flex-1 basis-60 type-body-r-xs text-brand-800" : "min-w-0 flex-1 basis-60 type-body-r-xs text-muted"}>{note}</p>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="ghost" onClick={leave}>Cancel</Button>
@@ -49,7 +42,7 @@ export function ActionBar({ editor }: { editor: PostEditor }) {
               </Button>
             )}
             {primary && (
-              <Button disabled={working || (saveOnly && !dirty)} aria-describedby={problems.length > 0 ? "action-problems" : undefined} onClick={editor.pressPrimary}>
+              <Button disabled={working || (saveOnly && !dirty)} onClick={editor.pressPrimary}>
                 {busy === "primary" || canvasSend ? "Working…" : primary.label}
               </Button>
             )}
@@ -66,7 +59,23 @@ export function ActionBar({ editor }: { editor: PostEditor }) {
         cancelLabel="Keep editing"
         onConfirm={() => router.push("/jobs")}
       />
+      {/* Every reason a pressed button could not go on. However it is closed (Show me, X, Esc, a click outside) the page then goes to the
+          first field that is still wrong, so the person is never left looking at the list instead of the form. */}
+      <Dialog open={problemsOpen} onOpenChange={(next) => { if (!next) editor.closeProblems(); }}>
+        {/* the pop-up gives focus back to the page itself once it is gone: that is where the person is taken (onCloseAutoFocus), not to the button */}
+        <DialogContent className="sm:max-w-105" onCloseAutoFocus={(e) => { e.preventDefault(); editor.goToProblem(); }}>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2"><TriangleAlertIcon aria-hidden="true" className="size-4 text-brand-800" />Finish these first</DialogTitle>
+            <DialogDescription className="sr-only">What is still missing before this post can go on.</DialogDescription>
+          </DialogHeader>
+          <ul className="list-disc space-y-1.5 pl-5 type-body-r-s text-fg">
+            {problems.map((p) => <li key={p.text}>{p.text}</li>)}
+          </ul>
+          <DialogFooter>
+            <Button onClick={editor.closeProblems}>Show me</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
-    </div>
   );
 }
