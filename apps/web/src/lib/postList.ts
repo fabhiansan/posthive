@@ -19,9 +19,10 @@ export type JobCounts = Record<FilterTab, number>;
 
 /** PostJob.status values behind each status filter — mirrors apps/api/src/lib/jobFilters.ts. */
 export const STATUS_GROUPS = {
-  pending: ["pending", "running"],
+  pending: ["pending", "running", "posting"],
   done: ["done", "comment_done", "post_done"],
-  failed: ["failed", "post_failed", "comment_failed"],
+  // post_unknown needs a person's check, so it sits with the posts that need attention (never the plain Retry)
+  failed: ["failed", "post_failed", "comment_failed", "post_unknown"],
 } as const;
 
 export const DEFAULT_SORT: JobSort = "soonest";

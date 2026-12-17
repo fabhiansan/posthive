@@ -341,6 +341,34 @@ describe("scheduleBlock", () => {
     const sent = { status: "sent", assignee: { id: "u", name: "Rina Sari", avatarUrl: null, active: true } } as DesignRequestView;
     expect(scheduleBlock(ready, sent, now)).toContain("Waiting for the design from Rina S.");
   });
+
+  describe("a sent-back plain draft without review (the server answers 409 CHANGES_REQUESTED until its content is edited)", () => {
+    const sentBack = { approvalStatus: "rejected", contentChanged: false };
+
+    it("is blocked with no content change, and by a date or time change alone", () => {
+      const message = "Sent back for changes. Edit the post to schedule it.";
+      expect(scheduleBlock(ready, null, now, sentBack)).toBe(message);
+      const moved = { ...ready, time: "10:00" };
+      expect(scheduleBlock(moved, null, now, { ...sentBack, contentChanged: contentChanged(ready, moved) })).toBe(message);
+    });
+
+    it("is open once the content, or any saved field, changed", () => {
+      const edited = { ...ready, text: "A new caption." };
+      expect(scheduleBlock(edited, null, now, { ...sentBack, contentChanged: contentChanged(ready, edited) })).toBeNull();
+      expect(scheduleBlock(ready, null, now, { ...sentBack, contentChanged: true })).toBeNull();
+    });
+
+    it("does not apply to a Canvas post, nor to a post that was not sent back, nor when no review is passed (approval on)", () => {
+      expect(scheduleBlock(ready, null, now, { ...sentBack, hasCanvas: true })).toBeNull();
+      expect(scheduleBlock(ready, null, now, { approvalStatus: null, contentChanged: false })).toBeNull();
+      expect(scheduleBlock(ready, null, now, { approvalStatus: "pending", contentChanged: false })).toBeNull();
+      expect(scheduleBlock(ready, null, now)).toBeNull();
+    });
+
+    it("still says what else is missing once the content changed", () => {
+      expect(scheduleBlock({ ...ready, accountIds: [] }, null, now, { ...sentBack, contentChanged: true })).toBe("Pick a channel to schedule.");
+    });
+  });
 });
 
 describe("actionsFor: the buttons of the bar", () => {
@@ -390,8 +418,16 @@ describe("the cards' texts", () => {
 
   it("without the review flow there is no review step, and a failed post gets a last step", () => {
     expect(workflowSteps({ status: "draft", approvalStatus: null }, false).map((s) => s.label)).toEqual(["Draft", "Ready to Publish", "Published"]);
+    expect(workflowSteps({ status: "pending", approvalStatus: null }, false)[1].note).toBe("Scheduled, waits for its time");
+    expect(workflowSteps({ status: "pending", approvalStatus: "approved" }, true)[3].note).toBe("Approved, waits for its time");
     const failed = workflowSteps({ status: "failed", approvalStatus: "approved" }, true);
     expect(failed.at(-1)).toMatchObject({ label: "Failed", state: "current" });
+  });
+
+  it("without the review flow a sent-back draft is still on the Draft step, not an all-todo card", () => {
+    expect(workflowSteps({ status: "draft", approvalStatus: "rejected" }, false).map((s) => `${s.label}:${s.state}`)).toEqual(["Draft:current", "Ready to Publish:todo", "Published:todo"]);
+    // with the flow it is the Revision Required step, as before
+    expect(workflowSteps({ status: "draft", approvalStatus: "rejected" }, true).find((s) => s.state === "current")?.label).toBe("Revision Required");
   });
 });
 

@@ -65,9 +65,9 @@ export const MISSING_LABEL: Record<MissingField, string> = {
 };
 
 /** "Add title, media and an account to send for approval." — null when nothing is missing. */
-export function missingMessage(missing: MissingField[]): string | null {
+export function missingMessage(missing: MissingField[], goal = "send for approval"): string | null {
   if (missing.length === 0) return null;
   const labels = missing.map((m) => MISSING_LABEL[m]);
   const list = labels.length === 1 ? labels[0] : `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
-  return `Add ${list} to send for approval.`;
+  return `Add ${list} to ${goal}.`;
 }

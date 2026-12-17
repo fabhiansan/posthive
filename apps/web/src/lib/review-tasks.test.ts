@@ -133,6 +133,8 @@ describe("briefLine", () => {
     ["failed", "failed to post"],
     ["post_failed", "failed to post"],
     ["running", "publishing now"],
+    ["posting", "publishing now"],
+    ["post_unknown", "needs a check"],
   ])("approved and %s says %s", (postStatus, words) => {
     expect(briefLine(item({ review: "approved", postStatus, reviewedBy: "Dian Pratama" }))).toBe(`Approved by Dian P. · ${words}`);
   });

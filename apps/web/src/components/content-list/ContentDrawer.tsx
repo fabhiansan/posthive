@@ -10,6 +10,10 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card } from "@/components/ui/card";
 import { DesignRevisionButton } from "./DesignRevisionButton";
+import { PathAPreview } from "./PathAPreview";
+import { PublishChecks } from "./PublishChecks";
+import { isPathA, previewOf } from "@/lib/design-preview";
+import { reconcileTarget, type ReconcileBody } from "@/lib/jobActions";
 import { apiFetch, assetUrl } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { normalizeCategory } from "@/lib/contentTypes";
@@ -25,6 +29,7 @@ import {
   publishingLabel,
   statusOfPost,
   timeWib,
+  withoutStaleReview,
   type PostDetail,
 } from "@/lib/content-list";
 import { designLine, SUBMIT_LABEL } from "@/lib/post-editor";
@@ -54,10 +59,12 @@ type Props = {
   onSubmit: (id: string) => void;
   onRetry: (id: string) => void;
   onDelete: (id: string) => void;
+  /** A check was answered and the server took it: the list reloads and the person is told. */
+  onChanged?: (message: string) => void;
 };
 
 /** The post of one row, read only: what it is, its caption, its design, what happened to it. Everything is edited in the full editor. */
-export function ContentDrawer({ id, templates, canEdit, canManage, canReview, canSubmitOwn, onClose, onEdit, onReview, onSubmit, onRetry, onDelete }: Props) {
+export function ContentDrawer({ id, templates, canEdit, canManage, canReview, canSubmitOwn, onClose, onEdit, onReview, onSubmit, onRetry, onDelete, onChanged }: Props) {
   const [post, setPost] = useState<PostDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
@@ -69,13 +76,14 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
     setPost(null);
     setError(null);
     apiFetch<PostDetail>(`/jobs/${id}/detail`)
-      .then((answer) => live && setPost(answer))
+      .then((answer) => live && setPost(withoutStaleReview(answer)))
       .catch((e) => live && setError(e instanceof Error ? e.message : "Something went wrong. Try again."));
     return () => {
       live = false;
     };
   }, [id, version]);
 
+  const pathA = post ? isPathA(post) : false;
   const category = post ? normalizeCategory(post.category) : null;
   const template = category ? templatesByCategory(templates).get(category) : undefined;
   const limit = post ? captionLimit(post.channels, PLATFORM_LIMIT) : null;
@@ -101,7 +109,20 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
   const withDesigner = post?.designRequest?.status === "sent";
   const canSubmit = canEdit && canSubmitOwn && !locked && filter === "draft" && complete && !withDesigner;
   const canDelete = ownerOrAdmin && (!unsent || complete);
+  const checks = post?.checks ?? [];
+  // A send the platform did not confirm is answered in its check card, never by a blind retry (the server refuses it too)
+  // The same people as Retry: "send again" is a write. Marking it published is wider: an approver may, even with approval on.
+  // The server decides both; this only hides what it would refuse.
+  // Retry stays next to the check cards: it resends the other failed channels and leaves the unknown ones alone (409 OUTCOME_UNKNOWN, shown in a toast, when only those are left).
   const canRetry = ownerOrAdmin && filter === "failed";
+  const canMarkPublished = canReview || Boolean(post?.mine && canEdit);
+
+  async function resolveCheck(targetId: string, body: ReconcileBody) {
+    if (!post) return;
+    await reconcileTarget(post.id, targetId, body);
+    setVersion((n) => n + 1);
+    onChanged?.(body.action === "published" ? "Marked as published." : "Sending it again…");
+  }
   // Told only to the person who sends posts for review: why their draft has only two buttons
   const hint =
     post && canEdit && locked && post.scheduledFor
@@ -110,6 +131,8 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
       ? `${designLine(post.designRequest)}. Cancel the request in the editor to send this post on.`
       : post && canEdit && canSubmitOwn && filter === "rejected"
       ? "Revision requested. Edit the content to send it for review again."
+      : post && canEdit && post.approvalRequired === false && filter === "rejected"
+      ? "Revision requested. Edit the content to schedule it."
       : post && canEdit && canSubmitOwn && unsent && !complete
         ? missingMessage(post.missing)
         : null;
@@ -136,7 +159,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
               </SheetDescription>
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <StatusChip status={pillOf(post)} label={`Content: ${statusOfPost(post)}`} />
-                <StatusChip status={filter === "review" ? "review" : filter === "rejected" ? "changes" : "brief"} label={`Approval: ${approvalLabel(post)}`} />
+                <StatusChip status={filter === "review" ? "review" : filter === "rejected" ? "changes" : "brief"} label={`Approval: ${approvalLabel(post, post.approvalRequired)}`} />
                 <StatusChip status={filter === "pending" ? "scheduled" : filter === "done" ? "published" : filter === "failed" ? "failed" : "brief"} label={`Publishing: ${publishingLabel(post)}`} />
                 <span className="ml-auto flex items-center gap-1.5">
                   {post.channels.map((c) => (
@@ -173,6 +196,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
           {post && (
             <>
               <div className="space-y-4">
+                {checks.length > 0 && <PublishChecks checks={checks} canMarkPublished={canMarkPublished} canSendAgain={ownerOrAdmin} onResolve={resolveCheck} />}
                 <Card className="gap-4 p-4 sm:p-5">
                 <section aria-labelledby="info-title">
                   <div className="flex items-baseline justify-between gap-3">
@@ -187,7 +211,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
                     </InfoTile>
                     <InfoTile label="Publishing date">{post.scheduledFor ? longDate(post.scheduledFor) : "No date yet"}</InfoTile>
                     <InfoTile label="Publishing time">{post.scheduledFor ? timeWib(post.scheduledFor) : "—"}</InfoTile>
-                    <InfoTile label="Approval status">{approvalLabel(post)}</InfoTile>
+                    <InfoTile label="Approval status">{approvalLabel(post, post.approvalRequired)}</InfoTile>
                   </dl>
                   {post.reviewNote && post.approvalStatus === "rejected" && (
                     <p className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 type-body-r-s text-red-600">
@@ -226,16 +250,23 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
                 </Card>
                 <Card className="gap-4 p-4 sm:p-5">
                   <h3 className="type-body-sb-m">Design Information</h3>
+                  {pathA ? (
+                    // a Studio post has one designer, the template's; never the owner, the sender or the approver
+                    <dl className="grid gap-3">
+                      <InfoTile label="Designer (PIC)">{post.canvasDesignerName?.trim() || "Unavailable"}</InfoTile>
+                    </dl>
+                  ) : (
                   <dl className="grid gap-3 sm:grid-cols-2">
                     <InfoTile label="Design path">{post.designPath === "B" || post.designRequest ? "Path B · Assign to Designer" : post.designPath === "A" ? "Path A · Use a template" : "Not determined"}</InfoTile>
                     <InfoTile label="Designer (PIC)">{post.designRequest?.assignee ?? "Not assigned"}</InfoTile>
                     <InfoTile label="Design deadline">{post.designRequest?.deadline ? `${longDate(post.designRequest.deadline)} · ${timeWib(post.designRequest.deadline)}` : "Not set"}</InfoTile>
                     <InfoTile label="Reference">{post.designInfo?.referenceUrl ? <a href={post.designInfo.referenceUrl} target="_blank" rel="noopener noreferrer" className="break-all text-brand-800 underline">{post.designInfo.referenceUrl}</a> : "Not provided"}</InfoTile>
                   </dl>
-                  {post.designPath === "A" && <DesignReferenceCard template={template} category={category} />}
+                  )}
+                  {!pathA && post.designPath === "A" && <DesignReferenceCard template={template} category={category} />}
                 </Card>
-                <DesignStatus post={post} />
-                <Card className="gap-3 p-4 sm:p-5">
+                {!pathA && <DesignStatus post={post} />}
+                {!pathA && <Card className="gap-3 p-4 sm:p-5">
                   <h3 className="type-body-sb-m">Designer detail</h3>
                   <dl className="grid gap-3">
                     <InfoTile label="Notes / Instructions">{post.designInfo?.brief || "Not provided"}</InfoTile>
@@ -243,8 +274,8 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
                     {post.designInfo?.revisionNote && <InfoTile label="Requested design changes">{post.designInfo.revisionNote}</InfoTile>}
                   </dl>
                   {canEditPost && post.designRequest?.status === "done" && unsent && <DesignRevisionButton postId={post.id} adminNote={post.approvalStatus === "rejected" ? post.reviewNote : null} onChanged={() => setVersion((n) => n + 1)} />}
-                </Card>
-                <Card className="p-4 sm:p-5"><DesignSection key={post.id} post={post} template={template} category={category} /></Card>
+                </Card>}
+                <Card className="p-4 sm:p-5"><DesignSection key={post.id} post={post} pathA={pathA} /></Card>
                 <Card className="p-4 sm:p-5"><ActivitySection post={post} /></Card>
                 {post.history && <Card className="p-4 sm:p-5"><HistorySection post={post} /></Card>}
               </div>
@@ -278,7 +309,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
   );
 }
 
-function DesignSection({ post, template, category }: { post: PostDetail; template: DesignTemplate | undefined; category: ReturnType<typeof normalizeCategory> }) {
+function DesignSection({ post, pathA }: { post: PostDetail; pathA: boolean }) {
   // A failed image stays in its own square; switching posts resets the errors.
   const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
   const shown = post.media.length - post.media.filter((url) => gone.has(url)).length;
@@ -289,7 +320,7 @@ function DesignSection({ post, template, category }: { post: PostDetail; templat
         <p className="type-body-r-xs text-muted-foreground">Template &amp; ready design</p>
       </div>
       <div className="mt-3 space-y-3">
-        {post.media.length > 0 ? (
+        {pathA ? <PathAPreview preview={previewOf(post)} approvalRequired={post.approvalRequired !== false} /> : post.media.length > 0 ? (
           <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
             {post.media.map((url) => (
               <li key={url} className="aspect-square overflow-hidden rounded-xl bg-bg">
@@ -314,13 +345,13 @@ function DesignSection({ post, template, category }: { post: PostDetail; templat
             </div>
           </div>
         )}
-        {post.media.length > 0 && (
+        {!pathA && post.media.length > 0 && (
           <p className="flex items-center gap-1.5 type-body-r-xs text-muted-foreground">
             <ImageIcon aria-hidden="true" className="size-3.5" />
             {shown > 0 ? `${shown} ${shown === 1 ? "image" : "images"} attached` : "The files of this design are no longer stored."}
           </p>
         )}
-        {post.designRequest && (
+        {!pathA && post.designRequest && (
           <p className={post.designRequest.status === "done" ? "rounded-xl bg-green-50 px-4 py-3 type-body-r-s text-green-700" : "rounded-xl bg-brand-100 px-4 py-3 type-body-r-s text-brand-800"}>
             {designLine(post.designRequest)}
             {post.designRequest.status === "draft" ? " (brief saved, not sent yet)" : ""}

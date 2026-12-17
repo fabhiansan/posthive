@@ -4,7 +4,7 @@ import { apiFetch } from "./api";
 import { shortName } from "./dashboard-format";
 import { formatDate, formatTime, wibDateKey } from "./datetime";
 
-export const NOTIFICATION_KINDS = ["design_revision", "task_assigned", "task_cancelled", "design_done", "review_submitted", "post_approved", "post_sent_back", "post_failed", "post_deleted"] as const;
+export const NOTIFICATION_KINDS = ["design_revision", "task_assigned", "task_cancelled", "design_done", "review_submitted", "post_approved", "post_sent_back", "post_failed", "post_deleted", "repeat_stopped"] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 export interface NotificationItem {
@@ -49,6 +49,7 @@ const KIND: Record<NotificationKind, Words> = {
   post_sent_back: { pill: "Revision required", tone: "danger", line: (by, note) => (note ? `${by}: ${note}` : `${by} sent the post back`) },
   post_failed: { pill: "Failed", tone: "danger", line: () => "The post could not be published" },
   post_deleted: { pill: "Deleted", tone: "danger", line: (by, note) => (note ? `${by} deleted the post: ${note}` : `${by} deleted the post`) },
+  repeat_stopped: { pill: "Repeat stopped", tone: "danger", line: () => "This post could not repeat by itself. Open it and schedule the next one" },
 };
 
 const isKnown = (kind: string): kind is NotificationKind => (NOTIFICATION_KINDS as readonly string[]).includes(kind);

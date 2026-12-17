@@ -2072,9 +2072,11 @@ GET /api/v1/posts?limit=20&cursor=cmr39jppf0003iiwnt643zr91`}</CopyCode>
                 <tbody>
                   <tr><td><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">pending</span></td><td>Waiting to be published</td></tr>
                   <tr><td><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">running</span></td><td>Currently being published</td></tr>
+                  <tr><td><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">posting</span></td><td>The publishing request is in progress</td></tr>
                   <tr><td><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">post_done</span></td><td>Main post published, first comment pending</td></tr>
                   <tr><td><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">done</span></td><td>Fully published (post + comment if set)</td></tr>
                   <tr><td><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">post_failed</span></td><td>Publishing failed — see <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">error</span> field</td></tr>
+                  <tr><td><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">post_unknown</span></td><td>The platform may have published it but did not confirm. It needs a manual check in the app and is not retried automatically</td></tr>
                   <tr><td><span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">comment_failed</span></td><td>Post published but first comment failed</td></tr>
                 </tbody>
               </DocTable>

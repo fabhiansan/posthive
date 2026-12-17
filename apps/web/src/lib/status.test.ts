@@ -21,6 +21,12 @@ describe("POST_STATUS", () => {
     expect(POST_STATUS.comment_failed).toMatchObject({ label: "Reply failed", tone: "warning" });
   });
 
+  it("a send in progress is Sending; one the platform did not confirm is Needs check (warning, never the danger of Failed)", () => {
+    expect(POST_STATUS.posting).toMatchObject({ label: "Sending", tone: "info", pulse: true });
+    expect(POST_STATUS.post_unknown).toMatchObject({ label: "Needs check", tone: "warning" });
+    expect(POST_STATUS.post_unknown.tone).not.toBe(POST_STATUS.post_failed.tone);
+  });
+
   it("every status has a calendar bar, which the old calendar map lacked for post_done and the rest", () => {
     for (const [name, v] of Object.entries(POST_STATUS)) expect(v.bar, name).toMatch(/^border-l-/);
   });

@@ -370,7 +370,7 @@ describe("ContentDrawer", () => {
 
   const open = async (post: PostDetail, role: Partial<Parameters<typeof ContentDrawer>[0]> = {}) => {
     h.apiFetch.mockResolvedValue(post);
-    const handlers = { onClose: vi.fn(), onEdit: vi.fn(), onReview: vi.fn(), onSubmit: vi.fn(), onRetry: vi.fn(), onDelete: vi.fn() };
+    const handlers = { onClose: vi.fn(), onEdit: vi.fn(), onReview: vi.fn(), onSubmit: vi.fn(), onRetry: vi.fn(), onDelete: vi.fn(), onChanged: vi.fn() };
     render(<ContentDrawer id="p1" templates={[]} canEdit canManage canReview={false} canSubmitOwn={false} {...handlers} {...role} />);
     await screen.findByRole("heading", { name: post.title });
     return handlers;
@@ -680,6 +680,109 @@ describe("ContentDrawer", () => {
       expect(onRetry).toHaveBeenCalledWith("p1");
     });
 
+    describe("a send the platform did not confirm", () => {
+      const check = { targetId: "t1", platform: "linkedin", account: "Braga Co", error: "LinkedIn did not say if the post went out." };
+      // the post is "failed" when a channel failed or needs a check; its other channels may be plain failures
+      const unknown = (patch: Partial<PostDetail> = {}) => detail({ status: "failed", missing: [], checks: [check], ...patch });
+      const reconcile = (body: object) => ["/jobs/p1/targets/t1/reconcile", { method: "POST", body: JSON.stringify(body) }];
+
+      it("shows a warning card with the account and the stored error, and keeps Retry for the other failed channels", async () => {
+        await open(unknown());
+        const card = screen.getByRole("group", { name: /Needs check · LinkedIn · Braga Co/ });
+        expect(card.textContent).toContain("LinkedIn may have published this post but did not confirm it. Check LinkedIn before doing anything.");
+        expect(card.textContent).toContain("LinkedIn did not say if the post went out.");
+        expect(buttons()).toContain("Retry failed");
+      });
+
+      it("the Publishing line of a post whose status is post_unknown says Needs check", async () => {
+        await open(unknown({ status: "post_unknown" }));
+        expect(within(screen.getByRole("dialog")).getByText("Publishing: Needs check")).toBeTruthy();
+      });
+
+      it("the activity says Needs a check, not Failed", async () => {
+        await open(unknown({ activity: [{ kind: "needs_check", by: null, at: null, note: "LinkedIn did not say if the post went out.", channel: "linkedin" }] }));
+        const log = screen.getByRole("dialog").querySelector("ol:not([aria-label])")!;
+        expect(log.textContent).toContain("Needs a check on LinkedIn: LinkedIn did not say if the post went out.");
+        expect(log.textContent).not.toContain("Failed on");
+      });
+
+      it("has no card when nothing needs a check, and keeps Retry for a plain failure", async () => {
+        await open(detail({ status: "post_failed", missing: [], checks: [] }));
+        expect(screen.queryByRole("group", { name: /Needs check/ })).toBeNull();
+        expect(buttons()).toContain("Retry failed");
+      });
+
+      it("'It was published' needs the link, sends it trimmed, then reloads the post from the server", async () => {
+        const { onChanged } = await open(unknown());
+        const confirm = screen.getByRole("button", { name: "Confirm it was published" }) as HTMLButtonElement;
+        expect(confirm.disabled).toBe(true);
+        await userEvent.type(screen.getByLabelText("Paste the LinkedIn post link"), "  https://www.linkedin.com/feed/update/urn:li:share:123  ");
+        expect(confirm.disabled).toBe(false);
+        await userEvent.click(confirm);
+        expect(h.apiFetch).toHaveBeenCalledWith(...reconcile({ action: "published", externalId: "https://www.linkedin.com/feed/update/urn:li:share:123" }));
+        await vi.waitFor(() => expect(h.apiFetch.mock.calls.filter(([p]) => p === "/jobs/p1/detail")).toHaveLength(2));
+        expect(onChanged).toHaveBeenCalledWith("Marked as published.");
+      });
+
+      it("'Send again' stays disabled until the duplicate warning is ticked, then sends the confirmation", async () => {
+        const { onChanged } = await open(unknown());
+        const send = screen.getByRole("button", { name: "Confirm, send again" }) as HTMLButtonElement;
+        expect(send.disabled).toBe(true);
+        await userEvent.click(screen.getByRole("checkbox", { name: "I checked LinkedIn and did not find this post. I understand sending again may create a duplicate if it did appear." }));
+        expect(send.disabled).toBe(false);
+        await userEvent.click(send);
+        expect(h.apiFetch).toHaveBeenCalledWith(...reconcile({ action: "not_published", confirmDuplicateRisk: true }));
+        await vi.waitFor(() => expect(onChanged).toHaveBeenCalledWith("Sending it again…"));
+      });
+
+      it("shows the server's refusal under the card and gives the controls back; nothing reloads", async () => {
+        h.apiFetch.mockImplementation((path?: string) => (path?.endsWith("/reconcile") ? Promise.reject(new Error("You can't resolve this post.")) : Promise.resolve(unknown())));
+        const onChanged = vi.fn();
+        render(<ContentDrawer id="p1" templates={[]} canEdit canManage canReview={false} canSubmitOwn={false} onClose={() => {}} onEdit={() => {}} onReview={() => {}} onSubmit={() => {}} onRetry={() => {}} onDelete={() => {}} onChanged={onChanged} />);
+        await screen.findByRole("group", { name: /Needs check/ });
+        await userEvent.type(screen.getByLabelText("Paste the LinkedIn post link"), "urn:li:share:1");
+        await userEvent.click(screen.getByRole("button", { name: "Confirm it was published" }));
+        expect((await screen.findByRole("alert")).textContent).toBe("You can't resolve this post.");
+        expect((screen.getByRole("button", { name: "Confirm it was published" }) as HTMLButtonElement).disabled).toBe(false);
+        expect(h.apiFetch.mock.calls.filter(([p]) => p === "/jobs/p1/detail")).toHaveLength(1);
+        expect(onChanged).not.toHaveBeenCalled();
+      });
+
+      it("someone who did not make the post (and is no admin) reads the warning but has no controls", async () => {
+        await open(unknown({ mine: false }), { canSubmitOwn: true });
+        expect(screen.getByRole("group", { name: /Needs check/ })).toBeTruthy();
+        expect(screen.queryByLabelText("Paste the LinkedIn post link")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Confirm, send again" })).toBeNull();
+        expect(screen.getByText("The person who made this post, or an admin, has to answer this.")).toBeTruthy();
+      });
+
+      it("a designer (cannot edit, not an approver) has no controls even on a post marked as theirs", async () => {
+        await open(unknown({ mine: true }), { canEdit: false, canManage: false, canReview: false });
+        expect(screen.queryByLabelText("Paste the LinkedIn post link")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Confirm, send again" })).toBeNull();
+      });
+
+      it("the author has both answers", async () => {
+        await open(unknown({ mine: true }));
+        expect(screen.getByRole("button", { name: "Confirm it was published" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Confirm, send again" })).toBeTruthy();
+      });
+
+      it("an admin with approval off has both answers, for any post", async () => {
+        await open(unknown({ mine: false }), { canReview: true });
+        expect(screen.getByRole("button", { name: "Confirm it was published" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Confirm, send again" })).toBeTruthy();
+      });
+
+      it("an approver with approval on can say it was published, but is not offered 'send again'", async () => {
+        await open(unknown({ mine: false }), { canEdit: false, canManage: false, canReview: true });
+        expect(screen.getByRole("button", { name: "Confirm it was published" })).toBeTruthy();
+        expect(screen.queryByRole("checkbox")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Confirm, send again" })).toBeNull();
+        expect(screen.getByText("An approver cannot send this again while approval is on.")).toBeTruthy();
+      });
+    });
+
     it("there is no Duplicate and no 'More actions' menu anywhere", async () => {
       for (const missing of [lacking, []] as const) {
         await open(detail({ missing: [...missing] }), { canSubmitOwn: true });
@@ -742,5 +845,170 @@ describe("ContentDrawer", () => {
     await open(detail({ title: long }));
     expect(screen.getByRole("heading", { name: long }).className).toContain("break-words");
     fireEvent.keyDown(document, { key: "Escape" });
+  });
+
+  describe("Path A (Canvas Studio)", () => {
+    const art = (files: string[], format = "png") => [{ platform: "linkedin", format, slides: files.length, width: 1080, height: 1350, files }];
+    const sub = (id: string, number: number, status: string, files: string[], format = "png") => ({ id, number, status, artifacts: art(files, format), canvasInstanceId: null });
+    const pathA = (patch: Partial<PostDetail> = {}) =>
+      detail({ requiresApprovedSubmission: true, canvasDesignerName: "Dewi Designer", media: ["/uploads/mutable.png"], designRequest: { status: "done", assignee: "Someone Else", deadline: "2026-03-01T03:00:00.000Z" } as PostDetail["designRequest"], ...patch });
+    // the platform icons are images too; the design files are the ones on the api host (an alt="" image has no img role)
+    const srcs = () => [...screen.getByRole("dialog").querySelectorAll("img")].map((i) => i.getAttribute("src")).filter((s) => s?.startsWith("http://api.test"));
+
+    it("shows only the template designer as PIC, and none of the Path B design sections", async () => {
+      await open(pathA({ approvalStatus: "pending", submissions: [sub("s1", 1, "pending", ["/uploads/a.png"])] }));
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByText("Designer (PIC)")).toBeTruthy();
+      expect(within(dialog).getByText("Dewi Designer")).toBeTruthy();
+      expect(dialog.textContent).not.toContain("Someone Else");
+      for (const gone of ["Design path", "Design deadline", "Reference", "Design status", "Designer detail", "Notes / Instructions"]) expect(within(dialog).queryByText(gone)).toBeNull();
+      expect(within(dialog).getByRole("heading", { name: "Design Preview" })).toBeTruthy();
+    });
+
+    it("a blank or missing designer is Unavailable, never the owner", async () => {
+      await open(pathA({ canvasDesignerName: "  " }));
+      expect(within(screen.getByRole("dialog")).getByText("Unavailable")).toBeTruthy();
+      expect(within(screen.getByRole("dialog")).getByText("Designer (PIC)").nextElementSibling?.textContent).toBe("Unavailable"); // not owner "Putri A."
+      cleanup();
+      await open(pathA({ canvasDesignerName: undefined }));
+      expect(within(screen.getByRole("dialog")).getByText("Unavailable")).toBeTruthy();
+    });
+
+    it("an approved post shows exactly its approved submission, not a newer one", async () => {
+      await open(pathA({ approvalStatus: "approved", approvedSubmissionId: "s1", submissions: [sub("s2", 2, "pending", ["/uploads/new.png"]), sub("s1", 1, "approved", ["/uploads/1.png", "/uploads/2.png"])] }));
+      expect(srcs()).toEqual(["http://api.test/uploads/1.png", "http://api.test/uploads/2.png"]);
+      expect(screen.getByRole("img", { name: "Slide 2 of 2" })).toBeTruthy();
+    });
+
+    it("an approved id with no row is unavailable, with no fallback to a newer submission or the post's media", async () => {
+      await open(pathA({ approvalStatus: "approved", approvedSubmissionId: "gone", submissions: [sub("s2", 2, "pending", ["/uploads/new.png"])] }));
+      expect(screen.getByText("Design preview unavailable")).toBeTruthy();
+      expect(srcs()).toEqual([]);
+    });
+
+    it("a post in review shows its pending submission; a sent-back one shows the one that was sent back", async () => {
+      const rows = [sub("s3", 3, "pending", ["/uploads/p.png"]), sub("s2", 2, "changes_requested", ["/uploads/c.png"]), sub("s1", 1, "superseded", ["/uploads/o.png"])];
+      await open(pathA({ approvalStatus: "pending", submissions: rows }));
+      expect(srcs()).toEqual(["http://api.test/uploads/p.png"]);
+      cleanup();
+      await open(pathA({ approvalStatus: "rejected", submissions: rows }));
+      expect(srcs()).toEqual(["http://api.test/uploads/c.png"]);
+    });
+
+    it("nothing submitted yet says so", async () => {
+      await open(pathA({ approvalStatus: null, submissions: [] }));
+      expect(screen.getByText("No design submitted for review yet")).toBeTruthy();
+    });
+
+    describe("no approval in the workspace", () => {
+      const none = (patch: Partial<PostDetail> = {}) => pathA({ approvalRequired: false, approvalStatus: null, status: "draft", ...patch });
+
+      it("a scheduled post previews exactly its publish snapshot, not a newer row or the post's media", async () => {
+        await open(none({ status: "pending", publishingSubmissionId: "p1", submissions: [sub("p2", 2, "publish_ready", ["/uploads/new.png"]), sub("p1", 1, "publish_ready", ["/uploads/1.png", "/uploads/2.png"])] }));
+        expect(srcs()).toEqual(["http://api.test/uploads/1.png", "http://api.test/uploads/2.png"]);
+        expect(screen.getByRole("img", { name: "Slide 2 of 2" })).toBeTruthy();
+      });
+
+      it("a pointer with no matching publish_ready row is unavailable", async () => {
+        await open(none({ status: "pending", publishingSubmissionId: "p1", submissions: [sub("p1", 1, "pending", ["/uploads/x.png"])] }));
+        expect(screen.getByText("Design preview unavailable")).toBeTruthy();
+        expect(srcs()).toEqual([]);
+      });
+
+      it("says Not required for approval, and does not claim a design was waiting for review", async () => {
+        await open(none());
+        const dialog = screen.getByRole("dialog");
+        expect(within(dialog).getByText("Approval: Not required")).toBeTruthy();
+        expect(within(dialog).getByText("Approval status").nextElementSibling?.textContent).toBe("Not required");
+        expect(within(dialog).queryByText(/Not submitted/)).toBeNull();
+        expect(within(dialog).queryByText("No design submitted for review yet")).toBeNull();
+        expect(within(dialog).getByText("No design saved for publishing yet")).toBeTruthy();
+        expect(within(dialog).getByText("Dewi Designer")).toBeTruthy(); // the PIC stays
+      });
+
+      it("a post scheduled from a publish snapshot is never called Approved, nor shown as a submitted design", async () => {
+        const approved = { kind: "approved" as const, by: "Dewi K.", at: "2026-11-14T02:00:00.000Z", note: null, channel: null };
+        await open(none({ status: "pending", approvalStatus: "approved", publishingSubmissionId: "p1", activity: [approved], submissions: [sub("p1", 1, "publish_ready", ["/uploads/1.png"])] }));
+        const dialog = screen.getByRole("dialog");
+        expect(within(dialog).getByText("Approval: Not required")).toBeTruthy();
+        expect(within(dialog).getByText("Approval status").nextElementSibling?.textContent).toBe("Not required");
+        expect(dialog.textContent).not.toMatch(/Approved|Approval: In review|Submitted design/);
+        expect(screen.getByRole("list", { name: "Post design" })).toBeTruthy();
+      });
+
+      for (const approvalStatus of ["pending", "rejected"]) {
+        it(`a stale "${approvalStatus}" mark on a draft is not shown as a review`, async () => {
+          await open(none({ approvalStatus, reviewNote: "old note", submissions: [sub("s1", 1, approvalStatus === "pending" ? "pending" : "changes_requested", ["/uploads/old.png"])] }));
+          const dialog = screen.getByRole("dialog");
+          expect(within(dialog).getByText("Content: Draft")).toBeTruthy();
+          expect(within(dialog).getByText("Approval: Not required")).toBeTruthy();
+          expect(dialog.textContent).not.toMatch(/Design review:|old note/);
+          expect(srcs()).toEqual([]); // the old submission is not what will be published
+          expect(within(dialog).getByText("No design saved for publishing yet")).toBeTruthy();
+        });
+      }
+
+      describe("a plain (Path B) draft", () => {
+        const plain = (patch: Partial<PostDetail> = {}) => detail({ approvalRequired: false, approvalStatus: null, status: "draft", ...patch });
+
+        it("still sent back shows Revision requested, its note, and says to edit the content to schedule it", async () => {
+          await open(plain({ approvalStatus: "rejected", reviewNote: "Use the new logo", missing: [] }), { canSubmitOwn: false });
+          const dialog = within(screen.getByRole("dialog"));
+          expect(dialog.getByText("Approval: Revision requested")).toBeTruthy();
+          expect(dialog.getByText("Approval status").nextElementSibling?.textContent).toBe("Revision requested");
+          expect(dialog.queryByText("Approval: Not required")).toBeNull();
+          expect(dialog.getByText(/Use the new logo/)).toBeTruthy();
+          expect(dialog.getByRole("status").textContent).toBe("Revision requested. Edit the content to schedule it.");
+        });
+
+        it("a stale pending mark is still not shown as a review, and a clean draft has no hint", async () => {
+          await open(plain({ approvalStatus: "pending", reviewNote: "old note" }), { canSubmitOwn: false });
+          const dialog = within(screen.getByRole("dialog"));
+          expect(dialog.getByText("Approval: Not required")).toBeTruthy();
+          expect(dialog.queryByText(/old note/)).toBeNull();
+          expect(dialog.queryByText(/Revision requested/)).toBeNull();
+        });
+      });
+
+      it("with approval on it still says Not submitted", async () => {
+        await open(pathA({ approvalRequired: true, approvalStatus: null, status: "draft", submissions: [] }));
+        expect(within(screen.getByRole("dialog")).getByText("Approval: Not submitted")).toBeTruthy();
+      });
+    });
+
+    it("a PDF-only submission offers Open PDF", async () => {
+      await open(pathA({ approvalStatus: "pending", submissions: [sub("s1", 1, "pending", ["/uploads/d.pdf"], "pdf")] }));
+      expect(screen.getByRole("link", { name: /Open PDF/ }).getAttribute("href")).toBe("http://api.test/uploads/d.pdf");
+      expect(srcs()).toEqual([]);
+    });
+
+    it("malformed artifacts show unavailable, never the post's media", async () => {
+      await open(pathA({ approvalStatus: "pending", submissions: [{ id: "s1", number: 1, status: "pending", artifacts: [{ platform: "linkedin", format: "gif", slides: 1, width: 1, height: 1, files: ["/x.gif"] }, { nope: true }], canvasInstanceId: null }] }));
+      expect(screen.getByText("Design preview unavailable")).toBeTruthy();
+      expect(srcs()).toEqual([]);
+    });
+
+    it("a broken image says Preview unavailable and keeps the others", async () => {
+      await open(pathA({ approvalStatus: "pending", submissions: [sub("s1", 1, "pending", ["/uploads/1.png", "/uploads/2.png"])] }));
+      fireEvent.error(screen.getByRole("img", { name: "Slide 1 of 2" }));
+      expect(screen.getByText("Preview unavailable")).toBeTruthy();
+      expect(screen.getByRole("img", { name: "Slide 2 of 2" })).toBeTruthy();
+    });
+
+    it("one image is a single layout, several are a grid", async () => {
+      await open(pathA({ approvalStatus: "pending", submissions: [sub("s1", 1, "pending", ["/uploads/1.png"])] }));
+      expect(screen.getByRole("list", { name: "Submitted design" }).className).toContain("grid-cols-1");
+      cleanup();
+      await open(pathA({ approvalStatus: "pending", submissions: [sub("s1", 1, "pending", ["/uploads/1.png", "/uploads/2.png"])] }));
+      expect(screen.getByRole("list", { name: "Submitted design" }).className).toContain("sm:grid-cols-3");
+    });
+
+    it("Path B stays as it was: status, deadline, designer detail, the post's own media", async () => {
+      await open(detail({ media: ["/uploads/b.png"], designRequest: { status: "sent", assignee: "Dewi", deadline: "2026-03-01T03:00:00.000Z" } as PostDetail["designRequest"], designPath: "B", requiresApprovedSubmission: false }));
+      const dialog = screen.getByRole("dialog");
+      for (const t of ["Design path", "Design deadline", "Reference", "Design status", "Designer detail"]) expect(within(dialog).getByText(t)).toBeTruthy();
+      expect(within(dialog).getByText("Dewi")).toBeTruthy();
+      expect(srcs()).toEqual(["http://api.test/uploads/b.png"]);
+    });
   });
 });

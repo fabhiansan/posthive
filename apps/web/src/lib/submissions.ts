@@ -24,7 +24,8 @@ export interface SubmissionArtifact {
 export interface ContentSubmissionView {
   id: string;
   number: number;
-  status: "pending" | "approved" | "changes_requested" | "superseded";
+  /** `publish_ready`: the unreviewed snapshot a post without review publishes from. It is never a review to decide. */
+  status: "pending" | "approved" | "changes_requested" | "superseded" | "publish_ready";
   note: string | null;
   content: string | Record<string, unknown>;
   commentText: string | null;
@@ -89,7 +90,7 @@ export function submitContent(jobId: string, body: { instanceVersion: number; ar
 /** The submission the reviewer is deciding on: the open one, else the latest (the list arrives newest first). */
 export function reviewSubmission(submissions: readonly ContentSubmissionView[] | undefined): ContentSubmissionView | null {
   if (!submissions?.length) return null;
-  return submissions.find((s) => s.status === "pending") ?? submissions[0];
+  return submissions.find((s) => s.status === "pending") ?? submissions.find((s) => s.status !== "publish_ready") ?? null;
 }
 
 /** A submission's content is stored as JSON; the review cards read it like a post's own content. */

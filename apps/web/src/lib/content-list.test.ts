@@ -6,6 +6,7 @@ import {
   historyChange,
   historyLead,
   approvalLabel,
+  withoutStaleReview,
   boardFooter,
   calendarFooter,
   captionLimit,
@@ -311,6 +312,13 @@ describe("activityText", () => {
     expect(activityText({ kind: "failed", by: null, at: null, note: null, channel: null }, name)).toBe("Failed on a channel");
   });
 
+  it("a send the platform did not confirm is a check, not a failure, and keeps the stored text", () => {
+    expect(activityText({ kind: "needs_check", by: null, at: null, note: "Instagram did not confirm it.", channel: "instagram" }, name)).toBe("Needs a check on Instagram: Instagram did not confirm it.");
+    expect(publishingLabel({ status: "post_unknown", approvalStatus: null })).toBe("Needs check");
+    expect(filterOf({ status: "posting", approvalStatus: null })).toBe("pending");
+    expect(filterOf({ status: "post_unknown", approvalStatus: null })).toBe("failed");
+  });
+
   it("a post made here says Created", () => {
     expect(activityText({ kind: "created", by: null, at: "2026-11-13T03:00:00.000Z", note: null, channel: null }, name)).toBe("Created · 13 Nov 2026, 10:00");
   });
@@ -323,6 +331,10 @@ describe("the drawer's labels", () => {
     expect(approvalLabel({ status: "draft", approvalStatus: "rejected" })).toBe("Revision requested");
     expect(approvalLabel({ status: "pending", approvalStatus: "approved" })).toBe("Approved");
     expect(approvalLabel({ status: "pending", approvalStatus: null })).toBe("Not required");
+    // the server says there is no review step
+    expect(approvalLabel({ status: "draft", approvalStatus: null }, false)).toBe("Not required");
+    expect(approvalLabel({ status: "draft", approvalStatus: null }, true)).toBe("Not submitted");
+    expect(approvalLabel({ status: "draft", approvalStatus: "pending" }, false)).toBe("In review");
   });
 
   it("publishing follows the six statuses", () => {
@@ -496,5 +508,37 @@ describe("the Day view's next step", () => {
     expect(nextStep(post({ status: "pending" }), maker)).toBe("Approved. It goes out on 07 Mar 2026 · 08:00 WIB.");
     expect(nextStep(post({ status: "done" }), maker)).toMatch(/^Published/);
     expect(nextStep(post({ status: "failed" }), maker)).toMatch(/try again/);
+  });
+});
+
+describe("withoutStaleReview: a workspace without review has no approval to show", () => {
+  const post = (patch: Record<string, unknown>) => ({ status: "draft", approvalStatus: null, reviewNote: "n", activity: [{ kind: "approved", by: "A", at: null, note: null, channel: null }, { kind: "created", by: "B", at: null, note: null, channel: null }], approvalRequired: false, ...patch }) as unknown as Parameters<typeof withoutStaleReview>[0];
+
+  it("drops a pending mark, its note and the approved activity", () => {
+    const out = withoutStaleReview(post({ approvalStatus: "pending" }));
+    expect([out.approvalStatus, out.reviewNote, out.activity.map((e) => e.kind)]).toEqual([null, null, ["created"]]);
+  });
+  it("drops a rejected mark on a Path A (Canvas) post: it is scheduled from a fresh snapshot", () => {
+    for (const path of [{ requiresApprovedSubmission: true }, { studio: true }]) {
+      const out = withoutStaleReview(post({ approvalStatus: "rejected", ...path }));
+      expect([out.approvalStatus, out.reviewNote, out.activity.map((e) => e.kind)]).toEqual([null, null, ["created"]]);
+    }
+  });
+  it("keeps a rejected mark and its note on a plain (Path B) post: the server refuses to schedule it until it is edited", () => {
+    for (const path of [{}, { requiresApprovedSubmission: false, studio: false }]) {
+      const p = post({ approvalStatus: "rejected", ...path });
+      expect(withoutStaleReview(p)).toBe(p);
+      expect([p.approvalStatus, p.reviewNote]).toEqual(["rejected", "n"]);
+    }
+  });
+  it("drops an approved mark only when the post was scheduled from a publish snapshot", () => {
+    expect(withoutStaleReview(post({ status: "pending", approvalStatus: "approved", publishingSubmissionId: "p1" })).approvalStatus).toBeNull();
+    expect(withoutStaleReview(post({ status: "pending", approvalStatus: "approved" })).approvalStatus).toBe("approved");
+  });
+  it("leaves a workspace with review (or an older server) exactly as it came", () => {
+    for (const approvalRequired of [true, undefined]) {
+      const p = post({ approvalStatus: "pending", approvalRequired });
+      expect(withoutStaleReview(p)).toBe(p);
+    }
   });
 });

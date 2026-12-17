@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock("./api", () => ({ apiFetch: h.apiFetch }));
 
-import { approveJob, cancelDesignRequest, deleteMany, listDesigners, saveDesignRequest } from "./jobActions";
+import { approveJob, cancelDesignRequest, deleteMany, listDesigners, saveDesignRequest, scheduleCanvasPost } from "./jobActions";
 import type { Job } from "./jobTypes";
 
 const job = (patch: Partial<Job> = {}, content: Record<string, unknown> = { text: "Caption", title: "Title" }): Job => ({
@@ -27,6 +27,17 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 const scheduledAt = () => JSON.parse(h.apiFetch.mock.calls[0][1].body).scheduledFor as string;
+
+describe("scheduleCanvasPost", () => {
+  it("posts the time, the design version and the drawn artifacts to the schedule route", async () => {
+    h.apiFetch.mockResolvedValue({});
+    const artifacts = [{ platform: "linkedin", format: "pdf" as const, slides: 2, width: 1080, height: 1350, files: ["/uploads/d.pdf"] }];
+    await scheduleCanvasPost("p/1", { scheduledFor: "2026-11-20T02:00:00.000Z", instanceVersion: 4, artifacts });
+    expect(h.apiFetch.mock.calls[0][0]).toBe("/jobs/p%2F1/schedule");
+    expect(h.apiFetch.mock.calls[0][1].method).toBe("POST");
+    expect(JSON.parse(h.apiFetch.mock.calls[0][1].body)).toEqual({ scheduledFor: "2026-11-20T02:00:00.000Z", instanceVersion: 4, artifacts });
+  });
+});
 
 describe("approveJob", () => {
   it("keeps the time the maker asked for when it is still ahead", async () => {

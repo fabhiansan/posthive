@@ -45,6 +45,8 @@ export interface Job {
   repeatParentId?: string | null;
   approvalStatus?: string | null; // pending | approved | rejected | null
   reviewNote?: string | null;
+  /** Path A (Canvas Studio) post; a Canvas link in the content says the same. Absent from an older server. */
+  requiresApprovedSubmission?: boolean | null;
   reviewedBy?: { name: string } | null;
   reviewedAt?: string | null;
   /** Every Submit for Review, newest first: an immutable record of what the admin decided on (Step 5). */

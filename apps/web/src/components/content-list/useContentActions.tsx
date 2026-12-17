@@ -177,6 +177,10 @@ export function useContentActions({ rows, reload, keepGone = true }: { rows: rea
         onSubmit={sendForReview}
         onRetry={retry}
         onDelete={(id) => setDeleting([id])}
+        onChanged={(message) => {
+          success(message);
+          reload();
+        }}
       />
 
       {/* nothing to show while a dialog loads: it opens a moment after the click, and the drawer is still on screen */}

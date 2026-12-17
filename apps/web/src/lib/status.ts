@@ -20,6 +20,9 @@ export const POST_STATUS: Record<string, StatusView> = {
   draft: { label: "Draft", tone: "neutral", dot: "bg-neutral-500", bar: "border-l-neutral-500" },
   pending: { label: "Scheduled", tone: "warning", dot: "bg-accent", bar: "border-l-accent" },
   running: { label: "Posting…", tone: "info", dot: "bg-blue-500", pulse: true, bar: "border-l-blue-500" },
+  posting: { label: "Sending", tone: "info", dot: "bg-blue-500", pulse: true, bar: "border-l-blue-500" },
+  // The platform may have published it: someone has to look there (the drawer's check card), so it is not "Failed"
+  post_unknown: { label: "Needs check", tone: "warning", dot: "bg-brand-700", pulse: true, bar: "border-l-brand-700" },
   done: { label: "Published", tone: "success", dot: "bg-green-500", bar: "border-l-green-500" },
   failed: { label: "Failed", tone: "danger", dot: "bg-red-500", bar: "border-l-red-500" },
   post_done: { label: "Posted", tone: "info", dot: "bg-blue-400", bar: "border-l-blue-400" },

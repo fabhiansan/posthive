@@ -118,7 +118,8 @@ const FAILED = new Set(["failed", "post_failed", "comment_failed"]);
 function afterApproval(item: ReviewItem): string {
   if (PUBLISHED.has(item.postStatus)) return "published";
   if (FAILED.has(item.postStatus)) return "failed to post";
-  if (item.postStatus === "running") return "publishing now";
+  if (item.postStatus === "running" || item.postStatus === "posting") return "publishing now";
+  if (item.postStatus === "post_unknown") return "needs a check";
   return item.scheduledFor ? `scheduled for ${shortWhen(item.scheduledFor)}` : "scheduled";
 }
 

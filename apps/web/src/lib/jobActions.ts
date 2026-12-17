@@ -2,6 +2,7 @@
 // Posts page as they were (same routes, same bodies); the page owns the toasts and the reloading.
 import { apiFetch } from "./api";
 import type { DesignRequestView, Job } from "./jobTypes";
+import type { SubmissionArtifact } from "./submissions";
 
 /** The whole post, as the editor page and the review dialog take it. */
 export const fetchJob = (id: string) => apiFetch<Job>(`/jobs/${id}`);
@@ -12,6 +13,10 @@ export function approveJob(job: Job): Promise<Job> {
   const when = requested && requested > new Date() ? requested.toISOString() : new Date(Date.now() + 5 * 60_000).toISOString();
   return apiFetch<Job>(`/jobs/${job.id}/schedule`, { method: "POST", body: JSON.stringify({ scheduledFor: when }) });
 }
+
+/** Schedules a no-approval Canvas post with the design files the page drew (the server keeps them as the post's publish snapshot). */
+export const scheduleCanvasPost = (id: string, body: { scheduledFor: string; instanceVersion: number; artifacts: SubmissionArtifact[] }) =>
+  apiFetch<Job>(`/jobs/${encodeURIComponent(id)}/schedule`, { method: "POST", body: JSON.stringify(body) });
 
 export const rejectJob = (job: Job, note: string) => apiFetch<Job>(`/jobs/${job.id}/reject`, { method: "POST", body: JSON.stringify({ note }) });
 
@@ -25,6 +30,12 @@ export interface BulkSubmitResult {
 export const submitMany = (ids: string[]) => apiFetch<BulkSubmitResult>("/jobs/submit-bulk", { method: "POST", body: JSON.stringify({ ids }) });
 
 export const retryFailed = (id: string) => apiFetch(`/jobs/${id}/retry-failed`, { method: "POST" });
+
+/** What the person found on the platform for a send whose outcome the server could not confirm (status `post_unknown`). */
+export type ReconcileBody = { action: "published"; externalId: string } | { action: "not_published"; confirmDuplicateRisk: true };
+
+export const reconcileTarget = (jobId: string, targetId: string, body: ReconcileBody) =>
+  apiFetch<{ status: string; target: { id: string; status: string } }>(`/jobs/${encodeURIComponent(jobId)}/targets/${encodeURIComponent(targetId)}/reconcile`, { method: "POST", body: JSON.stringify(body) });
 
 /** `reason`: an approver tells Marketing why (optional, at most 500 characters); the server sends it with the notification. */
 export const deleteJob = (id: string, reason?: string) =>

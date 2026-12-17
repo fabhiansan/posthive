@@ -298,9 +298,13 @@ export function saveBlock(form: PostForm, initial: PostForm = EMPTY_FORM): strin
   return null;
 }
 
-/** Why Schedule Post is off right now (null: nothing stops it). */
-export function scheduleBlock(form: PostForm, request: DesignRequestView | null | undefined, now: Date = new Date()): string | null {
+/**
+ * Why Schedule Post is off right now (null: nothing stops it). `review` is passed only where no review step exists: a plain
+ * (Path B) draft that was sent back is refused by the server until its content is edited (a Canvas post is not).
+ */
+export function scheduleBlock(form: PostForm, request: DesignRequestView | null | undefined, now: Date = new Date(), review?: { approvalStatus: string | null | undefined; contentChanged: boolean; hasCanvas?: boolean }): string | null {
   if (request?.status === "sent") return waiting(request);
+  if (review?.approvalStatus === "rejected" && !review.contentChanged && !review.hasCanvas) return "Sent back for changes. Edit the post to schedule it.";
   if (!form.date) return "Pick a publishing date to schedule.";
   if (form.accountIds.length === 0) return "Pick a channel to schedule.";
   if (!form.text.trim()) return "Write the caption to schedule.";
@@ -361,12 +365,19 @@ const STEPS: Record<Exclude<ListFilter, "all">, { label: string; note: string }>
 
 /** The steps of the Review workflow card, in the app's own statuses. Without the review flow there is no review step. */
 export function workflowSteps(post: { status: string; approvalStatus: string | null }, approvalFlow: boolean): WorkflowStep[] {
-  const now = filterOf(post);
+  // Without the review flow a sent-back plain draft (the server keeps refusing it until it is edited) is still a draft
+  const now = !approvalFlow && post.approvalStatus === "rejected" && post.status === "draft" ? "draft" : filterOf(post);
   const order: Exclude<ListFilter, "all">[] = approvalFlow ? ["draft", "review", "rejected", "pending", "done"] : ["draft", "pending", "done"];
   if (now === "failed") order.push("failed");
   // a post sent back is "rejected"; without the review flow the position is still found by its own status
   const at = order.indexOf(now);
-  return order.map((filter, i) => ({ filter, ...STEPS[filter], state: i < at ? "done" : i === at ? "current" : "todo" }));
+  return order.map((filter, i) => ({
+    filter,
+    ...STEPS[filter],
+    // nobody approves a post without the review flow: it is scheduled
+    ...(!approvalFlow && filter === "pending" ? { note: "Scheduled, waits for its time" } : {}),
+    state: i < at ? "done" : i === at ? "current" : "todo",
+  }));
 }
 
 // ── Old settings the page does not show ─────────────────────────────────────

@@ -62,7 +62,8 @@ export interface ListAnswer {
 }
 
 export interface ActivityEntry {
-  kind: "imported" | "created" | "approved" | "revision" | "failed";
+  /** `needs_check`: a channel may have published it but did not say so (not a failure). */
+  kind: "imported" | "created" | "approved" | "revision" | "failed" | "needs_check";
   by: string | null;
   at: string | null;
   note: string | null;
@@ -96,6 +97,48 @@ export interface PostDetail extends ListItem {
   designFigmaUrl: string | null;
   /** The request to a designer, when there is one; `deadline` is an ISO instant, or null (a saved brief may have none). `doneAt` only for a done one. */
   designRequest: { status: string; assignee: string | null; deadline: string | null; doneAt: string | null } | null;
+  /** Sends whose outcome is unknown (target status `post_unknown`): a person must check the platform. Absent from an older server. */
+  checks?: PublishCheck[];
+  /** Path A (Canvas Studio) is exactly `requiresApprovedSubmission === true`; `approvedSubmissionId` only says which submission was approved. */
+  requiresApprovedSubmission?: boolean;
+  approvedSubmissionId?: string | null;
+  /** The immutable snapshot a no-approval Canvas post publishes (status `publish_ready`); never an approval. */
+  publishingSubmissionId?: string | null;
+  /** The server's effective policy for this post's workspace; absent from an older server. */
+  approvalRequired?: boolean;
+  /** The source template's designer, as the server resolved it. */
+  canvasDesignerName?: string | null;
+  /** Newest number first from the server; read defensively. `artifacts` is unchecked JSON (see lib/design-preview.ts). */
+  submissions?: PostSubmission[];
+}
+
+/**
+ * A workspace without review has no approval to show. Old pending/rejected fields on a draft, and the approved mark of a
+ * post scheduled from a publish_ready snapshot, are not an admin's decision: they are read as "no review". `false` is the
+ * server's word; absent (an older server) keeps the post as it came. A plain (Path B) draft that was sent back stays sent back:
+ * the server refuses to schedule it until its content is edited, so its note and Revision requested are real.
+ */
+export function withoutStaleReview(post: PostDetail): PostDetail {
+  if (post.approvalRequired !== false) return post;
+  const pathA = post.requiresApprovedSubmission === true || post.studio === true;
+  const stale = post.approvalStatus === "pending" || (post.approvalStatus === "rejected" && pathA) || (post.approvalStatus === "approved" && Boolean(post.publishingSubmissionId));
+  if (!stale) return post;
+  return { ...post, approvalStatus: null, reviewNote: null, activity: post.activity.filter((e) => e.kind !== "approved"), submissions: Array.isArray(post.submissions) ? post.submissions.filter((s) => s.status === "publish_ready") : post.submissions };
+}
+
+export interface PostSubmission {
+  id: string;
+  number: number;
+  status: string;
+  artifacts: unknown;
+  canvasInstanceId: string | null;
+}
+
+export interface PublishCheck {
+  targetId: string;
+  platform: string;
+  account: string;
+  error: string | null;
 }
 
 // ── The six statuses ────────────────────────────────────────────────────────
@@ -384,6 +427,7 @@ export const BOARD_EMPTY: Record<BoardFilter, string> = {
 export function nextStep(post: Pick<ListItem, "status" | "approvalStatus" | "scheduledFor">, role: RoleView, now: Date = new Date()): string {
   // a quarter that is over: nothing to do with the post but read it (the editor and the API refuse it)
   if (isPastQuarter(post.scheduledFor, now) && ["draft", "review", "rejected"].includes(filterOf(post))) return "This post is from a quarter that is over. Open it to read it; it can no longer be changed.";
+  if (post.status === "post_unknown") return "A platform did not confirm this post. Open it and check there before doing anything.";
   switch (filterOf(post)) {
     case "draft":
       return role.canSubmitOwn
@@ -418,22 +462,26 @@ export function activityText(entry: ActivityEntry, channelName: (platform: strin
           ? `Approved${who ? ` by ${who}` : ""}`
           : entry.kind === "revision"
             ? `Revision requested${who ? ` by ${who}` : ""}`
-            : `Failed on ${entry.channel ? channelName(entry.channel) : "a channel"}`;
+            : entry.kind === "needs_check"
+              ? `Needs a check on ${entry.channel ? channelName(entry.channel) : "a channel"}`
+              : `Failed on ${entry.channel ? channelName(entry.channel) : "a channel"}`;
   return [lead + (entry.note ? `: ${entry.note}` : ""), when].filter(Boolean).join(" · ");
 }
 
 // ── The tiles of the drawer ─────────────────────────────────────────────────
 
 /** The approval line: a draft nobody sent is "Not submitted"; a post made without the review flow needs none. */
-export function approvalLabel(post: { status: string; approvalStatus: string | null }): string {
+export function approvalLabel(post: { status: string; approvalStatus: string | null }, approvalRequired?: boolean): string {
   if (post.approvalStatus === "pending") return "In review";
   if (post.approvalStatus === "rejected") return "Revision requested";
   if (post.approvalStatus === "approved") return "Approved";
-  return post.status === "draft" ? "Not submitted" : "Not required";
+  // `false` is the server's word that this workspace has no review step; absent keeps the old reading
+  return post.status === "draft" && approvalRequired !== false ? "Not submitted" : "Not required";
 }
 
 /** The publishing line: where the post is in getting out. */
 export function publishingLabel(post: { status: string; approvalStatus: string | null }): string {
+  if (post.status === "post_unknown") return "Needs check";
   const f = filterOf(post);
   return f === "pending" ? "Scheduled" : f === "done" ? "Published" : f === "failed" ? "Failed" : "Not scheduled";
 }

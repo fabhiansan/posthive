@@ -33,6 +33,11 @@ describe("notificationWords", () => {
     expect(notificationHref({ kind: "post_deleted", postId: "p1" })).toBeNull();
   });
 
+  it("a repeating post that stopped says what to do, and opens the post", () => {
+    expect(notificationWords(item({ kind: "repeat_stopped", by: null }))).toEqual({ pill: "Repeat stopped", tone: "danger", line: "This post could not repeat by itself. Open it and schedule the next one" });
+    expect(notificationHref({ kind: "repeat_stopped", postId: "p1" })).toBe("/jobs?open=p1");
+  });
+
   it("a person who is gone is Someone, and a kind a newer server sends is shown plainly instead of dropped", () => {
     expect(notificationWords(item({ kind: "design_done", by: null })).line).toBe("Someone sent the Figma link");
     expect(notificationWords(item({ kind: "something_new" }))).toEqual({ pill: "Update", tone: "neutral", line: "Something changed on this post" });
