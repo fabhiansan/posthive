@@ -24,6 +24,7 @@ import {
   firstField,
   formFromJob,
   parseContent,
+  PATH_PROBLEM,
   pathOf,
   saveBlock,
   scheduleBlock,
@@ -242,6 +243,16 @@ export function usePostEditor(jobId: string | null) {
     job?.designSource !== "direct_upload" && !directSaved
       ? { designSource: "direct_upload" }
       : {};
+  /**
+   * What Send for Approval would find: no Design Path at all, or Path A and Path B data together. Null when it is fine. Worked out live, so
+   * the reason goes as soon as the page holds a valid path. A path that was PICKED is never "missing": what it still lacks (a file, the
+   * designer's request) has its own sentence.
+   */
+  const pathA = Boolean(stored.canvasInstanceId) || Boolean(stored.canvasTemplateId) || form.canvasDesigns.length > 0 || job?.requiresApprovedSubmission === true ||
+    job?.designSource === "direct_upload" || directSaved || Boolean(directUpload().designSource);
+  const pathState: "missing" | "conflict" | null = pathA && request !== null ? "conflict" : pathA || request !== null || pickedPath !== null ? null : "missing";
+  // only Send for Approval needs a path: Save as Draft and scheduling without review do not ask
+  const pathBlock = actions.primary?.kind === "submit" && pathState ? PATH_PROBLEM[pathState] : null;
   const primaryBlock =
     link ??
     // a request already sent says "Waiting for the design from …" in submitBlock / scheduleBlock
@@ -257,8 +268,8 @@ export function usePostEditor(jobId: string | null) {
   // filled. They are shown only once a button was pressed (`attempted`), so a new form does not open full of errors.
   const primaryKind = actions.primary?.kind ?? "save";
   const primaryProblems = useMemo(
-    () => actionProblems({ form, initial, missing: primaryKind === "submit" || primaryKind === "schedule" ? missing : [], kind: primaryKind, blocks: [primaryBlock] }),
-    [form, initial, missing, primaryKind, primaryBlock],
+    () => actionProblems({ form, initial, missing: primaryKind === "submit" || primaryKind === "schedule" ? missing : [], kind: primaryKind, blocks: [primaryBlock, pathBlock] }),
+    [form, initial, missing, primaryKind, primaryBlock, pathBlock],
   );
   const draftProblems = useMemo(() => actionProblems({ form, initial, missing: [], kind: "draft", blocks: [] }), [form, initial]);
   /** Which button was pressed last: its reasons mark the fields, and the pop-up lists them while it is `open`. */
@@ -369,6 +380,7 @@ export function usePostEditor(jobId: string | null) {
       await reloadJob(id);
     });
 
+  // the Design Path was checked with the other reasons before this runs (press); persist() writes the picked path before /submit
   const submit = () =>
     run("primary", async () => {
       const id = await persist();

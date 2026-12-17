@@ -124,6 +124,18 @@ const hasCanvasLink = (c: unknown): boolean => {
     (Array.isArray(o.canvasDesigns) && o.canvasDesigns.length > 0);
 };
 
+const DESIGN_PATH_MISSING = "Select a Design Path before sending for approval.";
+const DESIGN_PATH_CONFLICT = "This post has conflicting Path A and Path B design data. Fix the Design Path before sending for approval.";
+/**
+ * The post's persisted Design Path, read only from stored signals: Path A = direct upload marker, a Canvas/template link or
+ * a Studio-gated post; Path B = a DesignRequest row. Media, category and client labels never count.
+ */
+function designPathStatus(job: { content: string; designSource?: string | null; requiresApprovedSubmission: boolean; designRequest: unknown }): "A" | "B" | "missing" | "conflict" {
+  const pathA = job.designSource === "direct_upload" || job.requiresApprovedSubmission === true || hasCanvasLink(contentFields(job.content));
+  const pathB = Boolean(job.designRequest);
+  return pathA && pathB ? "conflict" : pathA ? "A" : pathB ? "B" : "missing";
+}
+
 // Content keys PATCH /jobs/:id may change. A key that is not sent keeps its stored value; null or "" clears it.
 const CONTENT_KEYS = [
   "text", "mediaUrls", "mediaType", "youtubeType", "youtubeVideoMode", "youtubeVideoUrl", "youtubeThumbnailUrl",
@@ -915,7 +927,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
 
     const job = await prisma.postJob.findFirst({
       where: { id, workspaceId },
-      select: { status: true, approvalStatus: true, requiresApprovedSubmission: true, scheduledFor: true, content: true, commentText: true, designRequest: { select: { status: true } }, targets: { select: { accountId: true, account: { select: { platform: true, displayName: true } } } } },
+      select: { status: true, approvalStatus: true, requiresApprovedSubmission: true, scheduledFor: true, content: true, commentText: true, designSource: true, designRequest: { select: { status: true } }, targets: { select: { accountId: true, account: { select: { platform: true, displayName: true } } } } },
     });
     if (!job) return reply.status(404).send({ error: "Job not found" });
     if (job.status !== "draft") return reply.status(409).send({ error: "Only drafts can be submitted for review" });
@@ -928,6 +940,11 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     if (isPastQuarter(job.scheduledFor)) return reply.status(409).send({ error: pastQuarterMessage(job.scheduledFor as Date), code: PAST_QUARTER });
     // The design is with the designer: Marketing cancels the request or waits for the design
     if (job.designRequest?.status === "sent") return reply.status(409).send(IN_DESIGN);
+    // Exactly one persisted Design Path, checked before anything else so an incomplete pathless post gets this answer too
+    const path = designPathStatus(job);
+    if (path === "missing" || path === "conflict") {
+      return reply.status(400).send({ error: path === "missing" ? DESIGN_PATH_MISSING : DESIGN_PATH_CONFLICT, code: "DESIGN_PATH_REQUIRED" });
+    }
     const missing = missingForReview(readinessInput(job));
     if (missing.length > 0) {
       return reply.status(422).send({ error: `Complete the required fields first: ${missing.join(", ")}.`, code: "INCOMPLETE", missing });
@@ -1008,7 +1025,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
 
     const jobs = await prisma.postJob.findMany({
       where: { id: { in: body.data.ids }, workspaceId },
-      select: { id: true, status: true, approvalStatus: true, requiresApprovedSubmission: true, scheduledFor: true, content: true, designRequest: { select: { status: true } }, targets: { select: { account: { select: { platform: true } } } } },
+      select: { id: true, status: true, approvalStatus: true, requiresApprovedSubmission: true, scheduledFor: true, content: true, designSource: true, designRequest: { select: { status: true } }, targets: { select: { account: { select: { platform: true } } } } },
     });
     const byId = new Map(jobs.map((j) => [j.id, j]));
     const submit: string[] = [];
@@ -1031,6 +1048,10 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       } else if (job.requiresApprovedSubmission || typeof contentFields(job.content).canvasInstanceId === "string") {
         // Its final files are drawn in the Studio, which a bulk send cannot do.
         skipped.push({ id, title, reason: "Open the post: its design is sent from the Studio" });
+      } else if (designPathStatus(job) === "missing") {
+        skipped.push({ id, title, reason: DESIGN_PATH_MISSING });
+      } else if (designPathStatus(job) === "conflict") {
+        skipped.push({ id, title, reason: DESIGN_PATH_CONFLICT });
       } else {
         const missing = missingForReview(readinessInput(job));
         const designProblems = mediaProblems(job.content, readinessInput(job).targetPlatforms);

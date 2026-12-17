@@ -137,6 +137,8 @@ const call = (fn: string) => h.calls.filter((c) => c.fn === fn);
 const patchJob = (body: object) => app.inject({ method: "PATCH", url: "/jobs/p1", payload: body });
 const savedContent = () => JSON.parse((call("updateMany")[0].args as { data: { content: string } }).data.content) as Record<string, unknown>;
 const SENT = { designRequest: { status: "sent" } };
+// A persisted Design Path (Path A, direct upload), which a post needs before it may be sent for approval
+const DIRECT = { designSource: "direct_upload" };
 
 describe("a design request that is with the designer blocks sending the post on", () => {
   // Sending for approval is a team-mode action: the workspace has Marketing, so approval is on
@@ -158,14 +160,14 @@ describe("a design request that is with the designer blocks sending the post on"
   });
 
   it("the write itself refuses a post whose request is sent, so a send at the same moment as Send Design Request cannot win", async () => {
-    h.job = draft();
+    h.job = draft(DIRECT);
     await app.inject({ method: "POST", url: "/jobs/p1/submit" });
     expect(call("update")[0].args).toMatchObject({ where: { NOT: { designRequest: { is: { status: "sent" } } } } });
   });
 
   it("bulk submit skips it with the reason, and sends the others", async () => {
     const ids = ["ckaaaaaaaaaaaaaaaaaaaaaaa", "ckbbbbbbbbbbbbbbbbbbbbbbb"];
-    h.jobs = [draft({ id: ids[0], ...SENT }), draft({ id: ids[1] })];
+    h.jobs = [draft({ id: ids[0], ...SENT }), draft({ id: ids[1], ...DIRECT })];
     const json = (await app.inject({ method: "POST", url: "/jobs/submit-bulk", payload: { ids } })).json();
     expect(json.submitted).toEqual([ids[1]]);
     expect(json.skipped).toEqual([expect.objectContaining({ id: ids[0], reason: "Design requested: waiting for the designer" })]);
@@ -253,7 +255,7 @@ describe("sending a post for review tells the owners and admins", () => {
   });
 
   it("submit: one fact for the post", async () => {
-    h.job = draft();
+    h.job = draft(DIRECT);
     expect((await app.inject({ method: "POST", url: "/jobs/p1/submit" })).statusCode).toBe(200);
     expect(h.admins).toEqual([["ws-1", "review_submitted", ["p1"], "colleague"]]);
   });
@@ -266,7 +268,7 @@ describe("sending a post for review tells the owners and admins", () => {
 
   it("bulk submit: only the posts that were sent", async () => {
     const ids = ["ckaaaaaaaaaaaaaaaaaaaaaaa", "ckbbbbbbbbbbbbbbbbbbbbbbb"];
-    h.jobs = [draft({ id: ids[0], ...SENT }), draft({ id: ids[1] })];
+    h.jobs = [draft({ id: ids[0], ...SENT }), draft({ id: ids[1], ...DIRECT })];
     await app.inject({ method: "POST", url: "/jobs/submit-bulk", payload: { ids } });
     expect(h.admins).toEqual([["ws-1", "review_submitted", [ids[1]], "colleague"]]);
   });

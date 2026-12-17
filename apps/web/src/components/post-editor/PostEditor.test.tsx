@@ -6,6 +6,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import type { DesignRequestView } from "@/lib/jobTypes";
 import { permissionsFor } from "@/lib/permissions";
+import { PATH_PROBLEM } from "@/lib/post-editor";
 import type { DesignTemplate } from "@/lib/templates";
 
 const h = vi.hoisted(() => ({
@@ -183,7 +184,7 @@ describe("Edit Content: a button that cannot go on says why when it is pressed",
   });
 
   it("each mark and each line of the box goes as its field is filled; when none is left the box is gone and the next press sends", async () => {
-    current = job({ content: JSON.stringify(withFields({ title: "", format: undefined })) });
+    current = job({ designSource: "direct_upload", content: JSON.stringify(withFields({ title: "", format: undefined })) });
     render(<PostEditor jobId="p1" />);
     await ready();
     await userEvent.click(button("Send for Approval"));
@@ -376,7 +377,7 @@ describe("Edit Content: Submit for Review", () => {
   });
 
   it("a complete post: saves its change, sends it for review, and goes back to the list", async () => {
-    current = job({ targets: [{ id: "t1", accountId: "acc-li" }] });
+    current = job({ designSource: "direct_upload", targets: [{ id: "t1", accountId: "acc-li" }] });
     render(<PostEditor jobId="p1" />);
     await ready();
     await userEvent.type(screen.getByLabelText(/Content description/), "!");
@@ -388,7 +389,7 @@ describe("Edit Content: Submit for Review", () => {
   });
 
   it("sent back for changes: Submit for Review again, and it submits rather than schedules", async () => {
-    current = job({ approvalStatus: "rejected" });
+    current = job({ approvalStatus: "rejected", designSource: "direct_upload" });
     render(<PostEditor jobId="p1" />);
     await ready();
     await userEvent.type(screen.getByLabelText(/Content description/), "!");
@@ -1667,5 +1668,171 @@ describe("Edit Content: Direct Upload marker (designSource)", () => {
     await userEvent.click(button("Save as Draft"));
     await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
     expect(bodyOf("/jobs/p1", "PATCH")).not.toHaveProperty("designSource");
+  });
+});
+
+describe("Edit Content: Send for Approval needs exactly one Design Path", () => {
+  const MISSING = PATH_PROBLEM.missing;
+  const CONFLICT = PATH_PROBLEM.conflict;
+  const writes = () => h.apiFetch.mock.calls.filter((c) => (c[1]?.method ?? "GET") !== "GET");
+  const indexOf = (path: string, method: string) => h.apiFetch.mock.calls.findIndex((c) => c[0] === path && c[1]?.method === method);
+  const pathCard = () => document.getElementById("field-designPath");
+  const pathGroup = () => pathCard()!.querySelector("[role=radiogroup]")!;
+  const withFields = (patch: Record<string, unknown>) => ({ ...STORED, ...patch });
+
+  it("a pathless complete draft opens the central pop-up with the Design Path reason, calls no write API and has no separate alert", async () => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(problemsBox()).toBeNull();
+    await userEvent.click(button("Send for Approval"));
+    const dialog = screen.getByRole("dialog", { name: "Finish these first" });
+    expect(within(dialog).getByText(MISSING)).toBeTruthy();
+    expect(MISSING).toMatch(/Path A or Path B/);
+    expect(screen.queryByRole("alert")).toBeNull(); // the card says nothing of its own
+    expect(writes()).toHaveLength(0);
+    expect(h.push).not.toHaveBeenCalled();
+    await closeProblems();
+    expect(screen.queryByText(MISSING)).toBeNull(); // not on the page after the pop-up is gone: only the mark stays
+    expect(pathGroup().getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("Save as Draft with no Design Path saves without any pop-up", async () => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.type(screen.getByLabelText(/Content title/), "!");
+    await userEvent.click(button("Save as Draft"));
+    await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
+    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ title: "When Data Leads!" });
+    expect(problemsBox()).toBeNull();
+    expect(pathGroup().getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("a draft that is stopped for its own reason (a bad link) never lists the Design Path", async () => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.type(screen.getByLabelText(/Copywriting link/), "not a link");
+    await userEvent.click(button("Save as Draft"));
+    const dialog = screen.getByRole("dialog", { name: "Finish these first" });
+    expect(within(dialog).getByText(/copywriting link/i)).toBeTruthy();
+    expect(within(dialog).queryByText(MISSING)).toBeNull();
+  });
+
+  it.each([
+    ["Show me", async () => userEvent.click(screen.getByRole("button", { name: "Show me" }))],
+    ["the X", async () => userEvent.click(screen.getByRole("button", { name: "Close" }))],
+    ["Esc", async () => userEvent.keyboard("{Escape}")],
+  ])("closing the pop-up with %s takes the person to the Design Path card", async (_how, close) => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(button("Send for Approval"));
+    expect(pathCard()).not.toBe(document.activeElement); // nothing moves while the pop-up is open
+    await close();
+    await waitFor(() => expect(problemsBox()).toBeNull());
+    await waitFor(() => expect(pathCard()).toBe(document.activeElement));
+    expect(h.apiFetch.mock.calls.filter((c) => (c[1]?.method ?? "GET") !== "GET")).toHaveLength(0);
+  });
+
+  it("the Design Path comes after the fields above it: a missing title is where the page goes first", async () => {
+    current = job({ content: JSON.stringify(withFields({ title: "" })) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(button("Send for Approval"));
+    const dialog = screen.getByRole("dialog", { name: "Finish these first" });
+    expect(within(dialog).getByText("Add a content title.")).toBeTruthy();
+    expect(within(dialog).getByText(MISSING)).toBeTruthy();
+    await closeProblems();
+    await waitFor(() => expect(screen.getByLabelText(/Content title/)).toBe(document.activeElement));
+  });
+
+  it("picking Path A takes the reason and the mark away at once; pressing again saves designSource BEFORE /submit", async () => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(button("Send for Approval"));
+    expect(within(screen.getByRole("dialog")).getByText(MISSING)).toBeTruthy();
+    await closeProblems();
+    expect(pathGroup().getAttribute("aria-invalid")).toBe("true");
+    await userEvent.click(screen.getByRole("radio", { name: /Path A/ }));
+    await waitFor(() => expect(pathGroup().getAttribute("aria-invalid")).toBeNull());
+    expect(problemsBox()).toBeNull();
+    await userEvent.click(button("Send for Approval"));
+    await waitFor(() => expect(calls("/jobs/p1/submit")).toHaveLength(1));
+    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ designSource: "direct_upload" });
+    expect(indexOf("/jobs/p1", "PATCH")).toBeLessThan(indexOf("/jobs/p1/submit", "POST"));
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/jobs"));
+  });
+
+  it("picking Path B drops the missing-path reason: only the designer's request is still asked for, and nothing is written", async () => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(button("Send for Approval"));
+    await closeProblems();
+    await userEvent.click(screen.getByRole("radio", { name: /Path B/ }));
+    await waitFor(() => expect(pathGroup().getAttribute("aria-invalid")).toBeNull());
+    await userEvent.click(button("Send for Approval"));
+    const dialog = screen.getByRole("dialog", { name: "Finish these first" });
+    expect(within(dialog).getByText(/Send the design request to a designer/)).toBeTruthy();
+    expect(within(dialog).queryByText(MISSING)).toBeNull();
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("a persisted Studio design (Path A template) is sent unchanged", async () => {
+    h.perms = { ...permissionsFor("member", { approvalRequired: true }), loading: false };
+    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", format: "carousel", mediaUrls: [], canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: TEMPLATE.id }), targets: [{ id: "t1", accountId: "acc-li" }] });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(button("Send for Approval"));
+    expect(await screen.findByTestId("canvas-submitter")).toBeTruthy();
+    expect(problemsBox()).toBeNull();
+  });
+
+  it("a done design request (Path B) is sent unchanged", async () => {
+    current = job({ designRequest: request({ status: "done", doneAt: "2030-03-03T08:00:00.000Z", figmaUrl: "https://www.figma.com/design/Xk3aPq/env" }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(button("Send for Approval"));
+    await waitFor(() => expect(calls("/jobs/p1/submit")).toHaveLength(1));
+    expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+    expect(problemsBox()).toBeNull();
+  });
+
+  for (const [name, patch] of [
+    ["a design request and a Studio design", { designRequest: request({ status: "done" }), content: JSON.stringify({ ...STORED, canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: TEMPLATE.id }) }],
+    ["a design request and Direct Upload", { designRequest: request({ status: "done" }), designSource: "direct_upload" }],
+  ] as const) {
+    it(`${name} is a conflict: the pop-up says so, the page goes to the Design Path and nothing is sent`, async () => {
+      current = job(patch);
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      await userEvent.click(button("Send for Approval"));
+      const dialog = screen.getByRole("dialog", { name: "Finish these first" });
+      expect(within(dialog).getByText(CONFLICT)).toBeTruthy();
+      expect(within(dialog).queryByText(MISSING)).toBeNull(); // one reason, never a contradicting second one
+      expect(screen.queryByRole("alert")).toBeNull();
+      await closeProblems();
+      await waitFor(() => expect(pathCard()).toBe(document.activeElement));
+      expect(writes()).toHaveLength(0);
+      expect(screen.queryByTestId("canvas-submitter")).toBeNull();
+    });
+  }
+
+  it("a Direct Upload post loaded from the server is sent without resending designSource", async () => {
+    current = job({ designSource: "direct_upload" });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(screen.getByRole("radio", { name: /Path A/ }));
+    await userEvent.click(button("Send for Approval"));
+    await waitFor(() => expect(calls("/jobs/p1/submit")).toHaveLength(1));
+    expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+  });
+
+  it("without approval a pathless post still schedules", async () => {
+    h.perms = { canEditContent: true, canReview: true, canManageTemplates: false, canSubmitOwn: false, loading: false };
+    h.workspace = { ...h.workspace, role: "owner", approvalRequired: false };
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(button("Schedule Post"));
+    await waitFor(() => expect(calls("/jobs/p1/schedule")).toHaveLength(1));
+    expect(problemsBox()).toBeNull();
+    expect(pathGroup().getAttribute("aria-invalid")).toBeNull();
   });
 });

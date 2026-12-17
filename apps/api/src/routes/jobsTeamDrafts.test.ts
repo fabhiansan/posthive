@@ -181,6 +181,9 @@ const draft = (patch: Record<string, unknown> = {}) => ({
   ...patch,
 });
 
+/** A complete draft that also carries a persisted Design Path (Path A, direct upload), so it may be sent for approval. */
+const sendable = (patchRow: Record<string, unknown> = {}) => draft({ designSource: "direct_upload", ...patchRow });
+
 const patch = (body: object) => app.inject({ method: "PATCH", url: "/jobs/p1", payload: body });
 const call = (fn: string) => h.calls.filter((c) => c.fn === fn);
 
@@ -390,32 +393,32 @@ describe("POST /jobs/:id/submit: a colleague sends the head's draft for review",
   });
 
   it("is allowed when the draft has everything the review needs", async () => {
-    h.job = draft();
+    h.job = sendable();
     const res = await submit();
     expect(res.statusCode).toBe(200);
     expect(call("update")[0].args).toMatchObject({ data: { approvalStatus: "pending" } });
   });
 
   it("asks for the e-mail to the approvers, for this post and from this sender", async () => {
-    h.job = draft();
+    h.job = sendable();
     expect((await submit()).statusCode).toBe(200);
     expect(emailed.calls).toEqual([["ws-1", ["p1"], "colleague"]]);
   });
 
   it("a send that is refused (missing field) e-mails nobody", async () => {
-    h.job = draft({ content: JSON.stringify({ title: "Only a title" }) });
+    h.job = sendable({ content: JSON.stringify({ title: "Only a title" }) });
     expect((await submit()).statusCode).toBeGreaterThanOrEqual(400);
     expect(emailed.calls).toHaveLength(0);
   });
 
   it("an e-mail that fails never fails the send", async () => {
     emailed.fail = true;
-    h.job = draft();
+    h.job = sendable();
     expect((await submit()).statusCode).toBe(200);
   });
 
   it("records who sent it, when, and that this is one more send (round 2 after a revision)", async () => {
-    h.job = draft();
+    h.job = sendable();
     await submit();
     const { data } = call("update")[0].args as { data: Record<string, unknown> };
     expect(data).toMatchObject({ submittedById: "colleague", submitCount: { increment: 1 } });
@@ -423,14 +426,14 @@ describe("POST /jobs/:id/submit: a colleague sends the head's draft for review",
   });
 
   it("still refuses a draft that lacks a field, naming it", async () => {
-    h.job = draft({ content: JSON.stringify({ title: "T", category: "Blog Post", format: "single" }) });
+    h.job = sendable({ content: JSON.stringify({ title: "T", category: "Blog Post", format: "single" }) });
     const res = await submit();
     expect(res.statusCode).toBe(422);
     expect(res.json().missing).toEqual(["caption", "media"]);
   });
 
   it("refuses a draft the reviewer sent back until its content changes: 409, and nothing is written", async () => {
-    h.job = draft({ approvalStatus: "rejected" });
+    h.job = sendable({ approvalStatus: "rejected" });
     const res = await submit();
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: "NEEDS_CHANGES" });
@@ -438,37 +441,37 @@ describe("POST /jobs/:id/submit: a colleague sends the head's draft for review",
   });
 
   it("after a colleague's edit changed the content, the same draft is a plain draft again and goes to review", async () => {
-    h.job = draft({ approvalStatus: "rejected" });
+    h.job = sendable({ approvalStatus: "rejected" });
     await patch({ text: "A new caption that answers the review" });
     expect(call("updateMany")[0].args).toMatchObject({ data: { approvalStatus: null, reviewNote: null } });
-    h.job = draft({ approvalStatus: null }); // what the row is now
+    h.job = sendable({ approvalStatus: null }); // what the row is now
     expect((await submit()).statusCode).toBe(200);
   });
 
   it("an edit that does not change the content leaves the rejection in place, so the draft still cannot be sent", async () => {
-    h.job = draft({ approvalStatus: "rejected" });
+    h.job = sendable({ approvalStatus: "rejected" });
     await patch({ scheduledFor: "2030-03-09T01:00:00.000Z" });
     expect((call("updateMany")[0].args as { data: Record<string, unknown> }).data).not.toHaveProperty("approvalStatus");
     expect((await submit()).statusCode).toBe(409);
   });
 
   it("still refuses a post that is not a draft, and one already in review", async () => {
-    h.job = draft({ status: "pending" });
+    h.job = sendable({ status: "pending" });
     expect((await submit()).statusCode).toBe(409);
-    h.job = draft({ approvalStatus: "pending" });
+    h.job = sendable({ approvalStatus: "pending" });
     expect((await submit()).statusCode).toBe(409);
   });
 
   it("the design team still never submits", async () => {
     h.role = "designer";
-    h.job = draft();
+    h.job = sendable();
     expect((await submit()).statusCode).toBe(403);
     expect(call("update")).toHaveLength(0);
   });
 
   // Two sends at the same moment both read "not in review"; only the write can tell which one was first.
   it("the write itself only matches a draft that is not in review and was not sent back, in this workspace", async () => {
-    h.job = draft();
+    h.job = sendable();
     await submit();
     expect(call("update")[0].args).toMatchObject({
       where: { id: "p1", workspaceId: "ws-1", status: "draft", OR: [{ approvalStatus: null }, { approvalStatus: "approved" }] },
@@ -476,7 +479,7 @@ describe("POST /jobs/:id/submit: a colleague sends the head's draft for review",
   });
 
   it("the second of two sends at the same moment finds no row to change: 409, one round counted", async () => {
-    h.job = draft();
+    h.job = sendable();
     h.updateError = Object.assign(new Error("Record to update not found."), { code: "P2025" });
     const res = await submit();
     expect(res.statusCode).toBe(409);
@@ -484,9 +487,100 @@ describe("POST /jobs/:id/submit: a colleague sends the head's draft for review",
   });
 
   it("any other database error is not turned into a 409", async () => {
-    h.job = draft();
+    h.job = sendable();
     h.updateError = Object.assign(new Error("connection lost"), { code: "P1001" });
     expect((await submit()).statusCode).toBe(500);
+  });
+});
+
+const PATH_REQUIRED = "DESIGN_PATH_REQUIRED";
+const noSideEffects = () => {
+  for (const fn of ["update", "updateMany", "contentSubmission.create", "upload.updateMany"]) expect(call(fn)).toHaveLength(0);
+  expect(emailed.calls).toHaveLength(0);
+  expect(fakeActivity.rows).toHaveLength(0);
+};
+
+describe("a post needs exactly one persisted Design Path before approval", () => {
+  beforeEach(() => {
+    h.approval = true;
+  });
+
+  it("submit: a complete draft with media but no persisted path is refused: media is not read as a direct upload", async () => {
+    h.job = draft(); // mediaUrls present, no designSource, no designRequest, no canvas link
+    const res = await submit();
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: PATH_REQUIRED, error: "Select a Design Path before sending for approval." });
+    noSideEffects();
+  });
+
+  it("submit: an incomplete pathless draft gets the path error first", async () => {
+    h.job = draft({ content: JSON.stringify({ title: "Only a title" }) });
+    expect((await submit()).json()).toMatchObject({ code: PATH_REQUIRED });
+    noSideEffects();
+  });
+
+  it("submit: Path A direct upload goes through", async () => {
+    h.job = draft({ designSource: "direct_upload" });
+    expect((await submit()).statusCode).toBe(200);
+    expect(call("update")[0].args).toMatchObject({ data: { approvalStatus: "pending" } });
+    expect(call("contentSubmission.create")).toHaveLength(1);
+  });
+
+  it.each(["draft", "done"])("submit: Path B with a %s design request goes through", async (status) => {
+    h.job = draft({ designRequest: { status } });
+    expect((await submit()).statusCode).toBe(200);
+    expect(call("update")[0].args).toMatchObject({ data: { approvalStatus: "pending" } });
+  });
+
+  it("submit: a design request still with the designer stays IN_DESIGN", async () => {
+    h.job = draft({ designRequest: { status: "sent" } });
+    const res = await submit();
+    expect([res.statusCode, res.json().code]).toEqual([409, "IN_DESIGN"]);
+  });
+
+  it.each([
+    ["direct upload", { designSource: "direct_upload" }, undefined],
+    ["a canvasInstanceId", {}, { canvasInstanceId: "inst-1" }],
+    ["a canvasTemplateId", {}, { canvasTemplateId: "tpl-1" }],
+    ["canvasDesigns", {}, { canvasDesigns: [{ url: "/uploads/a.jpg" }] }],
+    ["requiresApprovedSubmission", { requiresApprovedSubmission: true }, undefined],
+  ])("submit: a design request together with %s is a conflict, refused with no side effects", async (_n, row, content) => {
+    h.job = draft({
+      ...row,
+      designRequest: { status: "draft" },
+      content: JSON.stringify({ title: "T", text: "Caption", category: "Blog Post", format: "single", mediaUrls: ["/uploads/a.jpg"], ...content }),
+    });
+    const res = await submit();
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: PATH_REQUIRED, error: expect.stringContaining("conflicting Path A and Path B") });
+    noSideEffects();
+  });
+
+  it("bulk: pathless and conflicting drafts are skipped with their reason and nothing is written; valid ones go", async () => {
+    const ids = ["ckaaaaaaaaaaaaaaaaaaaaaaa", "ckbbbbbbbbbbbbbbbbbbbbbbb", "ckccccccccccccccccccccccc", "ckddddddddddddddddddddddd"];
+    h.jobs = [
+      draft({ id: ids[0] }),
+      draft({ id: ids[1], designSource: "direct_upload", designRequest: { status: "draft" } }),
+      draft({ id: ids[2], designSource: "direct_upload" }),
+      draft({ id: ids[3], designRequest: { status: "done" } }),
+    ];
+    const json = (await app.inject({ method: "POST", url: "/jobs/submit-bulk", payload: { ids } })).json();
+    expect(json.submitted).toEqual([ids[2], ids[3]]);
+    expect(json.skipped).toEqual([
+      expect.objectContaining({ id: ids[0], reason: "Select a Design Path before sending for approval." }),
+      expect.objectContaining({ id: ids[1], reason: expect.stringContaining("conflicting Path A and Path B") }),
+    ]);
+    expect(call("updateMany").map((c) => (c.args as { where: { id: string } }).where.id)).toEqual([ids[2], ids[3]]);
+    expect(emailed.calls).toEqual([["ws-1", [ids[2], ids[3]], "colleague"]]);
+  });
+
+  it("bulk: only pathless drafts: no write, no e-mail, no history", async () => {
+    const id = "ckaaaaaaaaaaaaaaaaaaaaaaa";
+    h.jobs = [draft({ id })];
+    const json = (await app.inject({ method: "POST", url: "/jobs/submit-bulk", payload: { ids: [id] } })).json();
+    expect(json.submitted).toEqual([]);
+    expect(json.skipped).toEqual([expect.objectContaining({ id, reason: "Select a Design Path before sending for approval." })]);
+    noSideEffects();
   });
 });
 
@@ -501,9 +595,9 @@ describe("POST /jobs/submit-bulk: a colleague sends several of the head's drafts
 
   it("submits the complete ones, skips the incomplete with a reason, and never says 'Not your post'", async () => {
     h.jobs = [
-      draft({ id: ids[0] }),
-      draft({ id: ids[1], content: JSON.stringify({ title: "Only a title" }) }),
-      draft({ id: ids[2], status: "pending" }),
+      sendable({ id: ids[0] }),
+      sendable({ id: ids[1], content: JSON.stringify({ title: "Only a title" }) }),
+      sendable({ id: ids[2], status: "pending" }),
     ];
     const res = await bulk();
     expect(res.statusCode).toBe(200);
@@ -514,7 +608,7 @@ describe("POST /jobs/submit-bulk: a colleague sends several of the head's drafts
   });
 
   it("skips a draft that was sent back, saying so, and sends the other complete ones", async () => {
-    h.jobs = [draft({ id: ids[0], approvalStatus: "rejected" }), draft({ id: ids[1] }), draft({ id: ids[2], status: "pending" })];
+    h.jobs = [sendable({ id: ids[0], approvalStatus: "rejected" }), sendable({ id: ids[1] }), sendable({ id: ids[2], status: "pending" })];
     const json = (await bulk()).json();
     expect(json.submitted).toEqual([ids[1]]);
     expect(json.skipped).toEqual([
@@ -524,19 +618,19 @@ describe("POST /jobs/submit-bulk: a colleague sends several of the head's drafts
   });
 
   it("e-mails the approvers once for the whole batch, with the posts that were sent and not the skipped ones", async () => {
-    h.jobs = [draft({ id: ids[0] }), draft({ id: ids[1], content: JSON.stringify({ title: "Only a title" }) }), draft({ id: ids[2] })];
+    h.jobs = [sendable({ id: ids[0] }), sendable({ id: ids[1], content: JSON.stringify({ title: "Only a title" }) }), sendable({ id: ids[2] })];
     await bulk();
     expect(emailed.calls).toEqual([["ws-1", [ids[0], ids[2]], "colleague"]]);
   });
 
   it("a batch where nothing was sent e-mails nobody", async () => {
-    h.jobs = [draft({ id: ids[0], status: "pending" })];
+    h.jobs = [sendable({ id: ids[0], status: "pending" })];
     await bulk();
     expect(emailed.calls).toHaveLength(0);
   });
 
   it("stamps every submitted draft with who sent it and one more send", async () => {
-    h.jobs = [draft({ id: ids[0] }), draft({ id: ids[1] })];
+    h.jobs = [sendable({ id: ids[0] }), sendable({ id: ids[1] })];
     await bulk();
     const { data } = call("updateMany")[0].args as { data: Record<string, unknown> };
     expect(data).toMatchObject({ approvalStatus: "pending", submittedById: "colleague", submitCount: { increment: 1 } });
@@ -544,7 +638,7 @@ describe("POST /jobs/submit-bulk: a colleague sends several of the head's drafts
   });
 
   it("the write only matches drafts that are still not in review and not sent back, so a double send counts one round", async () => {
-    h.jobs = [draft({ id: ids[0] })];
+    h.jobs = [sendable({ id: ids[0] })];
     await bulk();
     expect(call("updateMany")[0].args).toMatchObject({
       where: { id: ids[0], workspaceId: "ws-1", status: "draft", OR: [{ approvalStatus: null }, { approvalStatus: "approved" }] },
@@ -605,20 +699,20 @@ describe("the history of a post: who did what, written by the routes", () => {
   const rows = (action: string) => fakeActivity.rows.filter((r) => r.action === action) as Array<{ actorId: string; postJobId: string; workspaceId: string; fields: string[]; changes: Record<string, { from: unknown; to: unknown }> | null; note: string | null }>;
 
   it("an edit records the person, the fields that changed, and the value before and after", async () => {
-    h.job = draft();
+    h.job = sendable();
     await patch({ title: "A better title", text: "Caption" }); // the caption is sent with the value it already has
     expect(rows("edited")).toHaveLength(1);
     expect(rows("edited")[0]).toMatchObject({ actorId: "colleague", postJobId: "p1", workspaceId: "ws-1", fields: ["title"], changes: { title: { from: "T", to: "A better title" } } });
   });
 
   it("a re-save of the same values records nothing", async () => {
-    h.job = draft();
+    h.job = sendable();
     await patch({ title: "T", text: "Caption" });
     expect(fakeActivity.rows).toHaveLength(0);
   });
 
   it("a new date, a new comment and a changed channel are recorded as fields too", async () => {
-    h.job = draft();
+    h.job = sendable();
     await patch({ scheduledFor: "2030-04-01T01:00:00.000Z", commentText: "First comment", accountIds: ["ckaaaaaaaaaaaaaaaaaaaaaaa"] });
     const [row] = rows("edited");
     expect(row.fields.sort()).toEqual(["accounts", "commentText", "scheduledFor"]);
@@ -626,19 +720,19 @@ describe("the history of a post: who did what, written by the routes", () => {
   });
 
   it("an edit that is refused (a post in review is read-only for Marketing) records nothing", async () => {
-    h.job = draft({ approvalStatus: "pending" });
+    h.job = sendable({ approvalStatus: "pending" });
     expect((await patch({ text: "Edited" })).statusCode).toBe(403);
     expect(fakeActivity.rows).toHaveLength(0);
   });
 
   it("opening the Studio (the link to its design) is not an edit", async () => {
-    h.job = draft();
+    h.job = sendable();
     await patch({ canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: "ckddddddddddddddddddddddd" });
     expect(fakeActivity.rows).toHaveLength(0);
   });
 
   it("a send for approval records who sent it", async () => {
-    h.job = draft();
+    h.job = sendable();
     await submit();
     expect(fakeActivity.actions("p1")).toEqual(["submitted"]);
     expect(rows("submitted")[0].actorId).toBe("colleague");
@@ -646,14 +740,14 @@ describe("the history of a post: who did what, written by the routes", () => {
 
   it("a bulk send records one row for each post that went, and none for the skipped", async () => {
     const ids = ["ckaaaaaaaaaaaaaaaaaaaaaaa", "ckbbbbbbbbbbbbbbbbbbbbbbb"];
-    h.jobs = [draft({ id: ids[0] }), draft({ id: ids[1], content: JSON.stringify({ title: "Only a title" }) })];
+    h.jobs = [sendable({ id: ids[0] }), sendable({ id: ids[1], content: JSON.stringify({ title: "Only a title" }) })];
     await app.inject({ method: "POST", url: "/jobs/submit-bulk", payload: { ids } });
     expect(fakeActivity.rows.map((r) => [r.postJobId, r.action])).toEqual([[ids[0], "submitted"]]);
   });
 
   it("a bulk send writes its history in ONE insert, however many posts it holds (no query per post)", async () => {
     const ids = ["ckaaaaaaaaaaaaaaaaaaaaaaa", "ckbbbbbbbbbbbbbbbbbbbbbbb", "ckccccccccccccccccccccccc"];
-    h.jobs = ids.map((id) => draft({ id }));
+    h.jobs = ids.map((id) => sendable({ id }));
     await app.inject({ method: "POST", url: "/jobs/submit-bulk", payload: { ids } });
     expect(fakeActivity.rows).toHaveLength(3);
     expect(fakeActivity.inserts).toBe(1);
@@ -727,7 +821,7 @@ describe("POST /jobs/submit-bulk: a draft that changes while it is being sent", 
   const ids = ["ckaaaaaaaaaaaaaaaaaaaaaaa", "ckbbbbbbbbbbbbbbbbbbbbbbb"];
 
   it("is skipped with the reason 'changed while sending', never counted as submitted, and its ids are not duplicated", async () => {
-    h.jobs = [draft({ id: ids[0] }), draft({ id: ids[1] })];
+    h.jobs = [sendable({ id: ids[0] }), sendable({ id: ids[1] })];
     h.raced = true;
     const res = await app.inject({ method: "POST", url: "/jobs/submit-bulk", payload: { ids: [...ids, ids[0]] } });
     expect(res.statusCode).toBe(200);
@@ -739,7 +833,7 @@ describe("POST /jobs/submit-bulk: a draft that changes while it is being sent", 
   });
 
   it("the write names each draft's content and date, so a draft edited after it was read is not sent", async () => {
-    h.jobs = [draft({ id: ids[0] })];
+    h.jobs = [sendable({ id: ids[0] })];
     await app.inject({ method: "POST", url: "/jobs/submit-bulk", payload: { ids: [ids[0], ids[0]] } });
     expect(call("updateMany")).toHaveLength(1); // the duplicate id is sent once
     expect(call("updateMany")[0].args).toMatchObject({ where: { id: ids[0], content: expect.any(String), scheduledFor: expect.any(Date) } });
@@ -815,7 +909,7 @@ describe("PATCH /jobs/:id: a text edit keeps what the page does not show (Path B
 describe("POST /jobs/:id/submit: the snapshot is built from the post as the transaction reads it", () => {
   beforeEach(() => { h.approval = true; }); // sending for approval is a team-mode action
   it("an edit that landed after the first read is what the reviewer gets: content and targets are the fresh ones", async () => {
-    h.job = draft();
+    h.job = sendable();
     h.fresh = {
       content: JSON.stringify({ title: "T", text: "Edited meanwhile", category: "Blog Post", format: "single", mediaUrls: ["/uploads/a.jpg"] }),
       targets: [{ accountId: A1, account: { platform: "instagram" } }],
@@ -828,7 +922,7 @@ describe("POST /jobs/:id/submit: the snapshot is built from the post as the tran
   });
 
   it("channels that changed to another platform meanwhile: 409 POST_CHANGED and no snapshot is created", async () => {
-    h.job = draft();
+    h.job = sendable();
     h.fresh = { targets: [{ accountId: A9, account: { platform: "linkedin" } }] };
     const res = await submit();
     expect([res.statusCode, res.json().code]).toEqual([409, "POST_CHANGED"]);

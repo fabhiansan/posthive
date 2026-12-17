@@ -319,7 +319,7 @@ export function scheduleBlock(form: PostForm, request: DesignRequestView | null 
 // A button is never silently off: pressing it lists every reason, and a reason that belongs to a field marks that field and scrolls to it.
 
 /** The fields of the form a problem can belong to; the order is the order of the page, top to bottom. */
-export const FIELD_ORDER = ["title", "caption", "category", "format", "date", "accounts", "media", "designFigmaUrl", "designCopy", "assetNotes"] as const;
+export const FIELD_ORDER = ["title", "caption", "category", "format", "date", "accounts", "designPath", "media", "designFigmaUrl", "designCopy", "assetNotes"] as const;
 export type EditorField = (typeof FIELD_ORDER)[number];
 
 export interface ActionProblem {
@@ -340,6 +340,7 @@ const FIELD_TEXT: Record<MissingField, { field: EditorField; text: string }> = {
 
 /** The field a block sentence is about, when it is one of the sentences scheduleBlock / saveBlock say. */
 function fieldOfBlock(text: string): EditorField | null {
+  if (/design path/i.test(text)) return "designPath";
   if (/design link/i.test(text)) return "designFigmaUrl";
   if (/copywriting link/i.test(text)) return "designCopy";
   if (/supporting assets link/i.test(text)) return "assetNotes";
@@ -349,6 +350,12 @@ function fieldOfBlock(text: string): EditorField | null {
   return null;
 }
 
+/** What Send for Approval says when no Design Path is chosen, or Path A and Path B data are both on the post (both name the "Design Path" card). */
+export const PATH_PROBLEM = {
+  missing: "Select Path A or Path B in the Design Path section before sending for approval.",
+  conflict: "This post has both Path A and Path B design data, so it can't be sent. Keep only one Design Path before sending for approval.",
+} as const;
+
 /** Where each field sits on the page: the element the page scrolls to and focuses (a field with no input of its own is a focusable wrapper). */
 export const FIELD_DOM_ID: Record<EditorField, string> = {
   title: "field-title",
@@ -357,6 +364,7 @@ export const FIELD_DOM_ID: Record<EditorField, string> = {
   format: "field-format",
   date: "field-date",
   accounts: "field-accounts",
+  designPath: "field-designPath",
   media: "field-media",
   designFigmaUrl: "field-designFigmaUrl",
   designCopy: "field-designCopy",

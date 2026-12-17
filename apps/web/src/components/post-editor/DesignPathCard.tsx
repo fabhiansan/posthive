@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { PenToolIcon, LayoutTemplateIcon } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
+import { useEditorMarks } from "./editorMarks";
 
 type Path = "A" | "B";
 
@@ -58,14 +59,15 @@ export function shownPath(picked: Path | null, initial: Path | null, disabledA?:
 /** Card B: how the design of this post is made. A template Marketing customises (A), or a designer who makes it (B). */
 export function DesignPathCard({ picked, onPick, initial, disabledA, disabledB, locked, approvalFlow = true, pathA, pathB }: Props) {
   const shown = shownPath(picked, initial, disabledA, disabledB);
+  const { invalid, domId } = useEditorMarks();
 
   return (
-    <Card className="gap-4 border-0 p-5" role="region" aria-labelledby="path-heading">
+    <Card id={domId("designPath")} tabIndex={-1} className={cn("gap-4 border-0 p-5 outline-none", invalid("designPath") && "ring-2 ring-red-400")} role="region" aria-labelledby="path-heading">
       <div className="flex items-baseline justify-between gap-3">
         <h2 id="path-heading" className="type-body-sb-m text-fg">B · Design path</h2>
         <p className="type-body-r-xs text-muted">{approvalFlow ? "Choose one before sending to Admin" : "Choose one before scheduling"}</p>
       </div>
-      <div role="radiogroup" aria-labelledby="path-heading" className="flex flex-col gap-3">
+      <div role="radiogroup" aria-labelledby="path-heading" aria-invalid={invalid("designPath")} className="flex flex-col gap-3">
         <Option path="A" on={shown === "A"} title="Use a template" hint="A template fits this content type. Pick one, then open it in the Studio." icon={<LayoutTemplateIcon className="size-5" />} reason={disabledA} locked={locked} onPick={() => onPick("A")} />
         {shown === "A" && pathA}
         <Option path="B" on={shown === "B"} title="Assign to Designer" hint="No template yet? Send a design request to the design team." icon={<PenToolIcon className="size-5" />} reason={disabledB} locked={locked} onPick={() => onPick("B")} />

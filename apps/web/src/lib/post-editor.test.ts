@@ -15,12 +15,14 @@ import {
   formatLine,
   actionProblems,
   firstField,
+  FIELD_DOM_ID,
   imageProblem,
   MAX_FILES,
   mediaFileProblem,
   videoLengthProblem,
   isVideoUrl,
   legacyNotes,
+  PATH_PROBLEM,
   pathOf,
   requestLine,
   saveBlock,
@@ -555,6 +557,16 @@ describe("actionProblems: every reason a button cannot go on, with the field it 
     expect(actionProblems({ ...base, kind: "schedule", blocks: ["The publishing time has already passed."], form: { ...complete, date: "2000-01-01" } })).toEqual([{ field: "date", text: "The publishing time has already passed." }]);
   });
 
+  it("a missing or conflicting Design Path is a reason of its own field, once", () => {
+    for (const text of [PATH_PROBLEM.missing, PATH_PROBLEM.conflict]) {
+      expect(actionProblems({ ...base, blocks: [text, text] })).toEqual([{ field: "designPath", text }]);
+    }
+    expect(PATH_PROBLEM.missing).toMatch(/Path A or Path B.*before sending for approval/);
+    expect(PATH_PROBLEM.conflict).toMatch(/both Path A and Path B/);
+    // it sits with the others: the missing media is still listed beside it
+    expect(actionProblems({ ...base, missing: ["media"], blocks: [PATH_PROBLEM.missing] }).map((p) => p.field)).toEqual(["media", "designPath"]);
+  });
+
   it("Save as Draft stops only on a link the server would refuse, never on a missing field", () => {
     expect(actionProblems({ ...base, kind: "draft", missing: ["title", "media"] })).toEqual([]);
     expect(actionProblems({ ...base, kind: "draft", form: { ...complete, designFigmaUrl: "nope" } })).toEqual([{ field: "designFigmaUrl", text: expect.stringMatching(/design link/) }]);
@@ -565,6 +577,11 @@ describe("firstField: the page scrolls to the first marked field, in the order o
   it("is the field that comes first on the page, not the first one listed", () => {
     expect(firstField([{ field: "media", text: "m" }, { field: "title", text: "t" }])).toBe("title");
     expect(firstField([{ field: null, text: "x" }, { field: "accounts", text: "a" }])).toBe("accounts");
+  });
+  it("the Design Path card is after the basics and before the upload, and has a DOM target", () => {
+    expect(firstField([{ field: "media", text: "m" }, { field: "designPath", text: "p" }])).toBe("designPath");
+    expect(firstField([{ field: "designPath", text: "p" }, { field: "accounts", text: "a" }])).toBe("accounts");
+    expect(FIELD_DOM_ID.designPath).toBe("field-designPath");
   });
   it("is null when no problem belongs to a field", () => {
     expect(firstField([{ field: null, text: "x" }])).toBeNull();
