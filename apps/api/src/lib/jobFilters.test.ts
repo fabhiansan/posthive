@@ -68,7 +68,7 @@ describe("jobFilterWhere", () => {
 
   it("done and failed cover the legacy sub-statuses", () => {
     expect(jobFilterWhere("done")).toEqual({ status: { in: ["done", "comment_done", "post_done"] } });
-    expect(jobFilterWhere("failed")).toEqual({ status: { in: ["failed", "post_failed", "comment_failed"] } });
+    expect(jobFilterWhere("failed")).toEqual({ status: { in: ["failed", "post_failed", "comment_failed", "post_unknown"] } });
     expect(jobFilterWhere("pending")).toEqual({ status: { in: ["pending", "running"] } });
   });
 

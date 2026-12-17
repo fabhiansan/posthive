@@ -59,3 +59,27 @@ describe("a rejected draft of someone else", () => {
     expect(jobVisibilityWhere("member", "v")).toEqual({});
   });
 });
+
+// With approval off (no Marketing member) the owner and admin are the only content editors and hold drafts another person wrote
+// (legacy Marketing drafts, a stale sent-back draft they corrected): they see all of them. Approval on is the rule above, unchanged.
+describe("draft visibility with approval off", () => {
+  const plain = { status: "draft", approvalStatus: null, userId: "marketing" };
+  it.each(["owner", "admin"])("%s sees another person's plain draft, and the list filter adds nothing", (role) => {
+    expect(isDraftVisibleTo(role, "viewer", plain, false)).toBe(true);
+    expect(jobVisibilityWhere(role, "viewer", false)).toEqual({});
+  });
+  it.each(["owner", "admin"])("%s with approval on (the default) still does not", (role) => {
+    expect(isDraftVisibleTo(role, "viewer", plain)).toBe(false);
+    expect(isDraftVisibleTo(role, "viewer", plain, true)).toBe(false);
+    expect(jobVisibilityWhere(role, "viewer")).toEqual(jobVisibilityWhere(role, "viewer", true));
+    expect(jobVisibilityWhere(role, "viewer", true)).not.toEqual({});
+  });
+  it.each(["designer", "stranger", null, undefined])("%s stays out with approval off", (role) => {
+    expect(isDraftVisibleTo(role as string | null | undefined, "viewer", plain, false)).toBe(false);
+    expect(jobVisibilityWhere(role as string | null | undefined, "viewer", false)).not.toEqual({});
+  });
+  it("a member still sees it, with either setting", () => {
+    expect(isDraftVisibleTo("member", "viewer", plain, false)).toBe(true);
+    expect(jobVisibilityWhere("member", "viewer", false)).toEqual({});
+  });
+});

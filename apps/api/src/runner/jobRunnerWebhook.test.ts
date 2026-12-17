@@ -12,9 +12,9 @@ vi.mock("../lib/prisma.js", () => {
   const ok = (v: unknown = {}) => vi.fn(async () => v);
   return {
     prisma: {
-      postJob: { update: ok(), findUnique: ok(null), create: ok({ id: "n" }) },
+      postJob: { update: ok(), updateMany: ok({ count: 1 }), findUnique: ok(null), create: ok({ id: "n" }) },
       workspace: { findUnique: vi.fn(async () => ({ plan: "pro", planStatus: "active", webhookUrl: policy.webhookUrl })) },
-      postJobTarget: { update: ok(), updateMany: ok(), findMany: ok([{ status: "post_done" }]) },
+      postJobTarget: { update: ok(), updateMany: ok({ count: 1 }), findMany: vi.fn(async (args: { select?: { status?: boolean } }) => (args?.select?.status ? [{ status: "post_done" }] : [])) },
       user: { findUnique: ok(null) },
       upload: { deleteMany: ok() },
     },

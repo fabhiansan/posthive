@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CANVAS_KEYS, canEditJob, sameContent, shouldResetReview, withoutCanvasKeys } from "./jobEditRules.js";
+import { CANVAS_KEYS, CLEARED_REVIEW, canEditJob, hasStaleReview, sameContent, shouldResetReview, withoutCanvasKeys } from "./jobEditRules.js";
 
 describe("sameContent (what counts as a content change)", () => {
   it("ignores empty values the edit form always sends", () => {
@@ -134,9 +134,25 @@ describe("shouldResetReview", () => {
     expect(shouldResetReview("member", job(), true)).toBe(false);
   });
 
-  it("never resets when a manage role edits", () => {
-    expect(shouldResetReview("admin", inReview, true)).toBe(false);
-    expect(shouldResetReview("owner", inReview, true)).toBe(false);
+  it("resets whoever edits: a decision or an approved snapshot never outlives the content it was about", () => {
+    expect(shouldResetReview("admin", inReview, true)).toBe(true);
+    expect(shouldResetReview("owner", job({ status: "pending", approvalStatus: "approved" }), true)).toBe(true);
+    expect(shouldResetReview("owner", { ...job(), approvedSubmissionId: "sub-1" }, true)).toBe(true);
+    expect(shouldResetReview("owner", { ...job(), approvedSubmissionId: "sub-1" }, false)).toBe(false);
+  });
+
+  it("hasStaleReview is a decision or a reference, nothing else", () => {
+    expect(hasStaleReview({ approvalStatus: null, approvedSubmissionId: null })).toBe(false);
+    expect(hasStaleReview({})).toBe(false);
+    expect(hasStaleReview({ approvalStatus: "rejected" })).toBe(true);
+    expect(hasStaleReview({ approvedSubmissionId: "s" })).toBe(true);
+    expect(hasStaleReview({ publishingSubmissionId: "s" })).toBe(true);
+    expect(hasStaleReview({ approvalStatus: null, approvedSubmissionId: null, publishingSubmissionId: null })).toBe(false);
+  });
+
+  it("an edit that resets the review also drops a publish_ready pointer", () => {
+    expect(shouldResetReview("owner", { ...job(), publishingSubmissionId: "sub-1" }, true)).toBe(true);
+    expect(CLEARED_REVIEW).toMatchObject({ approvedSubmissionId: null, publishingSubmissionId: null, approvalStatus: null });
   });
 });
 

@@ -192,8 +192,11 @@ export interface DraftVisibilityJob {
   userId: string;
 }
 
-export function isDraftVisibleTo(role: string | null | undefined, viewerId: string, job: DraftVisibilityJob): boolean {
+// approvalRequired false (no Marketing member): owner/admin are the only editors and may hold drafts another person wrote
+// (legacy Marketing drafts, a corrected stale sent-back draft), so they see every draft. The default keeps Team Mode as is.
+export function isDraftVisibleTo(role: string | null | undefined, viewerId: string, job: DraftVisibilityJob, approvalRequired = true): boolean {
   if (job.status !== "draft") return true;
+  if (!approvalRequired && isManageRole(role)) return true;
   if (job.userId === viewerId) return true;               // own drafts are always visible
   if (job.approvalStatus === "pending") return true;      // in review — approvers must see it
   if (job.approvalStatus === "rejected" && isManageRole(role)) return true; // sent back — the approver who answered it sees it
@@ -201,8 +204,8 @@ export function isDraftVisibleTo(role: string | null | undefined, viewerId: stri
 }
 
 /** Prisma where-fragment that excludes drafts the role may not see. */
-export function jobVisibilityWhere(role: string | null | undefined, viewerId: string): Prisma.PostJobWhereInput {
-  if (role === "member") return {};
+export function jobVisibilityWhere(role: string | null | undefined, viewerId: string, approvalRequired = true): Prisma.PostJobWhereInput {
+  if (role === "member" || (!approvalRequired && isManageRole(role))) return {};
   return {
     OR: [
       { status: { not: "draft" } },

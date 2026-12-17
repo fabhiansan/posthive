@@ -141,6 +141,22 @@ const detail = (patch: Partial<DetailRecord> & { content?: unknown } = {}): Deta
   };
 };
 
+describe("toDetail: Path A fields", () => {
+  it("defaults to a plain post: no flag, no approved submission, no submissions, no designer", () => {
+    expect(toDetail(detail())).toMatchObject({ requiresApprovedSubmission: false, approvedSubmissionId: null, submissions: [], canvasDesignerName: null });
+  });
+
+  it("carries the flag, the approved id and the submissions as the record has them; the designer is the route's to fill", () => {
+    const submissions = [{ id: "s2", number: 2, status: "pending", artifacts: [], canvasInstanceId: "i1" }, { id: "s1", number: 1, status: "approved", artifacts: [{ platform: "instagram" }], canvasInstanceId: "i1" }];
+    const d = toDetail(detail({ requiresApprovedSubmission: true, approvedSubmissionId: "s1", submissions }));
+    expect(d).toMatchObject({ requiresApprovedSubmission: true, approvedSubmissionId: "s1", submissions, canvasDesignerName: null });
+  });
+
+  it("an approved id alone does not set the flag", () => {
+    expect(toDetail(detail({ approvedSubmissionId: "s1" })).requiresApprovedSubmission).toBe(false);
+  });
+});
+
 describe("toDetail", () => {
   it("shares delivered history during revision without exposing the new designer draft", () => {
     const d = toDetail(detail({ designRequest: {
@@ -269,6 +285,24 @@ describe("activityOf", () => {
     expect(failures[0]).toMatchObject({ channel: "instagram", at: null });
     expect(failures[0].note).toBe("Posting to Instagram failed. Try again, and contact support if it keeps happening.");
   });
+
+  it("a post_unknown channel is a needs_check entry (not a failure), alongside the other kinds, and the detail carries its check", () => {
+    const j = detail({
+      targets: [
+        { id: "t1", status: "post_unknown", error: "It may already have been published. Check LinkedIn.", account: { platform: "linkedin", displayName: "Acme" } },
+        { id: "t2", status: "post_failed", error: "e".repeat(900), account: { platform: "instagram", displayName: "@a" } },
+        { id: "t3", status: "post_done", error: null, account: { platform: "bluesky", displayName: "b" } },
+      ],
+    });
+    const kinds = activityOf(j, {}).map((e) => [e.kind, e.channel]);
+    expect(kinds).toEqual([["created", null], ["needs_check", "linkedin"], ["failed", "instagram"]]);
+    expect(activityOf(j, {}).find((e) => e.kind === "needs_check")).toMatchObject({ by: null, at: null, note: "It may already have been published. Check LinkedIn." });
+    expect(toDetail(j).checks).toEqual([{ targetId: "t1", platform: "linkedin", account: "Acme", error: "It may already have been published. Check LinkedIn." }]);
+  });
+
+  it("a post with no unknown channel has no checks", () => {
+    expect(toDetail(detail({ targets: [{ id: "t1", status: "post_failed", error: "x", account: { platform: "linkedin", displayName: "L" } }] })).checks).toEqual([]);
+  });
 });
 
 describe("toDetail: what is still missing before review", () => {
@@ -303,9 +337,31 @@ describe("toDetail: what is still missing before review", () => {
 describe("toDetail: the drawer shows the pictures the admin approved", () => {
   const approved = { platform: "instagram", format: "png", slides: 1, width: 1080, height: 1080, files: ["/uploads/approved.png"] };
 
+  const sub = (id: string, number: number, status: string, files: string[]) => ({ id, number, status, canvasInstanceId: "ckcccccccccccccccccccccc", artifacts: [{ ...approved, files }] });
+  const studio = { title: "T", mediaUrls: ["/uploads/old-character.jpg"], canvasInstanceId: "ckcccccccccccccccccccccc" };
+
   it("a Studio post shows its approved package, not an older upload in mediaUrls (the three-screens bug)", () => {
-    const d = toDetail(detail({ content: { title: "T", mediaUrls: ["/uploads/old-character.jpg"], canvasInstanceId: "ckcccccccccccccccccccccc" }, submissions: [{ artifacts: [approved] }] }));
+    const d = toDetail(detail({ content: studio, approvedSubmissionId: "s1", submissions: [sub("s1", 1, "approved", ["/uploads/approved.png"])] }));
     expect(d.media).toEqual(["/uploads/approved.png"]);
+  });
+
+  it("the approved post shows exactly its approvedSubmissionId, never a newer or older round", () => {
+    const submissions = [sub("s3", 3, "pending", ["/uploads/newer.png"]), sub("s2", 2, "approved", ["/uploads/approved.png"]), sub("s1", 1, "superseded", ["/uploads/older.png"])];
+    expect(toDetail(detail({ content: studio, approvedSubmissionId: "s2", submissions })).media).toEqual(["/uploads/approved.png"]);
+    // the pointed submission is not approved or not there: nothing of another round stands in for it
+    expect(toDetail(detail({ content: studio, approvedSubmissionId: "s9", submissions })).media).toEqual(["/uploads/old-character.jpg"]);
+    expect(toDetail(detail({ content: studio, approvedSubmissionId: "s3", submissions })).media).toEqual(["/uploads/old-character.jpg"]);
+  });
+
+  it("a post in review shows its newest pending round; a sent-back one its newest changes_requested round", () => {
+    const submissions = [sub("s3", 3, "superseded", ["/uploads/x.png"]), sub("s2", 2, "pending", ["/uploads/pending.png"]), sub("s1", 1, "changes_requested", ["/uploads/sent-back.png"])];
+    expect(toDetail(detail({ content: studio, approvalStatus: "pending", submissions })).media).toEqual(["/uploads/pending.png"]);
+    expect(toDetail(detail({ content: studio, approvalStatus: "rejected", submissions })).media).toEqual(["/uploads/sent-back.png"]);
+  });
+
+  it("a plain draft never picks a submission, whatever its rounds say", () => {
+    const submissions = [sub("s1", 1, "approved", ["/uploads/approved.png"])];
+    expect(toDetail(detail({ content: studio, submissions })).media).toEqual(["/uploads/old-character.jpg"]);
   });
 
   it("a post with no submission shows its own pictures", () => {

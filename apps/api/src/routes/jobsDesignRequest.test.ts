@@ -30,26 +30,39 @@ vi.mock("../lib/prisma.js", () => {
         findMany: record("findMany", () => h.jobs),
         update: record("update", (args) => ({ id: "p1", ...(args as { data: object }).data })),
         updateMany: record("updateMany", () => ({ count: 1 })),
+        findUniqueOrThrow: async () => ({ ...h.job }),
       },
       workspace: { findUnique: record("workspace.findUnique", () => ({ approvalRequired: true, plan: "pro" })) },
       postJobTarget: { findMany: record("target.findMany", () => []), deleteMany: record("target.deleteMany", () => ({})), createMany: record("target.createMany", () => ({})) },
       account: { findMany: record("account.findMany", () => []) },
-      $transaction: async (fn: (tx: unknown) => unknown) =>
-        fn({
+      $transaction: async (fn: (tx: unknown) => unknown) => {
+        h.calls.push({ fn: "$transaction", args: null });
+        return fn({
           postJob: {
             create: record("create", (args) => ({ id: "new", ...(args as { data: object }).data })),
             update: record("update", (args) => ({ id: "p1", ...(args as { data: object }).data })),
+            // the PATCH's guarded write, and the re-read of the post that both it and the submit make in the same transaction
+            updateMany: record("updateMany", () => ({ count: 1 })),
+            findUniqueOrThrow: async () => {
+              const wrote = h.calls.filter((c) => c.fn === "updateMany").at(-1)?.args as { data?: object } | undefined;
+              const job = h.job as { targets: Array<{ account: object }> };
+              return { ...h.job, ...(wrote?.data ?? {}), targets: job.targets.map((t) => ({ ...t, account: { displayName: "Acc", ...t.account } })) };
+            },
             findFirst: async () => (h.job ? { content: h.job.content } : null),
           },
+          // the channels, diffed in the PATCH's transaction (an account change)
+          postJobTarget: { findMany: async () => [], deleteMany: record("target.deleteMany", () => ({})), createMany: record("target.createMany", () => ({})) },
           $queryRaw: async () => [],
           $executeRaw: async () => 0,
           upload: { updateMany: async () => ({ count: 0 }), deleteMany: async () => ({ count: 0 }) },
           contentSubmission: {
+            findMany: async () => [],
             updateMany: record("contentSubmission.updateMany", () => ({ count: 0 })),
             findFirst: record("contentSubmission.findFirst", () => null),
             create: record("contentSubmission.create", (args) => ({ id: "sub-1", ...(args as { data: object }).data })),
           },
-        }),
+        });
+      },
       upload: { deleteMany: record("upload.deleteMany", () => ({ count: 1 })), updateMany: record("upload.updateMany", () => ({ count: 1 })) },
     },
   };
@@ -73,12 +86,13 @@ vi.mock("../lib/notifications.js", () => ({
   notify: vi.fn(async (rows: unknown[]) => void h.notified.push(...rows)),
   notifyAdmins: vi.fn(async (...args: unknown[]) => void h.admins.push(args)),
 }));
-vi.mock("../lib/enforcePlan.js", () => ({ enforcePlan: async () => null }));
+vi.mock("../lib/enforcePlan.js", () => ({ enforcePlan: async () => { h.calls.push({ fn: "enforcePlan", args: null }); return null; } }));
 vi.mock("../lib/templates.js", () => ({ withoutTemplateMedia: async (urls: string[]) => urls }));
 vi.mock("../lib/auth/index.js", () => ({ authProvider: {} }));
 vi.mock("../adapters/index.js", () => ({ adapters: [] }));
 
 import { jobRoutes } from "./jobs.js";
+import { schedulePostJob } from "../lib/queue.js";
 
 const storage = { upload: vi.fn(), delete: vi.fn(async () => {}), list: vi.fn(), isLocal: () => true };
 
@@ -100,6 +114,8 @@ beforeEach(() => {
   h.calls = [];
   h.notified = [];
   h.admins = [];
+  fakeActivity.reset();
+  vi.mocked(schedulePostJob).mockClear();
 });
 
 const STORED = { title: "T", text: "Caption", category: "Blog Post", format: "single", mediaUrls: ["/uploads/a.jpg"], youtubeTags: ["geo"], assetNotes: "from the plan" };
@@ -119,7 +135,7 @@ const draft = (patch: Record<string, unknown> = {}) => ({
 
 const call = (fn: string) => h.calls.filter((c) => c.fn === fn);
 const patchJob = (body: object) => app.inject({ method: "PATCH", url: "/jobs/p1", payload: body });
-const savedContent = () => JSON.parse((call("update")[0].args as { data: { content: string } }).data.content) as Record<string, unknown>;
+const savedContent = () => JSON.parse((call("updateMany")[0].args as { data: { content: string } }).data.content) as Record<string, unknown>;
 const SENT = { designRequest: { status: "sent" } };
 
 describe("a design request that is with the designer blocks sending the post on", () => {
@@ -167,6 +183,7 @@ describe("a design request that is with the designer blocks sending the post on"
 
   it("approving a post already in review is not blocked by the request", async () => {
     h.role = "admin";
+    h.approval = true;
     h.job = draft({ ...SENT, approvalStatus: "pending", submittedById: "marketing-1" });
     const res = await app.inject({ method: "POST", url: "/jobs/p1/schedule", payload: { scheduledFor: "2030-01-01T01:00:00.000Z" } });
     expect(res.statusCode).toBe(200);
@@ -189,6 +206,7 @@ describe("approving is the owner's and the admin's: the design team may not", ()
 
   it.each(["admin", "owner"])("an %s approves a post in review, and the person who sent it is told", async (role) => {
     h.role = role;
+    h.approval = true; // a genuine approval exists only while review is on
     h.job = draft({ approvalStatus: "pending", submittedById: "marketing-1" });
     expect((await schedule()).statusCode).toBe(200);
     expect(h.notified).toEqual([{ workspaceId: "ws-1", userId: "marketing-1", kind: "post_approved", postJobId: "p1", actorId: "colleague" }]);
@@ -196,6 +214,7 @@ describe("approving is the owner's and the admin's: the design team may not", ()
 
   it("an admin who can see a sent-back post still cannot schedule it: 409, and nothing is written or queued", async () => {
     h.role = "admin";
+    h.approval = true;
     h.job = draft({ approvalStatus: "rejected", userId: "marketing-1" });
     const res = await schedule();
     expect(res.statusCode).toBe(409);
@@ -206,6 +225,7 @@ describe("approving is the owner's and the admin's: the design team may not", ()
 
   it("an approval with no recorded sender tells the post's author", async () => {
     h.role = "admin";
+    h.approval = true;
     h.job = draft({ approvalStatus: "pending", submittedById: null });
     await schedule();
     expect(h.notified).toMatchObject([{ userId: "head-of-marketing", kind: "post_approved" }]);
@@ -270,22 +290,60 @@ describe("PATCH /jobs/:id: the new content keys, and every key that is not sent 
     expect((await patchJob({ format: "reel" })).statusCode).toBe(400);
     expect((await patchJob({ designFigmaUrl: "http://figma.com/a" })).statusCode).toBe(400);
     expect((await patchJob({ designFigmaUrl: "javascript:alert(1)" })).statusCode).toBe(400);
-    expect(call("update")).toHaveLength(0);
+    expect(call("updateMany")).toHaveLength(0);
   });
 
   it("an edit that sends nothing writes no content", async () => {
     h.job = draft();
     await patchJob({});
-    expect((call("update")[0].args as { data: Record<string, unknown> }).data).not.toHaveProperty("content");
+    expect((call("updateMany")[0].args as { data: Record<string, unknown> }).data).not.toHaveProperty("content");
   });
 
-  it("the canvas keys are saved, and they do not take a post out of review (opening the Studio is not an edit)", async () => {
-    h.role = "admin"; // Marketing cannot edit an in-review post at all (Step 5); the keys rule is about what a manager's edit means
-    h.job = draft({ approvalStatus: "pending" });
+  const LINKED = JSON.stringify({ ...STORED, canvasInstanceId: "ckaaaaaaaaaaaaaaaaaaaaaaa", canvasTemplateId: "ckbbbbbbbbbbbbbbbbbbbbbbb" });
+  const updateData = () => (call("updateMany")[0].args as { data: Record<string, unknown> }).data;
+
+  it("the canvas keys are saved and mark the post as a Canvas post for good; a plain draft has no review to reset", async () => {
+    h.job = draft();
     await patchJob({ canvasInstanceId: "ckaaaaaaaaaaaaaaaaaaaaaaa", canvasTemplateId: "ckbbbbbbbbbbbbbbbbbbbbbbb" });
-    const data = (call("update")[0].args as { data: Record<string, unknown> }).data;
     expect(savedContent()).toMatchObject({ canvasInstanceId: "ckaaaaaaaaaaaaaaaaaaaaaaa", canvasTemplateId: "ckbbbbbbbbbbbbbbbbbbbbbbb" });
-    expect(data).not.toHaveProperty("approvalStatus");
+    expect(updateData()).toMatchObject({ requiresApprovedSubmission: true });
+    expect(updateData()).not.toHaveProperty("approvalStatus");
+  });
+
+  it("saving the same link again is not an edit: the review and the approved snapshot stay", async () => {
+    h.role = "admin";
+    h.job = draft({ content: LINKED, approvalStatus: "approved", approvedSubmissionId: "sub-1" });
+    await patchJob({ canvasInstanceId: "ckaaaaaaaaaaaaaaaaaaaaaaa", canvasTemplateId: "ckbbbbbbbbbbbbbbbbbbbbbbb" });
+    expect(updateData()).not.toHaveProperty("approvalStatus");
+    expect(updateData()).not.toHaveProperty("approvedSubmissionId");
+  });
+
+  it.each([
+    ["links another design", { canvasInstanceId: "ckcccccccccccccccccccccccc" }],
+    ["removes the link", { canvasInstanceId: null }],
+    ["changes the caption", { text: "A new caption" }],
+  ])("an admin's edit that %s voids the approval and the approved snapshot, and keeps the flag", async (_n, body) => {
+    h.role = "admin";
+    h.job = draft({ content: LINKED, approvalStatus: "approved", approvedSubmissionId: "sub-1", requiresApprovedSubmission: true });
+    await patchJob(body);
+    expect(updateData()).toMatchObject({ approvalStatus: null, approvedSubmissionId: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null });
+    expect(updateData()).not.toHaveProperty("status");
+    expect(updateData()).not.toHaveProperty("scheduledFor");
+    expect(updateData().requiresApprovedSubmission).not.toBe(false);
+  });
+
+  it("with approval off, the owner's content edit of an approved post voids it too", async () => {
+    h.role = "owner";
+    h.job = draft({ content: LINKED, approvalStatus: "approved", approvedSubmissionId: "sub-1", userId: "colleague" });
+    await patchJob({ text: "Changed" });
+    expect(updateData()).toMatchObject({ approvalStatus: null, approvedSubmissionId: null });
+  });
+
+  it("a date-only change keeps the review and the approved snapshot", async () => {
+    h.role = "admin";
+    h.job = draft({ content: LINKED, approvalStatus: "approved", approvedSubmissionId: "sub-1" });
+    await patchJob({ scheduledFor: "2031-01-01T01:00:00.000Z" });
+    expect(updateData()).not.toHaveProperty("approvedSubmissionId");
   });
 
   it("a member cannot edit a post in review at all, so nothing changes behind the reviewer", async () => {
@@ -293,7 +351,7 @@ describe("PATCH /jobs/:id: the new content keys, and every key that is not sent 
     const res = await patchJob({ canvasInstanceId: "ckaaaaaaaaaaaaaaaaaaaaaaa", text: "A new caption" });
     expect(res.statusCode).toBe(403);
     expect(res.json()).toMatchObject({ code: "IN_REVIEW" });
-    expect(call("update")).toHaveLength(0);
+    expect(call("updateMany")).toHaveLength(0);
   });
 });
 
@@ -322,7 +380,7 @@ describe("a draft may have no account yet", () => {
     h.role = "admin";
     h.job = draft({ status: "pending" });
     expect((await patchJob({ accountIds: [] })).statusCode).toBe(400);
-    expect(call("update")).toHaveLength(0);
+    expect(call("updateMany")).toHaveLength(0);
   });
 });
 
@@ -351,5 +409,126 @@ describe("GET /jobs/:id answers the design request as a view", () => {
   it("is null when the post has no request", async () => {
     h.job = draft();
     expect((await app.inject({ method: "GET", url: "/jobs/p1" })).json().designRequest).toBeNull();
+  });
+});
+
+// With approval off there is no Marketing member: the owner and admin are the only editors, and a draft another person wrote (a legacy
+// Marketing draft, a sent-back one left by an earlier team mode) must stay visible to them after a real edit clears its review state.
+describe("approval off: a draft written by someone else stays the owner's and the admin's to see, edit and schedule", () => {
+  const FIRST = "2030-01-01T01:00:00.000Z";
+  const schedule = () => app.inject({ method: "POST", url: "/jobs/p1/schedule", payload: { scheduledFor: FIRST } });
+  const getJob = () => app.inject({ method: "GET", url: "/jobs/p1" });
+  const staleRejected = (patch: Record<string, unknown> = {}) =>
+    draft({ approvalStatus: "rejected", reviewNote: "Fix", reviewedByUserId: "admin-1", reviewedAt: new Date("2030-01-01T00:00:00Z"), userId: "marketing-1", ...patch });
+  const wroteData = () => (call("updateMany").at(-1)!.args as { data: Record<string, unknown> }).data;
+  /** nothing a schedule writes, charges, queues or tells happened */
+  const noScheduleSideEffects = () => {
+    expect(call("update")).toHaveLength(0);
+    expect(call("$transaction")).toHaveLength(0);
+    expect(call("enforcePlan")).toHaveLength(0);
+    expect(call("contentSubmission.create")).toHaveLength(0);
+    expect(call("contentSubmission.updateMany")).toHaveLength(0);
+    expect(schedulePostJob).not.toHaveBeenCalled();
+    expect(h.notified).toEqual([]);
+    expect(h.admins).toEqual([]);
+    expect(fakeActivity.rows).toEqual([]);
+  };
+
+  beforeEach(() => {
+    h.approval = false;
+    h.viewer = "owner-1";
+  });
+
+  it.each(["owner", "admin"])("%s: an unedited sent-back Path B draft is refused CHANGES_REQUESTED in approval-off words; nothing is written", async (role) => {
+    h.role = role;
+    h.job = staleRejected();
+    expect((await getJob()).statusCode).toBe(200);
+    const res = await schedule();
+    expect([res.statusCode, res.json().code]).toEqual([409, "CHANGES_REQUESTED"]);
+    expect(res.json().error).toBe("Sent back for changes. Edit the post's content before scheduling it.");
+    noScheduleSideEffects();
+  });
+
+  it.each(["owner", "admin"])("%s: the sent-back draft of another author, corrected by a real PATCH, is still readable (GET 200) and schedules (200) with no approval", async (role) => {
+    h.role = role;
+    h.job = staleRejected();
+    expect((await patchJob({ text: "A corrected caption" })).statusCode).toBe(200);
+    expect(wroteData()).toMatchObject({ approvalStatus: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null, approvedSubmissionId: null });
+    // what the row is now: the other author's draft with the review state cleared
+    h.job = { ...(h.job as object), ...wroteData() };
+    expect((h.job as { userId: string }).userId).toBe("marketing-1");
+    const read = await getJob();
+    expect(read.statusCode).toBe(200);
+    expect(read.json()).toMatchObject({ id: "p1", approvalStatus: null, approvalRequired: false });
+    const res = await schedule();
+    expect(res.statusCode).toBe(200);
+    expect(call("update").at(-1)!.args).toMatchObject({ data: { status: "pending" } });
+    expect(schedulePostJob).toHaveBeenCalledTimes(1);
+    expect(h.notified).toEqual([]); // nobody answered a review
+  });
+
+  it.each(["owner", "admin"])("%s: a plain, a stale pending and a stale approved draft of another author all schedule (and are listed)", async (role) => {
+    h.role = role;
+    for (const patch of [{ userId: "marketing-1" }, { userId: "marketing-1", approvalStatus: "pending", submittedById: "marketing-1" }, { userId: "marketing-1", approvalStatus: "approved" }]) {
+      h.calls = [];
+      h.job = draft(patch);
+      expect((await getJob()).statusCode).toBe(200);
+      expect((await schedule()).statusCode).toBe(200);
+    }
+    h.calls = [];
+    h.jobs = [];
+    await app.inject({ method: "GET", url: "/jobs" });
+    expect((call("findMany")[0].args as { where: { AND: unknown[] } }).where.AND[0]).toEqual({}); // no draft is hidden from them
+  });
+
+  it("the design team still sees none of another person's plain drafts, and may not schedule", async () => {
+    h.role = "designer";
+    h.job = draft({ userId: "marketing-1" });
+    expect((await getJob()).statusCode).toBe(404);
+    expect((await schedule()).statusCode).toBe(403);
+    await app.inject({ method: "GET", url: "/jobs" });
+    expect(JSON.stringify(call("findMany")[0].args)).toContain("userId");
+    noScheduleSideEffects();
+  });
+
+  describe("approval ON is unchanged", () => {
+    beforeEach(() => {
+      h.approval = true;
+    });
+
+    it.each(["owner", "admin"])("%s still cannot see or schedule another person's plain draft: 404, nothing written", async (role) => {
+      h.role = role;
+      h.job = draft({ userId: "marketing-1" });
+      expect((await getJob()).statusCode).toBe(404);
+      expect((await schedule()).statusCode).toBe(404);
+      noScheduleSideEffects();
+      await app.inject({ method: "GET", url: "/jobs" });
+      expect((call("findMany").at(-1)!.args as { where: { AND: Array<{ OR?: unknown[] }> } }).where.AND[0].OR).toBeDefined(); // the list still narrows
+    });
+
+    it.each(["owner", "admin"])("%s still sees a sent-back draft, and still reads the Marketing wording when it is refused", async (role) => {
+      h.role = role;
+      h.job = staleRejected();
+      expect((await getJob()).statusCode).toBe(200);
+      const res = await schedule();
+      expect([res.statusCode, res.json().code]).toEqual([409, "CHANGES_REQUESTED"]);
+      expect(res.json().error).toBe("This post was sent back for changes. Marketing edits it and sends it for review again before it can be scheduled.");
+      noScheduleSideEffects();
+    });
+
+    it("Marketing sees another person's plain draft, as before", async () => {
+      h.role = "member";
+      h.job = draft({ userId: "marketing-1" });
+      expect((await getJob()).statusCode).toBe(200);
+    });
+
+    it("an IN_DESIGN request still comes before the sent-back refusal", async () => {
+      h.role = "admin";
+      h.job = staleRejected(SENT);
+      expect((await schedule()).json()).toMatchObject({ code: "IN_DESIGN" });
+      h.approval = false;
+      expect((await schedule()).json()).toMatchObject({ code: "IN_DESIGN" });
+      noScheduleSideEffects();
+    });
   });
 });

@@ -3,6 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 const h = vi.hoisted(() => ({
   role: "member" as string | null,
+  /** the effective Team Mode policy (display only in the drawer) */
+  approval: false,
   userId: "user-1",
   calls: [] as Array<{ fn: string; args: unknown }>,
   groups: [] as Array<{ status: string; approvalStatus: string | null; _count: number }>,
@@ -13,10 +15,14 @@ const h = vi.hoisted(() => ({
   plan: null as unknown,
   planCount: 0,
   job: null as unknown,
+  /** the Canvas instance Design (with its pinned revision's source template) and the users a name is looked up by */
+  design: null as unknown,
+  designUsers: {} as Record<string, { name: string } | undefined>,
   next: null as unknown,
   prev: null as unknown,
   /** the history rows the fake table holds, newest first as the route asks for them */
   history: [] as Array<Record<string, unknown>>,
+  /** the people the history's actors are looked up in (user.findMany) */
   users: [] as Array<{ id: string; name: string }>,
 }));
 
@@ -46,7 +52,11 @@ vi.mock("../lib/prisma.js", () => {
       },
       contentPlan: { findFirst: record("plan", () => h.plan) },
       postActivity: { findMany: record("history", () => h.history) },
-      user: { findMany: record("users", () => h.users) },
+      design: { findFirst: record("design", () => h.design) },
+      user: {
+        findMany: record("users", () => h.users),
+        findUnique: record("user", (args) => h.designUsers[(args as { where: { id: string } }).where.id] ?? null),
+      },
     },
   };
 });
@@ -55,9 +65,11 @@ vi.mock("../lib/auth/withAuth.js", () => ({
   getUser: () => ({ id: h.userId }),
   getWorkspaceId: () => "ws-1",
   getWorkspaceRole: async () => h.role,
-  jobVisibilityWhere: (role: string | null, userId: string) => (role === "member" ? {} : { OR: [{ status: { not: "draft" } }, { approvalStatus: "pending" }, { userId }] }),
-  isDraftVisibleTo: (role: string | null, viewerId: string, job: { status: string; userId: string; approvalStatus: string | null }) =>
-    job.status !== "draft" || job.userId === viewerId || job.approvalStatus === "pending" || role === "member",
+  getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: h.approval }),
+  // the real rule, as it stands in lib/auth/withAuth.ts: owner/admin see every draft only when the workspace has no approval
+  jobVisibilityWhere: (role: string | null, userId: string, approvalRequired = true) => (role === "member" || (!approvalRequired && (role === "owner" || role === "admin")) ? {} : { OR: [{ status: { not: "draft" } }, { approvalStatus: "pending" }, { userId }] }),
+  isDraftVisibleTo: (role: string | null, viewerId: string, job: { status: string; userId: string; approvalStatus: string | null }, approvalRequired = true) =>
+    job.status !== "draft" || job.userId === viewerId || job.approvalStatus === "pending" || role === "member" || (!approvalRequired && (role === "owner" || role === "admin")),
 }));
 
 import { jobsListRoutes } from "./jobsList.js";
@@ -75,6 +87,7 @@ beforeEach(() => {
   h.history = [];
   h.users = [];
   h.role = "member";
+  h.approval = false;
   h.calls = [];
   h.groups = [];
   h.rows = [];
@@ -82,6 +95,8 @@ beforeEach(() => {
   h.byPlan = [];
   h.plan = null;
   h.planCount = 0;
+  h.design = null;
+  h.designUsers = {};
   h.job = null;
   h.next = null;
   h.prev = null;
@@ -172,7 +187,8 @@ describe("GET /jobs/list", () => {
     expect((call("findMany")[0].args as { orderBy: unknown }).orderBy).toEqual([{ scheduledFor: { sort: "asc", nulls: "last" } }, { id: "asc" }]);
   });
 
-  it("a member sees every draft; an admin only own, in-review and sent posts (the Posts page's rule)", async () => {
+  it("a member sees every draft; an admin only own, in-review and sent posts (the Posts page's rule, with approval on)", async () => {
+    h.approval = true;
     h.role = "member";
     await app.inject({ method: "GET", url: "/jobs/list" });
     h.role = "admin";
@@ -184,6 +200,22 @@ describe("GET /jobs/list", () => {
     expect(admin).toContain('"userId":"user-1"');
     // the rows and the counts are cut by the same rule
     expect(JSON.stringify(call("findMany")[1].args)).toContain('"userId":"user-1"');
+  });
+
+  it("with approval off an owner and an admin see every draft: no draft filter is added to the rows or the counts; approval on is unchanged", async () => {
+    h.approval = false;
+    for (const role of ["owner", "admin"]) {
+      h.role = role;
+      h.calls = [];
+      await app.inject({ method: "GET", url: "/jobs/list" });
+      expect(JSON.stringify(call("groupBy")[0].args)).not.toContain('"userId":"user-1"');
+      expect(JSON.stringify(call("findMany")[0].args)).not.toContain('"userId":"user-1"');
+    }
+    h.approval = true;
+    h.role = "owner";
+    h.calls = [];
+    await app.inject({ method: "GET", url: "/jobs/list" });
+    expect(JSON.stringify(call("groupBy")[0].args)).toContain('"userId":"user-1"');
   });
 
   it("every query is for the workspace", async () => {
@@ -360,7 +392,8 @@ describe("GET /jobs/calendar", () => {
     expect((await app.inject({ method: "GET", url: "/jobs/calendar?from=2026-03-07&to=2026-03-07" })).statusCode).toBe(200);
   });
 
-  it("an admin sees only own drafts, drafts in review and sent posts: the rule of the list", async () => {
+  it("an admin sees only own drafts, drafts in review and sent posts: the rule of the list (approval on)", async () => {
+    h.approval = true;
     h.role = "admin";
     await app.inject({ method: "GET", url: `/jobs/calendar?${RANGE}` });
     for (const c of h.calls) {
@@ -485,7 +518,8 @@ describe("GET /jobs/:id/detail", () => {
     expect((await app.inject({ method: "GET", url: "/jobs/nope/detail" })).statusCode).toBe(404);
   });
 
-  it("a plain draft of someone else is a 404 for an admin, the same answer as a post that does not exist", async () => {
+  it("a plain draft of someone else is a 404 for an admin with approval on, the same answer as a post that does not exist", async () => {
+    h.approval = true;
     h.role = "admin";
     h.job = detailRow({ userId: "user-2" });
     const hidden = await app.inject({ method: "GET", url: "/jobs/p1/detail" });
@@ -493,6 +527,20 @@ describe("GET /jobs/:id/detail", () => {
     const missing = await app.inject({ method: "GET", url: "/jobs/p1/detail" });
     expect(hidden.statusCode).toBe(404);
     expect(hidden.json()).toEqual(missing.json());
+  });
+
+  it("with approval off an owner and an admin see another person's plain draft; with approval on it stays a 404", async () => {
+    h.job = detailRow({ userId: "user-2" });
+    for (const role of ["owner", "admin"]) {
+      h.role = role;
+      h.approval = false;
+      expect((await app.inject({ method: "GET", url: "/jobs/p1/detail" })).statusCode).toBe(200);
+      h.approval = true;
+      expect((await app.inject({ method: "GET", url: "/jobs/p1/detail" })).statusCode).toBe(404);
+    }
+    h.role = "designer";
+    h.approval = false;
+    expect((await app.inject({ method: "GET", url: "/jobs/p1/detail" })).statusCode).toBe(404);
   });
 
   it("an admin sees a draft in review, and their own", async () => {
@@ -509,6 +557,116 @@ describe("GET /jobs/:id/detail", () => {
     expect((await app.inject({ method: "GET", url: "/jobs/p1/detail" })).statusCode).toBe(200);
   });
 
+  describe("Path A: approved submission and source-template designer", () => {
+    const sub = (patch: Record<string, unknown> = {}) => ({ id: "s1", number: 1, status: "approved", artifacts: [{ platform: "instagram", files: ["/uploads/a.png"] }], canvasInstanceId: "inst-1", ...patch });
+    const source = (patch: Record<string, unknown> = {}) => ({ baseRevision: { design: { createdByUserId: "u-designer", template: { user: { name: "Template Owner" } }, ...patch } } });
+    const pathA = (patch: Record<string, unknown> = {}) => detailRow({ requiresApprovedSubmission: true, approvedSubmissionId: "s1", submissions: [sub()], ...patch });
+    const get = async () => (await app.inject({ method: "GET", url: "/jobs/p1/detail" })).json();
+    const lookups = () => h.calls.filter((c) => c.fn === "design" || c.fn === "user");
+
+    it("asks the database only for the trimmed submissions, newest first", async () => {
+      h.job = pathA();
+      await get();
+      const select = (call("findFirst")[0].args as { select: { submissions: unknown; requiresApprovedSubmission: unknown; approvedSubmissionId: unknown } }).select;
+      expect(select.requiresApprovedSubmission).toBe(true);
+      expect(select.approvedSubmissionId).toBe(true);
+      expect(select.submissions).toEqual({ orderBy: { number: "desc" }, select: { id: true, number: true, status: true, artifacts: true, canvasInstanceId: true } });
+    });
+
+    it("answers the flag, the approved id, the submissions in the order the database gave and the designer of the SOURCE template", async () => {
+      h.designUsers = { "user-2": { name: "Job Owner" }, "u-designer": { name: "Wrong Fallback" } };
+      h.job = pathA({ reviewedBy: { name: "Approver" }, submissions: [sub({ id: "s2", number: 2, status: "superseded" }), sub()] });
+      h.design = source();
+      const json = await get();
+      expect(json).toMatchObject({ requiresApprovedSubmission: true, approvedSubmissionId: "s1", canvasDesignerName: "Template Owner", mine: false });
+      expect(json.submissions.map((s: { number: number }) => s.number)).toEqual([2, 1]);
+      expect(json.submissions[1]).toEqual(sub());
+      // one read of the instance, scoped to this workspace and to an instance; the template creator needs no second read
+      expect(lookups().map((c) => c.fn)).toEqual(["design"]);
+      expect(lookups()[0].args).toMatchObject({ where: { id: "inst-1", workspaceId: "ws-1", kind: "instance" } });
+      expect(JSON.stringify((lookups()[0].args as { select: unknown }).select)).toMatch(/baseRevision.*design.*template.*user.*name/);
+    });
+
+    it("never uses the instance creator (Marketing), the post's owner, its submitter or its approver", async () => {
+      h.designUsers = { "u-marketing": { name: "Marketing Person" }, "user-2": { name: "Job Owner" } };
+      h.job = pathA({ reviewedBy: { name: "Approver" }, designRequest: { status: "done", deadline: null, doneAt: null, assignee: { name: "Assignee" } } });
+      h.design = { createdByUserId: "u-marketing", ...source({ template: null, createdByUserId: null }) };
+      expect((await get()).canvasDesignerName).toBeNull();
+      expect(h.calls.filter((c) => c.fn === "user")).toEqual([]);
+    });
+
+    it("falls back to the template design's createdByUserId when the template has no creator", async () => {
+      h.designUsers = { "u-designer": { name: "Design Author" } };
+      h.job = pathA();
+      h.design = source({ template: null });
+      expect((await get()).canvasDesignerName).toBe("Design Author");
+      expect(lookups().map((c) => c.fn)).toEqual(["design", "user"]);
+      expect(lookups()[1].args).toMatchObject({ where: { id: "u-designer" }, select: { name: true } });
+    });
+
+    it.each([
+      ["the instance is missing", null],
+      ["the instance has no pinned revision", { baseRevision: null }],
+      ["the template is detached and its design has no creator", source({ template: null, createdByUserId: null })],
+      ["the creator no longer exists", source({ template: null })],
+    ])("is null when %s", async (_n, design) => {
+      h.job = pathA();
+      h.design = design;
+      const json = await get();
+      expect(json.canvasDesignerName).toBeNull();
+      expect(json.requiresApprovedSubmission).toBe(true);
+    });
+
+    it("finds the instance in the content first, else the approved submission, else the first submission with one", async () => {
+      h.design = source();
+      h.job = pathA({ content: JSON.stringify({ title: "T", canvasInstanceId: "from-content" }), submissions: [sub({ canvasInstanceId: "x" })] });
+      await get();
+      expect(lookups()[0].args).toMatchObject({ where: { id: "from-content" } });
+
+      h.calls = [];
+      h.job = pathA({ submissions: [sub({ id: "s3", number: 3, canvasInstanceId: "newest" }), sub({ canvasInstanceId: "approved-one" })] });
+      await get();
+      expect(lookups()[0].args).toMatchObject({ where: { id: "approved-one" } });
+
+      h.calls = [];
+      h.job = pathA({ approvedSubmissionId: null, submissions: [sub({ id: "s3", number: 3, canvasInstanceId: null }), sub({ id: "s2", number: 2, canvasInstanceId: "first-with-one" })] });
+      await get();
+      expect(lookups()[0].args).toMatchObject({ where: { id: "first-with-one" } });
+    });
+
+    it("a post with no instance anywhere asks nothing", async () => {
+      h.job = pathA({ submissions: [sub({ canvasInstanceId: null })] });
+      expect((await get()).canvasDesignerName).toBeNull();
+      expect(lookups()).toEqual([]);
+    });
+
+    it("a post opened from a Canvas design counts as Path A without the flag", async () => {
+      h.design = source();
+      h.job = detailRow({ content: JSON.stringify({ title: "T", canvasInstanceId: "inst-9" }) });
+      const json = await get();
+      expect(json).toMatchObject({ requiresApprovedSubmission: false, canvasDesignerName: "Template Owner" });
+    });
+
+    it("an approved submission alone does not make a post Path A: Path B and plain posts answer null and ask nothing", async () => {
+      h.design = source();
+      h.job = detailRow({ requiresApprovedSubmission: false, approvedSubmissionId: "s1", submissions: [sub()], designRequest: { status: "sent", deadline: null, doneAt: null, assignee: { name: "Dewi" } } });
+      expect(await get()).toMatchObject({ canvasDesignerName: null, requiresApprovedSubmission: false, designPath: "B" });
+      h.job = detailRow();
+      expect(await get()).toMatchObject({ canvasDesignerName: null, requiresApprovedSubmission: false, approvedSubmissionId: null, submissions: [] });
+      expect(lookups()).toEqual([]);
+    });
+
+    it("a name that cannot be read does not fail the drawer", async () => {
+      h.job = pathA();
+      h.design = source();
+      const { prisma } = await import("../lib/prisma.js");
+      vi.mocked(prisma.design.findFirst).mockRejectedValueOnce(new Error("db down"));
+      const res = await app.inject({ method: "GET", url: "/jobs/p1/detail" });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().canvasDesignerName).toBeNull();
+    });
+  });
+
   it("a design copy that is script is not an address in the answer", async () => {
     h.job = detailRow({ content: JSON.stringify({ title: "T", designCopy: "javascript:alert(document.cookie)" }) });
     const json = (await app.inject({ method: "GET", url: "/jobs/p1/detail" })).json();
@@ -517,19 +675,46 @@ describe("GET /jobs/:id/detail", () => {
 });
 
 describe("GET /jobs/:id/detail: the files of the submission", () => {
-  it("asks for the newest submission that is still alive (pending or approved), one row, files only", async () => {
+  it("asks for the submissions newest first, with their files (the previewed one is picked in JS by the exact binding)", async () => {
     h.job = detailRow();
     await app.inject({ method: "GET", url: "/jobs/p1/detail" });
     const select = (call("findFirst")[0].args as { select: { submissions?: unknown } }).select;
-    expect(select.submissions).toEqual({ where: { status: { in: ["pending", "approved"] } }, orderBy: { number: "desc" }, take: 1, select: { artifacts: true } });
+    expect(select.submissions).toEqual({ orderBy: { number: "desc" }, select: { id: true, number: true, status: true, artifacts: true, canvasInstanceId: true } });
   });
 
-  it("answers the approved picture, not the older upload of the post", async () => {
-    h.job = detailRow({
+  it("answers the picture of the exact approved submission, not the older upload of the post nor a newer pending one", async () => {
+    const files = (f: string) => [{ platform: "instagram", format: "png", slides: 1, width: 1080, height: 1080, files: [f] }];
+    h.job = detailRow({ approvedSubmissionId: "sub-1", approvalStatus: "approved",
       content: JSON.stringify({ title: "T", mediaUrls: ["/uploads/old-character.jpg"], canvasInstanceId: "ckcccccccccccccccccccccc" }),
-      submissions: [{ artifacts: [{ platform: "instagram", format: "png", slides: 1, width: 1080, height: 1080, files: ["/uploads/approved.png"] }] }],
+      submissions: [{ id: "sub-2", number: 2, status: "pending", canvasInstanceId: "ckcccccccccccccccccccccc", artifacts: files("/uploads/newer-pending.png") }, { id: "sub-1", number: 1, status: "approved", canvasInstanceId: "ckcccccccccccccccccccccc", artifacts: files("/uploads/approved.png") }],
     });
     const json = (await app.inject({ method: "GET", url: "/jobs/p1/detail" })).json();
     expect(json.media).toEqual(["/uploads/approved.png"]);
+  });
+
+  describe("a Canvas post scheduled without review (publishingSubmissionId)", () => {
+    const files = (f: string) => [{ platform: "instagram", format: "png", slides: 1, width: 1080, height: 1080, files: [f] }];
+    const content = JSON.stringify({ title: "T", mediaUrls: ["/uploads/live-edit.jpg"], canvasInstanceId: "ckcccccccccccccccccccccc" });
+    const subs = [
+      { id: "sub-3", number: 3, status: "pending", canvasInstanceId: "ckcccccccccccccccccccccc", artifacts: files("/uploads/other.png") },
+      { id: "sub-2", number: 2, status: "publish_ready", canvasInstanceId: "ckcccccccccccccccccccccc", artifacts: files("/uploads/published.png") },
+    ];
+    const get = async () => (await app.inject({ method: "GET", url: "/jobs/p1/detail" })).json();
+
+    it("previews the exact publish_ready row and answers the pointer and today's policy", async () => {
+      h.job = detailRow({ requiresApprovedSubmission: true, publishingSubmissionId: "sub-2", approvalStatus: null, content, submissions: subs });
+      const json = await get();
+      expect(json).toMatchObject({ media: ["/uploads/published.png"], publishingSubmissionId: "sub-2", approvedSubmissionId: null, approvalRequired: false });
+      expect((call("findFirst")[0].args as { select: { publishingSubmissionId: unknown } }).select.publishingSubmissionId).toBe(true);
+      h.approval = true; // the policy is shown, it never changes which snapshot is previewed
+      expect(await get()).toMatchObject({ media: ["/uploads/published.png"], approvalRequired: true });
+    });
+
+    it("never previews another submission's files when the pointer's row is missing or of another kind (the post's own files show, as with an approved pointer)", async () => {
+      h.job = detailRow({ requiresApprovedSubmission: true, publishingSubmissionId: "sub-9", content, submissions: subs });
+      expect((await get()).media).toEqual(["/uploads/live-edit.jpg"]);
+      h.job = detailRow({ requiresApprovedSubmission: true, publishingSubmissionId: "sub-3", content, submissions: subs });
+      expect((await get()).media).toEqual(["/uploads/live-edit.jpg"]);
+    });
   });
 });

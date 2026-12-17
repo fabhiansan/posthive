@@ -163,6 +163,6 @@ export function toMyTaskItem(row: MyTaskRow): MyTaskItem {
     note: state === "sent_back" && row.reviewNote ? row.reviewNote.slice(0, NOTE_PREVIEW) : null,
     designer: row.designRequest?.assignee?.name ?? null,
     deadline: row.designRequest?.deadline ? row.designRequest.deadline.toISOString() : null,
-    failedOn: state === "failed" ? [...new Set(row.targets.filter((t) => t.status === "post_failed" || t.status === "comment_failed").flatMap((t) => (t.account ? [t.account.platform] : [])))] : [],
+    failedOn: state === "failed" ? [...new Set(row.targets.filter((t) => t.status === "post_failed" || t.status === "comment_failed" || t.status === "post_unknown").flatMap((t) => (t.account ? [t.account.platform] : [])))] : [],
   };
 }

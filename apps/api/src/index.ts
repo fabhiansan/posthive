@@ -25,6 +25,7 @@ import { setStorageAdapter as setPixelfedStorage } from "./adapters/pixelfed.js"
 import { setTelegramStorage } from "./adapters/telegram.js";
 import { setLinkedInStorage } from "./adapters/linkedin.js";
 import { setInstagramStorage } from "./adapters/instagram.js";
+import { setRunnerStorage } from "./runner/jobRunner.js";
 import { setTikTokStorage } from "./adapters/tiktok.js";
 import { setDiscordStorage } from "./adapters/discord.js";
 import { setStorageAdapter as setLemmyStorage } from "./adapters/lemmy.js";
@@ -101,6 +102,7 @@ async function main() {
   setTelegramStorage(storage);
   setLinkedInStorage(storage);
   setInstagramStorage(storage);
+  setRunnerStorage(storage);
   setTikTokStorage(storage);
   setDiscordStorage(storage);
   setLemmyStorage(storage);

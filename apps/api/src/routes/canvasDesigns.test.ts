@@ -92,9 +92,17 @@ vi.mock("../lib/prisma.js", () => {
         Object.assign(p, data);
         return { ...p };
       },
+      // the guarded writes (PATCH, submit) and the re-read of the post they make
+      updateMany: async ({ where, data }: { where: { id: string }; data: Partial<Post> }) => {
+        const p = h.posts.get(where.id);
+        if (!p) return { count: 0 };
+        Object.assign(p, data);
+        return { count: 1 };
+      },
+      findUniqueOrThrow: async ({ where }: { where: { id: string } }) => ({ ...h.posts.get(where.id)! }),
     },
     // The submit transaction records a snapshot (Step 5); this suite only reads the post's status afterwards.
-    contentSubmission: { updateMany: async () => ({ count: 0 }), findFirst: async () => null, create: async ({ data }: { data: unknown }) => data },
+    contentSubmission: { updateMany: async () => ({ count: 0 }), findMany: async () => [], findFirst: async () => null, create: async ({ data }: { data: unknown }) => data },
   });
   const db = {
     designSubmission: {
@@ -148,6 +156,13 @@ vi.mock("../lib/prisma.js", () => {
         Object.assign(p, data);
         return { ...p };
       }),
+      updateMany: vi.fn(async ({ where, data }: { where: { id: string }; data: Partial<Post> }) => {
+        const p = h.posts.get(where.id);
+        if (!p) return { count: 0 };
+        Object.assign(p, data);
+        return { count: 1 };
+      }),
+      findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => ({ ...h.posts.get(where.id)! })),
     },
     account: { findMany: vi.fn(async ({ where }: { where: { id: { in: string[] }; workspaceId: string } }) => h.accounts.filter((a) => where.id.in.includes(a.id) && a.workspaceId === where.workspaceId)) },
     workspace: { findUnique: vi.fn(async () => ({ plan: "team", approvalRequired: true })) },

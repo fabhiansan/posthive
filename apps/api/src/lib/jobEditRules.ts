@@ -11,8 +11,6 @@ export interface EditableJobState {
 
 export type EditCheck = { ok: true } | { ok: false; status: 403 | 409; error: string; code?: string };
 
-const MANAGE = new Set(["owner", "admin", "designer"]);
-
 /** What every write path answers when Marketing tries to change a post that is waiting for the admin (Step 5). */
 export const IN_REVIEW_MESSAGE = "This post is in review. It is read-only until the admin approves it or sends it back.";
 export const IN_REVIEW = { status: 403, body: { error: IN_REVIEW_MESSAGE, code: "IN_REVIEW" } };
@@ -51,11 +49,19 @@ export function canEditJob(role: string | null | undefined, job: EditableJobStat
 }
 
 /**
- * The Canvas design a post opened from a template. Opening the Studio saves these two; that is not an edit of the post, so it
- * never sends it back out of review (`sameContent` ignores them). A COPY of a post must not keep them: two posts would share
- * one Studio design, and editing it for one would change the other.
+ * The Canvas design a post opened from a template. `sameContent` ignores these two, so saving the SAME link is not an edit and
+ * sends nothing back out of review. A CHANGED or cleared link is different: PATCH /jobs/:id compares `canvasInstanceId` itself
+ * (`canvasChanged`) and clears the review decision and approved snapshot, because that approval was for the old design. A saved
+ * link also makes the post Path A for good (`requiresApprovedSubmission`). A COPY of a post must not keep them: two posts would
+ * share one Studio design, and editing it for one would change the other.
  */
 export const CANVAS_KEYS = ["canvasInstanceId", "canvasTemplateId"] as const;
+
+/** An edit lost a race: the post's status or review state changed between the read and the write (409 POST_CHANGED, the editor reloads). */
+export class PostChanged extends Error {}
+export const POST_CHANGED = { error: "This post changed while you were editing it. Reload it and try again.", code: "POST_CHANGED" };
+/** A post with a Canvas design is never copied through the API or MCP: the copy would carry none of the design. */
+export const CANVAS_COPY_REFUSED = "Canvas design cannot be copied; create a new post from the template";
 
 /** The content JSON without the Studio link; the very same string when it has none (a copy is not re-formatted). */
 export function withoutCanvasKeys(content: string): string {
@@ -107,13 +113,18 @@ export function sameContent(a: string, b: string, ignore: readonly string[] = []
   }
 }
 
+/** What an edit clears so no earlier review decision or approved snapshot outlives the content it was about. */
+export const CLEARED_REVIEW = { approvalStatus: null, approvedSubmissionId: null, publishingSubmissionId: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null } as const;
+
+/** True when the post holds a review decision or an approved snapshot reference that a content change makes stale. */
+export function hasStaleReview(job: { approvalStatus?: string | null; approvedSubmissionId?: string | null; publishingSubmissionId?: string | null }): boolean {
+  return job.approvalStatus != null || job.approvedSubmissionId != null || job.publishingSubmissionId != null;
+}
+
 /**
- * Changing content (title, caption, media, accounts, type) pulls a submitted or rejected draft
- * back to a plain draft, so it must be re-sent. A date-only change never does.
- * Manage roles edit without resetting the review.
+ * Changing content (title, caption, media, accounts, type) voids any review decision and approved snapshot the post holds
+ * (pending, approved or rejected), whoever edits, so it must be reviewed again. A date-only change never does.
  */
-export function shouldResetReview(role: string | null | undefined, job: EditableJobState, contentChanged: boolean): boolean {
-  if (!contentChanged) return false;
-  if (role && MANAGE.has(role)) return false;
-  return job.status === "draft" && (job.approvalStatus === "pending" || job.approvalStatus === "rejected");
+export function shouldResetReview(_role: string | null | undefined, job: EditableJobState & { approvedSubmissionId?: string | null; publishingSubmissionId?: string | null }, contentChanged: boolean): boolean {
+  return contentChanged && hasStaleReview(job);
 }

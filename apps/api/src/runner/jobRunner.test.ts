@@ -4,7 +4,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
-  submission: null as null | { artifacts: unknown },
+  /** the submission the exact lookup (findUnique by id) answers */
+  submission: null as null | Record<string, unknown>,
   submissionAsked: [] as unknown[],
   calls: [] as string[],
   /** what each postJobTarget.update wrote: the status and the reason a person reads in the drawer */
@@ -31,10 +32,12 @@ vi.mock("../lib/prisma.js", () => {
       h.calls.push(name);
       return typeof result === "function" ? (result as () => unknown)() : result;
     });
-  return {
-    prisma: {
+  const prisma = {
       postJob: {
         update: note("postJob.update"),
+        // the claim (pending -> running) and the finalize (running -> done) each win once
+        updateMany: note("postJob.updateMany", { count: 1 }),
+        findFirst: note("postJob.findFirst", null),
         findUnique: note("postJob.findUnique", () => h.full),
         create: vi.fn(async (args: { data: Record<string, any> }) => {
           h.created.push(args.data);
@@ -42,21 +45,34 @@ vi.mock("../lib/prisma.js", () => {
         }),
       },
       // a plan that may post: without one, the runner reads the workspace as cancelled and spawns nothing
-      workspace: { findUnique: note("workspace.findUnique", { plan: "pro", planStatus: "active" }) },
+      workspace: { findUnique: note("workspace.findUnique", { plan: "pro", planStatus: "active", _count: { members: 1 } }) },
       postJobTarget: {
         update: vi.fn(async (args: { data: Record<string, any> }) => {
           h.calls.push("postJobTarget.update");
           h.targetWrites.push(args.data);
           return {};
         }),
-        updateMany: note("postJobTarget.updateMany"),
-        findMany: note("postJobTarget.findMany", () => [{ status: "post_done" }]),
+        // every claim and every fenced write; the data is what a person later reads in the drawer
+        updateMany: vi.fn(async (args: { where: { AND?: unknown }; data: Record<string, any> }) => {
+          h.calls.push("postJobTarget.updateMany");
+          if (!args.where.AND) h.targetWrites.push(args.data); // the interrupted-target sweep (AND) writes nothing here: no row is left posting
+          return { count: 1 };
+        }),
+        // the final read selects the status; the interrupted-target read selects ids (nothing is left posting here)
+        findMany: vi.fn(async (args: { select?: { status?: boolean } }) => (args?.select?.status ? [{ status: "post_done" }] : [])),
       },
-      contentSubmission: { findFirst: vi.fn(async (args: unknown) => { h.submissionAsked.push(args); return h.submission; }) },
+      contentSubmission: {
+        findUnique: vi.fn(async (args: unknown) => { h.submissionAsked.push(args); return h.submission; }),
+        // the worker publishes the exact approved submission: it never searches for "the latest"
+        findFirst: vi.fn(async () => { throw new Error("the worker must never search for a submission"); }),
+        findMany: vi.fn(async () => { throw new Error("the worker must never search for a submission"); }),
+      },
       user: { findUnique: note("user.findUnique", null) },
       upload: { deleteMany: note("upload.deleteMany") },
-    },
-  };
+      $executeRaw: vi.fn(async () => 0),
+      $transaction: async (fn: (tx: unknown) => unknown) => fn(prisma),
+    };
+  return { prisma };
 });
 vi.mock("../adapters/index.js", () => ({
   getAdapter: () => ({ refreshTokenIfNeeded: async (a: unknown) => a, createPost: h.createPost, createComment: vi.fn() }),
@@ -66,7 +82,7 @@ vi.mock("../lib/mailer.js", () => ({ sendPostFailedEmail: vi.fn(async () => {}) 
 
 import { runJob } from "./jobRunner.js";
 
-const job = (content: object) =>
+const job = (content: object, patch: Record<string, unknown> = {}) =>
   ({
     id: "job-1",
     status: "pending",
@@ -77,6 +93,7 @@ const job = (content: object) =>
     commentText: null,
     content: JSON.stringify(content),
     targets: [{ id: "t1", accountId: "a1", status: "pending", attempts: 0, replyContext: null, postJobId: "job-1", account: { platform: "instagram" } }],
+    ...patch,
   }) as never;
 
 beforeEach(() => {
@@ -101,7 +118,7 @@ describe("runJob: the pictures of a post that went out", () => {
 
   it("the post is still marked done", async () => {
     await runJob(job(content));
-    expect(h.calls.filter((c) => c === "postJob.update")).toHaveLength(2); // running, then done
+    expect(h.calls.filter((c) => c === "postJob.updateMany")).toHaveLength(2); // running, then done
   });
 });
 
@@ -145,8 +162,8 @@ describe("runJob: a repeating post's next occurrence", () => {
     expect((h.created[0].targets as { create: Array<{ accountId: string }> }).create).toEqual([{ accountId: "a1" }]);
   });
 
-  it("the next one does not share the Studio design of this one: that link is copied by no one", async () => {
-    h.full = finished({ content: JSON.stringify({ ...content, canvasInstanceId: "ci", canvasTemplateId: "ct" }) });
+  it("a plain (Path B) post's next one does not share a stale Studio template link: that is copied by no one", async () => {
+    h.full = finished({ content: JSON.stringify({ ...content, canvasTemplateId: "ct" }) });
     await runJob(job(content));
     expect(JSON.parse(h.created[0].content as string)).toEqual(content);
   });
@@ -202,20 +219,26 @@ describe("runJob: a post that does not go out says why in words a person can use
   });
 });
 
-describe("runJob: a Studio post publishes the files its admin approved", () => {
+describe("runJob: a Studio post publishes the files of the exact submission its admin approved", () => {
   const ig = { platform: "instagram", format: "png", slides: 1, width: 1080, height: 1080, files: ["/uploads/approved.png"] };
   const studio = { text: "Caption", mediaUrls: [] as string[], canvasInstanceId: "d1" };
+  const bound = { approvedSubmissionId: "sub-1", requiresApprovedSubmission: true, workspaceId: "ws-1" };
+  const approved = (patch: Record<string, unknown> = {}) => ({
+    id: "sub-1", workspaceId: "ws-1", postJobId: "job-1", status: "approved", canvasInstanceId: "d1", artifacts: [ig],
+    content: { text: "Caption", mediaUrls: [], canvasInstanceId: "d1" }, commentText: null, ...patch,
+  });
 
   it("the approved package is what the channel gets: this post used to go out with NO picture (\"requires at least one image\")", async () => {
-    h.submission = { artifacts: [ig] };
-    await runJob(job(studio));
+    h.submission = approved();
+    await runJob(job(studio, bound));
     expect(h.createPost.mock.calls[0][1].mediaUrls).toEqual(["/uploads/approved.png"]);
   });
 
-  it("reads only the submission the admin approved, newest first", async () => {
-    h.submission = { artifacts: [ig] };
-    await runJob(job(studio));
-    expect(h.submissionAsked).toEqual([{ where: { postJobId: "job-1", status: "approved" }, orderBy: { number: "desc" }, select: { artifacts: true } }]);
+  it("reads the submission the post is bound to by its exact id, never the newest approved one", async () => {
+    h.submission = approved();
+    await runJob(job(studio, bound));
+    expect(h.submissionAsked).toHaveLength(1);
+    expect((h.submissionAsked[0] as { where: unknown }).where).toEqual({ id: "sub-1" });
   });
 
   it("a post that is not from the Studio asks for no submission and keeps its own files", async () => {
@@ -224,8 +247,9 @@ describe("runJob: a Studio post publishes the files its admin approved", () => {
     expect(h.createPost.mock.calls[0][1].mediaUrls).toEqual(["/uploads/own.jpg"]);
   });
 
-  it("a Studio post with no approved submission keeps what it has (nothing is invented)", async () => {
+  it("a Studio post bound to no approved submission fails closed: nothing is invented from its live files", async () => {
     await runJob(job({ ...studio, mediaUrls: ["/uploads/own.jpg"] }));
-    expect(h.createPost.mock.calls[0][1].mediaUrls).toEqual(["/uploads/own.jpg"]);
+    expect(h.createPost).not.toHaveBeenCalled();
+    expect(h.submissionAsked).toEqual([]);
   });
 });

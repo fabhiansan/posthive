@@ -6,6 +6,7 @@ import type { StorageAdapter } from "../lib/storage.js";
 import { fakeActivity } from "../lib/fakeActivity.js";
 
 const h = vi.hoisted(() => ({
+  approvalRequired: false,
   job: null as null | Record<string, any>,
   accounts: [] as Array<{ id: string; platform: string }>,
   updates: [] as Array<Record<string, any>>,
@@ -13,6 +14,10 @@ const h = vi.hoisted(() => ({
   released: [] as string[][],
   locked: [] as string[][],
   missingCanvas: false,
+  raced: false,
+  /** the targets as the transaction reads them (default: the post's own, all pending) */
+  present: null as null | Array<{ id: string; accountId: string; status: string }>,
+  sub: null as null | Record<string, any>,
   targetDeletes: vi.fn(async () => ({ count: 1 })),
   targetCreates: vi.fn(async () => ({ count: 1 })),
 }));
@@ -36,12 +41,20 @@ vi.mock("../lib/prisma.js", () => ({
     },
     postJobTarget: { deleteMany: h.targetDeletes, createMany: h.targetCreates },
     postActivity: fakeActivity.table,
+    contentSubmission: { findUnique: vi.fn(async () => h.sub) },
+    // approvePost's transaction: the draft -> pending write (and, for a post in review, the submission it binds)
+    $transaction: vi.fn(async (fn: (tx: unknown) => unknown) =>
+      fn({
+        postJob: { update: vi.fn(async (args: { data: Record<string, any> }) => { h.updates.push(args); return { ...h.job, ...args.data }; }) },
+        contentSubmission: { findMany: vi.fn(async () => (h.sub ? [h.sub] : [])), updateMany: vi.fn(async () => ({ count: 1 })) },
+      })),
   },
 }));
+vi.mock("../lib/enforcePlan.js", () => ({ enforcePlan: async () => null }));
 vi.mock("../lib/queue.js", () => ({ schedulePostJob: vi.fn(async () => {}), postJobQueue: { remove: vi.fn(async () => {}) } }));
 vi.mock("../lib/auth/withApiKey.js", () => ({
   withApiKey: async (req: { apiKeyUser?: unknown }) => {
-    req.apiKeyUser = { id: "u1", workspaceId: "ws-1", role: "admin", approvalRequired: false, plan: "pro", planStatus: "active" };
+    req.apiKeyUser = { id: "u1", workspaceId: "ws-1", role: "admin", approvalRequired: h.approvalRequired, plan: "pro", planStatus: "active" };
   },
   canUseApi: () => true,
 }));
@@ -58,7 +71,17 @@ vi.mock("../lib/mediaDelete.js", async () => {
           { url: "/uploads/new.png", userId: "u1", claimedAt: new Date() },
         ]),
         upload: { updateMany: vi.fn(async () => ({ count: 1 })) },
-        postJob: { update: vi.fn(async (args: { data: Record<string, any> }) => { h.updates.push(args); return { ...h.job, ...args.data }; }) },
+        postJobTarget: {
+          findMany: vi.fn(async () => h.present ?? (h.job?.targets ?? []).map((t: any) => ({ id: t.id, accountId: t.accountId, status: "pending" }))),
+          deleteMany: h.targetDeletes,
+          createMany: h.targetCreates,
+        },
+        postJob: {
+          update: vi.fn(async (args: { data: Record<string, any> }) => { h.updates.push(args); return { ...h.job, ...args.data }; }),
+          // the PATCH's guarded write (status + approvalStatus as read) and the row it answers with
+          updateMany: vi.fn(async (args: { data: Record<string, any> }) => { h.updates.push(args); return { count: h.raced ? 0 : 1 }; }),
+          findUniqueOrThrow: vi.fn(async () => ({ ...h.job, ...(h.updates.at(-1) as { data: Record<string, any> } | undefined)?.data })),
+        },
       };
       await prepare(tx);
       return fn(tx);
@@ -78,6 +101,7 @@ beforeAll(async () => {
 });
 afterAll(async () => void (await app.close()));
 beforeEach(() => {
+  h.approvalRequired = false;
   h.job = null;
   h.accounts = [];
   h.updates = [];
@@ -86,6 +110,9 @@ beforeEach(() => {
   h.locked = [];
   h.missingCanvas = false;
   fakeActivity.reset();
+  h.raced = false;
+  h.present = null;
+  h.sub = null;
   h.targetDeletes.mockClear();
   h.targetCreates.mockClear();
   vi.mocked(schedulePostJob).mockClear();
@@ -149,6 +176,116 @@ describe("public API T7 compatibility and provenance gates", () => {
     expect(h.locked).toEqual([[canvasUrl]]);
   });
 
+  it("a real content or comment PATCH voids the review decision and the approved snapshot; an identical one keeps them", async () => {
+    // a Path B post (a Canvas post's change is refused with approval off: see the APPROVAL_DISABLED tests below)
+    const held = { approvalStatus: "approved", approvedSubmissionId: "sub-1" };
+    h.job = job(held);
+    await app.inject({ method: "PATCH", url: "/api/v1/posts/p1", payload: { content: "Edited" } });
+    expect(h.updates[0]).toMatchObject({ data: { approvalStatus: null, approvedSubmissionId: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null } });
+    expect((h.updates[0] as { data: Record<string, unknown> }).data).not.toHaveProperty("requiresApprovedSubmission");
+    h.updates = [];
+    h.job = job(held);
+    await app.inject({ method: "PATCH", url: "/api/v1/posts/p1", payload: { commentText: "First comment" } });
+    expect(h.updates[0]).toMatchObject({ data: { approvedSubmissionId: null } });
+    h.updates = [];
+    h.job = job({ ...held, commentText: "same" });
+    await app.inject({ method: "PATCH", url: "/api/v1/posts/p1", payload: { commentText: "same" } });
+    expect((h.updates[0] as { data: Record<string, unknown> } | undefined)?.data ?? {}).not.toHaveProperty("approvedSubmissionId");
+  });
+
+  it("a channel change voids the review decision and the approved snapshot; the same channels again keep them", async () => {
+    const held = { approvalStatus: "approved", approvedSubmissionId: "sub-1", targets: [{ id: "t1", accountId: "li", account: { platform: "linkedin" } }] };
+    h.accounts = [{ id: "li", platform: "linkedin" }, { id: "li2", platform: "linkedin" }];
+    h.job = job(held);
+    expect((await app.inject({ method: "PATCH", url: "/api/v1/posts/p1", payload: { accountIds: ["li", "li2"] } })).statusCode).toBe(200);
+    expect(h.updates[0]).toMatchObject({ data: { approvalStatus: null, approvedSubmissionId: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null } });
+    h.updates = [];
+    h.job = job(held);
+    expect((await app.inject({ method: "PATCH", url: "/api/v1/posts/p1", payload: { accountIds: ["li2"] } })).statusCode).toBe(200);
+    expect(h.updates[0]).toMatchObject({ data: { approvedSubmissionId: null } });
+    h.updates = [];
+    h.job = job(held);
+    expect((await app.inject({ method: "PATCH", url: "/api/v1/posts/p1", payload: { accountIds: ["li"] } })).statusCode).toBe(200);
+    expect(h.updates[0].data).not.toHaveProperty("approvedSubmissionId");
+    expect(h.updates[0].data).not.toHaveProperty("approvalStatus");
+  });
+
+  describe("a channel change is a diff in the post's own transaction", () => {
+    const one = { id: "t1", accountId: "li", account: { platform: "linkedin" } };
+    const patchIds = (accountIds: string[]) => app.inject({ method: "PATCH", url: "/api/v1/posts/p1", payload: { accountIds } });
+    beforeEach(() => {
+      h.accounts = [{ id: "li", platform: "linkedin" }, { id: "li2", platform: "linkedin" }, { id: "li3", platform: "linkedin" }];
+    });
+
+    it("keeps the existing pending target, creates only the added account and deletes only the removed one", async () => {
+      h.job = job({ targets: [one, { id: "t2", accountId: "li2", account: { platform: "linkedin" } }] });
+      expect((await patchIds(["li", "li3"])).statusCode).toBe(200);
+      expect(h.targetDeletes).toHaveBeenCalledWith({ where: { id: { in: ["t2"] } } });
+      expect(h.targetCreates).toHaveBeenCalledWith({ data: [{ postJobId: "p1", accountId: "li3" }] });
+    });
+
+    it("a target that is not pending refuses the edit with POST_CHANGED and writes no target", async () => {
+      h.job = job({ targets: [one] });
+      h.present = [{ id: "t1", accountId: "li", status: "post_done" }];
+      const res = await patchIds(["li2"]);
+      expect([res.statusCode, res.json().code]).toEqual([409, "POST_CHANGED"]);
+      expect(h.targetDeletes).not.toHaveBeenCalled();
+      expect(h.targetCreates).not.toHaveBeenCalled();
+    });
+
+    it("the same accounts again touch no target", async () => {
+      h.job = job({ targets: [one] });
+      expect((await patchIds(["li"])).statusCode).toBe(200);
+      expect(h.targetDeletes).not.toHaveBeenCalled();
+      expect(h.targetCreates).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("approval OFF: a scheduled Canvas post can no longer be approved again", () => {
+    const canvasPost = (patch: Record<string, unknown> = {}) =>
+      job({ content: JSON.stringify({ text: "Caption", canvasInstanceId: "ci1" }), requiresApprovedSubmission: true, approvalStatus: "approved", approvedSubmissionId: "sub-1", ...patch });
+    const validSub = { id: "sub-1", workspaceId: "ws-1", postJobId: "p1", status: "approved", canvasInstanceId: "ci1", artifacts: [], content: { text: "Caption", canvasInstanceId: "ci1" }, commentText: null };
+    const patch = (payload: Record<string, unknown>) => app.inject({ method: "PATCH", url: "/api/v1/posts/p1", payload });
+    const refused = async (res: { statusCode: number; json: () => { code?: string } }) => {
+      expect([res.statusCode, res.json().code]).toEqual([409, "APPROVAL_DISABLED"]);
+      expect(h.updates).toHaveLength(0);
+      expect(h.targetDeletes).not.toHaveBeenCalled();
+      expect(schedulePostJob).not.toHaveBeenCalled();
+    };
+
+    it("refuses a content, comment or channel change, even for a post that holds a valid approved submission", async () => {
+      h.sub = validSub;
+      h.accounts = [{ id: "li", platform: "linkedin" }, { id: "li2", platform: "linkedin" }];
+      h.job = canvasPost({ targets: [{ id: "t1", accountId: "li", account: { platform: "linkedin" } }] });
+      await refused(await patch({ content: "Edited" }));
+      await refused(await patch({ commentText: "First comment" }));
+      await refused(await patch({ accountIds: ["li", "li2"] }));
+    });
+
+    it("a date-only change still reschedules a post that holds its valid approved submission", async () => {
+      h.sub = validSub;
+      h.job = canvasPost();
+      expect((await patch({ scheduledFor: future() })).statusCode).toBe(200);
+      expect(schedulePostJob).toHaveBeenCalledWith("p1", expect.any(Date));
+    });
+
+    it("a date-only change is refused when the reference is missing, foreign, not approved or for another design", async () => {
+      h.job = canvasPost({ approvedSubmissionId: null });
+      await refused(await patch({ scheduledFor: future() }));
+      for (const bad of [null, { ...validSub, postJobId: "other" }, { ...validSub, status: "pending" }, { ...validSub, canvasInstanceId: "ci2" }]) {
+        h.sub = bad;
+        h.job = canvasPost();
+        await refused(await patch({ scheduledFor: future() }));
+      }
+    });
+
+    it("a Path B post is edited and rescheduled as before", async () => {
+      h.job = job({ content: JSON.stringify({ text: "Caption" }) });
+      expect((await patch({ content: "Edited", scheduledFor: future() })).statusCode).toBe(200);
+      expect(schedulePostJob).toHaveBeenCalled();
+    });
+  });
+
   it("a text-only PATCH returns 409 and writes nothing when the final Canvas Upload row disappeared", async () => {
     h.job = job();
     h.missingCanvas = true;
@@ -206,9 +343,16 @@ describe("public API T7 compatibility and provenance gates", () => {
     await app.inject({ method: "POST", url: "/api/v1/posts/p1/approve", payload: { scheduledFor: future() } });
     expect(fakeActivity.rows).toMatchObject([{ action: "scheduled", actorId: "u1" }]);
     fakeActivity.reset();
+    h.approvalRequired = true; // a genuine approval exists only while review is on
     h.job = job({ status: "draft", approvalStatus: "pending", designRequest: null });
     await app.inject({ method: "POST", url: "/api/v1/posts/p1/approve", payload: { scheduledFor: future() } });
     expect(fakeActivity.rows).toMatchObject([{ action: "approved", actorId: "u1" }]);
+    // approval off: a stale pending state is nobody's approval, so the activity says "scheduled"
+    fakeActivity.reset();
+    h.approvalRequired = false;
+    h.job = job({ status: "draft", approvalStatus: "pending", designRequest: null });
+    await app.inject({ method: "POST", url: "/api/v1/posts/p1/approve", payload: { scheduledFor: future() } });
+    expect(fakeActivity.rows).toMatchObject([{ action: "scheduled", actorId: "u1" }]);
   });
 
   it("DELETE records who deleted the post, after it is gone; a refused delete records nothing", async () => {
@@ -233,5 +377,21 @@ describe("public API T7 compatibility and provenance gates", () => {
     expect(res.statusCode).toBe(200);
     expect(h.updates).toHaveLength(1);
     expect(schedulePostJob).toHaveBeenCalledWith("p1", expect.any(Date));
+  });
+
+  it("approve shares the canonical rules: with approval off a Canvas draft is 409 CANVAS_SNAPSHOT_REQUIRED (no Studio files here, no client id is read), nothing written or queued", async () => {
+    h.job = job({ status: "draft", designRequest: null, requiresApprovedSubmission: true, approvedSubmissionId: null, content: JSON.stringify({ text: "Caption", canvasInstanceId: "ci1" }) });
+    const res = await app.inject({ method: "POST", url: "/api/v1/posts/p1/approve", payload: { scheduledFor: future(), approvedSubmissionId: "sub-evil", publishingSubmissionId: "sub-evil", instanceVersion: 1, artifacts: [{ platform: "linkedin" }] } });
+    expect([res.statusCode, res.json().code]).toEqual([409, "CANVAS_SNAPSHOT_REQUIRED"]);
+    expect(h.updates).toHaveLength(0);
+    expect(schedulePostJob).not.toHaveBeenCalled();
+  });
+
+  it("a queue that fails after the commit answers 200 with queued:false", async () => {
+    h.job = job({ status: "draft", designRequest: null });
+    vi.mocked(schedulePostJob).mockRejectedValueOnce(new Error("redis down"));
+    const res = await app.inject({ method: "POST", url: "/api/v1/posts/p1/approve", payload: { scheduledFor: future() } });
+    expect([res.statusCode, res.json().queued]).toEqual([200, false]);
+    expect(h.updates).toHaveLength(1);
   });
 });

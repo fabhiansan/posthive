@@ -239,6 +239,18 @@ describe("POST /design-tasks/:postId/done", () => {
     expect(h.emails[0]).toEqual(["rina@x.co", { postTitle: "Env data", designerName: "Dewi K.", postId: "p1", note: "Slide 3 uses the new map" }]);
   });
 
+  it("a post holding a decision or an approved snapshot loses both when the link is written into its content", async () => {
+    h.task = row({ postJob: { ...row().postJob, approvalStatus: "rejected", approvedSubmissionId: "sub-1" } });
+    expect((await done()).statusCode).toBe(200);
+    expect(argsOf(call("tx.post.update")[0]).data).toMatchObject({ approvalStatus: null, approvedSubmissionId: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null });
+  });
+
+  it("a plain draft is written with the link only", async () => {
+    h.task = row();
+    await done();
+    expect(argsOf(call("tx.post.update")[0]).data).not.toHaveProperty("approvedSubmissionId");
+  });
+
   it("a link Figma cannot open (private or mistyped) is refused: 422, and nothing is written", async () => {
     h.figma = { state: "private" };
     h.task = row();

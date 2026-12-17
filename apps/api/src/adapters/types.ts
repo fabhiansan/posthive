@@ -25,6 +25,25 @@ export interface AnalyticsResult {
 }
 
 /**
+ * Approved Canvas media for one target (runner/submissionMedia.ts). Only set for a Path A post, and only on LinkedIn and
+ * Instagram; every other post and adapter keeps using `mediaUrls`. A PDF is a `document`, never an image.
+ */
+export type PublishMedia =
+  | { kind: "image_set"; urls: string[]; format: "png" | "jpeg"; slides: number }
+  | { kind: "document"; format: "pdf"; url: string; slides: number; file?: PublishDocumentFile };
+
+/** The approved PDF's bytes, read from storage by the worker (runner/submissionMedia.ts), never from a URL in the adapter. */
+export type PublishDocumentFile = { bytes: Uint8Array; filename: string; mimeType: "application/pdf"; pages: number };
+
+/** Platforms with no comment API: a post's first comment is never added there (the runner skips it, a reconciliation does not owe it). */
+export const NO_COMMENT_PLATFORMS: ReadonlySet<string> = new Set(["pinterest", "telegram", "tumblr", "linkedin", "tiktok"]);
+
+/** Callbacks the runner gives createPost. */
+export interface PublishHooks {
+  beforePublish?: () => Promise<void>;
+}
+
+/**
  * Every platform adapter must implement this interface.
  * The runner talks to adapters only through these four members.
  */
@@ -40,15 +59,17 @@ export interface PlatformAdapter {
   refreshTokenIfNeeded(account: Account): Promise<Account>;
 
   /**
-   * Publish the post. Must be idempotent-safe: the runner persists
-   * platformPostId immediately after this resolves, so on a crash-resume
-   * this won't be called again for the same target.
+   * Publish the post. The runner persists platformPostId right after this resolves. There is NO idempotency promise: a crash
+   * between the platform's answer and that write can lose the id, which is why the runner claims a target before calling this.
+   * `hooks.beforePublish` is awaited by an adapter whose post request cannot be repeated safely (LinkedIn), immediately before
+   * the request that creates the post; if it throws, nothing was sent. Other adapters ignore it.
    */
   createPost(
     account: Account,
     content: {
       text: string;
       mediaUrls: string[];
+      media?: PublishMedia;            // Path A (Canvas Studio) approved artifact for this platform; mediaUrls then mirrors its images (empty for a PDF)
       altTexts?: string[];
       mediaType?: "post" | "reel" | "story";
       youtubeType?: "short" | "video"; // YouTube: upload as a Short (default) or a regular video
@@ -65,7 +86,8 @@ export interface PlatformAdapter {
       linkedinVisibility?: "PUBLIC" | "CONNECTIONS"; // LinkedIn: post audience
       blueskyLanguage?: string;          // Bluesky: BCP-47 language tag e.g. "en"
       blueskyContentWarning?: string;    // Bluesky: self-label e.g. "sexual", "nudity", "porn", "gore"
-    }
+    },
+    hooks?: PublishHooks
   ): Promise<PostResult>;
 
   /**

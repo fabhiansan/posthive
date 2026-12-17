@@ -21,6 +21,7 @@ import { isFigmaDesignUrl } from "../lib/figmaLink.js";
 import { sendDesignDoneEmail } from "../lib/mailer.js";
 import { notify } from "../lib/notifications.js";
 import { logActivity } from "../lib/postActivity.js";
+import { CLEARED_REVIEW, hasStaleReview } from "../lib/jobEditRules.js";
 
 const FORBIDDEN = { error: "My Task is for the design team.", code: "FORBIDDEN" } as const;
 const NOT_FOUND = { error: "Task not found", code: "NOT_FOUND" } as const;
@@ -147,7 +148,7 @@ export async function designTaskRoutes(app: FastifyInstance): Promise<void> {
       const figmaUrl = parsed.data.figmaUrl;
       const answered = await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM "PostJob" WHERE id = ${postId} AND "workspaceId" = ${who.workspaceId} FOR UPDATE`;
-        const current = await tx.designRequest.findFirst({ where: { ...taskBase(who.workspaceId, who.userId), postJobId: postId, status: "sent" }, select: { history: true, revisionNote: true, postJob: { select: { content: true } } } });
+        const current = await tx.designRequest.findFirst({ where: { ...taskBase(who.workspaceId, who.userId), postJobId: postId, status: "sent" }, select: { history: true, revisionNote: true, postJob: { select: { content: true, approvalStatus: true, approvedSubmissionId: true } } } });
         if (!current) return false;
         const actor = await tx.user.findUnique({ where: { id: who.userId }, select: { name: true } });
         const history = designHistory(current.history, true);
@@ -157,7 +158,7 @@ export async function designTaskRoutes(app: FastifyInstance): Promise<void> {
           data: { status: "done", doneAt: new Date(), figmaUrl, designerNote: parsed.data.note || null, revisionNote: null, history: history.map((e) => ({ ...e })) },
         });
         if (count === 0) return false;
-        await tx.postJob.update({ where: { id: postId }, data: { content: JSON.stringify({ ...contentOf(current.postJob.content), designFigmaUrl: figmaUrl }), ...(current.revisionNote ? { approvalStatus: null } : {}) } });
+        await tx.postJob.update({ where: { id: postId }, data: { content: JSON.stringify({ ...contentOf(current.postJob.content), designFigmaUrl: figmaUrl }), ...(current.revisionNote || hasStaleReview(current.postJob) ? CLEARED_REVIEW : {}) } });
         return true;
       });
       if (!answered) return reply.status(409).send(TASK_DONE);

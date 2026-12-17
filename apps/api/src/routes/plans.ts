@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
-import { getUser, getWorkspaceId, getWorkspaceRole, isContentRole, jobVisibilityWhere, withAuth } from "../lib/auth/withAuth.js";
+import { getUser, getWorkspaceAccess, getWorkspaceId, isContentRole, jobVisibilityWhere, withAuth } from "../lib/auth/withAuth.js";
 import { STATUS_GROUPS } from "../lib/jobFilters.js";
 import { filterPlans, planFacets, type PlanRow } from "../lib/contentPlans.js";
 
@@ -21,10 +21,10 @@ export async function planRoutes(app: FastifyInstance): Promise<void> {
       const workspaceId = getWorkspaceId(req);
       const query = req.query as Record<string, string | undefined>;
 
-      const role = await getWorkspaceRole(userId, workspaceId);
+      const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
       if (!isContentRole(role)) return reply.status(403).send({ error: "Plan Quartal is for Admin and Marketing.", code: "FORBIDDEN" });
 
-      const visible: Prisma.PostJobWhereInput = { workspaceId, AND: [jobVisibilityWhere(role, userId)] };
+      const visible: Prisma.PostJobWhereInput = { workspaceId, AND: [jobVisibilityWhere(role, userId, approvalRequired)] };
       const [plans, groups] = await Promise.all([
         prisma.contentPlan.findMany({
           where: { workspaceId },

@@ -5,8 +5,11 @@ import { withApiKey } from "../lib/auth/withApiKey.js";
 import { isManageRole, isContentEditorRole, isDraftVisibleTo, jobVisibilityWhere, CONTENT_EDITOR_FORBIDDEN, CONTENT_ROLE_FORBIDDEN } from "../lib/auth/withAuth.js";
 import { designReference, findExternalTemplate, listExternalTemplates } from "../lib/templates.js";
 import { firstSubmission } from "../lib/submitStamp.js";
-import { promoteRefusal } from "../lib/promoteGate.js";
-import { withoutCanvasKeys } from "../lib/jobEditRules.js";
+import { CANVAS_COPY_REFUSED, CLEARED_REVIEW, POST_CHANGED, PostChanged, hasStaleReview, sameContent, withoutCanvasKeys } from "../lib/jobEditRules.js";
+import { isCanvasJob } from "../runner/submissionMedia.js";
+import { approvePost } from "../lib/approvePost.js";
+import { isRefusal } from "../lib/canvasHttp.js";
+import { APPROVAL_DISABLED, hasValidPublishBinding } from "../lib/canvasApproval.js";
 import { schedulePostJob, postJobQueue } from "../lib/queue.js";
 import { compressForPlatform } from "../lib/compress.js";
 import { ALLOWED_IMAGE_TYPES, type StorageAdapter } from "../lib/storage.js";
@@ -15,7 +18,7 @@ import { contentMediaUrls, mediaUrlList } from "../lib/mediaUrl.js";
 import { canvasDesignMetadataProblem, designsOfContent, isCanvasDesignUploadPath, pruneDesigns } from "../lib/designImage.js";
 import { mediaProblems } from "../lib/platformMedia.js";
 import { deletionRows, notify } from "../lib/notifications.js";
-import { editEntry, logActivity, promotionAction } from "../lib/postActivity.js";
+import { editEntry, logActivity } from "../lib/postActivity.js";
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
 
 const preHandler = [withApiKey];
@@ -188,7 +191,7 @@ export async function publicApiRoutes(
 
   // GET /api/v1/posts — list scheduled/completed posts
   app.get("/api/v1/posts", { preHandler }, async (req, reply) => {
-    const { workspaceId, id: userId, role } = req.apiKeyUser!;
+    const { workspaceId, id: userId, role, approvalRequired } = req.apiKeyUser!;
     const { status, limit: limitStr, cursor } = req.query as {
       status?: string;
       limit?: string;
@@ -218,7 +221,7 @@ export async function publicApiRoutes(
 
     // Restricted roles (admin/designer/null) must not see other people's plain drafts.
     // Cursor and visibility both carry top-level OR clauses — combine them under AND.
-    const visibility = jobVisibilityWhere(role, userId) as Prisma.PostJobWhereInput;
+    const visibility = jobVisibilityWhere(role, userId, approvalRequired) as Prisma.PostJobWhereInput;
     const andClauses: Prisma.PostJobWhereInput[] = [];
     if (cursor) andClauses.push(cursorFilter as Prisma.PostJobWhereInput);
     if (visibility.OR) andClauses.push({ OR: visibility.OR });
@@ -253,7 +256,7 @@ export async function publicApiRoutes(
 
   // GET /api/v1/posts/:id — get a single post (hidden drafts 404 — no existence leak)
   app.get("/api/v1/posts/:id", { preHandler }, async (req, reply) => {
-    const { workspaceId, id: userId, role } = req.apiKeyUser!;
+    const { workspaceId, id: userId, role, approvalRequired } = req.apiKeyUser!;
     const { id } = req.params as { id: string };
 
     const job = await prisma.postJob.findFirst({
@@ -261,7 +264,7 @@ export async function publicApiRoutes(
       include: { targets: { select: { id: true, accountId: true, status: true, error: true, platformPostId: true } } },
     });
     if (!job) return reply.status(404).send({ error: "Post not found" });
-    if (!isDraftVisibleTo(role, userId, job)) return reply.status(404).send({ error: "Post not found" });
+    if (!isDraftVisibleTo(role, userId, job, approvalRequired)) return reply.status(404).send({ error: "Post not found" });
 
     return reply.send({
       id: job.id,
@@ -293,7 +296,7 @@ export async function publicApiRoutes(
 
     const job = await prisma.postJob.findFirst({
       where: { id, workspaceId },
-      include: { targets: { select: { account: { select: { platform: true } } } } },
+      include: { targets: { select: { accountId: true, account: { select: { platform: true } } } } },
     });
     if (!job) return reply.status(404).send({ error: "Post not found" });
     if (job.status !== "pending")
@@ -397,6 +400,19 @@ export async function publicApiRoutes(
     if (body.commentText !== undefined)
       updateData.commentText = body.commentText || null;
 
+    // A real change of what gets published voids the review decision and the approved snapshot the post holds
+    const accountsChanged = nextAccountIds !== undefined &&
+      (nextAccountIds.length !== job.targets.length || nextAccountIds.some((a) => !job.targets.some((t) => t.accountId === a)));
+    const publishChanged =
+      (updateData.content !== undefined && !sameContent(updateData.content as string, job.content)) ||
+      (updateData.commentText !== undefined && updateData.commentText !== job.commentText) ||
+      accountsChanged;
+    // Approval OFF: nothing can approve a changed Canvas post again, so a change is refused; a date-only edit needs the approved submission it holds
+    if (!approvalRequired && isCanvasJob(job) && (publishChanged || !(await hasValidPublishBinding(job)))) {
+      return reply.status(APPROVAL_DISABLED.status).send(APPROVAL_DISABLED.body);
+    }
+    if (publishChanged && hasStaleReview(job)) Object.assign(updateData, CLEARED_REVIEW);
+
     // Every content write locks its FINAL media set, even a text-only edit, so stale whole-content JSON cannot resurrect a deleted picture.
     const held = new Set(contentMediaUrls(job.content));
     const finalMedia = contentMediaUrls(finalContent);
@@ -413,19 +429,33 @@ export async function publicApiRoutes(
             if (canvasUrls.some((url) => !rows.has(url))) throw new MediaUnavailable();
           }
         },
-        (db) => db.postJob.update({ where: { id }, data: updateData }),
+        async (db) => {
+          // The write carries the state this edit was checked in: someone who approved, sent or moved the post meanwhile makes it find no row
+          // (an account-only edit has nothing else to write: touching updatedAt keeps this a real, row-locking write)
+          const data = Object.keys(updateData).length > 0 ? updateData : { updatedAt: new Date() };
+          const written = await db.postJob.updateMany({ where: { id, workspaceId, status: job.status, approvalStatus: job.approvalStatus }, data });
+          if (written.count !== 1) throw new PostChanged();
+          // The channels change in this same transaction as the post: a diff, never delete-all + recreate (that would reset a target that
+          // already ran). A channel that is not pending (a recovery window) refuses the whole edit.
+          if (accountsChanged && nextAccountIds) {
+            const present = await db.postJobTarget.findMany({ where: { postJobId: id }, select: { id: true, accountId: true, status: true } });
+            if (present.some((t) => t.status !== "pending")) throw new PostChanged();
+            const wanted = [...new Set(nextAccountIds)];
+            const drop = present.filter((t) => !wanted.includes(t.accountId));
+            const add = wanted.filter((a) => !present.some((t) => t.accountId === a));
+            if (drop.length > 0) await db.postJobTarget.deleteMany({ where: { id: { in: drop.map((t) => t.id) } } });
+            if (add.length > 0) await db.postJobTarget.createMany({ data: add.map((accountId) => ({ postJobId: id, accountId })) });
+          }
+          return db.postJob.findUniqueOrThrow({ where: { id } });
+        },
+        prisma,
+        accountsChanged,
       );
     } catch (err) {
+      if (err instanceof PostChanged) return reply.status(409).send(POST_CHANGED);
       const problem = mediaProblem(err);
       if (problem) return reply.status(problem.status).send(problem.body);
       throw err;
-    }
-
-    if (nextAccountIds !== undefined) {
-      await prisma.postJobTarget.deleteMany({ where: { postJobId: id } });
-      await prisma.postJobTarget.createMany({
-        data: nextAccountIds.map((accountId) => ({ postJobId: id, accountId })),
-      });
     }
 
     if (images !== undefined) {
@@ -516,39 +546,17 @@ export async function publicApiRoutes(
       return reply.status(403).send({ error: "Only workspace owners and admins can approve drafts.", code: "FORBIDDEN" });
     }
 
-    const job = await prisma.postJob.findFirst({
-      where: { id, workspaceId },
-      include: { designRequest: { select: { status: true } }, targets: { select: { id: true, account: { select: { platform: true } } } } },
-    });
-    if (!job) return reply.status(404).send({ error: "Post not found" });
-    if (job.status !== "draft") return reply.status(409).send({ error: `Post status is '${job.status}' — only drafts can be approved` });
-    // the design is with the designer, or there is no account to post to
-    const refused = promoteRefusal(job);
-    if (refused) return reply.status(refused.status).send(refused.body);
-    const designProblems = mediaProblems(job.content, job.targets.map((t) => t.account.platform));
-    if (designProblems.length > 0)
-      return reply.status(409).send({ error: designProblems.join(" "), code: "DESIGN_IMAGE_INCOMPATIBLE", problems: designProblems });
-
-    const updated = await prisma.postJob.update({
-      where: { id },
-      data: {
-        status: "pending",
-        scheduledFor,
-        ...(job.approvalStatus === "pending"
-          ? { approvalStatus: "approved", reviewedByUserId: req.apiKeyUser!.id, reviewedAt: new Date() }
-          : {}),
-      },
-    });
-    await schedulePostJob(updated.id, scheduledFor);
-    await logActivity({ workspaceId, postJobId: updated.id, actorId: req.apiKeyUser!.id, entries: [{ action: promotionAction(job.approvalStatus) }] });
-    if (job.approvalStatus === "pending") {
-      await notify([{ workspaceId, userId: job.submittedById ?? job.userId, kind: "post_approved", postJobId: updated.id, actorId: req.apiKeyUser!.id }]);
-    }
+    // The same approval the app runs (visibility, design request, plan, design/channel fit, the exact pending submission bound with the
+    // draft -> pending change); the key never names a submission
+    const result = await approvePost(req.apiKeyUser!.id, workspaceId, role, approvalRequired, id, scheduledFor);
+    if (isRefusal(result)) return reply.status(result.status).send(result.body);
+    const updated = result.job as { id: string; status: string; scheduledFor: Date | null };
 
     return reply.send({
       id: updated.id,
       status: updated.status,
       scheduledFor: updated.scheduledFor,
+      ...(result.queued ? {} : { queued: false }),
     });
   });
 
@@ -566,7 +574,9 @@ export async function publicApiRoutes(
       include: { targets: { select: { accountId: true, mirrored: true } } },
     });
     if (!job) return reply.status(404).send({ error: "Post not found" });
-    if (!isDraftVisibleTo(role, userId, job)) return reply.status(404).send({ error: "Post not found" });
+    if (!isDraftVisibleTo(role, userId, job, approvalRequired)) return reply.status(404).send({ error: "Post not found" });
+    // A Canvas design belongs to the post it was submitted for: a copy would carry none of it
+    if (isCanvasJob(job)) return reply.status(409).send({ error: CANVAS_COPY_REFUSED, code: "CANVAS_POST" });
     // the copy goes to the same accounts: a person limited to some account groups cannot copy a post onto the others
     if ((await accountsNotAllowed(userId, workspaceId, job.targets.filter((t) => !t.mirrored).map((t) => t.accountId))).length > 0) return reply.status(403).send(ACCOUNT_NOT_ALLOWED);
 

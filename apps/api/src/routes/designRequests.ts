@@ -41,7 +41,7 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
       // Submission locks this same post row, preventing a submit from racing a reopened request.
       await tx.$queryRaw`SELECT id FROM "PostJob" WHERE id = ${id} AND "workspaceId" = ${workspaceId} FOR UPDATE`;
       const job = await tx.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true, scheduledFor: true, userId: true, designRequest: true, reviewNote: true, reviewedAt: true, reviewedBy: { select: { id: true, name: true } } } });
-      if (!job || !isDraftVisibleTo(access.role, userId, job)) return { code: 404, error: "Job not found" };
+      if (!job || !isDraftVisibleTo(access.role, userId, job, access.approvalRequired)) return { code: 404, error: "Job not found" };
       if (isPastQuarter(job.scheduledFor)) return { code: 409, error: pastQuarterMessage(job.scheduledFor as Date) };
       const r = job.designRequest;
       if (job.status !== "draft" || job.approvalStatus === "pending" || job.approvalStatus === "approved" || r?.status !== "done") return { code: 409, error: "Request changes on a returned or unsubmitted draft with a delivered design." };
@@ -106,7 +106,7 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
         where: { id, workspaceId },
         select: { status: true, approvalStatus: true, scheduledFor: true, userId: true, designRequest: { select: { status: true } } },
       });
-      if (!job || !isDraftVisibleTo(access.role, userId, job)) return reply.status(404).send({ error: "Job not found" });
+      if (!job || !isDraftVisibleTo(access.role, userId, job, access.approvalRequired)) return reply.status(404).send({ error: "Job not found" });
       if (isPastQuarter(job.scheduledFor)) return reply.status(409).send({ error: pastQuarterMessage(job.scheduledFor as Date), code: PAST_QUARTER });
       if (job.status !== "draft") {
         return reply.status(409).send({ error: "Only a draft can be sent to a designer.", code: "NOT_DRAFT" });
@@ -185,7 +185,7 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
         where: { id, workspaceId },
         select: { status: true, approvalStatus: true, scheduledFor: true, userId: true },
       });
-      if (!job || !isDraftVisibleTo(access.role, userId, job)) return reply.status(404).send({ error: "Job not found" });
+      if (!job || !isDraftVisibleTo(access.role, userId, job, access.approvalRequired)) return reply.status(404).send({ error: "Job not found" });
       if (isPastQuarter(job.scheduledFor)) return reply.status(409).send({ error: pastQuarterMessage(job.scheduledFor as Date), code: PAST_QUARTER });
 
       // who the task was with, read before the answer clears it: a designer's saved link and note go with the request

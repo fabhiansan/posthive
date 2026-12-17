@@ -120,15 +120,20 @@ export interface DetailRecord extends ListRecord {
   reviewedAt: Date | null;
   reviewedBy: { name: string } | null;
   user: { name: string } | null;
-  /** The newest submission still alive (pending or approved): its files are what the admin sees and what is published. */
-  submissions?: { artifacts: unknown }[];
-  targets: { status: string; error: string | null; account: { platform: string; displayName: string } | null }[];
+  targets: { id: string; status: string; error: string | null; account: { platform: string; displayName: string } | null }[];
   submittedAt?: Date | null;
+  /** Path A: the post is sent through an approved Canvas submission (PostJob.requiresApprovedSubmission). */
+  requiresApprovedSubmission?: boolean;
+  approvedSubmissionId?: string | null;
+  /** Path A in a workspace without review: the `publish_ready` snapshot the post was scheduled from. */
+  publishingSubmissionId?: string | null;
+  /** Newest first. Only what the drawer previews: no content, targets or note. */
+  submissions?: { id: string; number: number; status: string; artifacts: unknown; canvasInstanceId: string | null }[];
   designRequest: { status: string; deadline: Date | null; doneAt: Date | null; assignee: { name: string } | null; brief?: string; referenceUrl?: string | null; sentAt?: Date | null; figmaUrl?: string | null; designerNote?: string | null; revisionNote?: string | null; history?: unknown } | null;
 }
 
 export interface ActivityEntry {
-  kind: "imported" | "created" | "approved" | "revision" | "failed";
+  kind: "imported" | "created" | "approved" | "revision" | "failed" | "needs_check";
   by: string | null;
   /** ISO instant; null when nothing recorded when it happened (a failure shows the attempt, not a time). */
   at: string | null;
@@ -156,6 +161,8 @@ export interface PostDetail extends ListItem {
   reviewNote: string | null;
   source: { fileName: string; importedAt: string } | null;
   activity: ActivityEntry[];
+  /** Channels whose outcome is unknown: a person checks the platform and settles each (POST /jobs/:id/targets/:targetId/reconcile). */
+  checks: { targetId: string; platform: string; account: string; error: string | null }[];
   /** What a post still lacks before it can be sent for review (the rule the submit route applies), in form order. */
   missing: MissingField[];
   /** `single` or `carousel`; null until Marketing picks one. */
@@ -164,6 +171,12 @@ export interface PostDetail extends ListItem {
   designFigmaUrl: string | null;
   /** The request to a designer, when there is one; `deadline` is an ISO instant, or null (a saved brief may have none). `doneAt` only for a done one: the designer's link is then the post's `designFigmaUrl`. */
   designRequest: { status: string; assignee: string | null; deadline: string | null; doneAt: string | null } | null;
+  requiresApprovedSubmission: boolean;
+  approvedSubmissionId: string | null;
+  publishingSubmissionId: string | null;
+  submissions: { id: string; number: number; status: string; artifacts: unknown; canvasInstanceId: string | null }[];
+  /** The designer who made the SOURCE template of the Canvas design (set by the route, which has to look it up); null when unknown or not Path A. */
+  canvasDesignerName: string | null;
 }
 
 /** What is recorded about a post, oldest first: when it came in, who answered its review, what failed. */
@@ -186,9 +199,24 @@ export function activityOf(job: DetailRecord, content: Record<string, unknown>):
   for (const t of job.targets) {
     // A sentence the runner wrote stays as it is. Rows saved before that hold the platform's JSON ("LinkedIn post failed: {...}"):
     // explaining them here makes an old post's drawer read the same as a new one, with no backfill.
-    if (t.error && t.account) out.push({ kind: "failed", by: null, at: null, note: explainPublishError(t.account.platform, t.error).slice(0, 300), channel: t.account.platform });
+    // A channel whose outcome is unknown is not a failure: the sentence the runner stored is already plain, and says to check the platform
+    if (t.status === "post_unknown" && t.account) out.push({ kind: "needs_check", by: null, at: null, note: (t.error ?? "").slice(0, 500) || null, channel: t.account.platform });
+    else if (t.error && t.account) out.push({ kind: "failed", by: null, at: null, note: explainPublishError(t.account.platform, t.error).slice(0, 300), channel: t.account.platform });
   }
   return out;
+}
+
+/**
+ * The one submission whose files the drawer previews: the exact approved one (never "the latest"), else the one waiting for review,
+ * else the one sent back. Anything else (superseded, rejected, an older round) is never shown as the post's picture.
+ */
+export function previewSubmission(job: Pick<DetailRecord, "approvedSubmissionId" | "publishingSubmissionId" | "approvalStatus" | "submissions">): { artifacts: unknown } | null {
+  const subs = job.submissions ?? [];
+  if (job.approvedSubmissionId) return subs.find((s) => s.id === job.approvedSubmissionId && s.status === "approved") ?? null;
+  // A post scheduled without review: its own publish_ready snapshot, exactly (no other row stands in for it)
+  if (job.publishingSubmissionId) return subs.find((s) => s.id === job.publishingSubmissionId && s.status === "publish_ready") ?? null;
+  const want = job.approvalStatus === "pending" ? "pending" : job.approvalStatus === "rejected" ? "changes_requested" : null;
+  return want ? subs.find((s) => s.status === want) ?? null : null;
 }
 
 export function toDetail(job: DetailRecord): PostDetail {
@@ -216,10 +244,11 @@ export function toDetail(job: DetailRecord): PostDetail {
     caption: caption.slice(0, CAPTION_MAX),
     captionLength: caption.length,
     commentText: job.commentText,
-    media: images(previewFiles(content, artifactsOf(job.submissions?.[0]?.artifacts))).slice(0, 10),
+    media: images(previewFiles(content, artifactsOf(previewSubmission(job)?.artifacts))).slice(0, 10),
     reviewNote: job.reviewNote,
     source: importSourceOf(content),
     activity: activityOf(job, content),
+    checks: job.targets.flatMap((t) => (t.status === "post_unknown" && t.account ? [{ targetId: t.id, platform: t.account.platform, account: t.account.displayName, error: t.error }] : [])),
     format: content.format === "single" || content.format === "carousel" ? content.format : null,
     designFigmaUrl: safeLink(content.designFigmaUrl),
     designRequest: job.designRequest
@@ -230,6 +259,11 @@ export function toDetail(job: DetailRecord): PostDetail {
           doneAt: job.designRequest.status === "done" && job.designRequest.doneAt ? job.designRequest.doneAt.toISOString() : null,
         }
       : null,
+    requiresApprovedSubmission: job.requiresApprovedSubmission === true,
+    approvedSubmissionId: job.approvedSubmissionId ?? null,
+    publishingSubmissionId: job.publishingSubmissionId ?? null,
+    submissions: job.submissions ?? [],
+    canvasDesignerName: null,
     missing: missingForReview({
       scheduledFor: job.scheduledFor,
       content: job.content,

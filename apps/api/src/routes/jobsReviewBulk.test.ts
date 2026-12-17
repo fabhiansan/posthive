@@ -13,6 +13,12 @@ const h = vi.hoisted(() => ({
   planBlocked: false,
   stale: false,
   broken: false,
+  /** the ContentSubmission rows of the fake database */
+  subs: [] as Array<Record<string, unknown>>,
+  /** how many rows the exact-submission approval write matches (1 = it won) */
+  marked: 1,
+  /** Team Mode as the route reads it; true unless a test turns review off */
+  approvalRequired: true,
 }));
 
 vi.mock("../lib/prisma.js", () => {
@@ -30,7 +36,13 @@ vi.mock("../lib/prisma.js", () => {
         return { ...(args as { data: object }).data, id: (args as { where: { id: string } }).where.id };
       }),
     },
-    contentSubmission: { updateMany: record("contentSubmission.updateMany", () => ({ count: 1 })) },
+    contentSubmission: {
+      findMany: record("contentSubmission.findMany", (args) => {
+        const w = (args as { where: { postJobId: string; status: string } }).where;
+        return h.subs.filter((s) => s.postJobId === w.postJobId && s.status === w.status);
+      }),
+      updateMany: record("contentSubmission.updateMany", () => ({ count: h.marked })),
+    },
   };
   return {
     prisma: {
@@ -42,6 +54,9 @@ vi.mock("../lib/prisma.js", () => {
           return ids.flatMap((id) => (h.rows.has(id) ? [h.rows.get(id)] : []));
         }),
         findFirst: record("findFirst", (args) => h.rows.get((args as { where: { id: string } }).where.id) ?? null),
+      },
+      contentSubmission: {
+        findUnique: record("contentSubmission.findUnique", (args) => h.subs.find((s) => s.id === (args as { where: { id: string } }).where.id) ?? null),
       },
       $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx),
     },
@@ -55,7 +70,7 @@ vi.mock("../lib/auth/withAuth.js", async () => {
     getUser: () => ({ id: "dian" }),
     getWorkspaceId: () => "ws-1",
     getWorkspaceRole: async () => h.role,
-    getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: true }),
+    getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: h.approvalRequired }),
     requireManageRole: async () => (real.isManageRole(h.role) ? null : { error: real.MANAGE_FORBIDDEN_MSG, code: "FORBIDDEN" }),
   };
 });
@@ -70,6 +85,7 @@ vi.mock("../lib/auth/index.js", () => ({ authProvider: {} }));
 vi.mock("../adapters/index.js", () => ({ adapters: [] }));
 
 import { jobRoutes } from "./jobs.js";
+import { schedulePostJob } from "../lib/queue.js";
 
 const storage = { upload: vi.fn(), delete: vi.fn(async () => {}), list: vi.fn(), isLocal: () => true };
 
@@ -109,6 +125,9 @@ beforeEach(() => {
   h.planBlocked = false;
   h.stale = false;
   h.broken = false;
+  h.subs = [];
+  h.marked = 1;
+  h.approvalRequired = true;
 });
 
 const call = (fn: string) => h.calls.filter((c) => c.fn === fn);
@@ -214,10 +233,168 @@ describe("approve", () => {
     expect(h.scheduled).toHaveLength(1);
   });
 
+  it("with approval OFF, a stale pending Path B draft is scheduled as the author's own: review state cleared, its waiting submission superseded, nothing forged or told", async () => {
+    h.approvalRequired = false;
+    put(post("p1", { requiresApprovedSubmission: false, approvedSubmissionId: "sub-x" }));
+    h.subs = [{ id: "sub-1", workspaceId: "ws-1", postJobId: "p1", status: "pending", canvasInstanceId: null, artifacts: [] }];
+    const json = (await bulk({ ids: ["p1"], action: "approve" })).json();
+    expect(json).toEqual({ done: ["p1"], skipped: [] });
+    const upd = call("update");
+    expect(upd).toHaveLength(1);
+    expect((upd[0].args as { where: object }).where).toEqual({ id: "p1", status: "draft", approvalStatus: "pending", requiresApprovedSubmission: false });
+    const data = (upd[0].args as { data: Record<string, unknown> }).data;
+    expect(data).toMatchObject({ status: "pending", scheduledFor: FUTURE, approvalStatus: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null, approvedSubmissionId: null, publishingSubmissionId: null });
+    expect(data).not.toHaveProperty("requiresApprovedSubmission");
+    expect(call("contentSubmission.updateMany").map((c) => c.args)).toEqual([{ where: { postJobId: "p1", workspaceId: "ws-1", status: "pending" }, data: { status: "superseded" } }]);
+    expect(call("contentSubmission.findMany")).toHaveLength(0); // nothing is bound
+    expect(h.notified).toEqual([]);
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "p1", action: "scheduled", actorId: "dian" }]);
+    expect(h.scheduled).toHaveLength(1);
+  });
+
   it("an owner may too", async () => {
     h.role = "owner";
     put(post("p1"));
     expect((await bulk({ ids: ["p1"], action: "approve" })).json().done).toEqual(["p1"]);
+  });
+});
+
+describe("approve binds the exact submission to the post", () => {
+  const art = (platform: string, format = "png", files = ["/uploads/a.png"], slides = files.length) => ({ platform, format, slides, width: 1080, height: 1350, files });
+  const sub = (id: string, patch: Record<string, unknown> = {}) => ({ id, workspaceId: "ws-1", postJobId: "p1", status: "pending", canvasInstanceId: null, artifacts: [], ...patch });
+  const canvasPost = (patch: Record<string, unknown> = {}) =>
+    post("p1", { content: JSON.stringify({ title: "T", text: "C", category: "Blog Post", format: "single", canvasInstanceId: "ci1" }), ...patch });
+  const updateData = () => (call("update")[0].args as { data: Record<string, unknown> }).data;
+
+  it("stores the pending submission's id on the post and marks exactly that submission approved", async () => {
+    put(canvasPost());
+    h.subs = [sub("sub-1", { canvasInstanceId: "ci1", artifacts: [art("instagram")] })];
+    const json = (await bulk({ ids: ["p1"], action: "approve" })).json();
+    expect(json).toEqual({ done: ["p1"], skipped: [] });
+    expect(updateData()).toMatchObject({ approvalStatus: "approved", approvedSubmissionId: "sub-1" });
+    expect(call("contentSubmission.updateMany")[0].args).toMatchObject({
+      where: { id: "sub-1", postJobId: "p1", workspaceId: "ws-1", status: "pending" },
+      data: { status: "approved", reviewedByUserId: "dian" },
+    });
+    expect(call("contentSubmission.findMany")[0].args).toMatchObject({ where: { postJobId: "p1", workspaceId: "ws-1", status: "pending" } });
+    expect(h.scheduled).toHaveLength(1);
+  });
+
+  it("a bulk-sent Path B draft has no snapshot: it is approved as before, with no reference and no submission write", async () => {
+    put(post("p1"));
+    expect((await bulk({ ids: ["p1"], action: "approve" })).json().done).toEqual(["p1"]);
+    expect(updateData()).not.toHaveProperty("approvedSubmissionId");
+    expect(call("contentSubmission.updateMany")).toHaveLength(0);
+  });
+
+  it("a Path B post that has a snapshot binds it too", async () => {
+    put(post("p1"));
+    h.subs = [sub("sub-1")];
+    expect((await bulk({ ids: ["p1"], action: "approve" })).json().done).toEqual(["p1"]);
+    expect(updateData()).toMatchObject({ approvedSubmissionId: "sub-1" });
+  });
+
+  it.each([
+    ["no submission", [], "SUBMISSION_MISSING"],
+    ["two waiting submissions", [sub("sub-1", { canvasInstanceId: "ci1", artifacts: [art("instagram")] }), sub("sub-2", { canvasInstanceId: "ci1", artifacts: [art("instagram")] })], "SUBMISSION_AMBIGUOUS"],
+    ["no artifact for the target channel", [sub("sub-1", { canvasInstanceId: "ci1", artifacts: [art("linkedin", "pdf", ["/uploads/a.pdf"], 2)] })], "SUBMISSION_ARTIFACT_INVALID"],
+    ["a PDF for Instagram", [sub("sub-1", { canvasInstanceId: "ci1", artifacts: [art("instagram", "pdf", ["/uploads/a.pdf"], 2)] })], "SUBMISSION_ARTIFACT_INVALID"],
+  ])("a Canvas post with %s is refused and nothing is written or queued", async (_name, subs, code) => {
+    put(canvasPost());
+    h.subs = subs as Array<Record<string, unknown>>;
+    const json = (await bulk({ ids: ["p1"], action: "approve" })).json();
+    expect(json).toEqual({ done: [], skipped: [expect.objectContaining({ id: "p1", code })] });
+    expect(call("update")).toHaveLength(0);
+    expect(call("contentSubmission.updateMany")).toHaveLength(0);
+    expect(h.scheduled).toHaveLength(0);
+  });
+
+  it("a Canvas post that is not waiting for review and holds no reference is refused with SUBMISSION_MISSING", async () => {
+    put(canvasPost({ approvalStatus: "approved", userId: "dian" }));
+    const res = await app.inject({ method: "POST", url: "/jobs/p1/schedule", payload: { scheduledFor: FUTURE.toISOString() } });
+    expect([res.statusCode, res.json().code]).toEqual([409, "SUBMISSION_MISSING"]);
+    expect(call("update")).toHaveLength(0);
+  });
+
+  it("a Canvas post that already holds its reference keeps it: the write never names another", async () => {
+    put(canvasPost({ approvalStatus: "approved", approvedSubmissionId: "sub-0", userId: "dian" }));
+    h.subs = [sub("sub-0", { status: "approved", canvasInstanceId: "ci1" }), sub("sub-9", { canvasInstanceId: "ci1", artifacts: [art("instagram")] })]; // a newer one is never looked at
+    const res = await app.inject({ method: "POST", url: "/jobs/p1/schedule", payload: { scheduledFor: FUTURE.toISOString() } });
+    expect(res.statusCode).toBe(200);
+    expect(updateData()).not.toHaveProperty("approvedSubmissionId");
+    expect(call("contentSubmission.findMany")).toHaveLength(0);
+  });
+
+  it.each([
+    ["is gone", []],
+    ["is not approved", [sub("sub-0", { status: "pending", canvasInstanceId: "ci1" })]],
+    ["belongs to another post", [sub("sub-0", { status: "approved", canvasInstanceId: "ci1", postJobId: "p2" })]],
+    ["belongs to another workspace", [sub("sub-0", { status: "approved", canvasInstanceId: "ci1", workspaceId: "ws-9" })]],
+  ])("a Canvas post whose held reference %s is refused with SUBMISSION_MISSING", async (_n, subs) => {
+    put(canvasPost({ approvalStatus: "approved", approvedSubmissionId: "sub-0", userId: "dian" }));
+    h.subs = subs as Array<Record<string, unknown>>;
+    const res = await app.inject({ method: "POST", url: "/jobs/p1/schedule", payload: { scheduledFor: FUTURE.toISOString() } });
+    expect([res.statusCode, res.json().code]).toEqual([409, "SUBMISSION_MISSING"]);
+    expect(call("update")).toHaveLength(0);
+  });
+
+  it.each([
+    ["another design", "other"],
+    ["no design", null],
+  ])("a Canvas post whose held reference is of %s is refused with SUBMISSION_MISMATCH", async (_n, canvasInstanceId) => {
+    put(canvasPost({ approvalStatus: "approved", approvedSubmissionId: "sub-0", userId: "dian" }));
+    h.subs = [sub("sub-0", { status: "approved", canvasInstanceId })];
+    const res = await app.inject({ method: "POST", url: "/jobs/p1/schedule", payload: { scheduledFor: FUTURE.toISOString() } });
+    expect([res.statusCode, res.json().code]).toEqual([409, "SUBMISSION_MISMATCH"]);
+    expect(call("update")).toHaveLength(0);
+  });
+
+  it("the durable flag makes a post Canvas even when its link was removed: with no reference it is refused", async () => {
+    put(post("p1", { approvalStatus: "approved", userId: "dian", requiresApprovedSubmission: true }));
+    const res = await app.inject({ method: "POST", url: "/jobs/p1/schedule", payload: { scheduledFor: FUTURE.toISOString() } });
+    expect([res.statusCode, res.json().code]).toEqual([409, "SUBMISSION_MISSING"]);
+  });
+
+  it("the exact submission was answered meanwhile: the approval is skipped as ALREADY_ANSWERED (the transaction rolls back)", async () => {
+    put(post("p1"));
+    h.subs = [sub("sub-1")];
+    h.marked = 0;
+    const json = (await bulk({ ids: ["p1"], action: "approve" })).json();
+    expect(json.skipped).toEqual([expect.objectContaining({ id: "p1", code: "ALREADY_ANSWERED" })]);
+    expect(h.scheduled).toHaveLength(0);
+    expect(h.notified).toEqual([]);
+  });
+
+  it("one call over a valid Path A, an invalid Path A and a Path B post answers each by the same rules, and queues only what was approved", async () => {
+    put(canvasPost(), canvasPost({ id: "p2" }), post("p3"));
+    h.subs = [sub("sub-1", { canvasInstanceId: "ci1", artifacts: [art("instagram")] }), sub("sub-3", { postJobId: "p3" })];
+    const json = (await bulk({ ids: ["p1", "p2", "p3"], action: "approve" })).json();
+    expect(json.done).toEqual(["p1", "p3"]);
+    expect(json.skipped).toEqual([expect.objectContaining({ id: "p2", code: "SUBMISSION_MISSING" })]);
+    expect(h.scheduled).toHaveLength(2);
+  });
+
+  it("a queue that fails after the commit does not undo the approval: the post is done, and the sender is still told", async () => {
+    put(post("p1"));
+    vi.mocked(schedulePostJob).mockRejectedValueOnce(new Error("redis down"));
+    const json = (await bulk({ ids: ["p1"], action: "approve" })).json();
+    expect(json).toEqual({ done: ["p1"], skipped: [] });
+    expect(call("update")).toHaveLength(1);
+  });
+
+  it("an approvedSubmissionId in the request is never read: the single route binds the exact waiting submission", async () => {
+    put(canvasPost({ userId: "dian" }));
+    h.subs = [sub("sub-1", { canvasInstanceId: "ci1", artifacts: [art("instagram")] })];
+    const res = await app.inject({ method: "POST", url: "/jobs/p1/schedule", payload: { scheduledFor: FUTURE.toISOString(), approvedSubmissionId: "sub-evil" } });
+    expect(res.statusCode).toBe(200);
+    expect(updateData()).toMatchObject({ approvedSubmissionId: "sub-1" });
+  });
+
+  it("a queue that fails after the commit answers the single route 200 with queued:false", async () => {
+    put(post("p1"));
+    vi.mocked(schedulePostJob).mockRejectedValueOnce(new Error("redis down"));
+    const res = await app.inject({ method: "POST", url: "/jobs/p1/schedule", payload: { scheduledFor: FUTURE.toISOString() } });
+    expect([res.statusCode, res.json().queued]).toEqual([200, false]);
   });
 });
 
@@ -231,6 +408,7 @@ describe("reject", () => {
       expect.objectContaining({ approvalStatus: "rejected", reviewNote: "Fix the timeline", reviewedByUserId: "dian" }),
     ]);
     expect(h.notified.map((n) => (n as { userId: string; kind: string }).kind)).toEqual(["post_sent_back", "post_sent_back"]);
+    expect(call("update").every((c) => (c.args as { data: { approvedSubmissionId: null } }).data.approvedSubmissionId === null)).toBe(true); // no stale reference
     expect(h.scheduled).toHaveLength(0); // sending back never queues a publish
   });
 

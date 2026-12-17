@@ -65,6 +65,8 @@ async function runCleanup(): Promise<void> {
       where: {
         status: { in: ["done", "failed"] },
         createdAt: { lt: cut90d },
+        // a post whose outcome nobody confirmed keeps its record until a person reconciles it
+        targets: { none: { status: "post_unknown" } },
       },
     }),
 
@@ -121,7 +123,7 @@ async function runCleanup(): Promise<void> {
   if (storageAdapter) {
     try {
       const failedJobs = await prisma.postJob.findMany({
-        where: { status: "failed", createdAt: { lt: cut30d } },
+        where: { status: "failed", createdAt: { lt: cut30d }, targets: { none: { status: "post_unknown" } } },
         select: { id: true, content: true, userId: true },
       });
 

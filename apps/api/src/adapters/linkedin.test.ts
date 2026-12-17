@@ -11,7 +11,7 @@ beforeAll(() => {
 });
 
 import { DEFAULT_LI_VERSION, authorOf, linkedInVersion, linkedinAdapter, versionAgeMonths } from "./linkedin.js";
-import { explainPublishError } from "../lib/publishError.js";
+import { explainPublishError, PublishOutcomeUnknown } from "../lib/publishError.js";
 import { encrypt } from "../lib/encryption.js";
 
 const account = () =>
@@ -83,7 +83,12 @@ describe("a post LinkedIn refuses", () => {
   it("an expired token, a rate limit and a LinkedIn outage each read as what they are", async () => {
     expect(explainPublishError("linkedin", await fail(401, '{"status":401,"code":"REVOKED_ACCESS_TOKEN"}'))).toMatch(/^Your LinkedIn connection has expired/);
     expect(explainPublishError("linkedin", await fail(429, '{"status":429,"message":"Resource level throttle"}'))).toMatch(/^LinkedIn is limiting how fast/);
-    expect(explainPublishError("linkedin", await fail(503, "<html>Service Unavailable</html>"))).toMatch(/^LinkedIn had a problem on its side/);
+  });
+
+  it("an outage after the post was sent is an unknown outcome, not a failure: LinkedIn may have created it", async () => {
+    const err = await fail(503, "<html>Service Unavailable</html>");
+    expect(err).toBeInstanceOf(PublishOutcomeUnknown);
+    expect((err as PublishOutcomeUnknown).status).toBe(503);
   });
 });
 
@@ -154,24 +159,40 @@ describe("a video that cannot be uploaded", () => {
 });
 
 describe("a PDF (the Studio's LinkedIn carousel is one PDF with a page per slide)", () => {
-  it("is posted as a document: initializeUpload, the file PUT to its upload URL, then content.media with the document URN", async () => {
+  // The upload host must be a LinkedIn host (the token goes there) and the document is polled until AVAILABLE before the post (Documents API).
+  it("is posted as a document: initializeUpload, the file PUT to its upload URL, the wait for AVAILABLE, then content.media with the document URN", async () => {
     const { setLinkedInStorage } = await import("./linkedin.js");
     setLinkedInStorage({ getBuffer: async () => Buffer.from("%PDF-1.4 fake") } as never);
     const sent: Array<{ url: string; method?: string; body?: string }> = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string; body?: unknown }) => {
       sent.push({ url, method: init?.method, body: typeof init?.body === "string" ? init.body : undefined });
-      if (url.includes("/rest/documents?action=initializeUpload")) return answer(200, JSON.stringify({ value: { uploadUrl: "https://upload.example/doc", document: "urn:li:document:D1" } }));
-      if (url === "https://upload.example/doc") return answer(201, "");
+      if (url.includes("/rest/documents?action=initializeUpload")) return answer(200, JSON.stringify({ value: { uploadUrl: "https://www.linkedin.com/dms-uploads/doc", document: "urn:li:document:D1" } }));
+      if (url === "https://www.linkedin.com/dms-uploads/doc") return answer(201, "");
+      if (url.includes("/rest/documents/")) return answer(200, JSON.stringify({ status: "AVAILABLE" }));
       return answer(201, "", { "x-restli-id": "urn:li:share:9" });
     }));
     await linkedinAdapter.createPost(account(), { text: "Deck", mediaUrls: ["/uploads/Deck-linkedin.pdf"] });
     expect(sent.map((c) => `${c.method ?? "GET"} ${c.url.split("?")[0].replace("https://api.linkedin.com", "")}`)).toEqual([
       "POST /rest/documents",
-      "PUT https://upload.example/doc",
+      "PUT https://www.linkedin.com/dms-uploads/doc",
+      "GET /rest/documents/urn%3Ali%3Adocument%3AD1",
       "POST /rest/posts",
     ]);
     expect(JSON.parse(sent[0].body!)).toEqual({ initializeUploadRequest: { owner: "urn:li:person:1" } });
-    expect(JSON.parse(sent[2].body!).content).toEqual({ media: { id: "urn:li:document:D1", title: "Deck-linkedin.pdf" } });
+    expect(JSON.parse(sent[3].body!).content).toEqual({ media: { id: "urn:li:document:D1", title: "Deck-linkedin.pdf" } });
+  });
+
+  it("an upload address that is not a LinkedIn host is refused: the file and the token are not sent, and no post is made", async () => {
+    const { setLinkedInStorage } = await import("./linkedin.js");
+    setLinkedInStorage({ getBuffer: async () => Buffer.from("%PDF-1.4 fake") } as never);
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      urls.push(url);
+      if (url.includes("/rest/documents?action=initializeUpload")) return answer(200, JSON.stringify({ value: { uploadUrl: "https://upload.example/doc", document: "urn:li:document:D1" } }));
+      return answer(201, "", { "x-restli-id": "urn:li:share:9" });
+    }));
+    await expect(linkedinAdapter.createPost(account(), { text: "Deck", mediaUrls: ["/uploads/d.pdf"] })).rejects.toThrow(/upload address we do not trust/);
+    expect(urls).toHaveLength(1);
   });
 
   it("a failed document upload fails the post, and no bare-text post is made", async () => {

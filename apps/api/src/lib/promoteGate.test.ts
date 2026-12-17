@@ -28,6 +28,13 @@ describe("promoteRefusal", () => {
     expect(promoteRefusal(job({ approvalStatus: "rejected" }))).toMatchObject({ status: 409, body: { code: "CHANGES_REQUESTED" } });
   });
 
+  it("with approval off the same refusal keeps its code but asks the editor, not Marketing, to change the post; IN_DESIGN still comes first", () => {
+    const off = promoteRefusal(job({ approvalStatus: "rejected" }), false);
+    expect(off).toMatchObject({ status: 409, body: { code: "CHANGES_REQUESTED", error: "Sent back for changes. Edit the post's content before scheduling it." } });
+    expect(promoteRefusal(job({ approvalStatus: "rejected" }), true)?.body.error).toMatch(/Marketing edits it/);
+    expect(promoteRefusal(job({ approvalStatus: "rejected", designRequest: { status: "sent" } }), false)).toMatchObject({ body: { code: "IN_DESIGN" } });
+  });
+
   it("an approved or plain post is not affected", () => {
     expect(promoteRefusal(job({ approvalStatus: "approved" }))).toBeNull();
   });

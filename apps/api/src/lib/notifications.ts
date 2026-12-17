@@ -15,6 +15,7 @@ export const NOTIFICATION_KINDS = [
   "post_sent_back", // to the same person, with the reviewer's note
   "post_failed", // to the author: the post did not publish
   "post_deleted", // to the author and the sender: an approver deleted the post (the row keeps its own title and reason)
+  "repeat_stopped", // to the author: a repeating Canvas post could not make its next occurrence (the row's note says why)
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -132,7 +133,7 @@ export function toNotificationView(row: NotificationRecord): NotificationView {
     title: row.postJob ? titleOf(content) : row.title?.trim() || titleOf(content),
     thumbnail: images(content.mediaUrls)[0] ?? null,
     by: row.actor?.name ?? null,
-    note: row.kind === "post_sent_back" ? text(row.postJob?.reviewNote).slice(0, 300) || null : row.kind === "post_deleted" ? row.note?.slice(0, 500) || null : null,
+    note: row.kind === "post_sent_back" ? text(row.postJob?.reviewNote).slice(0, 300) || null : row.kind === "post_deleted" || row.kind === "repeat_stopped" ? row.note?.slice(0, 500) || null : null,
     read: row.readAt !== null,
     at: row.createdAt.toISOString(),
   };

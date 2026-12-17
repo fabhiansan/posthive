@@ -16,16 +16,30 @@ const h = vi.hoisted(() => ({
   calls: [] as Array<{ fn: string; args: unknown }>,
   /** what the next postJob.update throws: Prisma's "no row matches" (P2025) when another send got there first */
   updateError: null as null | Error,
+  /** the PATCH's guarded write finds no row: someone approved, sent or moved the post meanwhile */
+  raced: false,
+  /** the accounts this person may not post to */
+  notAllowed: [] as string[],
+  /** what the transaction reads back for the post (a PATCH that landed after the submit's first read), over the stored row */
+  fresh: null as null | Record<string, unknown>,
+  /** the targets as the transaction reads them (default: the post's own, all pending) */
+  present: null as null | Array<{ id: string; accountId: string; status: string }>,
 }));
 
 // who may post to which account is tested in lib/accountAccess.test.ts; here nobody is limited to a group
-vi.mock("../lib/accountAccess.js", () => ({ accountsNotAllowed: async () => [], ACCOUNT_NOT_ALLOWED: { error: "not allowed", code: "ACCOUNT_NOT_ALLOWED" } }));
+vi.mock("../lib/accountAccess.js", () => ({ accountsNotAllowed: async (_u: string, _w: string, ids: string[]) => ids.filter((i) => h.notAllowed.includes(i)), ACCOUNT_NOT_ALLOWED: { error: "not allowed", code: "ACCOUNT_NOT_ALLOWED" } }));
 vi.mock("../lib/prisma.js", () => {
   const record = (fn: string, result: (args: unknown) => unknown) =>
     vi.fn(async (args: unknown) => {
       h.calls.push({ fn, args });
       return result(args);
     });
+  /** the post as the database holds it after the last guarded write: the stored row with that write's data on top */
+  const reread = () => {
+    const wrote = h.calls.filter((c) => c.fn === "updateMany").at(-1)?.args as { data?: object } | undefined;
+    const job = h.job as { targets: Array<{ account: object }> };
+    return { ...h.job, ...(wrote?.data ?? {}), ...(h.fresh ?? {}), targets: ((h.fresh?.targets as typeof job.targets | undefined) ?? job.targets).map((t) => ({ ...t, account: { displayName: "Acc", ...t.account } })) };
+  };
   return {
     prisma: {
     postActivity: fakeActivity.table,
@@ -36,8 +50,9 @@ vi.mock("../lib/prisma.js", () => {
           if (h.updateError) throw h.updateError;
           return { id: "p1", ...(args as { data: object }).data };
         }),
-        updateMany: record("updateMany", () => ({ count: 1 })),
+        updateMany: record("updateMany", () => ({ count: h.raced ? 0 : 1 })),
         create: record("create", (args) => ({ id: "new", ...(args as { data: object }).data })),
+        findUniqueOrThrow: async () => reread(),
       },
       workspace: { findUnique: record("workspace.findUnique", () => ({ approvalRequired: true, plan: "pro" })) },
       // The rejected branch reads the newest submission's instanceVersion (a Canvas correction can prove itself).
@@ -62,8 +77,17 @@ vi.mock("../lib/prisma.js", () => {
           return { id: "p1", ...(args as { data: object }).data };
         }),
         findFirst: async () => (h.job ? { content: h.job.content } : null),
+        // the PATCH's guarded write, and the re-read of the post that it and the submit make in the same transaction
+        updateMany: record("updateMany", () => ({ count: h.raced ? 0 : 1 })),
+        findUniqueOrThrow: async () => reread(),
+      },
+      postJobTarget: {
+        findMany: async () => h.present ?? ((h.job?.targets ?? []) as Array<{ id?: string; accountId: string }>).map((t, i) => ({ id: t.id ?? `t${i + 1}`, accountId: t.accountId, status: "pending" })),
+        deleteMany: record("target.deleteMany", () => ({})),
+        createMany: record("target.createMany", () => ({})),
       },
       contentSubmission: {
+        findMany: async () => [],
         updateMany: record("contentSubmission.updateMany", () => ({ count: 0 })),
         findFirst: record("contentSubmission.findFirst", () => null),
         create: record("contentSubmission.create", (args) => ({ id: "sub-1", ...(args as { data: object }).data })),
@@ -136,6 +160,10 @@ beforeEach(() => {
   emailed.calls = [];
   emailed.fail = false;
   fakeActivity.reset();
+  h.raced = false;
+  h.notAllowed = [];
+  h.fresh = null;
+  h.present = null;
   storage.delete.mockClear();
 });
 
@@ -161,7 +189,7 @@ describe("PATCH /jobs/:id: a colleague edits a draft the head of marketing uploa
     h.job = draft();
     const res = await patch({ title: "A better title" });
     expect(res.statusCode).toBe(200);
-    expect(JSON.parse((call("update")[0].args as { data: { content: string } }).data.content).title).toBe("A better title");
+    expect(JSON.parse((call("updateMany")[0].args as { data: { content: string } }).data.content).title).toBe("A better title");
   });
 
   it("a draft in review is read-only for Marketing; a draft sent back is editable again", async () => {
@@ -182,14 +210,14 @@ describe("PATCH /jobs/:id: a colleague edits a draft the head of marketing uploa
   it("an edit to a colleague's draft in review is refused before anything is written", async () => {
     h.job = draft({ approvalStatus: "pending" });
     expect((await patch({ text: "Changed caption" })).statusCode).toBe(403);
-    expect(call("update")).toHaveLength(0);
+    expect(call("updateMany")).toHaveLength(0);
   });
 
   it("a date-only change by a manager does not pull it back out of review", async () => {
     h.role = "admin";
     h.job = draft({ approvalStatus: "pending" });
     await patch({ scheduledFor: "2030-03-09T01:00:00.000Z" });
-    expect((call("update")[0].args as { data: Record<string, unknown> }).data).not.toHaveProperty("approvalStatus");
+    expect((call("updateMany")[0].args as { data: Record<string, unknown> }).data).not.toHaveProperty("approvalStatus");
   });
 
   it("an approved post is still locked for Marketing, a colleague's or their own", async () => {
@@ -197,7 +225,7 @@ describe("PATCH /jobs/:id: a colleague edits a draft the head of marketing uploa
     expect((await patch({ title: "x" })).statusCode).toBe(403);
     h.viewer = "head-of-marketing";
     expect((await patch({ title: "x" })).statusCode).toBe(403);
-    expect(call("update")).toHaveLength(0);
+    expect(call("updateMany")).toHaveLength(0);
   });
 
   it("with approval on, an owner or an admin only reviews: no edit of any post, in review or not", async () => {
@@ -210,7 +238,7 @@ describe("PATCH /jobs/:id: a colleague edits a draft the head of marketing uploa
         expect([res.statusCode, res.json().code]).toEqual([403, "FORBIDDEN"]);
       }
     }
-    expect(call("update")).toHaveLength(0);
+    expect(call("updateMany")).toHaveLength(0);
   });
 
   it("with approval off, the owner edits as before", async () => {
@@ -228,7 +256,7 @@ describe("PATCH /jobs/:id: a colleague edits a draft the head of marketing uploa
     h.role = "designer";
     h.job = draft({ approvalStatus: "pending" });
     expect((await patch({ title: "x" })).statusCode).toBe(403);
-    expect(call("update")).toHaveLength(0);
+    expect(call("updateMany")).toHaveLength(0);
   });
 
   it("a post of another workspace is still not found: the lookup is by workspace", async () => {
@@ -394,7 +422,7 @@ describe("POST /jobs/:id/submit: a colleague sends the head's draft for review",
   it("after a colleague's edit changed the content, the same draft is a plain draft again and goes to review", async () => {
     h.job = draft({ approvalStatus: "rejected" });
     await patch({ text: "A new caption that answers the review" });
-    expect(call("update")[0].args).toMatchObject({ data: { approvalStatus: null, reviewNote: null } });
+    expect(call("updateMany")[0].args).toMatchObject({ data: { approvalStatus: null, reviewNote: null } });
     h.job = draft({ approvalStatus: null }); // what the row is now
     expect((await submit()).statusCode).toBe(200);
   });
@@ -402,7 +430,7 @@ describe("POST /jobs/:id/submit: a colleague sends the head's draft for review",
   it("an edit that does not change the content leaves the rejection in place, so the draft still cannot be sent", async () => {
     h.job = draft({ approvalStatus: "rejected" });
     await patch({ scheduledFor: "2030-03-09T01:00:00.000Z" });
-    expect((call("update")[0].args as { data: Record<string, unknown> }).data).not.toHaveProperty("approvalStatus");
+    expect((call("updateMany")[0].args as { data: Record<string, unknown> }).data).not.toHaveProperty("approvalStatus");
     expect((await submit()).statusCode).toBe(409);
   });
 
@@ -501,7 +529,7 @@ describe("POST /jobs/submit-bulk: a colleague sends several of the head's drafts
     h.jobs = [draft({ id: ids[0] })];
     await bulk();
     expect(call("updateMany")[0].args).toMatchObject({
-      where: { id: { in: [ids[0]] }, workspaceId: "ws-1", status: "draft", OR: [{ approvalStatus: null }, { approvalStatus: "approved" }] },
+      where: { id: ids[0], workspaceId: "ws-1", status: "draft", OR: [{ approvalStatus: null }, { approvalStatus: "approved" }] },
     });
   });
 
@@ -623,5 +651,238 @@ describe("the history of a post: who did what, written by the routes", () => {
     const refused = await app.inject({ method: "POST", url: "/jobs", payload: { draft: false, scheduledFor: "2030-01-01T01:00:00.000Z", accountIds: ["ckaaaaaaaaaaaaaaaaaaaaaaa"], content: { text: "Caption" } } });
     expect(refused.statusCode).toBe(403);
     expect(fakeActivity.rows).toHaveLength(0);
+  });
+});
+
+describe("PATCH /jobs/:id: a stale approval and a lost race", () => {
+  const staleApproved = (patchRow: Record<string, unknown> = {}) => draft({ status: "pending", approvalStatus: "approved", approvedSubmissionId: "sub-old", ...patchRow });
+  const written = () => (call("updateMany")[0].args as { where: Record<string, unknown>; data: Record<string, unknown> });
+
+  it.each([
+    ["the caption", { text: "A new caption" }],
+    ["the first comment", { commentText: "New comment" }],
+    ["the pictures", { mediaUrls: ["/uploads/a.jpg", "/uploads/new.jpg"] }],
+  ])("a Path B edit of %s voids the stale approval and its reference in the same write, and rewrites no submission", async (_n, body) => {
+    h.role = "owner";
+    h.job = staleApproved();
+    const res = await patch(body);
+    expect(res.statusCode).toBe(200);
+    expect(written().data).toMatchObject({ approvalStatus: null, approvedSubmissionId: null, reviewNote: null });
+    // the snapshots (and what they hold) are history: an edit never touches them or flips the post's Canvas requirement
+    expect(call("contentSubmission.updateMany")).toHaveLength(0);
+    expect(written().data).not.toHaveProperty("requiresApprovedSubmission");
+  });
+
+  it("a date-only edit keeps the approval and its reference", async () => {
+    h.role = "owner";
+    h.job = staleApproved();
+    await patch({ scheduledFor: "2030-03-09T01:00:00.000Z" });
+    expect(written().data).not.toHaveProperty("approvalStatus");
+    expect(written().data).not.toHaveProperty("approvedSubmissionId");
+  });
+
+  it("the write is a compare-and-set on the status and the approval it read", async () => {
+    h.job = draft({ approvalStatus: "rejected" });
+    await patch({ text: "Fixed" });
+    expect(written().where).toEqual({ id: "p1", workspaceId: "ws-1", status: "draft", approvalStatus: "rejected" });
+  });
+
+  it("a send for review that wins between the read and the write: 409 POST_CHANGED, nothing else is written or claimed", async () => {
+    h.job = draft();
+    h.raced = true;
+    const res = await patch({ text: "Edited", mediaUrls: ["/uploads/a.jpg", "/uploads/new.jpg"] });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe("POST_CHANGED");
+  });
+
+  it("the same race on a date-only edit is also refused, never silently dropped", async () => {
+    h.job = draft();
+    h.raced = true;
+    const res = await patch({ scheduledFor: "2030-03-09T01:00:00.000Z" });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe("POST_CHANGED");
+  });
+});
+
+describe("POST /jobs/submit-bulk: a draft that changes while it is being sent", () => {
+  beforeEach(() => { h.approval = true; }); // sending for approval is a team-mode action
+  const ids = ["ckaaaaaaaaaaaaaaaaaaaaaaa", "ckbbbbbbbbbbbbbbbbbbbbbbb"];
+
+  it("is skipped with the reason 'changed while sending', never counted as submitted, and its ids are not duplicated", async () => {
+    h.jobs = [draft({ id: ids[0] }), draft({ id: ids[1] })];
+    h.raced = true;
+    const res = await app.inject({ method: "POST", url: "/jobs/submit-bulk", payload: { ids: [...ids, ids[0]] } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().submitted).toEqual([]);
+    expect(res.json().skipped).toEqual([
+      expect.objectContaining({ id: ids[0], reason: expect.stringMatching(/changed while/i) }),
+      expect.objectContaining({ id: ids[1], reason: expect.stringMatching(/changed while/i) }),
+    ]);
+  });
+
+  it("the write names each draft's content and date, so a draft edited after it was read is not sent", async () => {
+    h.jobs = [draft({ id: ids[0] })];
+    await app.inject({ method: "POST", url: "/jobs/submit-bulk", payload: { ids: [ids[0], ids[0]] } });
+    expect(call("updateMany")).toHaveLength(1); // the duplicate id is sent once
+    expect(call("updateMany")[0].args).toMatchObject({ where: { id: ids[0], content: expect.any(String), scheduledFor: expect.any(Date) } });
+  });
+});
+
+const A1 = "ckaaaaaaaaaaaaaaaaaaaaaa1", A2 = "ckaaaaaaaaaaaaaaaaaaaaaa2", A3 = "ckaaaaaaaaaaaaaaaaaaaaaa3", A9 = "ckaaaaaaaaaaaaaaaaaaaaaa9";
+describe("PATCH /jobs/:id: a change of accounts", () => {
+  const staleApproved = (patchRow: Record<string, unknown> = {}) =>
+    draft({ status: "pending", approvalStatus: "approved", approvedSubmissionId: "sub-old", targets: [{ id: "t1", accountId: A1, account: { platform: "instagram" } }], ...patchRow });
+
+  it("an account this person may not post to writes NOTHING: not the content, not the review state, not the targets, not the files", async () => {
+    h.role = "owner";
+    h.job = staleApproved();
+    h.notAllowed = [A2];
+    const res = await patch({ text: "A new caption", mediaUrls: ["/uploads/a.jpg", "/uploads/new.jpg"], accountIds: [A2] });
+    expect([res.statusCode, res.json().code]).toEqual([403, "ACCOUNT_NOT_ALLOWED"]);
+    for (const fn of ["updateMany", "update", "target.deleteMany", "target.createMany", "upload.updateMany", "upload.deleteMany"]) expect(call(fn)).toHaveLength(0);
+  });
+
+  it("an account of another workspace is a 400 that writes nothing either", async () => {
+    h.role = "owner";
+    h.job = staleApproved();
+    const spy = vi.mocked((await import("../lib/prisma.js")).prisma.account.findMany);
+    spy.mockResolvedValueOnce([]);
+    const res = await patch({ text: "A new caption", accountIds: ["ckzzzzzzzzzzzzzzzzzzzzzzz"] });
+    expect(res.statusCode).toBe(400);
+    expect(call("updateMany")).toHaveLength(0);
+    expect(call("target.createMany")).toHaveLength(0);
+  });
+
+  it("the targets are diffed in the same transaction, after the post's guarded write: only the added account is created, only the removed one deleted", async () => {
+    h.role = "owner";
+    h.job = staleApproved({ targets: [{ id: "t1", accountId: A1, account: { platform: "instagram" } }, { id: "t2", accountId: A3, account: { platform: "instagram" } }] });
+    const res = await patch({ accountIds: [A1, A2] });
+    expect(res.statusCode).toBe(200);
+    expect(h.calls.map((c) => c.fn).filter((f) => ["updateMany", "target.deleteMany", "target.createMany"].includes(f))).toEqual(["updateMany", "target.deleteMany", "target.createMany"]);
+    expect(call("target.deleteMany")[0].args).toEqual({ where: { id: { in: ["t2"] } } });
+    expect(call("target.createMany")[0].args).toEqual({ data: [{ postJobId: "p1", accountId: A2 }] });
+    // a channel change is a real change: the stale approval goes in the same write
+    expect((call("updateMany")[0].args as { data: object }).data).toMatchObject({ approvalStatus: null, approvedSubmissionId: null });
+  });
+
+  it("a target that is no longer pending refuses the whole edit with POST_CHANGED", async () => {
+    h.role = "owner";
+    h.job = staleApproved();
+    h.present = [{ id: "t1", accountId: A1, status: "post_done" }];
+    const res = await patch({ accountIds: [A2] });
+    expect([res.statusCode, res.json().code]).toEqual([409, "POST_CHANGED"]);
+    expect(call("target.deleteMany")).toHaveLength(0);
+    expect(call("target.createMany")).toHaveLength(0);
+  });
+
+  it("the same accounts again touch no target", async () => {
+    h.job = draft({ targets: [{ id: "t1", accountId: A1, account: { platform: "instagram" } }] });
+    expect((await patch({ accountIds: [A1] })).statusCode).toBe(200);
+    expect(call("target.deleteMany")).toHaveLength(0);
+    expect(call("target.createMany")).toHaveLength(0);
+  });
+});
+
+describe("PATCH /jobs/:id: a text edit keeps what the page does not show (Path B)", () => {
+  it("the Figma link, the Studio's export, the pictures and the other fields survive a caption edit", async () => {
+    const stored = { title: "T", text: "Caption", category: "Blog Post", format: "single", mediaUrls: ["/uploads/a.jpg"], designFigmaUrl: "https://www.figma.com/file/abc", canvasExport: { files: ["/uploads/a.jpg"], at: "x" }, youtubeTitle: "Kept", perAccount: { "acc-1": { text: "Own" } } };
+    h.job = draft({ content: JSON.stringify(stored) });
+    const res = await patch({ text: "A new caption" });
+    expect(res.statusCode).toBe(200);
+    const written = JSON.parse(((call("updateMany")[0].args as { data: { content: string } }).data).content);
+    expect(written).toEqual({ ...stored, text: "A new caption" });
+  });
+});
+
+describe("POST /jobs/:id/submit: the snapshot is built from the post as the transaction reads it", () => {
+  beforeEach(() => { h.approval = true; }); // sending for approval is a team-mode action
+  it("an edit that landed after the first read is what the reviewer gets: content and targets are the fresh ones", async () => {
+    h.job = draft();
+    h.fresh = {
+      content: JSON.stringify({ title: "T", text: "Edited meanwhile", category: "Blog Post", format: "single", mediaUrls: ["/uploads/a.jpg"] }),
+      targets: [{ accountId: A1, account: { platform: "instagram" } }],
+    };
+    const res = await submit();
+    expect(res.statusCode).toBe(200);
+    const data = (call("contentSubmission.create")[0].args as { data: { content: { text: string }; targets: Array<{ accountId: string }> } }).data;
+    expect(data.content.text).toBe("Edited meanwhile");
+    expect(data.targets.map((t) => t.accountId)).toEqual([A1]);
+  });
+
+  it("channels that changed to another platform meanwhile: 409 POST_CHANGED and no snapshot is created", async () => {
+    h.job = draft();
+    h.fresh = { targets: [{ accountId: A9, account: { platform: "linkedin" } }] };
+    const res = await submit();
+    expect([res.statusCode, res.json().code]).toEqual([409, "POST_CHANGED"]);
+    expect(call("contentSubmission.create")).toHaveLength(0);
+  });
+});
+
+describe("PATCH /jobs/:id with approval off: a sent-back Path B draft needs a real edit before it can be scheduled", () => {
+  const CUID = "ckaaaaaaaaaaaaaaaaaaaaaaa";
+  const rejected = (extra: Record<string, unknown> = {}) => draft({ approvalStatus: "rejected", reviewNote: "Fix", reviewedByUserId: "admin-1", reviewedAt: new Date("2030-01-01T00:00:00Z"), targets: [{ accountId: CUID, account: { platform: "instagram" } }], ...extra });
+  const data = () => (call("updateMany")[0].args as { data: Record<string, unknown> }).data;
+
+  it.each([
+    ["date only", { scheduledFor: "2030-03-09T01:00:00.000Z" }],
+    ["an empty save", {}],
+    ["the same title, caption and channel", { title: "T", text: "Caption", accountIds: [CUID] }],
+    ["the same channel listed twice", { accountIds: [CUID, CUID] }],
+  ])("%s does not clear the rejection", async (_n, body) => {
+    for (const role of ["owner", "admin", "member"]) {
+      h.calls = [];
+      h.role = role;
+      h.job = rejected();
+      expect((await patch(body)).statusCode).toBe(200);
+      expect(data()).not.toHaveProperty("approvalStatus");
+      expect(data()).not.toHaveProperty("reviewNote");
+    }
+  });
+
+  it.each([
+    ["the caption", { text: "A new caption" }],
+    ["the first comment", { commentText: "New comment" }],
+    ["the pictures", { mediaUrls: ["/uploads/a.jpg", "/uploads/new.jpg"] }],
+    ["the channels", { accountIds: ["ckbbbbbbbbbbbbbbbbbbbbbbb"] }],
+  ])("a real edit of %s clears only the review state, by owner, admin and member, and writes no submission", async (_n, body) => {
+    for (const role of ["owner", "admin", "member"]) {
+      h.calls = [];
+      h.role = role;
+      h.job = rejected();
+      expect((await patch(body)).statusCode).toBe(200);
+      expect(data()).toMatchObject({ approvalStatus: null, approvedSubmissionId: null, publishingSubmissionId: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null });
+      expect(data()).not.toHaveProperty("requiresApprovedSubmission");
+      expect(call("contentSubmission.updateMany")).toHaveLength(0);
+      expect(call("contentSubmission.create")).toHaveLength(0);
+      expect(fakeActivity.actions()).not.toContain("approved");
+    }
+  });
+
+  it("the design team cannot edit it, and nothing is written", async () => {
+    h.role = "designer";
+    h.job = rejected();
+    expect((await patch({ text: "x" })).statusCode).toBe(403);
+    expect(call("updateMany")).toHaveLength(0);
+  });
+
+  it("a post already scheduled, running, published or failed is not given a review clear (or is refused)", async () => {
+    h.role = "owner";
+    h.job = rejected({ status: "pending", approvalStatus: null });
+    expect((await patch({ text: "x" })).statusCode).toBe(200);
+    expect(data()).not.toHaveProperty("reviewNote");
+    for (const status of ["running", "done", "failed"]) {
+      h.calls = [];
+      h.job = rejected({ status });
+      expect((await patch({ text: "y" })).statusCode).toBe(409);
+      expect(call("updateMany")).toHaveLength(0);
+    }
+  });
+
+  it("an edit that loses the race to a schedule or a review answer is POST_CHANGED, and the guard names the rejection it read", async () => {
+    h.job = rejected();
+    h.raced = true;
+    const res = await patch({ text: "Fixed" });
+    expect([res.statusCode, res.json().code]).toEqual([409, "POST_CHANGED"]);
+    expect(call("updateMany")[0].args).toMatchObject({ where: { status: "draft", approvalStatus: "rejected" } });
   });
 });

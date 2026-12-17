@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
-import { getUser, getWorkspaceId, getWorkspaceRole, jobVisibilityWhere, withAuth } from "../lib/auth/withAuth.js";
+import { getUser, getWorkspaceAccess, getWorkspaceId, getWorkspaceRole, jobVisibilityWhere, withAuth } from "../lib/auth/withAuth.js";
 import { STATUS_GROUPS } from "../lib/jobFilters.js";
 import { quarterKey, quarterRange, quarterWhere } from "../lib/quarter.js";
 import {
@@ -114,8 +114,8 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
       const kind = query.tab;
       if (!isListKind(kind)) return reply.status(400).send({ error: "Unknown tab.", code: "INVALID_TAB" });
 
-      const role = await getWorkspaceRole(userId, workspaceId);
-      const base: Prisma.PostJobWhereInput = { workspaceId, AND: [jobVisibilityWhere(role, userId)] };
+      const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
+      const base: Prisma.PostJobWhereInput = { workspaceId, AND: [jobVisibilityWhere(role, userId, approvalRequired)] };
       const where = listWhere(base, kind, new Date());
 
       const count = await prisma.postJob.count({ where });
@@ -134,13 +134,13 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
     async (req, reply) => {
       const { id: userId } = getUser(req);
       const workspaceId = getWorkspaceId(req);
-      const role = await getWorkspaceRole(userId, workspaceId);
+      const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
 
       const now = new Date();
       const today = wibKey(now);
       const quarter = quarterOf(today);
       const month = monthOf(today);
-      const base: Prisma.PostJobWhereInput = { workspaceId, AND: [jobVisibilityWhere(role, userId)] };
+      const base: Prisma.PostJobWhereInput = { workspaceId, AND: [jobVisibilityWhere(role, userId, approvalRequired)] };
       const inQuarter: Prisma.PostJobWhereInput = {
         AND: [base, { scheduledFor: { gte: wibStart(quarter.start), lt: wibStart(quarter.end) } }],
       };

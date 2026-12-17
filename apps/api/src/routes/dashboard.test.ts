@@ -62,6 +62,7 @@ vi.mock("../lib/auth/withAuth.js", () => ({
   getUser: () => ({ id: h.userId }),
   getWorkspaceId: () => "ws-1",
   getWorkspaceRole: async () => h.role,
+  getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: true }),
   jobVisibilityWhere: (role: string | null, userId: string) => (role === "member" ? {} : { OR: [{ status: { not: "draft" } }, { approvalStatus: "pending" }, { userId }] }),
 }));
 

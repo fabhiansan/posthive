@@ -136,6 +136,11 @@ describe("toMyTaskItem", () => {
     expect(toMyTaskItem(row({ targets: [{ status: "post_failed", account: { platform: "x" } }] })).failedOn).toEqual([]);
   });
 
+  it("a channel whose outcome is unknown counts as failed on its platform (the person must check it)", () => {
+    const item = toMyTaskItem(row({ status: "failed", targets: [{ status: "post_unknown", account: { platform: "linkedin" } }, { status: "post_done", account: { platform: "bluesky" } }] }));
+    expect(item.failedOn).toEqual(["linkedin"]);
+  });
+
   it("the epoch is no go-live date", () => {
     expect(toMyTaskItem(row({ scheduledFor: new Date(0) })).scheduledFor).toBeNull();
     expect(toMyTaskItem(row({ scheduledFor: null })).scheduledFor).toBeNull();

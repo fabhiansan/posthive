@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
-import { getUser, getWorkspaceId, getWorkspaceRole, isDraftVisibleTo, jobVisibilityWhere, withAuth } from "../lib/auth/withAuth.js";
+import { getUser, getWorkspaceAccess, getWorkspaceId, isDraftVisibleTo, jobVisibilityWhere, withAuth } from "../lib/auth/withAuth.js";
 import { bucketJobCounts, jobFilterWhere, type JobCounts } from "../lib/jobFilters.js";
 import { CALENDAR_LIMIT, MAX_CALENDAR_DAYS, QUARTER_LIMIT, addDays, isDateKey, rangeWhere, wibStart } from "../lib/dashboardData.js";
 import { LIST_PAGE_MAX, LIST_PAGE_SIZE, toDetail, toListItem } from "../lib/contentList.js";
@@ -28,13 +28,43 @@ const DETAIL_SELECT = {
   userId: true,
   reviewNote: true,
   reviewedAt: true,
+  requiresApprovedSubmission: true,
+  approvedSubmissionId: true,
+  publishingSubmissionId: true,
+  submissions: { orderBy: { number: "desc" }, select: { id: true, number: true, status: true, artifacts: true, canvasInstanceId: true } },
   reviewedBy: { select: { name: true } },
   user: { select: { name: true } },
-  targets: { select: { status: true, error: true, account: { select: { platform: true, displayName: true } } } },
-  // the files the admin approved (or is looking at): the drawer shows these, the publisher sends these (lib/publishedMedia.ts)
-  submissions: { where: { status: { in: ["pending", "approved"] } }, orderBy: { number: "desc" }, take: 1, select: { artifacts: true } },
+  targets: { select: { id: true, status: true, error: true, account: { select: { platform: true, displayName: true } } } },
   designRequest: { select: { status: true, deadline: true, doneAt: true, brief: true, referenceUrl: true, sentAt: true, figmaUrl: true, designerNote: true, revisionNote: true, history: true, assignee: { select: { name: true } } } },
 } satisfies Prisma.PostJobSelect;
+
+/**
+ * Who made the SOURCE template of the Canvas design a Path A post was built from: instance -> pinned revision -> template design ->
+ * its Template's creator, else the template design's own createdByUserId. Never the instance's creator (that is Marketing), the
+ * post's owner, a reviewer or a design-request assignee. Two reads at most, whatever the post; null when anything is missing.
+ * shortcut: a name is read as it is NOW (a user who left or was renamed shows as such or as null), nothing is snapshotted.
+ */
+async function canvasDesignerName(job: { content: string; requiresApprovedSubmission?: boolean; approvedSubmissionId?: string | null; publishingSubmissionId?: string | null; submissions?: { id: string; canvasInstanceId: string | null }[] }, workspaceId: string): Promise<string | null> {
+  let linked: unknown;
+  try { linked = (JSON.parse(job.content) as { canvasInstanceId?: unknown } | null)?.canvasInstanceId; } catch { linked = undefined; }
+  const fromContent = typeof linked === "string" && linked ? linked : null;
+  // Path A only: the flag, or a Canvas design the post was opened from. An approved submission alone proves nothing.
+  if (job.requiresApprovedSubmission !== true && !fromContent) return null;
+  const subs = job.submissions ?? [];
+  const instanceId = fromContent
+    ?? subs.find((s) => s.id === (job.approvedSubmissionId ?? job.publishingSubmissionId) && s.canvasInstanceId)?.canvasInstanceId
+    ?? subs.find((s) => s.canvasInstanceId)?.canvasInstanceId
+    ?? null;
+  if (!instanceId) return null;
+  const source = (await prisma.design.findFirst({
+    where: { id: instanceId, workspaceId, kind: "instance" },
+    select: { baseRevision: { select: { design: { select: { createdByUserId: true, template: { select: { user: { select: { name: true } } } } } } } } },
+  }))?.baseRevision?.design;
+  if (!source) return null;
+  if (source.template?.user?.name) return source.template.user.name;
+  if (!source.createdByUserId) return null;
+  return (await prisma.user.findUnique({ where: { id: source.createdByUserId }, select: { name: true } }))?.name ?? null;
+}
 
 /** The plan a posts list is about, with who imported it and how many of its posts this person sees. */
 async function planCard(workspaceId: string, visible: Prisma.PostJobWhereInput, id: string) {
@@ -73,8 +103,8 @@ export async function jobsListRoutes(app: FastifyInstance): Promise<void> {
       if (query.quarter !== undefined && !isQuarterKey(query.quarter)) return reply.status(400).send({ error: "The quarter must look like 2026-Q1.", code: "INVALID_QUARTER" });
       const size = Math.min(Math.max(Math.trunc(Number(query.limit)) || LIST_PAGE_SIZE, 1), LIST_PAGE_MAX);
 
-      const role = await getWorkspaceRole(userId, workspaceId);
-      const visible: Prisma.PostJobWhereInput = { workspaceId, AND: [jobVisibilityWhere(role, userId)] };
+      const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
+      const visible: Prisma.PostJobWhereInput = { workspaceId, AND: [jobVisibilityWhere(role, userId, approvalRequired)] };
       const now = new Date();
 
       // shortcut: the quarters come from the dates of the posts this person sees (at most QUARTER_LIMIT), counted here; fine for a
@@ -141,10 +171,10 @@ export async function jobsListRoutes(app: FastifyInstance): Promise<void> {
 
       if (query.quarter !== undefined && !isQuarterKey(query.quarter)) return reply.status(400).send({ error: "The quarter must look like 2026-Q1.", code: "INVALID_QUARTER" });
 
-      const role = await getWorkspaceRole(userId, workspaceId);
+      const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
       // the same scope as the list: one plan, or one quarter, when the page asks for it
       const scope: Prisma.PostJobWhereInput = query.plan ? { planId: query.plan } : query.quarter ? quarterWhere(query.quarter as QuarterKey) : {};
-      const base: Prisma.PostJobWhereInput = { AND: [{ workspaceId, AND: [jobVisibilityWhere(role, userId)] }, filterWhere, scope] };
+      const base: Prisma.PostJobWhereInput = { AND: [{ workspaceId, AND: [jobVisibilityWhere(role, userId, approvalRequired)] }, filterWhere, scope] };
       const closest = (scheduledFor: Prisma.DateTimeNullableFilter, sort: "asc" | "desc") =>
         prisma.postJob.findFirst({
           where: { AND: [base, { scheduledFor }] },
@@ -184,13 +214,16 @@ export async function jobsListRoutes(app: FastifyInstance): Promise<void> {
       const workspaceId = getWorkspaceId(req);
       const { id } = req.params as { id: string };
 
-      const role = await getWorkspaceRole(userId, workspaceId);
+      const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
       const job = await prisma.postJob.findFirst({ where: { id, workspaceId }, select: DETAIL_SELECT });
-      if (!job || !isDraftVisibleTo(role, userId, job)) return reply.status(404).send({ error: "Job not found" });
+      if (!job || !isDraftVisibleTo(role, userId, job, approvalRequired)) return reply.status(404).send({ error: "Job not found" });
       // `mine`: the server lets a person delete or retry only their own post (an admin any), so the drawer offers those
       // only on posts that are theirs. Editing and submitting a draft is open to the team: it is not about who made it.
       const history = await historyOf(role, workspaceId, id);
-      return reply.send({ ...toDetail(job), mine: job.userId === userId, ...(history ? { history } : {}) });
+      // A name that cannot be read never fails the drawer.
+      const designer = await canvasDesignerName(job, workspaceId).catch((err) => { req.log.warn({ err }, "canvas designer lookup failed"); return null; });
+      // approvalRequired is today's policy, for display only: how a Canvas post is published follows its own pointer, never this.
+      return reply.send({ ...toDetail(job), approvalRequired, canvasDesignerName: designer, mine: job.userId === userId, ...(history ? { history } : {}) });
     },
   );
 }

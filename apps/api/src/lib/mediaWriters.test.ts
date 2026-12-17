@@ -12,6 +12,8 @@ const WRITE = /\b(?:postJob|template|legacyTemplateMedia)\.(?:create|createMany|
 const MEMBERS = ["routes/jobs.ts", "routes/mcp.ts", "routes/publicApi.ts", "routes/templates.ts", "runner/jobRunner.ts"];
 const EXEMPT: Record<string, string> = {
   "lib/worker.ts": "only sets a status; never a media address",
+  "lib/approvePost.ts": "moves a draft to pending and binds the approved submission; the content is never written",
+  "lib/stuckJobCron.ts": "only moves a stuck post's status back to pending; never a media address",
   "routes/import.ts": "writes mediaUrls: [] (an import carries no pictures)",
   "routes/canvas.ts": "sets Template.designId (the link to a Canvas design); never a media address",
   "routes/designTasks.ts": "Mark as done copies the designer's Figma link into the post's designFigmaUrl; the content's mediaUrls are carried through unchanged",

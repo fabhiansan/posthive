@@ -18,6 +18,23 @@ export class PublishError extends Error {
   }
 }
 
+/**
+ * The request that creates a post was (or may have been) sent and its outcome is not known: a network failure after sending, a 5xx or
+ * 408, or a success answer that does not carry the post's id. Never retried by the app: a person checks the platform and reconciles.
+ */
+export class PublishOutcomeUnknown extends Error {
+  constructor(message: string, readonly status?: number, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.name = "PublishOutcomeUnknown";
+  }
+}
+
+/** The one sentence a post_unknown target shows (and e-mails): fixed, so nothing from the platform's answer reaches a person. */
+export function outcomeUnknownMessage(platform: string): string {
+  const P = platformName(platform);
+  return `${P} may have published this post, but did not confirm it. Check the ${P} account before doing anything else.`;
+}
+
 /** Display name of a platform id: "twitter" is "X". Keep in sync with apps/web/src/lib/platforms.ts. */
 const NAMES: Record<string, string> = {
   bluesky: "Bluesky", threads: "Threads", linkedin: "LinkedIn", mastodon: "Mastodon", pixelfed: "Pixelfed",
@@ -96,6 +113,11 @@ export function explainPublishError(platform: string, error: unknown): string {
   if (status !== null && status >= 500) return `${P} had a problem on its side. Try again in a few minutes.`;
   if (NETWORK.test(text)) return `We could not reach ${P}. Try again in a few minutes.`;
   if (SLOW.test(text)) return `${P} is taking too long to answer. Try again in a few minutes.`;
+
+  // An approved PDF LinkedIn refuses (bad file, too big): the picture/video wording would mislead
+  if (error instanceof PublishError && /^LinkedIn document/.test(text) && (status === 400 || status === 413 || status === 415 || status === 422)) {
+    return `${P} could not use the PDF. Check that it opens, is under 100 MB and has at most 300 pages, then resubmit the design.`;
+  }
 
   // A plain sentence the adapter wrote itself ("Instagram requires at least one image.") is already for a person.
   if (!/[{<]/.test(text) && text.length > 0 && text.length <= 200) return text;

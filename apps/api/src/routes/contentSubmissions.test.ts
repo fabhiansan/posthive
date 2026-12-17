@@ -17,9 +17,10 @@ type Post = {
   content: string;
   commentText: string | null;
   designRequest: { status: string } | null;
+  approvedSubmissionId?: string | null;
   targets: Array<{ id: string; accountId: string; account: { platform: string; displayName: string } }>;
 };
-type Submission = { id: string; postJobId: string; number: number; status: string; note?: string | null; mediaUrls?: string[]; instanceVersion?: number | null };
+type Submission = { id: string; postJobId: string; number: number; status: string; note?: string | null; mediaUrls?: string[]; instanceVersion?: number | null; workspaceId?: string; canvasInstanceId?: string | null; artifacts?: unknown };
 
 const h = vi.hoisted(() => ({
   userId: "u-me",
@@ -33,6 +34,7 @@ const h = vi.hoisted(() => ({
   uploads: null as null | ReturnType<typeof import("../lib/fakeUploads.js").fakeUploads>,
   notified: [] as unknown[],
   scheduled: [] as unknown[],
+  queueDown: false,
 }));
 
 vi.mock("../lib/prisma.js", () => {
@@ -56,10 +58,14 @@ vi.mock("../lib/prisma.js", () => {
         Object.assign(p, data);
         return { ...p };
       },
+      // what the submit reads back, in its transaction, to build the snapshot from the row as it is now
+      findUniqueOrThrow: async ({ where }: { where: { id: string } }) => ({ ...h.posts.get(where.id)! }),
     },
     contentSubmission: {
-      updateMany: async ({ where, data }: { where: { postJobId: string; status?: string }; data: Record<string, unknown> }) => {
-        const rows = h.submissions.filter((s) => s.postJobId === where.postJobId && (where.status === undefined || s.status === where.status));
+      findMany: async ({ where }: { where: { postJobId: string; workspaceId: string; status: string } }) =>
+        h.submissions.filter((s) => s.postJobId === where.postJobId && (s.workspaceId ?? "ws-1") === where.workspaceId && s.status === where.status).map((s) => ({ workspaceId: "ws-1", canvasInstanceId: null, artifacts: [], ...s })),
+      updateMany: async ({ where, data }: { where: { id?: string; postJobId: string; status?: string }; data: Record<string, unknown> }) => {
+        const rows = h.submissions.filter((s) => (where.id === undefined || s.id === where.id) && s.postJobId === where.postJobId && (where.status === undefined || s.status === where.status));
         for (const s of rows) Object.assign(s, data);
         return { count: rows.length };
       },
@@ -96,6 +102,11 @@ vi.mock("../lib/prisma.js", () => {
           const rows = h.submissions.filter((s) => s.postJobId === where.postJobId).sort((a, b) => b.number - a.number);
           return rows[0] ? { instanceVersion: rows[0].instanceVersion ?? null } : null;
         },
+        // the approval's check of the snapshot a post already holds
+        findUnique: async ({ where }: { where: { id: string } }) => {
+          const s = h.submissions.find((x) => x.id === where.id);
+          return s ? { workspaceId: "ws-1", canvasInstanceId: null, ...s } : null;
+        },
       },
       $transaction: async (fn: (t: unknown) => unknown) => fn(tx()),
     },
@@ -121,7 +132,10 @@ vi.mock("../lib/notifications.js", () => ({
   notifyAdmins: async (...args: unknown[]) => void h.notified.push(args),
 }));
 vi.mock("../lib/queue.js", () => ({
-  schedulePostJob: async (...args: unknown[]) => void h.scheduled.push(args),
+  schedulePostJob: async (...args: unknown[]) => {
+    if (h.queueDown) throw new Error("redis down");
+    h.scheduled.push(args);
+  },
   postJobQueue: {},
 }));
 vi.mock("../lib/enforcePlan.js", () => ({ enforcePlan: async () => null }));
@@ -203,6 +217,7 @@ beforeEach(() => {
   h.files.clear();
   h.notified = [];
   h.scheduled = [];
+  h.queueDown = false;
   storage.getBuffer.mockClear();
   h.uploads = fakeUploads([], () => []);
 });
@@ -293,6 +308,13 @@ describe("POST /jobs/:id/submit — the snapshot and its platform files", () => 
     expect(h.posts.get("p1")!.approvalStatus).toBe("approved");
   });
 
+  it("a send clears the approved-submission reference: the new pending snapshot supersedes the old approval", async () => {
+    post({ approvedSubmissionId: "sub-old" });
+    const res = await submit({ instanceVersion: 3, artifacts: [linkedinPdf(), instagramPngs()] });
+    expect(res.statusCode).toBe(200);
+    expect(h.posts.get("p1")!.approvedSubmissionId).toBeNull();
+  });
+
   it("refuses a second send while the first is waiting", async () => {
     post({ approvalStatus: "pending" });
     const res = await submit({ instanceVersion: 3, artifacts: [linkedinPdf(), instagramPngs()] });
@@ -366,7 +388,7 @@ describe("the admin's decision is stamped on the snapshot", () => {
     h.role = "admin";
     h.userId = "u-admin";
     post({ approvalStatus: "pending" });
-    h.submissions.push({ id: "sub-1", postJobId: "p1", number: 1, status: "pending" });
+    h.submissions.push({ id: "sub-1", postJobId: "p1", number: 1, status: "pending", canvasInstanceId: INSTANCE, artifacts: [linkedinPdf(), instagramPngs()] });
   });
 
   it("approving marks the waiting snapshot approved and schedules the post", async () => {
@@ -377,9 +399,156 @@ describe("the admin's decision is stamped on the snapshot", () => {
     expect(h.scheduled).toHaveLength(1);
   });
 
+  const approve = () => app.inject({ method: "POST", url: "/jobs/p1/schedule", payload: { scheduledFor: new Date(Date.now() + 3_600_000).toISOString() } });
+
+  it("approving stores the exact submission id on the post, and only that submission is approved", async () => {
+    h.submissions.push({ id: "sub-old", postJobId: "p1", number: 0, status: "superseded" });
+    const res = await approve();
+    expect(res.statusCode).toBe(200);
+    expect(h.posts.get("p1")).toMatchObject({ status: "pending", approvalStatus: "approved", approvedSubmissionId: "sub-1" });
+    expect(h.submissions.find((s) => s.id === "sub-old")!.status).toBe("superseded");
+  });
+
+  it("a Canvas post with no waiting submission is refused: nothing is scheduled", async () => {
+    h.submissions.length = 0;
+    const res = await approve();
+    expect([res.statusCode, bodyOf(res).code]).toEqual([409, "SUBMISSION_MISSING"]);
+    expect(h.posts.get("p1")).toMatchObject({ status: "draft", approvalStatus: "pending" });
+    expect(h.scheduled).toHaveLength(0);
+  });
+
+  it("a Canvas post whose submission lacks an artifact for a channel is refused before anything is written", async () => {
+    h.submissions[0].artifacts = [linkedinPdf()]; // no Instagram files
+    const res = await approve();
+    expect([res.statusCode, bodyOf(res).code]).toEqual([409, "SUBMISSION_ARTIFACT_INVALID"]);
+    expect(h.submissions[0].status).toBe("pending");
+    expect(h.posts.get("p1")).toMatchObject({ status: "draft", approvalStatus: "pending" });
+    expect(h.scheduled).toHaveLength(0);
+  });
+
+  it.each([
+    ["another Canvas design", "other-instance"],
+    ["no Canvas design", null],
+  ])("a waiting submission of %s is refused as SUBMISSION_MISMATCH: nothing is written or scheduled", async (_n, canvasInstanceId) => {
+    h.submissions[0].canvasInstanceId = canvasInstanceId;
+    const res = await approve();
+    expect([res.statusCode, bodyOf(res).code]).toEqual([409, "SUBMISSION_MISMATCH"]);
+    expect(h.submissions[0].status).toBe("pending");
+    expect(h.posts.get("p1")).toMatchObject({ status: "draft", approvalStatus: "pending" });
+    expect(h.posts.get("p1")!.approvedSubmissionId).toBeUndefined();
+    expect(h.scheduled).toHaveLength(0);
+  });
+
+  it("a snapshot sent for other channels than the post now has is refused as SUBMISSION_MISMATCH; the same channels (any order) are approved", async () => {
+    const listed = (...ids: string[]) => ids.map((accountId) => ({ accountId, platform: "linkedin", displayName: "X" }));
+    h.submissions[0].targets = listed("a1", "a3");
+    const res = await approve();
+    expect([res.statusCode, bodyOf(res).code]).toEqual([409, "SUBMISSION_MISMATCH"]);
+    expect(h.submissions[0].status).toBe("pending");
+    expect(h.posts.get("p1")).toMatchObject({ status: "draft", approvalStatus: "pending" });
+    expect(h.scheduled).toHaveLength(0);
+    h.submissions[0].targets = listed("a2", "a1");
+    expect((await approve()).statusCode).toBe(200);
+  });
+
+  it("two waiting submissions are never guessed between: SUBMISSION_AMBIGUOUS", async () => {
+    h.submissions.push({ id: "sub-2", postJobId: "p1", number: 2, status: "pending", canvasInstanceId: INSTANCE, artifacts: [linkedinPdf(), instagramPngs()] });
+    const res = await approve();
+    expect([res.statusCode, bodyOf(res).code]).toEqual([409, "SUBMISSION_AMBIGUOUS"]);
+    expect(h.scheduled).toHaveLength(0);
+  });
+
+  it("a repeated approval keeps the reference the first one stored", async () => {
+    post({ status: "draft", approvalStatus: "approved", approvedSubmissionId: "sub-1", userId: "u-admin" }); // the approver's own draft (another person's plain draft is hidden from them)
+    h.submissions[0].status = "approved";
+    const res = await approve();
+    expect(res.statusCode).toBe(200);
+    expect(h.posts.get("p1")!.approvedSubmissionId).toBe("sub-1");
+  });
+
+  it.each([
+    ["is not approved", { status: "pending" }],
+    ["is of another design", { canvasInstanceId: "other-instance" }],
+  ])("a repeated approval is refused when the reference it holds %s", async (_n, patch) => {
+    post({ status: "draft", approvalStatus: "approved", approvedSubmissionId: "sub-1", userId: "u-admin" });
+    Object.assign(h.submissions[0], { status: "approved" }, patch);
+    const res = await approve();
+    expect(res.statusCode).toBe(409);
+    expect(h.scheduled).toHaveLength(0);
+  });
+
+  it("a Canvas post with no reference is not approved a second time", async () => {
+    post({ status: "draft", approvalStatus: "approved", approvedSubmissionId: null, userId: "u-admin" });
+    const res = await approve();
+    expect([res.statusCode, bodyOf(res).code]).toEqual([409, "SUBMISSION_MISSING"]);
+    expect(h.scheduled).toHaveLength(0);
+  });
+
+  it("sending it back clears the reference", async () => {
+    h.posts.get("p1")!.approvedSubmissionId = "sub-stale";
+    await app.inject({ method: "POST", url: "/jobs/p1/reject", payload: { note: "No" } });
+    expect(h.posts.get("p1")!.approvedSubmissionId).toBeNull();
+  });
+
   it("sending it back marks the snapshot changes_requested with the note", async () => {
     const res = await app.inject({ method: "POST", url: "/jobs/p1/reject", payload: { note: "Use the new logo" } });
     expect(res.statusCode).toBe(200);
     expect(h.submissions[0]).toMatchObject({ status: "changes_requested", note: "Use the new logo", reviewedByUserId: "u-admin" });
+  });
+});
+
+describe("Path A: send back, resubmit, approve again", () => {
+  const when = () => new Date(Date.now() + 3_600_000).toISOString();
+  beforeEach(() => {
+    instance(3);
+    upload("/uploads/li.pdf", pdfOf(2));
+    upload("/uploads/s1.png", png);
+    upload("/uploads/s2.png", png);
+    post();
+  });
+
+  it("the old submission stays immutable and changes_requested, the resubmit is a new number at the current version, and the new approval binds the new id", async () => {
+    expect((await submit({ instanceVersion: 3, artifacts: [linkedinPdf(), instagramPngs()] })).statusCode).toBe(200);
+    const first = h.submissions[0]!.id;
+    h.role = "admin"; h.userId = "u-admin";
+    expect((await app.inject({ method: "POST", url: "/jobs/p1/reject", payload: { note: "Fix the headline" } })).statusCode).toBe(200);
+    const sentBack = structuredClone(h.submissions[0]);
+    expect(sentBack).toMatchObject({ status: "changes_requested", note: "Fix the headline" });
+
+    // Marketing fixes the design (the deck moves on) and sends again
+    h.role = "member"; h.userId = "u-me";
+    instance(4);
+    expect((await submit({ instanceVersion: 4, artifacts: [linkedinPdf(), instagramPngs()] })).statusCode).toBe(200);
+    expect(h.submissions).toHaveLength(2);
+    expect(h.submissions[0]).toEqual(sentBack); // untouched
+    expect(h.submissions[1]).toMatchObject({ number: 2, status: "pending", instanceVersion: 4 });
+    const second = h.submissions[1]!.id;
+    expect(second).not.toBe(first);
+
+    h.role = "admin"; h.userId = "u-admin";
+    // a client-supplied reference is never read: the binding is the exact pending submission
+    const res = await app.inject({ method: "POST", url: "/jobs/p1/schedule", payload: { scheduledFor: when(), approvedSubmissionId: first } });
+    expect(res.statusCode).toBe(200);
+    expect(h.posts.get("p1")).toMatchObject({ status: "pending", approvalStatus: "approved", approvedSubmissionId: second });
+    expect(h.submissions[0]).toEqual(sentBack); // the old one was not revived
+    expect(h.submissions[1]).toMatchObject({ status: "approved" });
+    expect(h.scheduled).toHaveLength(1);
+
+    // and it cannot be approved (or the old one revived) a second time: the post is no longer a draft
+    const again = await app.inject({ method: "POST", url: "/jobs/p1/schedule", payload: { scheduledFor: when(), approvedSubmissionId: first } });
+    expect(again.statusCode).toBeGreaterThanOrEqual(400);
+    expect(h.posts.get("p1")!.approvedSubmissionId).toBe(second);
+    expect(h.scheduled).toHaveLength(1);
+  });
+
+  it("an approval whose queue is down after the commit still answers 200 with queued:false", async () => {
+    h.role = "admin"; h.userId = "u-admin";
+    post({ approvalStatus: "pending" });
+    h.submissions.push({ id: "sub-1", postJobId: "p1", number: 1, status: "pending", canvasInstanceId: INSTANCE, artifacts: [linkedinPdf(), instagramPngs()] });
+    h.queueDown = true;
+    const res = await app.inject({ method: "POST", url: "/jobs/p1/schedule", payload: { scheduledFor: when() } });
+    expect(res.statusCode).toBe(200);
+    expect(bodyOf(res).queued).toBe(false);
+    expect(h.posts.get("p1")).toMatchObject({ status: "pending", approvedSubmissionId: "sub-1" });
   });
 });

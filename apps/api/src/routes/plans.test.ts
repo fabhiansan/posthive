@@ -19,6 +19,7 @@ vi.mock("../lib/auth/withAuth.js", () => ({
   getUser: () => ({ id: "user-1" }),
   getWorkspaceId: () => "ws-1",
   getWorkspaceRole: async () => h.role,
+  getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: true }),
   isContentRole: (r: string | null) => r === "owner" || r === "admin" || r === "member",
   jobVisibilityWhere: () => ({}),
 }));

@@ -28,12 +28,14 @@ import { designReference, findExternalTemplate, listExternalTemplates } from "..
 import { firstSubmission } from "../lib/submitStamp.js";
 import { attachUploads, lockForCopy, lockUploads, MediaUnavailable, withUploads } from "../lib/mediaDelete.js";
 import { contentMediaUrls, mediaUrlList } from "../lib/mediaUrl.js";
-import { promoteRefusal } from "../lib/promoteGate.js";
-import { withoutCanvasKeys } from "../lib/jobEditRules.js";
+import { CANVAS_COPY_REFUSED, CLEARED_REVIEW, POST_CHANGED, PostChanged, hasStaleReview, sameContent, withoutCanvasKeys } from "../lib/jobEditRules.js";
+import { isCanvasJob } from "../runner/submissionMedia.js";
+import { approvePost } from "../lib/approvePost.js";
+import { isRefusal } from "../lib/canvasHttp.js";
+import { APPROVAL_DISABLED_MESSAGE, hasValidPublishBinding } from "../lib/canvasApproval.js";
 import { canvasDesignMetadataProblem, isCanvasDesignUploadPath } from "../lib/designImage.js";
-import { mediaProblems } from "../lib/platformMedia.js";
 import { deletionRows, notify } from "../lib/notifications.js";
-import { editEntry, logActivity, promotionAction } from "../lib/postActivity.js";
+import { editEntry, logActivity } from "../lib/postActivity.js";
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
 
 async function withMcpGate(req: FastifyRequest, reply: FastifyReply): Promise<void> {
@@ -418,7 +420,7 @@ export async function handleTool(
   // cannot schedule directly or approve drafts; everything goes to review.
   const forcedDraft = !isManageRole(ctx.role) && ctx.approvalRequired;
   // Draft visibility — admins/designers see others' drafts only when in review
-  const visibleWhere = jobVisibilityWhere(ctx.role, userId);
+  const visibleWhere = jobVisibilityWhere(ctx.role, userId, ctx.approvalRequired);
 
   switch (name) {
     case "list_accounts": {
@@ -529,7 +531,7 @@ export async function handleTool(
         },
       });
       if (!job || job.workspaceId !== workspaceId) throw new Error("Post not found");
-      if (!isDraftVisibleTo(ctx.role, userId, job as DraftVisibilityJob)) throw new Error("Post not found");
+      if (!isDraftVisibleTo(ctx.role, userId, job as DraftVisibilityJob, ctx.approvalRequired)) throw new Error("Post not found");
 
       const parsed = (() => { try { return JSON.parse(job.content) as Record<string, unknown>; } catch { return {}; } })();
       return ok({
@@ -597,10 +599,7 @@ export async function handleTool(
         throw new Error("Approval required — only workspace owners and admins can approve drafts in this workspace.");
       }
 
-      const job = await prisma.postJob.findUnique({
-        where: { id: postId },
-        include: { designRequest: { select: { status: true } }, targets: { select: { id: true, account: { select: { platform: true } } } } },
-      });
+      const job = await prisma.postJob.findUnique({ where: { id: postId }, select: { workspaceId: true, status: true, userId: true } });
       if (!job || job.workspaceId !== workspaceId) throw new Error("Post not found");
       if (job.status !== "draft") {
         throw new Error(`Post status is '${job.status}' — only drafts can be approved`);
@@ -608,33 +607,20 @@ export async function handleTool(
       if (!isManageRole(ctx.role) && job.userId !== userId) {
         throw new Error("You can only approve your own drafts.");
       }
-      // the design is with the designer, or there is no account to post to
-      const refused = promoteRefusal(job);
-      if (refused) throw new Error(refused.body.error);
-      const designProblems = mediaProblems(job.content, job.targets.map((t) => t.account.platform));
-      if (designProblems.length > 0) throw new Error(designProblems.join(" "));
-
-      const updated = await prisma.postJob.update({
-        where: { id: postId },
-        data: {
-          status: "pending",
-          scheduledFor,
-          ...(job.approvalStatus === "pending"
-            ? { approvalStatus: "approved", reviewedByUserId: userId, reviewedAt: new Date() }
-            : {}),
-        },
-      });
-      await schedulePostJob(updated.id, scheduledFor);
-      await logActivity({ workspaceId, postJobId: updated.id, actorId: userId, entries: [{ action: promotionAction(job.approvalStatus) }] });
-      if (job.approvalStatus === "pending") {
-        await notify([{ workspaceId, userId: job.submittedById ?? job.userId, kind: "post_approved", postJobId: updated.id, actorId: userId }]);
-      }
+      // The same approval the app runs (visibility, design request, plan, design/channel fit, the exact pending submission bound with
+      // the draft -> pending change); the caller never names a submission
+      const result = await approvePost(userId, workspaceId, ctx.role, ctx.approvalRequired, postId, scheduledFor);
+      if (isRefusal(result)) throw new Error(result.body.error);
+      const updated = result.job as { id: string; status: string; scheduledFor: Date | null };
 
       return ok({
         id: updated.id,
         status: updated.status,
         scheduledFor: updated.scheduledFor,
-        _note: "Draft approved and scheduled. It will publish at the specified time.",
+        ...(result.queued ? {} : { queued: false }),
+        _note: result.queued
+          ? "Draft approved and scheduled. It will publish at the specified time."
+          : "Draft approved, but it could not be queued right now. It will be queued again automatically.",
       });
     }
 
@@ -685,6 +671,13 @@ export async function handleTool(
       const finalContent = (updateData.content as string | undefined) ?? job.content;
       const metadataProblem = canvasDesignMetadataProblem(finalContent);
       if (metadataProblem) throw new Error(metadataProblem);
+      const publishChanged =
+        (updateData.content !== undefined && !sameContent(updateData.content as string, job.content)) ||
+        (updateData.commentText !== undefined && updateData.commentText !== job.commentText);
+      // Approval OFF, a scheduled Canvas post: a change cannot be approved again, so it is refused; a date-only edit needs the approved submission it holds
+      if (!ctx.approvalRequired && job.status === "pending" && isCanvasJob(job) && (publishChanged || !(await hasValidPublishBinding(job)))) {
+        throw new Error(APPROVAL_DISABLED_MESSAGE);
+      }
       const held = new Set(contentMediaUrls(job.content));
       const finalMedia = contentMediaUrls(finalContent);
       const canvasUrls = finalMedia.filter(isCanvasDesignUploadPath);
@@ -697,16 +690,23 @@ export async function handleTool(
             if (canvasUrls.some((url) => !rows.has(url))) throw new MediaUnavailable();
           }
         },
-        (db) => db.postJob.update({
-          where: { id: postId },
-          data: {
-            ...updateData,
-            ...(forcedDraft && job.status === "draft" && (job.approvalStatus === "pending" || job.approvalStatus === "rejected")
-              ? { approvalStatus: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null }
-              : {}),
-          },
-        }),
-      );
+        async (db) => {
+          // The write carries the state this edit was checked in: someone who approved, sent or moved the post meanwhile makes it find no row
+          const written = await db.postJob.updateMany({
+            where: { id: postId, workspaceId, status: job.status, approvalStatus: job.approvalStatus },
+            data: {
+              ...updateData,
+              // A real change of what gets published voids the review decision and the approved snapshot the post holds
+              ...(publishChanged && hasStaleReview(job) ? CLEARED_REVIEW : {}),
+            },
+          });
+          if (written.count !== 1) throw new PostChanged();
+          return db.postJob.findUniqueOrThrow({ where: { id: postId } });
+        },
+      ).catch((err) => {
+        if (err instanceof PostChanged) throw new Error(POST_CHANGED.error);
+        throw err;
+      });
       const contentOf = (json: string): Record<string, unknown> => { try { return JSON.parse(json) as Record<string, unknown>; } catch { return {}; } };
       const wasContent = contentOf(job.content);
       const nowContent = contentOf(finalContent);
@@ -735,7 +735,9 @@ export async function handleTool(
         include: { targets: { select: { accountId: true, mirrored: true } } },
       });
       if (!job || job.workspaceId !== workspaceId) throw new Error("Post not found");
-      if (!isDraftVisibleTo(ctx.role, userId, job as DraftVisibilityJob)) throw new Error("Post not found");
+      if (!isDraftVisibleTo(ctx.role, userId, job as DraftVisibilityJob, ctx.approvalRequired)) throw new Error("Post not found");
+      // A Canvas design belongs to the post it was submitted for: a copy would carry none of it
+      if (isCanvasJob(job)) throw new Error(CANVAS_COPY_REFUSED);
       // the copy goes to the same accounts: a person limited to some account groups cannot copy a post onto the others
       if ((await accountsNotAllowed(userId, workspaceId, job.targets.filter((t) => !t.mirrored).map((t) => t.accountId))).length > 0) throw new Error(ACCOUNT_NOT_ALLOWED.error);
 

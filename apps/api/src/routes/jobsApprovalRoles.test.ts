@@ -16,8 +16,9 @@ const h = vi.hoisted(() => ({
 
 vi.mock("../lib/prisma.js", () => {
   const tx = {
-    postJob: { update: vi.fn(async (args: { where: { id: string }; data: object }) => ({ ...args.data, id: args.where.id })) },
-    contentSubmission: { updateMany: vi.fn(async () => ({ count: 0 })) },
+    postJob: { update: vi.fn(async (args: { where: { id: string }; data: object }) => ({ ...args.data, id: args.where.id })), updateMany: vi.fn(async () => ({ count: 1 })) },
+    postJobTarget: { updateMany: vi.fn(async () => ({ count: 1 })), count: vi.fn(async () => 0) },
+    contentSubmission: { updateMany: vi.fn(async () => ({ count: 0 })), findMany: vi.fn(async () => []) },
   };
   return {
     prisma: {

@@ -11,14 +11,18 @@
  *   1. POST /rest/images?action=initializeUpload  → uploadUrl + image URN
  *   2. PUT uploadUrl with binary image data
  *   3. Include image URN in post payload
+ *
+ * An approved PDF (Path A carousel) uses the Documents API: initializeUpload, PUT the bytes, poll until AVAILABLE, then a post
+ * whose content.media is the document URN + title.
  */
 
 import type { Account } from "@prisma/client";
 import { decrypt, encrypt } from "../lib/encryption.js";
 import { prisma } from "../lib/prisma.js";
 import type { StorageAdapter } from "../lib/storage.js";
-import { PublishError } from "../lib/publishError.js";
-import type { CommentResult, PlatformAdapter, PostResult } from "./types.js";
+import { PublishError, PublishOutcomeUnknown } from "../lib/publishError.js";
+import { pdfPages } from "../lib/contentSubmission.js";
+import type { CommentResult, PlatformAdapter, PostResult, PublishHooks, PublishMedia } from "./types.js";
 
 const API_BASE = "https://api.linkedin.com";
 
@@ -201,17 +205,86 @@ async function uploadVideo(
 
 // A PDF is posted as a document (the Studio's LinkedIn carousel is one PDF, a page per slide): register the upload, PUT the file to the
 // address LinkedIn answers with, and the post carries the document's URN (Documents API: 100 MB, 300 pages).
-async function uploadDocument(token: string, owner: string, buffer: Buffer): Promise<string> {
-  const initRes = await liRequest("POST", "/rest/documents?action=initializeUpload", token, { initializeUploadRequest: { owner } });
+const DOC_MAX_BYTES = 100 * 1024 * 1024; // LinkedIn Documents API limits
+const DOC_MAX_PAGES = 300;
+const DOC_POLL_FIRST_MS = 1_000;
+const DOC_POLL_MAX_MS = 5_000;
+const DOC_POLL_TOTAL_MS = 120_000;
+const AUTHOR_URN = /^urn:li:(person|organization):[A-Za-z0-9_-]+$/;
+const DOCUMENT_URN = /^urn:li:document:[A-Za-z0-9_.:-]+$/;
+const POST_URN = /^urn:li:(share|ugcPost):\d+$/;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Everything about the approved PDF that can be checked without LinkedIn; throws a plain sentence before any request. */
+function checkDocument(media: Extract<PublishMedia, { kind: "document" }>, author: string): Uint8Array {
+  const file = media.file;
+  if (media.format !== "pdf" || !file || file.mimeType !== "application/pdf") {
+    throw new Error("The approved PDF for LinkedIn is missing. Resubmit the design in Canvas Studio.");
+  }
+  const { bytes, filename, pages } = file;
+  if (!(bytes instanceof Uint8Array) || bytes.length === 0) throw new Error("The approved PDF for LinkedIn is empty. Resubmit the design in Canvas Studio.");
+  if (bytes.length > DOC_MAX_BYTES) throw new Error("The approved PDF is larger than LinkedIn's 100 MB limit. Make the design smaller and resubmit it.");
+  if (typeof filename !== "string" || !/\.pdf$/i.test(filename) || filename.length <= 4 || filename.length > 255 || /[\\/\u0000-\u001f\u007f]/.test(filename)) {
+    throw new Error("The approved PDF has an unsafe file name. Resubmit the design in Canvas Studio.");
+  }
+  if (!Number.isInteger(pages) || pages < 1 || pages > DOC_MAX_PAGES || pages !== media.slides) {
+    throw new Error(`The approved PDF must have 1 to ${DOC_MAX_PAGES} pages, matching the submitted slides. Resubmit the design in Canvas Studio.`);
+  }
+  if (pdfPages(Buffer.from(bytes)) !== pages) throw new Error("The approved PDF could not be read or its page count is wrong. Resubmit the design in Canvas Studio.");
+  if (!AUTHOR_URN.test(author)) throw new Error("This LinkedIn account has no valid author id. Reconnect LinkedIn on the Accounts page, then send the post again.");
+  return bytes;
+}
+
+/** LinkedIn's upload address must be a plain https LinkedIn host: the token goes there, so anything else is refused. */
+function trustedUploadUrl(value: unknown): string {
+  const bad = new Error("LinkedIn gave an upload address we do not trust, so the PDF was not sent. Try again later.");
+  if (typeof value !== "string" || !value) throw bad;
+  let u: URL;
+  try { u = new URL(value); } catch { throw bad; }
+  const host = u.hostname.toLowerCase();
+  if (u.protocol !== "https:" || !(host === "linkedin.com" || host.endsWith(".linkedin.com")) || u.username || u.password || (u.port && u.port !== "443")) throw bad;
+  return value;
+}
+
+/** Documents API: init, upload the exact approved bytes, wait for AVAILABLE. Returns the document URN for the post. */
+async function uploadDocument(token: string, author: string, bytes: Uint8Array): Promise<string> {
+  const initRes = await liRequest("POST", "/rest/documents?action=initializeUpload", token, { initializeUploadRequest: { owner: author } });
   if (!initRes.ok) throw new PublishError("LinkedIn document init failed", await initRes.text(), initRes.status);
-  const { value } = await initRes.json() as { value: { uploadUrl: string; document: string } };
-  const uploadRes = await fetch(value.uploadUrl, {
-    method: "PUT",
-    headers: { "Content-Type": "application/octet-stream", Authorization: `Bearer ${token}` },
-    body: new Uint8Array(buffer),
-  });
-  if (!uploadRes.ok) throw new PublishError("LinkedIn document upload failed", await uploadRes.text(), uploadRes.status);
-  return value.document;
+  let value: { uploadUrl?: unknown; document?: unknown } | undefined;
+  try { value = ((await initRes.json()) as { value?: typeof value }).value; } catch { value = undefined; }
+  const documentUrn = value?.document;
+  if (typeof documentUrn !== "string" || !DOCUMENT_URN.test(documentUrn)) throw new Error("LinkedIn did not accept the PDF upload request. Try again later.");
+  const uploadUrl = trustedUploadUrl(value?.uploadUrl);
+
+  let uploadRes: Response;
+  try {
+    uploadRes = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/pdf" },
+      body: new Uint8Array(bytes),
+      redirect: "error", // never forward the token to another host
+    });
+  } catch {
+    throw new Error("LinkedIn document upload could not reach LinkedIn. Try again in a few minutes.");
+  }
+  // The answer's body is ignored: it may echo the upload address or its query, which must never reach a log or an error.
+  if (!uploadRes.ok) throw new PublishError("LinkedIn document upload failed", "LinkedIn rejected the PDF upload.", uploadRes.status);
+
+  const deadline = Date.now() + DOC_POLL_TOTAL_MS;
+  let delay = DOC_POLL_FIRST_MS;
+  for (;;) {
+    const res = await liRequest("GET", `/rest/documents/${encodeURIComponent(documentUrn)}`, token);
+    if (!res.ok) throw new PublishError("LinkedIn document status failed", await res.text(), res.status);
+    const data = await res.json().catch(() => null) as { status?: unknown; value?: { status?: unknown } } | null;
+    const status = data?.status ?? data?.value?.status;
+    if (status === "AVAILABLE") return documentUrn;
+    if (status === "PROCESSING_FAILED") throw new Error("LinkedIn could not process the PDF. Check that it opens correctly, then resubmit the design.");
+    if (status !== "WAITING_UPLOAD" && status !== "PROCESSING") throw new Error("LinkedIn gave an unexpected answer about the PDF. Try again later.");
+    if (Date.now() + delay >= deadline) throw new Error("LinkedIn is still processing the PDF after 2 minutes. Try again in a few minutes.");
+    await sleep(delay);
+    delay = Math.min(delay * 2, DOC_POLL_MAX_MS);
+  }
 }
 
 let storageAdapter: StorageAdapter | null = null;
@@ -240,24 +313,38 @@ export const linkedinAdapter: PlatformAdapter = {
 
   async createPost(
     account: Account,
-    content: { text: string; mediaUrls: string[]; altTexts?: string[]; linkedinVisibility?: "PUBLIC" | "CONNECTIONS" }
+    content: { text: string; mediaUrls: string[]; media?: PublishMedia; altTexts?: string[]; linkedinVisibility?: "PUBLIC" | "CONNECTIONS" },
+    hooks?: PublishHooks
   ): Promise<PostResult> {
     const creds = getCredentials(account);
     const token = creds.accessToken;
     const author = authorOf(creds);
 
-    const isVideo = (u: string) => /\.(mp4|mov|quicktime)$/i.test(u);
-    const isPdf = (u: string) => /\.pdf(\?|$)/i.test(u);
-    const videoUrls = content.mediaUrls.filter(u => isVideo(u));
-    const pdfUrls = content.mediaUrls.filter(u => isPdf(u));
-    const imageUrls = content.mediaUrls.filter(u => !isVideo(u) && !isPdf(u));
-
+    // An approved PDF is a document post: fail closed (never text-only, never the image branch) and before any request.
     let mediaContent: Record<string, unknown> | undefined;
+    if (content.media?.kind === "document") {
+      const bytes = checkDocument(content.media, author);
+      const documentUrn = await uploadDocument(token, author, bytes);
+      mediaContent = { media: { id: documentUrn, title: content.media.file!.filename } };
+    }
+
+    // An approved Canvas image must not silently go out as a text-only post: its upload failure fails the target.
+    const approvedImages = content.media?.kind === "image_set";
+    if (approvedImages && !storageAdapter) throw new Error("LinkedIn image upload is unavailable: storage is not configured.");
+    const mediaUrls = content.media?.kind === "image_set" ? content.media.urls : content.media ? [] : content.mediaUrls;
+    const isVideo = (u: string) => /\.(mp4|mov|quicktime)$/i.test(u);
+    const isPdf = (u: string) => /\.pdf(\?|$)/i.test(u); // a plain (Path B) post may attach a PDF by URL; it is a document, never an image
+    const videoUrls = mediaUrls.filter(u => isVideo(u));
+    const pdfUrls = mediaUrls.filter(u => isPdf(u));
+    const imageUrls = mediaUrls.filter(u => !isVideo(u) && !isPdf(u));
 
     // A failed media upload FAILS the post (the error is explained to the person, lib/publishError.ts): publishing the caption alone
-    // would put a post without its video or pictures on a company's page, and the run would be marked done.
+    // would put a post without its video or pictures on a company's page, and the run would be marked done. Nothing was posted, so a retry is safe.
+    if (mediaUrls.length > 0 && !storageAdapter) throw new Error("LinkedIn media upload is unavailable: storage is not configured.");
     if (storageAdapter && pdfUrls.length > 0) {
-      const documentUrn = await uploadDocument(token, author, await storageAdapter.getBuffer(pdfUrls[0]));
+      const buffer = await storageAdapter.getBuffer(pdfUrls[0]);
+      if (buffer.length > DOC_MAX_BYTES) throw new Error("The PDF is larger than LinkedIn's 100 MB limit. Make it smaller and try again.");
+      const documentUrn = await uploadDocument(token, author, buffer);
       mediaContent = { media: { id: documentUrn, title: decodeURIComponent(pdfUrls[0].split(/[?#]/)[0].split("/").pop() ?? "document.pdf") } };
     } else if (storageAdapter && videoUrls.length > 0) {
       const buffer = await storageAdapter.getBuffer(videoUrls[0]);
@@ -291,11 +378,22 @@ export const linkedinAdapter: PlatformAdapter = {
       ...(mediaContent ? { content: mediaContent } : {}),
     };
 
-    const res = await liRequest("POST", "/rest/posts", token, postBody);
-    if (!res.ok) throw new PublishError("LinkedIn post failed", await res.text(), res.status);
+    // The runner writes its "request about to be sent" marker here. A throw means nothing was sent (a definitive failure).
+    await hooks?.beforePublish?.();
 
-    // /rest/posts returns 201 with no body; URN is in X-RestLi-Id header
-    const postUrn = res.headers.get("x-restli-id") ?? res.headers.get("X-RestLi-Id") ?? "unknown";
+    // Never retried here: a network error or 5xx after LinkedIn may have created the post, and a second POST would duplicate it.
+    let res: Response;
+    try {
+      res = await liRequest("POST", "/rest/posts", token, postBody);
+    } catch (err) {
+      throw new PublishOutcomeUnknown("LinkedIn post request did not complete", undefined, err);
+    }
+    if (res.status === 408 || res.status >= 500) throw new PublishOutcomeUnknown(`LinkedIn answered ${res.status}`, res.status);
+    if (!res.ok) throw new PublishError("LinkedIn post failed", await res.text().catch(() => ""), res.status);
+
+    // /rest/posts returns 201 with no body; URN is in X-RestLi-Id header. Without a valid one the post may exist but we cannot name it.
+    const postUrn = res.headers.get("x-restli-id") ?? "";
+    if (!POST_URN.test(postUrn)) throw new PublishOutcomeUnknown("LinkedIn accepted the post but returned no valid id", res.status);
     return { platformPostId: postUrn, replyContext: { postUrn } as LinkedInReplyContext };
   },
 

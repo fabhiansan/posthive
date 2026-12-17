@@ -14,9 +14,23 @@ import * as Sentry from "@sentry/node";
 import { Worker } from "bullmq";
 import { prisma } from "./prisma.js";
 import { type PostJobPayload } from "./queue.js";
-import { runJob } from "../runner/jobRunner.js";
+import { runJob, settleInterrupted } from "../runner/jobRunner.js";
 
 const connection = { url: process.env.REDIS_URL! };
+
+/** One transaction: the post leaves "running" only together with its interrupted and pending targets being settled. A failure inside rolls
+ *  all of it back, so the post stays running and the stuck-job cron recovers it (never a failed post with posting/pending targets). */
+async function failAbandonedRun(postJobId: string): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const failed = await tx.postJob.updateMany({ where: { id: postJobId, status: "running" }, data: { status: "failed" } });
+    if (failed.count !== 1) return;
+    await settleInterrupted(tx, { postJobId });
+    await tx.postJobTarget.updateMany({
+      where: { postJobId, status: "pending" },
+      data: { status: "post_failed", error: "Something went wrong on our side before this post was sent, so nothing was published. Send it again." },
+    });
+  });
+}
 
 export function startWorker(): void {
   const worker = new Worker<PostJobPayload>(
@@ -45,11 +59,12 @@ export function startWorker(): void {
       try {
         await runJob(postJob);
       } catch (err) {
-        // runJob threw before it could update PostJob status — mark it failed
         console.error(`[worker] runJob threw for PostJob ${postJobId}:`, err);
         Sentry.captureException(err, { tags: { component: "worker" }, extra: { postJobId } });
-        await prisma.postJob.update({ where: { id: postJobId }, data: { status: "failed" } }).catch(() => {});
-        throw err; // re-throw so BullMQ retries
+        // Only a run that holds the claim (running) may fail the post. One that threw before claiming leaves it pending, so the BullMQ
+        // retry still runs it; a run that lost the claim touches nothing.
+        await failAbandonedRun(postJobId).catch((e) => console.error(`[worker] could not settle PostJob ${postJobId}:`, e));
+        throw err;
       }
     },
     {

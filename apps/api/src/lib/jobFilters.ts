@@ -9,7 +9,7 @@ export const STATUS_GROUPS = {
   draft: ["draft"],
   pending: ["pending", "running"],
   done: ["done", "comment_done", "post_done"],
-  failed: ["failed", "post_failed", "comment_failed"],
+  failed: ["failed", "post_failed", "comment_failed", "post_unknown"],
 } as const;
 
 /** Prisma where-fragment for one filter, or null when the filter is unknown. */
