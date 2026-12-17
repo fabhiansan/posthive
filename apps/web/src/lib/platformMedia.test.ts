@@ -3,12 +3,12 @@ import { describe, expect, it } from "vitest";
 import { platformMediaProblems, ratioProblems } from "./platformMedia";
 
 describe("platformMediaProblems (the editor's copy of the server rule)", () => {
-  it("Instagram: a transparent PNG, a WEBP, a GIF and a WEBM are named by file; JPEG, MP4 and MOV pass", () => {
-    expect(platformMediaProblems(["/uploads/a.jpg", "/uploads/v.mp4", "/uploads/w.mov"], ["instagram"])).toEqual([]);
-    expect(platformMediaProblems(["/uploads/a.jpg", "/uploads/b.png"], ["instagram"])).toEqual([
-      "Instagram takes JPEG pictures only. File 2 is a PNG with a transparent background: export it as JPG and upload it again.",
+  it("Instagram: JPEG, PNG, WEBP, MP4 and MOV pass (the server makes the JPEG); a GIF and a WEBM are named by file", () => {
+    expect(platformMediaProblems(["/uploads/a.jpg", "/uploads/b.png", "/uploads/c.webp", "/uploads/v.mp4", "/uploads/w.mov"], ["instagram"])).toEqual([]);
+    expect(platformMediaProblems(["/uploads/a.jpg", "/uploads/b.gif"], ["instagram"])).toEqual([
+      "Instagram takes still pictures only. File 2 is a GIF: export it as JPG or PNG and upload it again.",
     ]);
-    expect(platformMediaProblems(["/uploads/a.webp", "/uploads/b.gif", "/uploads/c.webm"], ["instagram"])).toHaveLength(3);
+    expect(platformMediaProblems(["/uploads/c.webm"], ["instagram"])).toHaveLength(1);
   });
 
   it("Instagram: an approved Canvas design is left to its own warning", () => {

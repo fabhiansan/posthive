@@ -8,11 +8,14 @@ export interface Plan {
   maxPostsPerMonth: number | null;        // null = unlimited
   allowReels: boolean;                    // Instagram Reels & Stories
   allowOverrides: boolean;                // per-platform text/comment overrides
-  maxImagesPerPost: number;               // max carousel images per post
+  maxImagesPerPost: number;               // max files per post (MAX_POST_FILES for every plan but cancelled)
   allowTwitter: boolean;                  // X/Twitter posting (Pro & Team only)
   maxTwitterPostsPerMonth: number | null; // null = unlimited; 0 = blocked
   dodoProductId: string;
 }
+
+/** Most files one post takes, for every plan: an Instagram carousel is 20 (Meta, IG Content Publishing), so the platform sets the limit, not the plan. */
+export const MAX_POST_FILES = 20;
 
 export const PLANS: Record<PlanId, Plan> = {
   trialing: {
@@ -23,7 +26,7 @@ export const PLANS: Record<PlanId, Plan> = {
     maxPostsPerMonth: 30,
     allowReels: true,
     allowOverrides: true,
-    maxImagesPerPost: 4,
+    maxImagesPerPost: MAX_POST_FILES,
     allowTwitter: false,
     maxTwitterPostsPerMonth: 0,
     dodoProductId: "",
@@ -36,7 +39,7 @@ export const PLANS: Record<PlanId, Plan> = {
     maxPostsPerMonth: 400,
     allowReels: true,
     allowOverrides: true,
-    maxImagesPerPost: 4,
+    maxImagesPerPost: MAX_POST_FILES,
     allowTwitter: false,
     maxTwitterPostsPerMonth: 0,
     dodoProductId: process.env.DODO_PRODUCT_CREATOR ?? "",
@@ -49,7 +52,7 @@ export const PLANS: Record<PlanId, Plan> = {
     maxPostsPerMonth: null,
     allowReels: true,
     allowOverrides: true,
-    maxImagesPerPost: 10,
+    maxImagesPerPost: MAX_POST_FILES,
     allowTwitter: true,
     maxTwitterPostsPerMonth: 100,
     dodoProductId: process.env.DODO_PRODUCT_PRO ?? "",
@@ -62,7 +65,7 @@ export const PLANS: Record<PlanId, Plan> = {
     maxPostsPerMonth: null,
     allowReels: true,
     allowOverrides: true,
-    maxImagesPerPost: 10,
+    maxImagesPerPost: MAX_POST_FILES,
     allowTwitter: true,
     maxTwitterPostsPerMonth: 100,
     dodoProductId: process.env.DODO_PRODUCT_TEAM ?? "",

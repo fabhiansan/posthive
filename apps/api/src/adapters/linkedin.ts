@@ -206,6 +206,7 @@ async function uploadVideo(
 // A PDF is posted as a document (the Studio's LinkedIn carousel is one PDF, a page per slide): register the upload, PUT the file to the
 // address LinkedIn answers with, and the post carries the document's URN (Documents API: 100 MB, 300 pages).
 const DOC_MAX_BYTES = 100 * 1024 * 1024; // LinkedIn Documents API limits
+const MAX_LI_IMAGES = 9; // pictures in one multi-image post
 const DOC_MAX_PAGES = 300;
 const DOC_POLL_FIRST_MS = 1_000;
 const DOC_POLL_MAX_MS = 5_000;
@@ -351,8 +352,10 @@ export const linkedinAdapter: PlatformAdapter = {
       const videoUrn = await uploadVideo(token, author, buffer);
       mediaContent = { media: { id: videoUrn } };
     } else if (storageAdapter && imageUrls.length > 0) {
+      // LinkedIn takes nine pictures in one post. A carousel can have 20 slides: the rest is never dropped without a word.
+      if (imageUrls.length > MAX_LI_IMAGES) throw new Error(`LinkedIn takes ${MAX_LI_IMAGES} pictures in one post, and this post has ${imageUrls.length}. Remove some, or untick LinkedIn.`);
       const imageUrns = await Promise.all(
-        imageUrls.slice(0, 9).map(async (url) => {
+        imageUrls.map(async (url) => {
           const buffer = await storageAdapter!.getBuffer(url);
           const ext = url.split(".").pop()?.toLowerCase() ?? "jpg";
           const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";

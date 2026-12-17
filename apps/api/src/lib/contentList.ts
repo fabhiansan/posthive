@@ -244,7 +244,7 @@ export function toDetail(job: DetailRecord): PostDetail {
     caption: caption.slice(0, CAPTION_MAX),
     captionLength: caption.length,
     commentText: job.commentText,
-    media: images(previewFiles(content, artifactsOf(previewSubmission(job)?.artifacts))).slice(0, 10),
+    media: images(previewFiles(content, artifactsOf(previewSubmission(job)?.artifacts))).slice(0, 20),
     reviewNote: job.reviewNote,
     source: importSourceOf(content),
     activity: activityOf(job, content),

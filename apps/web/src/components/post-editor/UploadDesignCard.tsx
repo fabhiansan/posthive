@@ -11,7 +11,7 @@ import { apiFetch, assetUrl } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { DesignExport } from "@/lib/designExport";
 import { designImageProblems, pruneDesigns, type PostDesign } from "@/lib/designImage";
-import { IMAGE_TYPES, MAX_FILES, MAX_IMAGE_MB, MAX_VIDEO_MB, VIDEO_TYPES, designLinkProblem, isVideoUrl, mediaFileProblem, readVideoSeconds, videoLengthProblem, type PostFormat } from "@/lib/post-editor";
+import { IG_MAX_MB, IMAGE_TYPES, MAX_FILES, MAX_IMAGE_MB, MAX_VIDEO_MB, VIDEO_TYPES, designLinkProblem, isVideoUrl, mediaFileProblem, readVideoSeconds, videoLengthProblem, type PostFormat } from "@/lib/post-editor";
 import { platformMediaProblems, ratioProblems, type PictureSize } from "@/lib/platformMedia";
 import { DESIGN_DISCLOSURE } from "./ApprovedDesignPicker";
 
@@ -48,10 +48,15 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
   const [detaching, setDetaching] = useState(false);
   // the size of each uploaded picture, read from the picture once it has loaded (the server never opens a file when it checks a post)
   const [sizes, setSizes] = useState<Record<string, { width: number; height: number }>>({});
+  // JPEGs over what Instagram takes (8 MB), by address: the size of a file is only known here, while it is chosen
+  const [heavy, setHeavy] = useState<Record<string, string>>({});
   const designUrls = new Set(canvasDesigns.map((d) => d.mediaUrl));
   const designProblems = designImageProblems(canvasDesigns, platforms);
-  // what a channel cannot take among the files (a transparent PNG on Instagram, a video on LinkedIn); the server refuses the same
-  const fileProblems = platformMediaProblems(mediaUrls, platforms, designUrls);
+  // what a channel cannot take among the files (a GIF on Instagram, a video with pictures on LinkedIn); the server refuses the same
+  const fileProblems = [
+    ...platformMediaProblems(mediaUrls, platforms, designUrls),
+    ...(platforms.includes("instagram") ? mediaUrls.flatMap((u) => (heavy[u] ? [`${heavy[u]} is over ${IG_MAX_MB} MB. Instagram takes pictures up to ${IG_MAX_MB} MB: export it smaller, or untick Instagram.`] : [])) : []),
+  ];
   // 4:5 is the size designs are made at for Instagram and LinkedIn: a warning, never a block
   const ratioWarnings = ratioProblems(
     mediaUrls.map((url, i): PictureSize | null => (!sizes[url] ? null : { n: i + 1, ...sizes[url] })),
@@ -92,8 +97,10 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
       try {
         const body = new FormData();
         body.append("file", file);
-        const { url } = await apiFetch<{ url: string }>("/upload", { method: "POST", body });
+        const { url } = await apiFetch<{ url: string }>("/upload?keep=1", { method: "POST", body });
         added.push(url);
+        // a PNG or WEBP becomes a smaller JPEG when it goes out; a JPEG is sent as it is, so only it can be too heavy
+        if (file.type === "image/jpeg" && file.size > IG_MAX_MB * 1_000_000) setHeavy((prev) => ({ ...prev, [url]: file.name }));
       } catch (e) {
         found.push(`${file.name}: ${e instanceof Error && e.message ? e.message : "the upload failed."}`);
       }
@@ -119,7 +126,7 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
     <Card className="gap-4 border-0 p-5" role="region" aria-labelledby="upload-heading">
       <div className="flex items-baseline justify-between gap-3">
         <h2 id="upload-heading" className="type-body-sb-m text-fg">C · Upload design</h2>
-        <p className="min-w-0 truncate text-right type-body-r-xs text-muted">PNG, JPG or a video · works with or without a template</p>
+        <p className="min-w-0 truncate text-right type-body-r-xs text-muted">PNG, JPG, WEBP or a video · works with or without a template</p>
       </div>
 
       <div
@@ -131,7 +138,7 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
         {working ? <Spinner label="Uploading" /> : <CloudUploadIcon aria-hidden="true" className="size-7 text-neutral-500" />}
         <p className="type-body-sb-s text-fg">{working ? "Uploading…" : "Drag & drop your finished design here"}</p>
         <p className="type-body-r-xs text-muted">
-          PNG or JPG up to {MAX_IMAGE_MB} MB · MP4 or MOV up to {MAX_VIDEO_MB} MB · {single ? "one file" : "carousel = one file per slide"}
+          PNG, JPG or WEBP up to {MAX_IMAGE_MB} MB · MP4 or MOV up to {MAX_VIDEO_MB} MB · {single ? "one file" : "carousel = one file per slide"}
         </p>
         <div className="flex flex-wrap justify-center gap-2">
           <Button variant="secondary" size="sm" disabled={disabled || working} onClick={() => input.current?.click()}>Browse files</Button>

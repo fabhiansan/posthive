@@ -210,16 +210,18 @@ function isVideoUrl(url: string): boolean {
   return /\.(mp4|mov|quicktime)(\?|$)/i.test(url);
 }
 
-// Instagram publishes JPEG pictures only (Meta, IG User Media), and the Studio draws PNG. A plain (Path B) PNG is published as a JPEG
-// COPY made here: the file the person uploaded is never touched. Nothing owns a copy (no Upload row), so no cleanup would ever find it:
+// Instagram publishes JPEG pictures only (Meta, IG User Media), and the Studio draws PNG. A plain (Path B) PNG or WEBP (what a person
+// uploads) is published as a JPEG COPY made here: the file the person uploaded is never touched. Nothing owns a copy (no Upload row), so no cleanup would ever find it:
 // createPost deletes the copies it made when it is done, whether the post went out or not. An approved (Path A) PNG is different: its
 // derived JPEG is content-addressed (approvedImageUrl) and kept so a retry reuses it; it is never in `copies`.
-const isPng = (url: string): boolean => /\.png(\?|$)/i.test(url);
+const needsJpeg = (url: string): boolean => /\.(png|webp)(\?|$)/i.test(url);
 
-async function asJpeg(url: string, publicUrl: string, copies: string[]): Promise<string> {
-  if (!storageAdapter || !isPng(url)) return publicUrl;
+async function asJpeg(url: string, publicUrl: string, copies: string[], n: number): Promise<string> {
+  if (!storageAdapter || !needsJpeg(url)) return publicUrl;
   // flatten: a JPEG has no transparency, so what was transparent becomes white (instead of black)
   const jpeg = await sharp(await storageAdapter.getBuffer(url)).flatten({ background: "#ffffff" }).jpeg({ quality: 92 }).toBuffer();
+  // uploads are kept as they were sent (up to 10 MB), so the JPEG can be over what Instagram takes: say which file, before Meta is asked
+  if (jpeg.length > MAX_IMAGE_BYTES) throw new Error(`File ${n} is over 8 MB once it is a JPEG, which is more than Instagram takes. Export it smaller and upload it again.`);
   const copy = await storageAdapter.upload(jpeg, "image/jpeg");
   copies.push(copy);
   return publicMediaUrl(copy);
@@ -241,7 +243,7 @@ async function publish(account: Account, { text, mediaUrls, media, altTexts, med
     if (media?.kind === "image_set") {
       for (const url of media.urls) absoluteUrls.push(await approvedImageUrl(url));
     } else {
-      for (const url of mediaUrls ?? []) absoluteUrls.push(await asJpeg(url, publicMediaUrl(url), copies));
+      for (const [i, url] of (mediaUrls ?? []).entries()) absoluteUrls.push(await asJpeg(url, publicMediaUrl(url), copies, i + 1));
     }
 
     // One video on its own is a Reel, whatever was asked: Meta's IG User Media reference lists only CAROUSEL, REELS and STORIES, and

@@ -536,6 +536,40 @@ describe("a plain post with a PNG (the Studio draws PNG)", () => {
     expect(paramsOf(mediaCalls()[0]!)).toMatchObject({ image_url: "https://pub.example/auth/uploads/copy1.jpg" });
   });
 
+  it("a WEBP is published as a JPEG copy too, and its copy is deleted afterwards (the upload keeps the file as it was sent)", async () => {
+    const deleted: string[] = [];
+    const webp = await sharp({ create: { width: 40, height: 50, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).webp().toBuffer();
+    const s = copyStorage(deleted, async () => webp);
+    setInstagramStorage(s as never);
+    await create({ text: "", mediaUrls: ["/uploads/clear.webp?v=1"], mediaType: "post" });
+    expect(s.uploaded).toHaveLength(1);
+    expect((await sharp(s.uploaded[0]!.bytes).metadata()).format).toBe("jpeg");
+    const { data } = await sharp(s.uploaded[0]!.bytes).raw().toBuffer({ resolveWithObject: true });
+    expect([...data.subarray(0, 3)].every((v) => v > 240)).toBe(true); // the transparent background is white
+    expect(paramsOf(mediaCalls()[0]!)).toMatchObject({ image_url: "https://pub.example/auth/uploads/copy1.jpg" });
+    expect(deleted).toEqual(["/uploads/copy1.jpg"]);
+  });
+
+  it("a mixed carousel (PNG, JPEG, WEBP) keeps its order and converts only what is not a JPEG", async () => {
+    const webp = await sharp({ create: { width: 40, height: 50, channels: 3, background: "#3366cc" } }).webp().toBuffer();
+    const s = copyStorage([], async () => webp);
+    setInstagramStorage(s as never);
+    await create({ text: "", mediaUrls: ["/uploads/1.png", "/uploads/2.jpg", "/uploads/3.webp"], mediaType: "post" });
+    const [one, two, three, carousel] = mediaCalls().map(paramsOf);
+    expect([one!.image_url, two!.image_url, three!.image_url]).toEqual(["https://pub.example/auth/uploads/copy1.jpg", "https://pub.example/auth/uploads/2.jpg", "https://pub.example/auth/uploads/copy2.jpg"]);
+    expect(carousel!.children).toBe("container-1,container-2,container-3");
+  });
+
+  it("a picture that is over 8 MB once it is a JPEG is refused before Meta is asked anything, saying which file (the upload no longer shrinks it)", async () => {
+    // noise does not compress: a big random picture stays over 8 MB as a JPEG
+    const noise = await sharp({ create: { width: 4000, height: 4000, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 120 } } }).png({ compressionLevel: 0 }).toBuffer();
+    const s = copyStorage([], async () => noise);
+    setInstagramStorage(s as never);
+    await expect(create({ text: "", mediaUrls: ["/uploads/a.jpg", "/uploads/huge.png"], mediaType: "post" })).rejects.toThrow(/File 2 .*8 MB/);
+    expect(mediaCalls()).toHaveLength(0);
+    expect(s.uploaded).toHaveLength(0); // nothing was stored: it was refused before the copy
+  }, 60_000);
+
   it("a JPEG goes out as it is, with nothing uploaded", async () => {
     const upload = vi.fn();
     setInstagramStorage({ getBuffer: async () => Buffer.alloc(0), upload } as never);

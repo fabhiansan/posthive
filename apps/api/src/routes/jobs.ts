@@ -10,7 +10,7 @@ import { schedulePostJob, postJobQueue } from "../lib/queue.js";
 import { withAuth, getUser, getWorkspaceId, getWorkspaceRole, isManageRole, requireManageRole, isContentEditorRole, getWorkspaceAccess, requireContentEditorRole, isDraftVisibleTo, isContentRole, jobVisibilityWhere, CONTENT_EDITOR_FORBIDDEN, CONTENT_ROLE_FORBIDDEN, MANAGE_FORBIDDEN_MSG, ACCESS_COOKIE_NAME } from "../lib/auth/withAuth.js";
 import { authProvider } from "../lib/auth/index.js";
 import { enforcePlan } from "../lib/enforcePlan.js";
-import { getPlan } from "../lib/plans.js";
+import { MAX_POST_FILES, getPlan } from "../lib/plans.js";
 import type { StorageAdapter } from "../lib/storage.js";
 import { adapters } from "../adapters/index.js";
 import { NO_COMMENT_PLATFORMS } from "../adapters/types.js";
@@ -125,7 +125,7 @@ const createJobBody = z.object({
   draft: z.boolean().default(false),
   content: z.object({
     text: z.string().default(""),
-    mediaUrls: z.array(z.string()).max(10).default([]),
+    mediaUrls: z.array(z.string()).max(MAX_POST_FILES).default([]),
     altTexts: z.array(z.string()).optional(),
     mediaType: z.enum(["post", "reel", "story"]).optional(),
     youtubeType: z.enum(["short", "video"]).optional(),
@@ -264,7 +264,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       const planCfg = getPlan(ws?.plan ?? "cancelled");
       if (content.mediaUrls.length > planCfg.maxImagesPerPost) {
         return reply.status(402).send({
-          error: `Your ${planCfg.name} plan allows up to ${planCfg.maxImagesPerPost} images per post. Upgrade to Pro for up to 10.`,
+          error: `Your ${planCfg.name} plan does not allow posts with ${planCfg.maxImagesPerPost === 0 ? "files" : `more than ${planCfg.maxImagesPerPost} files`}.`,
           code: "PLAN_LIMIT",
           upgradeRequired: true,
         });
@@ -519,7 +519,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       title: z.string().max(200).optional(),
       text: z.string().optional(),
       commentText: z.string().optional(),
-      mediaUrls: z.array(z.string()).max(10).optional(),
+      mediaUrls: z.array(z.string()).max(MAX_POST_FILES).optional(),
       mediaType: z.enum(["post", "reel", "story"]).optional(),
       youtubeType: z.enum(["short", "video"]).optional(),
       youtubeVideoMode: z.enum(["upload", "url"]).optional(),

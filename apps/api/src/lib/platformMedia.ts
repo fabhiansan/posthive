@@ -4,8 +4,9 @@
 // fails the post with the sentence before the platform is called.
 //
 // Each rule has a source:
-//  - Instagram: pictures are JPEG only; Reels and carousel videos are MOV or MP4 (Meta, IG User Media reference). Lilt turns every
-//    upload into JPEG except a picture with a transparent background (kept PNG, or WEBP when that PNG is too big) and a GIF.
+//  - Instagram: pictures are JPEG only; Reels and carousel videos are MOV or MP4 (Meta, IG User Media reference). A person may upload
+//    PNG, JPG or WEBP: the adapter makes the JPEG when it publishes (a transparent background becomes white), so only a GIF (it
+//    moves) is refused here.
 //  - LinkedIn: the adapter uploads the FIRST video of a post and ignores every other file (adapters/linkedin.ts, createPost), so a
 //    video is fine on its own, and anything more would be dropped without a word.
 // The ratio of a picture and the length of a video are not known from an address: the editor reads them from the file.
@@ -15,11 +16,7 @@ import { asContent, designImageProblems, designsOfContent, isCanvasDesignUploadP
 const extensionOf = (url: string): string | null => url.split(/[?#]/)[0].match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase() ?? null;
 const VIDEO = new Set(["mp4", "mov", "m4v", "webm"]);
 const IG_VIDEO = new Set(["mp4", "mov"]);
-const IG_NOT_JPEG: Record<string, string> = {
-  png: "a PNG with a transparent background",
-  webp: "a WEBP (a picture with a transparent background)",
-  gif: "a GIF",
-};
+const IG_REFUSED_PICTURE: Record<string, string> = { gif: "a GIF" };
 
 /** One plain sentence per problem: which file, and what to do. Empty = nothing known to be wrong. */
 export function platformMediaProblems(content: unknown, platforms: Iterable<string>): string[] {
@@ -34,7 +31,7 @@ export function platformMediaProblems(content: unknown, platforms: Iterable<stri
     if (platform === "instagram") {
       for (const f of files) {
         if (f.design || f.ext === null) continue;
-        if (IG_NOT_JPEG[f.ext]) problems.push(`Instagram takes JPEG pictures only. File ${f.n} is ${IG_NOT_JPEG[f.ext]}: export it as JPG and upload it again.`);
+        if (IG_REFUSED_PICTURE[f.ext]) problems.push(`Instagram takes still pictures only. File ${f.n} is ${IG_REFUSED_PICTURE[f.ext]}: export it as JPG or PNG and upload it again.`);
         else if (VIDEO.has(f.ext) && !IG_VIDEO.has(f.ext)) problems.push(`Instagram takes MP4 or MOV videos only. File ${f.n} is a ${f.ext.toUpperCase()}: export it as MP4 and upload it again.`);
       }
       if (parsed.mediaType === "reel" && !files.some((f) => f.ext !== null && VIDEO.has(f.ext))) problems.push("A Reel needs a video. Upload an MP4 or MOV, or post the pictures as a regular post.");

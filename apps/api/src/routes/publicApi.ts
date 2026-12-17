@@ -20,6 +20,7 @@ import { mediaProblems } from "../lib/platformMedia.js";
 import { deletionRows, notify } from "../lib/notifications.js";
 import { editEntry, logActivity } from "../lib/postActivity.js";
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
+import { MAX_POST_FILES } from "../lib/plans.js";
 
 const preHandler = [withApiKey];
 
@@ -92,11 +93,11 @@ export async function publicApiRoutes(
       return reply.status(400).send({ error: "accountIds must be a non-empty array" });
     if (body.accountIds.length > 50)
       return reply.status(400).send({ error: "accountIds must contain at most 50 accounts" });
-    if (body.images && (!Array.isArray(body.images) || body.images.length > 10))
-      return reply.status(400).send({ error: "images must be an array of at most 10 URLs" });
+    if (body.images && (!Array.isArray(body.images) || body.images.length > MAX_POST_FILES))
+      return reply.status(400).send({ error: `images must be an array of at most ${MAX_POST_FILES} URLs` });
     // Only files uploaded through POST /api/v1/upload by this key's owner may be attached (the docs: "Image URLs from POST /upload")
     const images = body.images === undefined ? undefined : mediaUrlList(body.images);
-    if (images === null) return reply.status(400).send({ error: "images must be an array of at most 10 URLs" });
+    if (images === null) return reply.status(400).send({ error: `images must be an array of at most ${MAX_POST_FILES} URLs` });
     const metadataProblem = canvasDesignMetadataProblem({ mediaUrls: images ?? [] });
     if (metadataProblem) return reply.status(400).send({ error: metadataProblem, code: "DESIGN_METADATA_REQUIRED" });
 

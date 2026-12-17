@@ -20,7 +20,18 @@ vi.mock("@/lib/post-editor", async () => {
   return { ...real, readVideoSeconds: async () => h.seconds };
 });
 
+import { apiFetch } from "@/lib/api";
+import { useState } from "react";
 import { UploadDesignCard } from "./UploadDesignCard";
+
+/** The card with the post's files kept like the editor keeps them: what onMedia reports is what the card is given next. */
+function Stateful({ platforms }: { platforms: string[] }) {
+  const [urls, setUrls] = useState<string[]>([]);
+  return (
+    <UploadDesignCard format="carousel" mediaUrls={urls} canvasDesigns={[]} platforms={platforms} designFigmaUrl="" designExport={null}
+      onMedia={(p) => setUrls(p.mediaUrls ?? [])} onFigma={() => {}} onDetachExport={async () => {}} onBusy={() => {}} />
+  );
+}
 
 const onMedia = vi.fn();
 const card = (props: Partial<Parameters<typeof UploadDesignCard>[0]> = {}) =>
@@ -40,9 +51,49 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("Card C: a video for Instagram", () => {
-  it("the picker takes MP4 and MOV next to PNG and JPG", () => {
+  it("the picker takes MP4 and MOV next to PNG, JPG and WEBP", () => {
     card();
-    expect(screen.getByLabelText("Choose design files").getAttribute("accept")).toBe("image/png,image/jpeg,video/mp4,video/quicktime");
+    expect(screen.getByLabelText("Choose design files").getAttribute("accept")).toBe("image/png,image/jpeg,image/webp,video/mp4,video/quicktime");
+  });
+
+  it("a picture is uploaded as it is (?keep=1): the server never shrinks or re-encodes it, so a PNG never turns into a WEBP", async () => {
+    card({ format: "carousel" });
+    await choose(file("slide.png", "image/png"));
+    await waitFor(() => expect(onMedia).toHaveBeenCalled());
+    expect(vi.mocked(apiFetch).mock.calls[0]![0]).toBe("/upload?keep=1");
+  });
+
+  it("a JPEG over 8 MB on a post for Instagram is still uploaded, with a warning naming the file (Meta refuses it)", async () => {
+    render(<Stateful platforms={["instagram"]} />);
+    await choose(file("heavy.jpg", "image/jpeg", 8_000_001));
+    expect(await screen.findByText("heavy.jpg is over 8 MB. Instagram takes pictures up to 8 MB: export it smaller, or untick Instagram.")).toBeTruthy();
+    await waitFor(() => expect(h.uploads).toEqual(["heavy.jpg"]));
+  });
+
+  it("a PNG over 8 MB is not warned about (it becomes a smaller JPEG), nor is a big JPEG when Instagram is not picked", async () => {
+    render(<Stateful platforms={["instagram"]} />);
+    await choose(file("big.png", "image/png", 9_000_000));
+    await waitFor(() => expect(h.uploads).toEqual(["big.png"]));
+    expect(screen.queryByText(/is over 8 MB/)).toBeNull();
+    cleanup();
+    render(<Stateful platforms={["linkedin"]} />);
+    await choose(file("big.jpg", "image/jpeg", 9_000_000));
+    await waitFor(() => expect(h.uploads).toContain("big.jpg"));
+    expect(screen.queryByText(/is over 8 MB/)).toBeNull();
+  });
+
+  it("a WEBP picture is accepted and uploaded", async () => {
+    card({ format: "carousel" });
+    await choose(file("slide.webp", "image/webp"));
+    await waitFor(() => expect(onMedia).toHaveBeenCalledWith({ mediaUrls: ["/uploads/u1.webp"], canvasDesigns: [] }));
+  });
+
+  it("a carousel takes 20 files: with 19 there, only the first of three new ones fits, and the message says 20", async () => {
+    const there = Array.from({ length: 19 }, (_, i) => `/uploads/s${i}.jpg`);
+    card({ format: "carousel", mediaUrls: there });
+    await userEvent.upload(screen.getByLabelText("Choose design files"), [file("a.jpg", "image/jpeg"), file("b.jpg", "image/jpeg"), file("c.jpg", "image/jpeg")], { applyAccept: false });
+    expect(await screen.findByText("A post takes 20 files at most. Only the first 1 are used.")).toBeTruthy();
+    await waitFor(() => expect(h.uploads).toEqual(["a.jpg"]));
   });
 
   it("uploads an MP4 of 30 seconds, and on a single post it replaces the picture that was there", async () => {
@@ -66,7 +117,7 @@ describe("Card C: a video for Instagram", () => {
     await choose(file("big.mov", "video/quicktime", 100_000_001));
     expect(await screen.findByText("big.mov is over 100 MB.")).toBeTruthy();
     await choose(file("clip.webm", "video/webm"));
-    expect(await screen.findByText("clip.webm is not a PNG, JPG, MP4 or MOV file.")).toBeTruthy();
+    expect(await screen.findByText("clip.webm is not a PNG, JPG, WEBP, MP4 or MOV file.")).toBeTruthy();
     expect(h.uploads).toEqual([]);
   });
 
@@ -78,9 +129,12 @@ describe("Card C: a video for Instagram", () => {
 });
 
 describe("Card C: what a channel cannot take", () => {
-  it("Instagram: a transparent PNG is named by its number, with what to do", () => {
-    card({ format: "carousel", mediaUrls: ["/uploads/a.jpg", "/uploads/b.png"] });
-    expect(screen.getByText("Instagram takes JPEG pictures only. File 2 is a PNG with a transparent background: export it as JPG and upload it again.")).toBeTruthy();
+  it("Instagram: a PNG or a WEBP gives no warning (the server makes the JPEG); a GIF is named by its number, with what to do", () => {
+    const { unmount } = card({ format: "carousel", mediaUrls: ["/uploads/a.jpg", "/uploads/b.png", "/uploads/c.webp"] });
+    expect(screen.queryByText(/can't go to every channel/)).toBeNull();
+    unmount();
+    card({ format: "carousel", mediaUrls: ["/uploads/a.jpg", "/uploads/b.gif"] });
+    expect(screen.getByText("Instagram takes still pictures only. File 2 is a GIF: export it as JPG or PNG and upload it again.")).toBeTruthy();
   });
 
   it("LinkedIn: a video with pictures is refused; one video on its own, or no problem, gives no warning", () => {

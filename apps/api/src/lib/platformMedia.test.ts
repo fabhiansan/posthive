@@ -6,20 +6,14 @@ import { mediaProblems, platformMediaProblems } from "./platformMedia.js";
 const post = (mediaUrls: string[], extra: Record<string, unknown> = {}) => ({ mediaUrls, ...extra });
 
 describe("Instagram", () => {
-  it("takes a JPEG picture and an MP4 or MOV video", () => {
-    expect(platformMediaProblems(post(["/uploads/a.jpg", "/uploads/b.jpeg", "/uploads/v.mp4", "/uploads/w.mov"]), ["instagram"])).toEqual([]);
+  it("takes a JPEG, a PNG and a WEBP picture, and an MP4 or MOV video (the server turns pictures into JPEG when it publishes)", () => {
+    expect(platformMediaProblems(post(["/uploads/a.jpg", "/uploads/b.jpeg", "/uploads/c.png", "/uploads/d.webp?x=1", "/uploads/v.mp4", "/uploads/w.mov"]), ["instagram"])).toEqual([]);
   });
 
-  it("refuses a transparent PNG (Lilt keeps those as PNG), naming the file and what to do", () => {
-    const [p] = platformMediaProblems(post(["/uploads/a.jpg", "/uploads/b.png"]), ["instagram"]);
-    expect(p).toMatch(/Instagram takes JPEG pictures only/);
-    expect(p).toMatch(/File 2 is a PNG with a transparent background/);
-    expect(p).toMatch(/export it as JPG/i);
-  });
-
-  it("refuses a WEBP (a large transparent PNG becomes one) and a GIF", () => {
-    expect(platformMediaProblems(post(["/uploads/a.webp?x=1"]), ["instagram"])[0]).toMatch(/File 1 is a WEBP/);
-    expect(platformMediaProblems(post(["/uploads/a.gif"]), ["instagram"])[0]).toMatch(/File 1 is a GIF/);
+  it("refuses a GIF (it moves, and Instagram takes still pictures), naming the file and what to do", () => {
+    const [p] = platformMediaProblems(post(["/uploads/a.jpg", "/uploads/b.gif"]), ["instagram"]);
+    expect(p).toMatch(/File 2 is a GIF/);
+    expect(p).toMatch(/export it as JPG or PNG/i);
   });
 
   it("refuses a WEBM video", () => {
@@ -65,10 +59,10 @@ describe("any post", () => {
     expect(platformMediaProblems(post(["/uploads/a.png", "/uploads/v.webm"]), ["mastodon", "bluesky"])).toEqual([]);
     expect(platformMediaProblems(post([]), ["instagram", "linkedin"])).toEqual([]);
     expect(platformMediaProblems("not json", ["instagram"])).toEqual([]);
-    expect(platformMediaProblems(JSON.stringify(post(["/uploads/a.png"])), ["instagram"])).toHaveLength(1);
+    expect(platformMediaProblems(JSON.stringify(post(["/uploads/a.gif"])), ["instagram"])).toHaveLength(1);
   });
 
   it("each channel once, even when it is picked twice", () => {
-    expect(platformMediaProblems(post(["/uploads/a.png", "/uploads/v.mp4"]), ["instagram", "instagram", "linkedin"])).toHaveLength(2);
+    expect(platformMediaProblems(post(["/uploads/a.gif", "/uploads/v.mp4"]), ["instagram", "instagram", "linkedin"])).toHaveLength(2);
   });
 });

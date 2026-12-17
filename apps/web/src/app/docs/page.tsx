@@ -621,7 +621,7 @@ GOOGLE_REDIRECT_URI="https://your-domain.com/auth/google/callback"`}</CopyCode>
               </Callout>
               <h4 className="mt-7 mb-2.5 type-body-sb-m text-fg">Supported media types</h4>
               <ul className="mb-4 list-disc space-y-1.5 pl-5 type-body-r-m text-muted">
-                <li><strong>Post</strong> - single image or carousel (up to 10 images on Pro/Team)</li>
+                <li><strong>Post</strong> - single image or carousel (up to 20 images, on every plan)</li>
                 <li><strong>Reel</strong> - short video (Pro/Team plans only)</li>
                 <li><strong>Story</strong> - image or video story (Pro/Team plans only)</li>
               </ul>
@@ -1093,8 +1093,8 @@ Website Refresh Announcement,12-11-2026,Website`}</CopyCode>
                 Lilt supports image and video attachments. Images can be attached by clicking the media button, dragging files into the compose area, or pasting from the clipboard.
               </p>
               <ul className="mb-4 list-disc space-y-1.5 pl-5 type-body-r-m text-muted">
-                <li><strong>Creator plan:</strong> up to 4 images per post (carousel).</li>
-                <li><strong>Pro / Team plans:</strong> up to 10 images per carousel.</li>
+                <li><strong>Every plan:</strong> up to 20 files per post (an Instagram carousel takes 20). PNG, JPG and WEBP up to 10 MB; MP4 and MOV up to 100 MB.</li>
+                <li>Pictures are kept exactly as you upload them. For Instagram, Lilt makes the JPEG when the post goes out (a transparent background becomes white).</li>
                 <li>Alt text is supported click any thumbnail to add descriptive text for accessibility.</li>
                 <li>In development, files are stored on local disk. In production, set <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">STORAGE_PROVIDER=r2</span> (Cloudflare R2, recommended) or <span className="rounded-md border border-border bg-surface px-1 type-mono-r-s text-fg">STORAGE_PROVIDER=supabase</span> and configure the relevant env vars.</li>
               </ul>

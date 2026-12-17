@@ -23,11 +23,13 @@ export const FORMAT_OPTIONS: { value: PostFormat; label: string }[] = [
   { value: "carousel", label: "Carousel" },
 ];
 
-/** What the server accepts for an image (PNG or JPG, 10 MB): the dropzone checks first so a wrong file never leaves the browser. */
-export const IMAGE_TYPES = ["image/png", "image/jpeg"];
+/** What the server accepts for an image (PNG, JPG or WEBP, 10 MB): the dropzone checks first so a wrong file never leaves the browser. */
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
 export const MAX_IMAGE_MB = 10;
-/** Most files one post takes (an Instagram carousel is 10 slides). */
-export const MAX_FILES = 10;
+/** The most Instagram takes for one picture (Meta); a JPEG goes out as it is, so the editor warns about a heavier one. */
+export const IG_MAX_MB = 8;
+/** Most files one post takes: an Instagram carousel is 20 (Meta). The same for every plan; the server's MAX_POST_FILES (apps/api/src/lib/plans.ts). */
+export const MAX_FILES = 20;
 
 export type PerAccount = Record<string, { text?: string; commentText?: string }>;
 
@@ -428,7 +430,7 @@ export function designLinkProblem(raw: string): string | null {
 
 /** A file the dropzone refuses before sending it (null: fine). */
 export function imageProblem(file: { name: string; type: string; size: number }): string | null {
-  if (!IMAGE_TYPES.includes(file.type)) return `${file.name} is not a PNG or JPG file.`;
+  if (!IMAGE_TYPES.includes(file.type)) return `${file.name} is not a PNG, JPG or WEBP file.`;
   if (file.size > MAX_IMAGE_MB * 1_000_000) return `${file.name} is over ${MAX_IMAGE_MB} MB.`;
   return null;
 }
@@ -442,7 +444,7 @@ const MAX_VIDEO_SECONDS = 15 * 60;
 
 /** Why a picture or a video cannot be uploaded to the post (null: fine). */
 export function mediaFileProblem(file: { name: string; type: string; size: number }): string | null {
-  if (!VIDEO_TYPES.includes(file.type)) return IMAGE_TYPES.includes(file.type) ? imageProblem(file) : `${file.name} is not a PNG, JPG, MP4 or MOV file.`;
+  if (!VIDEO_TYPES.includes(file.type)) return IMAGE_TYPES.includes(file.type) ? imageProblem(file) : `${file.name} is not a PNG, JPG, WEBP, MP4 or MOV file.`;
   return file.size > MAX_VIDEO_MB * 1_000_000 ? `${file.name} is over ${MAX_VIDEO_MB} MB.` : null;
 }
 

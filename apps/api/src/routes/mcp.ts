@@ -37,6 +37,7 @@ import { canvasDesignMetadataProblem, isCanvasDesignUploadPath } from "../lib/de
 import { deletionRows, notify } from "../lib/notifications.js";
 import { editEntry, logActivity } from "../lib/postActivity.js";
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
+import { MAX_POST_FILES } from "../lib/plans.js";
 
 async function withMcpGate(req: FastifyRequest, reply: FastifyReply): Promise<void> {
   const user = req.apiKeyUser!;
@@ -466,7 +467,7 @@ export async function handleTool(
       // Only files uploaded through POST /api/v1/upload by this key's owner may be attached (the tool says so); a failure here is thrown and
       // the wrapper below turns it into the tool's error text
       const mediaUrls = args.media_urls === undefined ? [] : mediaUrlList(args.media_urls);
-      if (mediaUrls === null || mediaUrls.length > 10) throw new Error("media_urls must be an array of at most 10 uploaded file URLs");
+      if (mediaUrls === null || mediaUrls.length > MAX_POST_FILES) throw new Error(`media_urls must be an array of at most ${MAX_POST_FILES} uploaded file URLs`);
       const metadataProblem = canvasDesignMetadataProblem({ mediaUrls });
       if (metadataProblem) throw new Error(metadataProblem);
       const contentPayload = JSON.stringify({

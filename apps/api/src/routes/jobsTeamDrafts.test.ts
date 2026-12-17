@@ -295,6 +295,13 @@ describe("PATCH /jobs/:id: a colleague edits a draft the head of marketing uploa
     expect(call("upload.updateMany")).toHaveLength(0);
   });
 
+  it("an edit takes up to 20 files like a new post does, and refuses the 21st with a 400", async () => {
+    h.job = draft();
+    const files = (n: number) => Array.from({ length: n }, (_, i) => `/uploads/slide-${i}.jpg`);
+    expect((await patch({ mediaUrls: files(21) })).statusCode).toBe(400);
+    expect((await patch({ mediaUrls: files(20) })).statusCode).not.toBe(400);
+  });
+
   it("removing every picture claims nothing", async () => {
     h.job = draft();
     await patch({ mediaUrls: [] });
@@ -327,6 +334,17 @@ describe("POST /jobs: the pictures of a new post", () => {
     const order = h.uploads!.log.map((l) => l.fn);
     expect(order[0]).toBe("lock");
     expect(h.calls.map((c) => c.fn).indexOf("upload.updateMany")).toBeLessThan(h.calls.map((c) => c.fn).indexOf("create"));
+  });
+
+  it("a post takes up to 20 files for every plan (an Instagram carousel), and the 21st is refused with a 400", async () => {
+    h.viewer = "head-of-marketing";
+    const files = (n: number) => Array.from({ length: n }, (_, i) => `/uploads/slide-${i}.jpg`);
+    const twenty = await create(files(20));
+    expect(twenty.statusCode).not.toBe(400); // the count passes (these fake files are nobody's, so it stops later, at the claim)
+    expect(twenty.statusCode).not.toBe(402);
+    const tooMany = await create(files(21));
+    expect(tooMany.statusCode).toBe(400);
+    expect(JSON.stringify(tooMany.json())).toMatch(/20/);
   });
 
   it("a picture the person did not upload, or that was removed, refuses the post with a 409 and stores nothing", async () => {

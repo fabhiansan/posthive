@@ -158,6 +158,24 @@ describe("a video that cannot be uploaded", () => {
   });
 });
 
+describe("more pictures than LinkedIn takes in one post", () => {
+  it("nine go out as they are; ten fail the post with the number, instead of silently dropping the tenth (a carousel can have 20 slides)", async () => {
+    const { setLinkedInStorage } = await import("./linkedin.js");
+    setLinkedInStorage({ getBuffer: async () => Buffer.from("jpg bytes") } as never);
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      h.calls.push({ url, headers: {} });
+      if (url.includes("/rest/images?action=initializeUpload")) return answer(200, JSON.stringify({ value: { uploadUrl: "https://www.linkedin.com/up", image: "urn:li:image:1" } }));
+      if (url.includes("linkedin.com/up")) return answer(201, "");
+      return answer(201, "", { "x-restli-id": "urn:li:share:1" });
+    }));
+    const pictures = (n: number) => Array.from({ length: n }, (_, i) => `/uploads/s${i}.jpg`);
+    await expect(linkedinAdapter.createPost(account(), { text: "Hi", mediaUrls: pictures(9) })).resolves.toBeTruthy();
+    h.calls = [];
+    await expect(linkedinAdapter.createPost(account(), { text: "Hi", mediaUrls: pictures(10) })).rejects.toThrow(/9 pictures/);
+    expect(h.calls).toHaveLength(0); // refused before anything was uploaded or posted
+  });
+});
+
 describe("a PDF (the Studio's LinkedIn carousel is one PDF with a page per slide)", () => {
   // The upload host must be a LinkedIn host (the token goes there) and the document is polled until AVAILABLE before the post (Documents API).
   it("is posted as a document: initializeUpload, the file PUT to its upload URL, the wait for AVAILABLE, then content.media with the document URN", async () => {

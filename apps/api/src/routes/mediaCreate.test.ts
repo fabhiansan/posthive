@@ -98,8 +98,15 @@ describe("POST /api/v1/posts: images", () => {
   });
 
   it("not an array, too many, or not strings: 400 and nothing stored", async () => {
-    for (const bad of ["x", { a: 1 }, Array(11).fill("/uploads/mine.png"), [1], [null]]) expect((await api(bad)).statusCode).toBe(400);
+    for (const bad of ["x", { a: 1 }, Array(21).fill("/uploads/mine.png"), [1], [null]]) expect((await api(bad)).statusCode).toBe(400);
     expect(h.created).toHaveLength(0);
+  });
+
+  it("takes up to 20 pictures (an Instagram carousel): the count passes, the next step decides about the files themselves", async () => {
+    const twenty = Array.from({ length: 20 }, (_, i) => `/uploads/gone-${i}.png`);
+    const res = await api(twenty);
+    expect(res.statusCode).toBe(409); // MEDIA_UNAVAILABLE: reached the file check, so the count of 20 was accepted
+    expect(res.json()).toMatchObject({ code: "MEDIA_UNAVAILABLE" });
   });
 
   it("the lock is taken before the post is written", async () => {
@@ -123,8 +130,14 @@ describe("MCP create_post: media_urls", () => {
     expect(h.uploads!.rows.get("/uploads/theirs.png")!.claimedAt).toBeNull();
   });
 
-  it("not an array or more than 10 is refused", async () => {
+  it("takes up to 20 files: the count passes, the next step decides about the files themselves", async () => {
+    const twenty = Array.from({ length: 20 }, (_, i) => `/uploads/gone-${i}.png`);
+    const err = await mcp(twenty).catch((e: Error) => e);
+    expect((err as Error).message).not.toMatch(/at most 20/);
+  });
+
+  it("not an array or more than 20 is refused", async () => {
     await expect(mcp("x")).rejects.toThrow(/media_urls/);
-    await expect(mcp(Array(11).fill("/uploads/mine.png"))).rejects.toThrow(/media_urls/);
+    await expect(mcp(Array(21).fill("/uploads/mine.png"))).rejects.toThrow(/at most 20/);
   });
 });

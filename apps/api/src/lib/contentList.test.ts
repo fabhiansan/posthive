@@ -197,6 +197,11 @@ describe("toDetail", () => {
     expect(d.source).toEqual({ fileName: "plan.xlsx", importedAt: "2026-11-13T03:42:00.000Z" });
   });
 
+  it("a carousel of 20 slides shows all 20 to the reviewer, not the first 10", () => {
+    const twenty = { ...imported, mediaUrls: Array.from({ length: 20 }, (_, i) => `/uploads/s${i}.png`) };
+    expect(toDetail(detail({ content: twenty })).media).toHaveLength(20);
+  });
+
   it("only pictures the browser may load reach the media list: no javascript:, no '..', no video", () => {
     expect(toDetail(detail({ content: imported })).media).toEqual(["/uploads/a.png"]);
   });

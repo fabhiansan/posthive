@@ -95,12 +95,12 @@ export async function uploadRoutes(
       });
     }
 
-    const keepMime = data.mimetype === "image/png" || data.mimetype === "image/jpeg";
-    if (keepFormat && keepMime) {
+    const KEPT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpeg", "image/webp": "webp" };
+    const expected = KEPT[data.mimetype];
+    if (keepFormat && expected) {
       // The bytes are kept as they are (no re-encode), but the header must match the type the client claimed.
       const sharp = (await import("sharp")).default;
       const meta = await sharp(raw).metadata().catch(() => null);
-      const expected = data.mimetype === "image/png" ? "png" : "jpeg";
       if (!meta || meta.format !== expected) {
         return reply.status(400).send({ error: `That file is not a ${expected.toUpperCase()} image.` });
       }

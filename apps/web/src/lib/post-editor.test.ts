@@ -14,6 +14,7 @@ import {
   formFromJob,
   formatLine,
   imageProblem,
+  MAX_FILES,
   mediaFileProblem,
   videoLengthProblem,
   isVideoUrl,
@@ -459,11 +460,19 @@ describe("what the page does not show but keeps", () => {
 });
 
 describe("imageProblem: a wrong file never leaves the browser", () => {
-  it("accepts PNG and JPG up to 10 MB, and names why it refuses the rest", () => {
+  it("accepts PNG, JPG and WEBP up to 10 MB, and names why it refuses the rest", () => {
     expect(imageProblem({ name: "a.png", type: "image/png", size: 2_000_000 })).toBeNull();
     expect(imageProblem({ name: "a.jpg", type: "image/jpeg", size: 10_000_000 })).toBeNull();
-    expect(imageProblem({ name: "a.gif", type: "image/gif", size: 100 })).toBe("a.gif is not a PNG or JPG file.");
+    expect(imageProblem({ name: "a.webp", type: "image/webp", size: 3_000_000 })).toBeNull();
+    expect(imageProblem({ name: "a.gif", type: "image/gif", size: 100 })).toBe("a.gif is not a PNG, JPG or WEBP file.");
+    expect(imageProblem({ name: "a.heic", type: "image/heic", size: 100 })).toBe("a.heic is not a PNG, JPG or WEBP file.");
     expect(imageProblem({ name: "big.png", type: "image/png", size: 10_000_001 })).toBe("big.png is over 10 MB.");
+  });
+});
+
+describe("a post takes 20 files at most: an Instagram carousel", () => {
+  it("MAX_FILES is 20, the same as the server's limit for every plan", () => {
+    expect(MAX_FILES).toBe(20);
   });
 });
 
@@ -480,7 +489,7 @@ describe("a video for Instagram: checked in the browser before it is uploaded", 
     expect(mediaFileProblem({ name: "v.mp4", type: "video/mp4", size: 100_000_000 })).toBeNull();
     expect(mediaFileProblem({ name: "v.mov", type: "video/quicktime", size: 5_000_000 })).toBeNull();
     expect(mediaFileProblem({ name: "v.mp4", type: "video/mp4", size: 100_000_001 })).toBe("v.mp4 is over 100 MB.");
-    expect(mediaFileProblem({ name: "v.webm", type: "video/webm", size: 1 })).toBe("v.webm is not a PNG, JPG, MP4 or MOV file.");
+    expect(mediaFileProblem({ name: "v.webm", type: "video/webm", size: 1 })).toBe("v.webm is not a PNG, JPG, WEBP, MP4 or MOV file.");
     expect(mediaFileProblem({ name: "a.jpg", type: "image/jpeg", size: 10_000_001 })).toBe("a.jpg is over 10 MB.");
     expect(mediaFileProblem({ name: "a.png", type: "image/png", size: 1 })).toBeNull();
   });

@@ -25,7 +25,7 @@ vi.mock("../lib/auth/withAuth.js", async () => {
 
 import { uploadRoutes } from "./upload.js";
 
-const extOf = (mime: string) => (mime === "application/pdf" ? ".pdf" : mime === "image/jpeg" ? ".jpg" : ".png");
+const extOf = (mime: string) => (mime === "application/pdf" ? ".pdf" : mime === "image/jpeg" ? ".jpg" : mime === "image/webp" ? ".webp" : ".png");
 const storage = {
   upload: vi.fn(async (_buf: Buffer, mime: string) => `/uploads/a${extOf(mime)}`),
   getBuffer: vi.fn(),
@@ -37,10 +37,12 @@ const storage = {
 let app: FastifyInstance;
 let png: Buffer;
 let jpeg: Buffer;
+let webp: Buffer;
 beforeAll(async () => {
   const sharp = (await import("sharp")).default;
   png = await sharp({ create: { width: 2, height: 2, channels: 3, background: "#ffffff" } }).png().toBuffer();
   jpeg = await sharp(png).jpeg().toBuffer();
+  webp = await sharp(png).webp().toBuffer();
   app = Fastify();
   await app.register(multipart, { limits: { fileSize: 100 * 1024 * 1024, files: 4 } });
   await app.register(uploadRoutes, { storage } as never);
@@ -76,6 +78,20 @@ describe("POST /upload: a generated design", () => {
     expect(res.statusCode).toBe(201);
     expect(JSON.parse(res.body)).toEqual({ url: "/uploads/a.jpg", type: "image", mimeType: "image/jpeg" });
     expect(storage.upload).toHaveBeenCalledWith(jpeg, "image/jpeg");
+  });
+
+  it("keeps a WEBP as WEBP: .webp URL, image/webp, and the exact bytes (a picture is never turned into another format on the way in)", async () => {
+    const res = await send(webp, "image/webp", "design.webp", "?keep=1");
+    expect(res.statusCode).toBe(201);
+    expect(JSON.parse(res.body)).toEqual({ url: "/uploads/a.webp", type: "image", mimeType: "image/webp" });
+    expect(storage.upload).toHaveBeenCalledWith(webp, "image/webp");
+  });
+
+  it("refuses a PNG sent as a WEBP", async () => {
+    const res = await send(png, "image/webp", "design.webp", "?keep=1");
+    expect(res.statusCode).toBe(400);
+    expect(JSON.parse(res.body).error).toBe("That file is not a WEBP image.");
+    expect(storage.upload).not.toHaveBeenCalled();
   });
 
   it("stores a PDF unchanged, with its own extension, and reports application/pdf", async () => {

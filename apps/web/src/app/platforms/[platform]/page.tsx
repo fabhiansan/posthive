@@ -177,13 +177,13 @@ const PLATFORMS: Record<string, PlatformData> = {
     image: "/screenshots/platform-instagram.png",
     imageAlt: "Lilt composer Instagram Reel scheduling with preview",
     why: [
-      { title: "Reels, Stories, and feed posts — all from one place", desc: "Most schedulers support Instagram feed posts and stop there. Lilt handles the full content mix: feed posts, carousels up to 10 images, Reels, and Stories. You don't need a separate app for each content type." },
+      { title: "Reels, Stories, and feed posts — all from one place", desc: "Most schedulers support Instagram feed posts and stop there. Lilt handles the full content mix: feed posts, carousels up to 20 images, Reels, and Stories. You don't need a separate app for each content type." },
       { title: "Consistency is what the Instagram algorithm rewards", desc: "Instagram's algorithm heavily favours accounts that post at regular intervals. Going dark for a few days tanks your reach. Lilt lets you batch a week of content in one session and schedule it so your profile stays active even when you're not." },
       { title: "Stop posting manually at peak hours", desc: "You know 7pm Tuesday gets the best engagement — but you're not always free at 7pm Tuesday. Lilt fires the post at the exact second you schedule it, so you capture peak-hour reach without being glued to your phone." },
     ],
     faq: [
       { q: "Does Lilt support Instagram Reels scheduling?", a: "Yes. Lilt supports scheduling Instagram Reels via the Instagram Graph API. Attach your video in the composer, write your caption, and set a publish time. Lilt handles the media container upload and publish automatically." },
-      { q: "Can I schedule Instagram carousels?", a: "Yes. Lilt supports carousels of up to 10 images. Attach multiple images in the composer and Lilt will publish them as a single carousel post." },
+      { q: "Can I schedule Instagram carousels?", a: "Yes. Lilt supports carousels of up to 20 images. Attach multiple images in the composer and Lilt will publish them as a single carousel post." },
       { q: "What type of Instagram account do I need?", a: "You need an Instagram Professional account — either Business or Creator. Personal accounts are not supported by the Instagram Graph API. Switching to a Professional account is free and takes about 30 seconds in the Instagram app." },
       { q: "Can I schedule Instagram Stories?", a: "Yes. Lilt supports Instagram Stories scheduling via the Graph API. Attach your Story image or video and select Story as the content type in the composer." },
     ],

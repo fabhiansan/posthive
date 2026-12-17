@@ -1082,10 +1082,10 @@ describe("Edit Content: what the review found", () => {
     expect(h.push).toHaveBeenCalledWith("/canvas/ckcccccccccccccccccccccc?post=p1");
   });
 
-  it("a post takes ten files at most: the rest are refused with the number, and nothing more is uploaded", async () => {
-    current = job({ content: JSON.stringify({ ...STORED, format: "carousel", mediaUrls: Array.from({ length: 9 }, (_, i) => `/uploads/${i}.png`) }) });
+  it("a post takes twenty files at most: the rest are refused with the number, and nothing more is uploaded", async () => {
+    current = job({ content: JSON.stringify({ ...STORED, format: "carousel", mediaUrls: Array.from({ length: 19 }, (_, i) => `/uploads/${i}.png`) }) });
     h.apiFetch.mockImplementation(async (path: string, init?: { method?: string; body?: unknown }) => {
-      if (path === "/upload") return { url: `/uploads/new-${Math.random()}.png` };
+      if (path === "/upload?keep=1") return { url: `/uploads/new-${Math.random()}.png` };
       if (path === "/jobs/p1" && (init?.method ?? "GET") === "GET") return current;
       if (path === "/accounts") return ACCOUNTS;
       if (path === "/templates") return { templates };
@@ -1095,8 +1095,8 @@ describe("Edit Content: what the review found", () => {
     await ready();
     const files = [1, 2, 3].map((n) => new File(["x"], `f${n}.png`, { type: "image/png" }));
     await userEvent.upload(screen.getByLabelText("Choose design files"), files);
-    expect(await screen.findByText("A post takes 10 files at most. Only the first 1 are used.")).toBeTruthy();
-    expect(calls("/upload")).toHaveLength(1);
+    expect(await screen.findByText("A post takes 20 files at most. Only the first 1 are used.")).toBeTruthy();
+    expect(calls("/upload?keep=1")).toHaveLength(1);
   });
 });
 
