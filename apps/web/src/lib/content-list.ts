@@ -70,6 +70,25 @@ export interface ActivityEntry {
   channel: string | null;
 }
 
+export interface MediaItem { url: string; kind: "image" | "video"; poster?: string }
+
+const VIDEO_FILE = /\.(mp4|mov|m4v|webm)(\?.*)?$/i;
+const SAFE_FILE = /^(?:\/uploads\/(?:[\w-]+\/)?[\w-]+\.\w+|https?:\/\/.*)$/i;
+const safeFile = (url: unknown): url is string => {
+  if (typeof url !== "string" || url.length > 500 || !SAFE_FILE.test(url) || url.includes(".canvas-private")) return false;
+  try { return !new URL(url, "http://x").pathname.startsWith("/canvas/"); } catch { return false; }
+};
+
+/** What a Direct Upload post's preview draws, in order: the server's items (else its pictures), minus anything unsafe or private. */
+export function directUploadItems(post: Pick<PostDetail, "media" | "mediaItems">): MediaItem[] {
+  const items: MediaItem[] = post.mediaItems ?? post.media.map((url) => ({ url, kind: "image" as const }));
+  return items.flatMap((m): MediaItem[] => {
+    if (!safeFile(m.url) || VIDEO_FILE.test(m.url) !== (m.kind === "video")) return [];
+    if (m.kind === "image") return [{ url: m.url, kind: "image" }];
+    return [safeFile(m.poster) && !VIDEO_FILE.test(m.poster) ? { url: m.url, kind: "video", poster: m.poster } : { url: m.url, kind: "video" }];
+  });
+}
+
 export interface PostDetail extends ListItem {
   assets?: { link: string | null; text: string };
   designPath?: "A" | "B" | null;
@@ -85,6 +104,8 @@ export interface PostDetail extends ListItem {
   captionLength: number;
   commentText: string | null;
   media: string[];
+  /** Direct Upload only: the post's files in saved order, a video with its still when it has one. */
+  mediaItems?: MediaItem[];
   reviewNote: string | null;
   source: { fileName: string; importedAt: string } | null;
   activity: ActivityEntry[];

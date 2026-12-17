@@ -6,6 +6,7 @@ import { normalizeCategory, pillarFor } from "./contentTypes.js";
 import { designHistory, type DesignEvent } from "./designHistory.js";
 import { contentOf, images, text } from "./dashboardData.js";
 import { artifactsOf, previewFiles } from "./publishedMedia.js";
+import { videoPostersOf } from "./videoPosters.js";
 import { explainPublishError } from "./publishError.js";
 import { missingForReview, type MissingField } from "./submitReadiness.js";
 
@@ -160,6 +161,8 @@ export interface PostDetail extends ListItem {
   captionLength: number;
   commentText: string | null;
   media: string[];
+  /** Direct Upload only: the post's own files in saved order (pictures and videos, each checked); absent for every other post. A poster only for a video. */
+  mediaItems?: MediaItem[];
   reviewNote: string | null;
   source: { fileName: string; importedAt: string } | null;
   activity: ActivityEntry[];
@@ -222,6 +225,29 @@ export function previewSubmission(job: Pick<DetailRecord, "approvedSubmissionId"
   return want ? subs.find((s) => s.status === want) ?? null : null;
 }
 
+export interface MediaItem { url: string; kind: "image" | "video"; poster?: string }
+
+const VIDEO_FILE = /\.(mp4|mov|m4v|webm)(\?.*)?$/i;
+// The same rules as images() (length, /uploads shape, http(s)), never a private Canvas file.
+const isPrivate = (url: string): boolean => url.includes(".canvas-private") || /^\/canvas\//i.test(url.startsWith("/") ? url : (() => { try { return new URL(url).pathname; } catch { return "/canvas/"; } })());
+const safeImage = (url: unknown): url is string => typeof url === "string" && images([url])[0] === url && !VIDEO_FILE.test(url) && !isPrivate(url);
+const safeVideo = (url: unknown): url is string =>
+  typeof url === "string" && url.length <= 500 && VIDEO_FILE.test(url) && (/^\/uploads\/(?:[\w-]+\/)?[\w-]+\.\w+$/.test(url) || /^https?:\/\//i.test(url)) && !isPrivate(url);
+
+/** Direct Upload's own files in saved order: a picture, or a video with its stored still when that is a safe picture. Anything else is left out. */
+export function directUploadMedia(content: Record<string, unknown>): MediaItem[] {
+  const posters = videoPostersOf(content);
+  const list = Array.isArray(content.mediaUrls) ? content.mediaUrls : [];
+  return list.flatMap((url): MediaItem[] => {
+    if (typeof url === "string" && VIDEO_FILE.test(url)) {
+      if (!safeVideo(url)) return [];
+      const poster = posters[url];
+      return [safeImage(poster) ? { url, kind: "video", poster } : { url, kind: "video" }];
+    }
+    return safeImage(url) ? [{ url, kind: "image" }] : [];
+  }).slice(0, 20);
+}
+
 export function toDetail(job: DetailRecord): PostDetail {
   const content = contentOf(job.content);
   const item = toListItem(job);
@@ -248,6 +274,9 @@ export function toDetail(job: DetailRecord): PostDetail {
     captionLength: caption.length,
     commentText: job.commentText,
     media: images(previewFiles(content, artifactsOf(previewSubmission(job)?.artifacts))).slice(0, 20),
+    ...(job.designSource === "direct_upload" && !job.designRequest && !content.canvasInstanceId && !content.canvasTemplateId && !(Array.isArray(content.canvasDesigns) && content.canvasDesigns.length) && job.requiresApprovedSubmission !== true
+      ? { mediaItems: directUploadMedia(content) }
+      : {}),
     reviewNote: job.reviewNote,
     source: importSourceOf(content),
     activity: activityOf(job, content),

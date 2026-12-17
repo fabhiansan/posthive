@@ -1030,14 +1030,67 @@ describe("ContentDrawer", () => {
       expect(dialog.textContent).not.toMatch(/No designer assignment|Designer \(PIC\)|Not assigned/);
     });
 
-    it("a video has no media in the detail (as the API returns it): same sections, the existing empty preview, no <video>", async () => {
-      await open(direct({ media: [] }));
+    it("a video with a poster: a <video> with controls, the poster, no autoplay and no <img>", async () => {
+      await open(direct({ media: [], mediaItems: [{ url: "/uploads/v/a.mp4", kind: "video", poster: "/uploads/v/a.webp" }] }));
       const dialog = screen.getByRole("dialog");
       expect(within(dialog).getByText("Direct Upload")).toBeTruthy();
       expect(within(dialog).queryByRole("heading", { name: "Design Information" })).toBeNull();
       expect(within(dialog).queryByRole("heading", { name: "Designer detail" })).toBeNull();
-      expect(dialog.textContent).not.toContain("Not set");
-      expect(dialog.querySelector("video")).toBeNull(); // known limitation: video preview is out of scope
+      const video = dialog.querySelector("video")!;
+      expect(video.getAttribute("src")).toBe("http://api.test/uploads/v/a.mp4");
+      expect(video.getAttribute("poster")).toBe("http://api.test/uploads/v/a.webp");
+      expect(video.hasAttribute("controls")).toBe(true);
+      expect(video.hasAttribute("playsinline") || video.playsInline).toBe(true);
+      expect(video.hasAttribute("autoplay")).toBe(false);
+      expect(video.getAttribute("preload")).toBe("metadata");
+      expect(srcs()).toEqual([]);
+    });
+
+    it("a video without a poster is still a playable <video> with no poster", async () => {
+      await open(direct({ media: [], mediaItems: [{ url: "/uploads/a.mp4", kind: "video" }] }));
+      const video = screen.getByRole("dialog").querySelector("video")!;
+      expect(video.getAttribute("src")).toBe("http://api.test/uploads/a.mp4");
+      expect(video.hasAttribute("poster")).toBe(false);
+      expect(video.hasAttribute("controls")).toBe(true);
+    });
+
+    it("mixed pictures and videos keep their saved order", async () => {
+      await open(direct({ mediaItems: [
+        { url: "/uploads/1.png", kind: "image" },
+        { url: "/uploads/2.mp4", kind: "video", poster: "/uploads/2.png" },
+        { url: "/uploads/3.png", kind: "image" },
+        { url: "/uploads/4.webm", kind: "video" },
+      ] }));
+      const order = [...screen.getByRole("dialog").querySelectorAll("li img, li video")].map((n) => `${n.tagName.toLowerCase()}:${n.getAttribute("src")?.replace("http://api.test", "")}`);
+      expect(order).toEqual(["img:/uploads/1.png", "video:/uploads/2.mp4", "img:/uploads/3.png", "video:/uploads/4.webm"]);
+    });
+
+    it("an unsafe or private url is never drawn, even if the server sent it", async () => {
+      await open(direct({ media: [], mediaItems: [
+        { url: "/canvas/assets/a.png", kind: "image" },
+        { url: "/canvas/assets/v.mp4", kind: "video" },
+        { url: "javascript:alert(1)", kind: "image" },
+        { url: "/uploads/a/b/c.png", kind: "image" },
+        { url: "/uploads/.canvas-private/x.mp4", kind: "video" },
+        { url: "/uploads/ok.mp4", kind: "video", poster: "/canvas/assets/p.png" },
+      ] }));
+      const dialog = screen.getByRole("dialog");
+      expect(srcs()).toEqual([]);
+      const videos = [...dialog.querySelectorAll("video")];
+      expect(videos.map((v) => v.getAttribute("src"))).toEqual(["http://api.test/uploads/ok.mp4"]);
+      expect(videos[0].hasAttribute("poster")).toBe(false);
+    });
+
+    it("Path A Template and Path B never draw a video", async () => {
+      const mediaItems: PostDetail["mediaItems"] = [{ url: "/uploads/v.mp4", kind: "video", poster: "/uploads/p.png" }];
+      await open(direct({ studio: true, mediaItems, media: [] }));
+      expect(screen.getByRole("dialog").querySelector("video")).toBeNull();
+      cleanup();
+      await open(direct({ designPath: "B", mediaItems, media: [] }));
+      expect(screen.getByRole("dialog").querySelector("video")).toBeNull();
+      cleanup();
+      await open(direct({ designSource: null, mediaItems, media: [] }));
+      expect(screen.getByRole("dialog").querySelector("video")).toBeNull();
     });
 
     it("Path A signals win over designSource, and a missing template is Unavailable, never Direct Upload", async () => {

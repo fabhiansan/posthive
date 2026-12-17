@@ -22,6 +22,7 @@ import {
   approvalLabel,
   captionLimit,
   filterOf,
+  directUploadItems,
   historyChange,
   historyLead,
   longDate,
@@ -86,6 +87,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
   const pathA = post ? isPathA(post) : false;
   // Only the server's explicit value counts; Template and Path B signals always win, a missing value is never Direct Upload.
   const directUpload = Boolean(post) && post!.designSource === "direct_upload" && !pathA && post!.designPath !== "B" && post!.designPath !== "A" && !post!.designRequest;
+  const mediaCount = post ? (directUpload ? directUploadItems(post).length : post.media.length) : 0;
   const category = post ? normalizeCategory(post.category) : null;
   const template = category ? templatesByCategory(templates).get(category) : undefined;
   const limit = post ? captionLimit(post.channels, PLATFORM_LIMIT) : null;
@@ -207,7 +209,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
                   </div>
                   <dl className="mt-3 grid gap-3 sm:grid-cols-2">
                     <InfoTile label="Content pillar">{post.pillar ?? "Not set"}</InfoTile>
-                    <InfoTile label="Content format">{post.format === "carousel" ? `Carousel${post.media.length ? ` · ${post.media.length} slides` : ""}` : post.format === "single" ? "Single Image/Video" : "Not set"}</InfoTile>
+                    <InfoTile label="Content format">{post.format === "carousel" ? `Carousel${mediaCount ? ` · ${mediaCount} slides` : ""}` : post.format === "single" ? "Single Image/Video" : "Not set"}</InfoTile>
                     <InfoTile label="Publishing platform">
                       {post.channels.length > 0 ? post.channels.map(platformLabel).join(" · ") : "No channel yet"}
                     </InfoTile>
@@ -277,7 +279,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
                   </dl>
                   {canEditPost && post.designRequest?.status === "done" && unsent && <DesignRevisionButton postId={post.id} adminNote={post.approvalStatus === "rejected" ? post.reviewNote : null} onChanged={() => setVersion((n) => n + 1)} />}
                 </Card>}
-                <Card className="p-4 sm:p-5"><DesignSection key={post.id} post={post} pathA={pathA} /></Card>
+                <Card className="p-4 sm:p-5"><DesignSection key={post.id} post={post} pathA={pathA} directUpload={directUpload} /></Card>
                 <Card className="p-4 sm:p-5"><ActivitySection post={post} /></Card>
                 {post.history && <Card className="p-4 sm:p-5"><HistorySection post={post} /></Card>}
               </div>
@@ -311,10 +313,12 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
   );
 }
 
-function DesignSection({ post, pathA }: { post: PostDetail; pathA: boolean }) {
+function DesignSection({ post, pathA, directUpload = false }: { post: PostDetail; pathA: boolean; directUpload?: boolean }) {
   // A failed image stays in its own square; switching posts resets the errors.
   const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
-  const shown = post.media.length - post.media.filter((url) => gone.has(url)).length;
+  // Direct Upload alone draws videos too; every other path keeps its pictures exactly.
+  const items = directUpload ? directUploadItems(post) : post.media.map((url) => ({ url, kind: "image" as const }));
+  const shown = items.length - items.filter((m) => gone.has(m.url)).length;
   return (
     <section aria-labelledby={`design-title-${post.id}`}>
       <div className="flex items-baseline justify-between gap-3">
@@ -322,11 +326,15 @@ function DesignSection({ post, pathA }: { post: PostDetail; pathA: boolean }) {
         <p className="type-body-r-xs text-muted-foreground">Template &amp; ready design</p>
       </div>
       <div className="mt-3 space-y-3">
-        {pathA ? <PathAPreview preview={previewOf(post)} approvalRequired={post.approvalRequired !== false} /> : post.media.length > 0 ? (
+        {pathA ? <PathAPreview preview={previewOf(post)} approvalRequired={post.approvalRequired !== false} /> : items.length > 0 ? (
           <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-            {post.media.map((url) => (
+            {items.map((m) => {
+              const url = m.url;
+              return (
               <li key={url} className="aspect-square overflow-hidden rounded-xl bg-bg">
-                {gone.has(url) ? (
+                {m.kind === "video" ? (
+                  <video src={assetUrl(url)} poster={"poster" in m && m.poster ? assetUrl(m.poster) : undefined} controls playsInline preload="metadata" className="size-full object-cover" />
+                ) : gone.has(url) ? (
                   <div className="flex size-full flex-col items-center justify-center gap-1.5 p-2 text-center text-muted-foreground">
                     <ImageOffIcon aria-hidden="true" className="size-5" />
                     <span className="type-body-r-xxs">File removed</span>
@@ -336,7 +344,8 @@ function DesignSection({ post, pathA }: { post: PostDetail; pathA: boolean }) {
                   <img src={assetUrl(url)} alt="" loading="lazy" className="size-full object-cover" onError={() => setGone((g) => new Set(g).add(url))} />
                 )}
               </li>
-            ))}
+              );
+            })}
           </ul>
         ) : (
           <div className="flex items-start gap-3 rounded-xl border border-dashed border-neutral-300 px-4 py-4">
@@ -347,10 +356,10 @@ function DesignSection({ post, pathA }: { post: PostDetail; pathA: boolean }) {
             </div>
           </div>
         )}
-        {!pathA && post.media.length > 0 && (
+        {!pathA && items.length > 0 && (
           <p className="flex items-center gap-1.5 type-body-r-xs text-muted-foreground">
             <ImageIcon aria-hidden="true" className="size-3.5" />
-            {shown > 0 ? `${shown} ${shown === 1 ? "image" : "images"} attached` : "The files of this design are no longer stored."}
+            {shown > 0 ? `${shown} ${items.some((m) => m.kind === "video") ? (shown === 1 ? "file" : "files") : shown === 1 ? "image" : "images"} attached` : "The files of this design are no longer stored."}
           </p>
         )}
         {!pathA && post.designRequest && (

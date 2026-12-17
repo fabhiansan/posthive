@@ -165,6 +165,45 @@ describe("toDetail: designSource", () => {
   });
 });
 
+describe("toDetail: Direct Upload mediaItems", () => {
+  const du = (content: unknown, patch: Partial<DetailRecord> = {}) => toDetail(detail({ designSource: "direct_upload", content, ...patch })).mediaItems;
+
+  it("keeps images and videos in saved order, with a poster only for a video that has a safe one", () => {
+    expect(du({
+      mediaUrls: ["/uploads/a.png", "/uploads/v/one.mp4", "https://cdn.example.com/b.jpg", "/uploads/two.webm", "/uploads/x.m4v"],
+      videoPosters: { "/uploads/v/one.mp4": "/uploads/v/one-poster.webp", "/uploads/two.webm": "/canvas/assets/p.png", "/uploads/a.png": "/uploads/z.png" },
+    })).toEqual([
+      { url: "/uploads/a.png", kind: "image" },
+      { url: "/uploads/v/one.mp4", kind: "video", poster: "/uploads/v/one-poster.webp" },
+      { url: "https://cdn.example.com/b.jpg", kind: "image" },
+      { url: "/uploads/two.webm", kind: "video" },
+      { url: "/uploads/x.m4v", kind: "video" },
+    ]);
+  });
+
+  it("never exposes a video url as a poster (an .m4v one is omitted, the video stays)", () => {
+    expect(du({ mediaUrls: ["/uploads/v.mp4"], videoPosters: { "/uploads/v.mp4": "/uploads/p.m4v" } })).toEqual([{ url: "/uploads/v.mp4", kind: "video" }]);
+  });
+
+  it("leaves out invalid, private and unknown urls, and caps at 20", () => {
+    expect(du({ mediaUrls: ["javascript:alert(1)", "/canvas/assets/a.png", "/canvas/assets/v.mp4", "/uploads/.canvas-private/a.png", "/uploads/a/b/c.png", "/uploads/../x.png", "/uploads/file.txt.exe?x", "/uploads/ok.mp4", 7, "https://x.test/canvas/assets/v.mp4"] })).toEqual([
+      { url: "/uploads/ok.mp4", kind: "video" },
+    ]);
+    const many = Array.from({ length: 25 }, (_, i) => `/uploads/p${i}.png`);
+    expect(du({ mediaUrls: many })).toHaveLength(20);
+  });
+
+  it("is absent for a post that is not Direct Upload, or is Path A or B", () => {
+    const content = { mediaUrls: ["/uploads/v.mp4"], videoPosters: { "/uploads/v.mp4": "/uploads/p.png" } };
+    expect(toDetail(detail({ content })).mediaItems).toBeUndefined();
+    expect(du({ ...content, canvasInstanceId: "ckcccccccccccccccccccccc" })).toBeUndefined();
+    expect(du({ ...content, canvasTemplateId: "ckcccccccccccccccccccccc" })).toBeUndefined();
+    expect(du(content, { requiresApprovedSubmission: true })).toBeUndefined();
+    expect(du(content, { designRequest: { status: "sent", assignee: null, brief: "", referenceUrl: null, sentAt: null, revisionNote: null, designerNote: null, figmaUrl: null, deadline: null, doneAt: null, history: null } as never })).toBeUndefined();
+    expect(toDetail(detail({ designSource: "direct_upload", content })).media).toEqual([]);
+  });
+});
+
 describe("toDetail", () => {
   it("shares delivered history during revision without exposing the new designer draft", () => {
     const d = toDetail(detail({ designRequest: {
