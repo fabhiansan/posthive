@@ -825,7 +825,10 @@ describe("startFigImport: real upload events, apiFetch-shaped errors, 401 fallba
     open(method: string, url: string) {
       this.opened = [method, url];
     }
-    send() {}
+    body?: unknown;
+    send(body?: unknown) {
+      this.body = body;
+    }
     abort() {
       this.aborted = true;
     }
@@ -859,6 +862,16 @@ describe("startFigImport: real upload events, apiFetch-shaped errors, 401 fallba
       { stage: "parsing" },
     ]);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("sends the chosen .fig itself as multipart field 'file' (no re-pack, no rename)", async () => {
+    const fig = file();
+    const pending = startFigImport(fig);
+    const body = FakeXhr.last.body as FormData;
+    expect(body.get("file")).toBe(fig);
+    expect([...body.keys()]).toEqual(["file"]);
+    FakeXhr.last.answer(200, OPENED);
+    await pending;
   });
 
   it("throws the server's refusal with status and data, like apiFetch", async () => {

@@ -166,6 +166,15 @@ describe("Figma import dialog", () => {
     expect(startFigImport).not.toHaveBeenCalled();
   });
 
+  it("accepts .fig (also when the OS reports it as a zip) but still refuses a .zip before uploading", () => {
+    render(<FigImportDialog open onClose={() => {}} />);
+    const input = screen.getByLabelText("Figma file");
+    expect(input.getAttribute("accept")).toBe(".fig,application/zip,application/x-zip-compressed");
+    fireEvent.change(input, { target: { files: [new File(["x"], "design.zip", { type: "application/zip" })] } });
+    expect(screen.getByRole("alert").textContent).toBe("Choose a .fig file exported from Figma.");
+    expect(startFigImport).not.toHaveBeenCalled();
+  });
+
   it("shows real upload bytes, then an indeterminate parsing step, then the frames", async () => {
     const upload = deferred<typeof OPENED>();
     startFigImport.mockReturnValue(upload.promise);

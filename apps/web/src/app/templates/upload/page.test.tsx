@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const h = vi.hoisted(() => ({
@@ -136,6 +136,33 @@ const toDetails = async (permission = "text") => {
   render(<UploadTemplatePage />);
   await screen.findByRole("heading", { name: "Template Information" });
 };
+
+describe("Upload Template: native .fig source", () => {
+  const toSource = async () => {
+    render(<UploadTemplatePage />);
+    await screen.findByRole("heading", { name: "How would you like to start?" });
+    await go("Continue with upload");
+    return screen.findByLabelText("Figma file");
+  };
+
+  it("takes .fig (also as a zip MIME) and hands the very same File to the native import upload", async () => {
+    const input = await toSource();
+    expect(input.getAttribute("accept")).toBe(".fig,application/zip,application/x-zip-compressed");
+    const fig = new File(["x"], "deck.fig", { type: "application/zip" });
+    fireEvent.change(input, { target: { files: [fig] } });
+    await screen.findByText(/1 file uploaded/);
+    expect(h.startFigImport).toHaveBeenCalledTimes(1);
+    expect(h.startFigImport.mock.calls[0][0]).toBe(fig);
+  });
+
+  it("refuses a .zip with the .fig message and sends nothing", async () => {
+    const input = await toSource();
+    fireEvent.change(input, { target: { files: [new File(["x"], "deck.zip", { type: "application/zip" })] } });
+    expect((await screen.findByRole("alert")).textContent).toBe("Choose a .fig file exported from Figma.");
+    expect(h.startFigImport).not.toHaveBeenCalled();
+    expect(calls()).not.toContain("POST /canvas/imports");
+  });
+});
 
 describe("Upload Template: access", () => {
   it("a designer sees the wizard; Marketing sees the lock and a way back, and no wizard", async () => {

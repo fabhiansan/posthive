@@ -50,7 +50,7 @@ export function FigSourceStep({ file, error, phase, sent, opened, pageId, onPick
           <p className="type-body-m-m text-fg">Drag &amp; drop your Figma file here</p>
           <p className="type-body-r-s text-muted">.fig only · Up to 50 MB</p>
           <Button variant="secondary" disabled={reading} onClick={() => input.current?.click()}>Browse files</Button>
-          <input ref={input} type="file" accept=".fig" hidden aria-label="Figma file" onChange={(e) => { choose(e.target.files); e.target.value = ""; }} />
+          <input ref={input} type="file" accept=".fig,application/zip,application/x-zip-compressed" hidden aria-label="Figma file" onChange={(e) => { choose(e.target.files); e.target.value = ""; }} />
         </div>
         <p className="type-body-r-xs text-muted">A frame can have up to 500 objects and 80,000 characters of text. Frames become slides; text and images stay editable.</p>
         {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 type-body-r-s text-red-600">{error}</p>}

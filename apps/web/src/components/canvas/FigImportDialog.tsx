@@ -401,7 +401,7 @@ export function FigImportDialog({ open, onClose }: FigImportDialogProps) {
             <input
               id="fig-file"
               type="file"
-              accept=".fig"
+              accept=".fig,application/zip,application/x-zip-compressed"
               disabled={busy}
               onChange={(event) => pickFile(event.target.files?.[0] ?? null)}
               className="field w-full type-body-r-s"

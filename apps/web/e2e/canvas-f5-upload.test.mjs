@@ -293,7 +293,7 @@ try {
   await continueBtn().click();
   await stepper().waitFor({ timeout: 15000 });
   check((await page.locator('input[name="start"]').count()) === 0, "the entry choices are still shown on the upload step");
-  const fileInput = page.locator('input[type="file"][accept=".fig"]');
+  const fileInput = page.getByLabel("Figma file", { exact: true });
   await fileInput.waitFor({ state: "attached", timeout: 15000 });
   check(await page.getByRole("button", { name: "Preview import", exact: true }).isDisabled(), "Preview import is enabled before a file is chosen");
   await fileInput.setInputFiles(FIXTURE);
