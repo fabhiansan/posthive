@@ -76,6 +76,72 @@ describe("GET /notifications", () => {
   });
 });
 
+describe("GET /notifications: the picture of the post", () => {
+  const art = (platform: string, format: string, files: string[]) => ({ platform, format, slides: files.length, width: 1080, height: 1350, files });
+  const sub = (id: string, status: string, artifacts: unknown[]) => ({ id, number: 1, status, artifacts, canvasInstanceId: null });
+  const row = (content: object, postJob: Record<string, unknown> = {}) => ({
+    id: "n", kind: "design_done", postJobId: "p", readAt: null, createdAt: new Date("2026-11-13T03:24:00Z"), actor: null,
+    postJob: { content: JSON.stringify(content), reviewNote: null, approvalStatus: null, approvedSubmissionId: null, publishingSubmissionId: null, submissions: [], ...postJob },
+  });
+  const thumb = async (r: unknown) => {
+    h.rows = [r];
+    return (await app.inject({ method: "GET", url: "/notifications" })).json().items[0].thumbnail;
+  };
+
+  it("asks for the pointers and the submissions the Content List previews", async () => {
+    await app.inject({ method: "GET", url: "/notifications" });
+    expect(argsOf(call("findMany")[0]).select.postJob.select).toEqual({
+      content: true, reviewNote: true, approvalStatus: true, approvedSubmissionId: true, publishingSubmissionId: true,
+      submissions: { orderBy: { number: "desc" }, select: { id: true, number: true, status: true, artifacts: true, canvasInstanceId: true } },
+    });
+  });
+
+  it("Path A: the approved submission's first picture (Instagram's pack first), never its PDF", async () => {
+    const approved = sub("s1", "approved", [art("linkedin", "pdf", ["/uploads/li.pdf"]), art("linkedin", "png", ["/uploads/li1.png"]), art("instagram", "png", ["/uploads/ig1.png", "/uploads/ig2.png"])]);
+    expect(await thumb(row({ canvasInstanceId: "c" }, { approvalStatus: "approved", approvedSubmissionId: "s1", submissions: [sub("s2", "pending", [art("instagram", "png", ["/uploads/other.png"])]), approved] }))).toBe("/uploads/ig1.png");
+  });
+
+  it("Path A: a submission with only a PDF falls to the Studio export's first slide, and a pending one is previewed while waiting", async () => {
+    const content = { canvasInstanceId: "c", canvasExport: { instanceId: "c", version: 1, format: "carousel", slides: 2, files: [
+      { format: "pdf", mediaUrl: "/uploads/d.pdf" }, { format: "png", mediaUrl: "/uploads/s2.png", slide: 2 }, { format: "png", mediaUrl: "/uploads/s1.png", slide: 1 },
+    ] } };
+    expect(await thumb(row(content, { approvalStatus: "pending", submissions: [sub("s1", "pending", [art("linkedin", "pdf", ["/uploads/li.pdf"])])] }))).toBe("/uploads/s1.png");
+    expect(await thumb(row(content))).toBe("/uploads/s1.png");
+    expect(await thumb(row({ canvasInstanceId: "c" }, { approvalStatus: "pending", submissions: [sub("s1", "pending", [art("instagram", "jpeg", ["/uploads/p1.jpg", "/uploads/p2.jpg"])])] }))).toBe("/uploads/p1.jpg");
+  });
+
+  it("Path A scheduled without review: its publish_ready snapshot", async () => {
+    const snap = sub("s1", "publish_ready", [art("instagram", "png", ["/uploads/ready.png"])]);
+    expect(await thumb(row({ canvasInstanceId: "c" }, { publishingSubmissionId: "s1", submissions: [snap] }))).toBe("/uploads/ready.png");
+    // a pointer that names no such submission shows nothing of the others
+    expect(await thumb(row({ canvasInstanceId: "c" }, { publishingSubmissionId: "gone", submissions: [snap] }))).toBeNull();
+  });
+
+  it("Path A direct upload: a picture is its own thumbnail; a video shows its stored still, never the video, and null without one", async () => {
+    expect(await thumb(row({ mediaUrls: ["/uploads/a.jpg"] }))).toBe("/uploads/a.jpg");
+    const video = { mediaUrls: ["/uploads/v.mp4"], videoPosters: { "/uploads/v.mp4": "/uploads/v-poster.jpg" } };
+    expect(await thumb(row(video))).toBe("/uploads/v-poster.jpg");
+    expect(await thumb(row({ mediaUrls: ["/uploads/v.mp4"] }))).toBeNull();
+    // a video listed first, a picture second: the picture wins
+    expect(await thumb(row({ ...video, mediaUrls: ["/uploads/v.mp4", "/uploads/a.jpg"] }))).toBe("/uploads/a.jpg");
+    // a still that is itself a video, or a map for another video, is no picture
+    expect(await thumb(row({ mediaUrls: ["/uploads/v.mp4"], videoPosters: { "/uploads/v.mp4": "/uploads/other.mp4" } }))).toBeNull();
+    expect(await thumb(row({ mediaUrls: ["/uploads/v.mp4"], videoPosters: { "/uploads/x.mp4": "/uploads/p.jpg" } }))).toBeNull();
+  });
+
+  it("Path B: the post's own picture, with no artifacts", async () => {
+    expect(await thumb(row({ designFigmaUrl: "https://www.figma.com/file/abc", mediaUrls: ["/uploads/b.jpeg"] }, { submissions: [sub("s1", "pending", [])] }))).toBe("/uploads/b.jpeg");
+  });
+
+  it("a deleted post has none, and an address that is not a stored picture is never sent", async () => {
+    expect(await thumb({ ...row({}), postJob: null, title: "Gone" })).toBeNull();
+    for (const bad of ["javascript:alert(1)", "/uploads/a/b/c.png", "/canvas/assets/x/content", "/uploads/../x.png"]) {
+      const content = { canvasExport: { instanceId: "c", version: 1, files: [{ format: "png", mediaUrl: bad, slide: 1 }] } };
+      expect(await thumb(row(content, { approvalStatus: "pending", submissions: [sub("s1", "pending", [art("instagram", "png", [bad])])] }))).toBeNull();
+    }
+  });
+});
+
 describe("the bell", () => {
   it("unread-count is one count of this person's unread rows", async () => {
     h.unread = 3;

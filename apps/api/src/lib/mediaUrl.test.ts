@@ -60,4 +60,9 @@ describe("contentMediaUrls", () => {
     expect(contentMediaUrls(JSON.stringify({ canvasExport: { files: "x" } }))).toEqual([]);
     expect(contentMediaUrls(JSON.stringify({ canvasExport: { files: [null, 4, { mediaUrl: 5 }] } }))).toEqual([]);
   });
+  it("collects the stills of videos, so a delete, a copy or an edit owns them like the video", () => {
+    const c = JSON.stringify({ mediaUrls: ["/uploads/v.mp4"], videoPosters: { "/uploads/v.mp4": "/uploads/v.jpg", x: 5 } });
+    expect(contentMediaUrls(c)).toEqual(["/uploads/v.mp4", "/uploads/v.jpg"]);
+    for (const videoPosters of ["x", ["/uploads/v.jpg"], null]) expect(contentMediaUrls(JSON.stringify({ videoPosters }))).toEqual([]);
+  });
 });

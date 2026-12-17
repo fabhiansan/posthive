@@ -12,7 +12,7 @@ import { cn } from "@/lib/cn";
 import type { DesignExport } from "@/lib/designExport";
 import { designImageProblems, pruneDesigns, type PostDesign } from "@/lib/designImage";
 import { useEditorMarks } from "./editorMarks";
-import { IG_MAX_MB, IMAGE_TYPES, MAX_FILES, MAX_IMAGE_MB, MAX_VIDEO_MB, VIDEO_TYPES, designLinkProblem, isVideoUrl, mediaFileProblem, readVideoSeconds, videoLengthProblem, type PostFormat } from "@/lib/post-editor";
+import { IG_MAX_MB, IMAGE_TYPES, MAX_FILES, MAX_IMAGE_MB, MAX_VIDEO_MB, VIDEO_TYPES, captureVideoPoster, designLinkProblem, isVideoUrl, mediaFileProblem, pruneVideoPosters, readVideoSeconds, videoLengthProblem, type PostFormat } from "@/lib/post-editor";
 import { platformMediaProblems, ratioProblems, type PictureSize } from "@/lib/platformMedia";
 import { DESIGN_DISCLOSURE } from "./ApprovedDesignPicker";
 
@@ -26,7 +26,9 @@ type Props = {
   designFigmaUrl: string;
   /** The files the Studio saved for this draft, shown apart from the manual uploads. */
   designExport: DesignExport | null;
-  onMedia: (change: { mediaUrls: string[]; canvasDesigns: PostDesign[] }) => void;
+  /** The still image of each uploaded video, by the video's address. */
+  videoPosters: Record<string, string>;
+  onMedia: (change: { mediaUrls: string[]; canvasDesigns: PostDesign[]; videoPosters: Record<string, string> }) => void;
   onFigma: (url: string) => void;
   /** Removes every attached preview from this draft; the Canvas design, its slides and the manual uploads stay. */
   onDetachExport: () => Promise<void>;
@@ -40,7 +42,7 @@ type Props = {
  * optionally the Figma link to its source. Posts from before Path A may also carry approved Canvas designs among the pictures;
  * those are still marked and warned about, but the picker is no longer offered here.
  */
-export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, designFigmaUrl, designExport, onMedia, onFigma, onDetachExport, onBusy, disabled }: Props) {
+export function UploadDesignCard({ format, mediaUrls, canvasDesigns, videoPosters, platforms, designFigmaUrl, designExport, onMedia, onFigma, onDetachExport, onBusy, disabled }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [working, setWorking] = useState(false);
@@ -94,6 +96,7 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
     }
 
     const added: string[] = [];
+    const posters: Record<string, string> = {};
     // one after the other: the order the person chose is the order of the slides
     for (const file of ok) {
       try {
@@ -101,6 +104,19 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
         body.append("file", file);
         const { url } = await apiFetch<{ url: string }>("/upload?keep=1", { method: "POST", body });
         added.push(url);
+        // a still of the video for the notifications; any failure here leaves the video uploaded without one
+        if (VIDEO_TYPES.includes(file.type) && !videoPosters[url] && !posters[url]) {
+          try {
+            const still = await captureVideoPoster(file);
+            if (still) {
+              const poster = new FormData();
+              poster.append("file", new File([still], "poster.jpg", { type: "image/jpeg" }));
+              posters[url] = (await apiFetch<{ url: string }>("/upload?keep=1", { method: "POST", body: poster })).url;
+            }
+          } catch {
+            /* no poster: the notification shows its placeholder */
+          }
+        }
         // a PNG or WEBP becomes a smaller JPEG when it goes out; a JPEG is sent as it is, so only it can be too heavy
         if (file.type === "image/jpeg" && file.size > IG_MAX_MB * 1_000_000) setHeavy((prev) => ({ ...prev, [url]: file.name }));
       } catch (e) {
@@ -109,14 +125,15 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
     }
     setProblems([...found]);
     // a single post holds one file: the new one replaces whatever was there, a picture or a video
-    if (added.length > 0) change(single ? added : [...mediaUrls, ...added]);
+    if (added.length > 0) change(single ? added : [...mediaUrls, ...added], canvasDesigns, { ...videoPosters, ...posters });
     setWorking(false);
     onBusy(false);
     if (input.current) input.current.value = "";
   }
 
   /** The pictures and the designs change in ONE patch, so a design never outlives its picture (the server prunes the same way). */
-  const change = (urls: string[], designs: PostDesign[] = canvasDesigns) => onMedia({ mediaUrls: urls, canvasDesigns: pruneDesigns(designs, urls) });
+  const change = (urls: string[], designs: PostDesign[] = canvasDesigns, stills: Record<string, string> = videoPosters) =>
+    onMedia({ mediaUrls: urls, canvasDesigns: pruneDesigns(designs, urls), videoPosters: pruneVideoPosters(stills, urls) });
   const remove = (url: string) => change(mediaUrls.filter((u) => u !== url));
   const onDrop = (e: DragEvent) => {
     e.preventDefault();

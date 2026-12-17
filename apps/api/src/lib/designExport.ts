@@ -111,6 +111,14 @@ export function designExportOf(value: unknown): DesignExport | null {
   return { instanceId: v.instanceId, version: v.version, format, slides, files, ...(exportVersion === undefined ? {} : { exportVersion }) };
 }
 
+/** The picture files of a stored export (never the PDF), slide 1 first. Empty for anything that is not a stored export. */
+export function designExportImages(value: unknown): string[] {
+  return (designExportOf(value)?.files ?? [])
+    .filter((f) => f.format !== "pdf")
+    .sort((a, b) => (a.slide ?? 0) - (b.slide ?? 0))
+    .map((f) => f.mediaUrl);
+}
+
 /** How many templates one draft remembers a saved design for; more than a post will use, and it bounds the JSON. */
 export const MAX_TEMPLATE_PREVIEWS = 20;
 

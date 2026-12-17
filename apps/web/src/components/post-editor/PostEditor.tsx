@@ -148,6 +148,7 @@ export function PostEditor({ jobId = null, startedNew = false }: { jobId?: strin
                   format={form.format}
                   mediaUrls={form.mediaUrls}
                   canvasDesigns={form.canvasDesigns}
+                  videoPosters={form.videoPosters}
                   platforms={accounts.filter((a) => form.accountIds.includes(a.id)).map((a) => a.platform)}
                   designFigmaUrl={form.designFigmaUrl}
                   designExport={editor.designExport}

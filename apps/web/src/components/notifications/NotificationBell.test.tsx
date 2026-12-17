@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The bell and its drawer, as every role uses them: the badge, the Today / Earlier groups, what a click does, Mark all as read.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { NotificationItem } from "@/lib/notifications";
 
@@ -102,6 +102,18 @@ describe("the drawer", () => {
     expect(earlier.getByText("Yesterday · Nov 12, 2026, 16:40")).toBeTruthy();
     // one list, not tabs
     expect(drawer.queryByRole("tab")).toBeNull();
+  });
+
+  it("shows the post's thumbnail as a picture; with none, or when it fails to load, no picture is left", async () => {
+    list.items = [n({ id: "a", title: "With poster", thumbnail: "/uploads/poster.jpg" }), n({ id: "b", title: "No poster", thumbnail: null })];
+    render(<NotificationBell />);
+    const drawer = await openDrawer();
+    const withPoster = within(await drawer.findByRole("button", { name: /With poster/ }));
+    const img = withPoster.getByRole("presentation") as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe("/uploads/poster.jpg");
+    expect(within(drawer.getByRole("button", { name: /No poster/ })).queryByRole("presentation")).toBeNull();
+    fireEvent.error(img);
+    expect(withPoster.queryByRole("presentation")).toBeNull();
   });
 
   it("a click marks that row read at once (the number goes down), closes the drawer and goes where the row points", async () => {

@@ -4,6 +4,10 @@
 import { prisma } from "./prisma.js";
 import { MANAGE_ROLES } from "./auth/withAuth.js";
 import { contentOf, images, text, titleOf } from "./dashboardData.js";
+import { previewSubmission } from "./contentList.js";
+import { artifactsOf, previewFiles } from "./publishedMedia.js";
+import { designExportImages } from "./designExport.js";
+import { videoPosterFor } from "./videoPosters.js";
 
 export const NOTIFICATION_KINDS = [
   "design_revision",
@@ -101,7 +105,15 @@ export interface NotificationRecord {
   postJobId: string | null;
   readAt: Date | null;
   createdAt: Date;
-  postJob: { content: string; reviewNote: string | null } | null;
+  postJob: {
+    content: string;
+    reviewNote: string | null;
+    // what the picture of a Canvas post is read from (see thumbnailOf); a caller without them gets the post's own media
+    approvalStatus?: string | null;
+    approvedSubmissionId?: string | null;
+    publishingSubmissionId?: string | null;
+    submissions?: { id: string; number: number; status: string; artifacts: unknown; canvasInstanceId: string | null }[];
+  } | null;
   title: string | null;
   note: string | null;
   actor: { name: string } | null;
@@ -123,6 +135,19 @@ export interface NotificationView {
   at: string;
 }
 
+/**
+ * The one picture of a post for the bell, or null (the web draws its placeholder). Preview only, like the Content List: the
+ * submission the list previews (an image pack, never a PDF), else the Studio's saved export, else the post's own pictures, else the
+ * still of a video. Every candidate passes images(), so a video, a private Canvas address or an odd path is never returned.
+ */
+export function thumbnailOf(content: Record<string, unknown>, post: NonNullable<NotificationRecord["postJob"]>): string | null {
+  const artifacts = artifactsOf(previewSubmission({ approvalStatus: post.approvalStatus ?? null, approvedSubmissionId: post.approvedSubmissionId, publishingSubmissionId: post.publishingSubmissionId, submissions: post.submissions ?? [] })?.artifacts);
+  const fromSubmission = artifacts.some((a) => a.format !== "pdf") ? previewFiles(content, artifacts) : [];
+  return (
+    images(fromSubmission)[0] ?? images(designExportImages(content.canvasExport))[0] ?? images(content.mediaUrls)[0] ?? videoPosterFor(content)
+  );
+}
+
 export function toNotificationView(row: NotificationRecord): NotificationView {
   const content = row.postJob ? contentOf(row.postJob.content) : {};
   return {
@@ -131,7 +156,7 @@ export function toNotificationView(row: NotificationRecord): NotificationView {
     postId: row.postJobId,
     // a deleted post is gone: the row kept its own title
     title: row.postJob ? titleOf(content) : row.title?.trim() || titleOf(content),
-    thumbnail: images(content.mediaUrls)[0] ?? null,
+    thumbnail: row.postJob ? thumbnailOf(content, row.postJob) : null,
     by: row.actor?.name ?? null,
     note: row.kind === "post_sent_back" ? text(row.postJob?.reviewNote).slice(0, 300) || null : row.kind === "post_deleted" || row.kind === "repeat_stopped" ? row.note?.slice(0, 500) || null : null,
     read: row.readAt !== null,

@@ -17,7 +17,7 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
         where,
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: NOTIFICATION_LIMIT,
-        select: { id: true, kind: true, postJobId: true, title: true, note: true, readAt: true, createdAt: true, actor: { select: { name: true } }, postJob: { select: { content: true, reviewNote: true } } },
+        select: { id: true, kind: true, postJobId: true, title: true, note: true, readAt: true, createdAt: true, actor: { select: { name: true } }, postJob: { select: { content: true, reviewNote: true, approvalStatus: true, approvedSubmissionId: true, publishingSubmissionId: true, submissions: { orderBy: { number: "desc" }, select: { id: true, number: true, status: true, artifacts: true, canvasInstanceId: true } } } } },
       }),
       prisma.notification.count({ where: { ...where, readAt: null } }),
     ]);

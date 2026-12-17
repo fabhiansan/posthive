@@ -51,6 +51,8 @@ export interface PostForm {
    * server checked and measured comes back in the post: `bytes` is its own, a request never carries one.
    */
   canvasDesigns: PostDesign[];
+  /** A still image for each uploaded video, by the video's address (made in the browser at upload; notifications show it). */
+  videoPosters: Record<string, string>;
   designFigmaUrl: string;
   /** The copywriting link and the supporting-assets link: what the designer is given to work from. A plan import may hold plain text here. */
   designCopy: string;
@@ -67,6 +69,7 @@ export interface StoredContent {
   format?: string | null;
   mediaUrls?: string[];
   canvasDesigns?: unknown;
+  videoPosters?: unknown;
   designFigmaUrl?: string;
   designCopy?: string;
   assetNotes?: string;
@@ -92,8 +95,14 @@ export function parseContent(content: string): StoredContent {
 
 export const EMPTY_FORM: PostForm = {
   title: "", text: "", pillar: null, category: null, format: "", date: "", time: "09:00",
-  accountIds: [], mediaUrls: [], canvasDesigns: [], designFigmaUrl: "", designCopy: "", assetNotes: "", perAccount: {},
+  accountIds: [], mediaUrls: [], canvasDesigns: [], videoPosters: {}, designFigmaUrl: "", designCopy: "", assetNotes: "", perAccount: {},
 };
+
+/** The posters of the videos the post still has: strings only, keyed by an address in `mediaUrls`. */
+export function pruneVideoPosters(posters: unknown, mediaUrls: readonly string[]): Record<string, string> {
+  if (!posters || typeof posters !== "object" || Array.isArray(posters)) return {};
+  return Object.fromEntries(Object.entries(posters).filter(([video, poster]) => mediaUrls.includes(video) && typeof poster === "string" && poster !== ""));
+}
 
 export function formFromJob(job: Pick<Job, "scheduledFor" | "content" | "targets">): PostForm {
   const c = parseContent(job.content);
@@ -111,6 +120,7 @@ export function formFromJob(job: Pick<Job, "scheduledFor" | "content" | "targets
     accountIds: job.targets.map((t) => t.accountId),
     mediaUrls: Array.isArray(c.mediaUrls) ? c.mediaUrls : [],
     canvasDesigns: pruneDesigns(designsOf(c.canvasDesigns), Array.isArray(c.mediaUrls) ? c.mediaUrls : []),
+    videoPosters: pruneVideoPosters(c.videoPosters, Array.isArray(c.mediaUrls) ? c.mediaUrls : []),
     designFigmaUrl: c.designFigmaUrl ?? "",
     designCopy: typeof c.designCopy === "string" ? c.designCopy : "",
     assetNotes: typeof c.assetNotes === "string" ? c.assetNotes : "",
@@ -150,6 +160,9 @@ export function changedFields(initial: PostForm, form: PostForm): Record<string,
   const before = designsToSend(initial);
   // a post with no designs before and after sends none (a plain reorder or upload is not about designs)
   if ((designs.length > 0 || before.length > 0) && (picturesChanged || JSON.stringify(designs) !== JSON.stringify(before))) out.canvasDesigns = designs;
+  // like the designs: the FULL map pruned to the pictures the post will have, sent only when it differs from what was loaded
+  const posters = pruneVideoPosters(form.videoPosters, form.mediaUrls);
+  if (JSON.stringify(posters) !== JSON.stringify(pruneVideoPosters(initial.videoPosters, initial.mediaUrls))) out.videoPosters = posters;
   if (form.designFigmaUrl !== initial.designFigmaUrl) out.designFigmaUrl = form.designFigmaUrl;
   if (form.designCopy !== initial.designCopy) out.designCopy = form.designCopy;
   if (form.assetNotes !== initial.assetNotes) out.assetNotes = form.assetNotes;
@@ -176,6 +189,7 @@ export function createBody(form: PostForm, draft: boolean): Record<string, unkno
       ...(form.pillar || form.category ? { pillar: form.pillar, category: form.category } : {}),
       ...(form.format ? { format: form.format } : {}),
       ...(designsToSend(form).length > 0 ? { canvasDesigns: designsToSend(form) } : {}),
+      ...(Object.keys(pruneVideoPosters(form.videoPosters, form.mediaUrls)).length > 0 ? { videoPosters: pruneVideoPosters(form.videoPosters, form.mediaUrls) } : {}),
       ...(form.designFigmaUrl ? { designFigmaUrl: form.designFigmaUrl } : {}),
       ...(form.designCopy ? { designCopy: form.designCopy } : {}),
       ...(form.assetNotes ? { assetNotes: form.assetNotes } : {}),
@@ -556,4 +570,49 @@ export function readVideoSeconds(file: File): Promise<number | null> {
     video.onerror = () => done(null);
     video.src = url;
   });
+}
+
+const POSTER_EDGE = 640;
+const POSTER_TIMEOUT_MS = 10_000;
+
+/** A still JPEG of a video's first moments, made in the browser; null when it cannot (no canvas, a codec the browser lacks, too slow). Never throws. */
+export async function captureVideoPoster(file: File): Promise<Blob | null> {
+  if (typeof document === "undefined" || typeof HTMLVideoElement === "undefined") return null;
+  let url: string | null = null;
+  try {
+    url = URL.createObjectURL(file);
+    const src = url;
+    const video = document.createElement("video");
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "metadata";
+    // resolves on `ok`, rejects on `error` or a timeout; the timer and both listeners are gone once it settles
+    const once = (ok: string) => new Promise<void>((resolve, reject) => {
+      const end = () => { clearTimeout(timer); video.removeEventListener(ok, onOk); video.removeEventListener("error", onError); };
+      const onOk = () => { end(); resolve(); };
+      const onError = () => { end(); reject(new Error("video error")); };
+      const timer = setTimeout(() => { end(); reject(new Error("timeout")); }, POSTER_TIMEOUT_MS);
+      video.addEventListener(ok, onOk);
+      video.addEventListener("error", onError);
+    });
+    const loaded = once("loadedmetadata");
+    video.src = src;
+    await loaded;
+    const seeked = once("seeked");
+    video.currentTime = Number.isFinite(video.duration) && video.duration > 0 ? Math.min(1, video.duration / 2) : 0.1;
+    await seeked;
+    if (!video.videoWidth || !video.videoHeight) return null;
+    const scale = Math.min(1, POSTER_EDGE / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
+  } catch {
+    return null;
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+  }
 }

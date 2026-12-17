@@ -17,6 +17,7 @@ import { NO_COMMENT_PLATFORMS } from "../adapters/types.js";
 import { spawnNextRepeat } from "../runner/jobRunner.js";
 import { attachUploads, lockUploads, MediaUnavailable, mediaProblem, releaseMedia, withUploads } from "../lib/mediaDelete.js";
 import { contentMediaUrls, mediaUrlList, toStoredUrl } from "../lib/mediaUrl.js";
+import { normalizeVideoPosters, videoPostersOf } from "../lib/videoPosters.js";
 import { bucketJobCounts, jobFilterWhere } from "../lib/jobFilters.js";
 import { CANVAS_KEYS, CLEARED_REVIEW, IN_REVIEW, POST_CHANGED, PostChanged, canEditJob, sameContent, shouldResetReview } from "../lib/jobEditRules.js";
 import { promoteRefusal } from "../lib/promoteGate.js";
@@ -46,6 +47,8 @@ import { ALREADY_ANSWERED, SUBMISSION_MISSING, TARGET_SELECT, approvePost, conte
 // The approved Canvas designs on a post (T7): only the id of the approved submission and the picture's address are read from the client.
 // What is stored (and the size in bytes) comes from the server's own records, see lib/canvasDesigns.ts. It is NOT in CONTENT_KEYS: PATCH
 // resolves it together with mediaUrls so that it can never name a picture the post no longer has.
+// video address -> the still the web captured at upload (the bell and lists draw it); checked against mediaUrls by normalizeVideoPosters
+const videoPostersBody = z.record(z.string().max(2048), z.string().max(2048));
 const canvasDesignsBody = z.array(z.object({ submissionId: z.string().regex(LIMITS.id), mediaUrl: z.string().max(2048) })).max(10);
 
 
@@ -141,7 +144,7 @@ const CONTENT_KEYS = [
   "text", "mediaUrls", "mediaType", "youtubeType", "youtubeVideoMode", "youtubeVideoUrl", "youtubeThumbnailUrl",
   "pixelfedSensitive", "pixelfedVisibility", "youtubeVisibility", "youtubeTags", "youtubeMadeForKids",
   "linkedinVisibility", "blueskyLanguage", "blueskyContentWarning", "perAccount",
-  "format", "designFigmaUrl", "designCopy", "assetNotes", "canvasInstanceId", "canvasTemplateId",
+  "format", "designFigmaUrl", "designCopy", "assetNotes", "canvasInstanceId", "canvasTemplateId", "videoPosters",
 ] as const;
 
 const createJobBody = z.object({
@@ -174,6 +177,7 @@ const createJobBody = z.object({
     format: z.enum(["single", "carousel"]).nullable().optional(),
     designFigmaUrl: designLink.optional(),
     canvasDesigns: canvasDesignsBody.optional(),
+    videoPosters: videoPostersBody.optional(),
     designCopy: designLink.optional(),
     assetNotes: designLink.optional(),
   }),
@@ -266,6 +270,12 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const listed = mediaUrlList(postContent.mediaUrls ?? []);
     if (listed === null) return reply.status(400).send({ error: "mediaUrls must be a list of addresses of at most 2048 characters", code: "INVALID_MEDIA_URL" });
     postContent.mediaUrls = listed;
+    if (postContent.videoPosters) {
+      const checked = normalizeVideoPosters(postContent.videoPosters, listed);
+      if ("error" in checked) return reply.status(400).send({ error: checked.error, code: "INVALID_VIDEO_POSTER" });
+      if (Object.keys(checked.posters).length > 0) postContent.videoPosters = checked.posters;
+      else delete postContent.videoPosters;
+    }
     if (postContent.youtubeThumbnailUrl) postContent.youtubeThumbnailUrl = toStoredUrl(postContent.youtubeThumbnailUrl);
     if (postContent.youtubeVideoUrl) postContent.youtubeVideoUrl = toStoredUrl(postContent.youtubeVideoUrl);
     // Approved Canvas designs: checked on the server from its own records, and only for pictures the post really has (a subset of mediaUrls)
@@ -323,7 +333,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     let planError: Awaited<ReturnType<typeof enforcePlan>> = null;
     // The pictures are locked, checked (each is an upload of this person that still exists, or the post is refused) and claimed in the
     // SAME transaction that stores the post, so a delete of the file cannot slip in between (lib/mediaDelete.ts)
-    const attached = [...postContent.mediaUrls, ...(postContent.youtubeThumbnailUrl ? [postContent.youtubeThumbnailUrl] : [])];
+    const attached = [...postContent.mediaUrls, ...Object.values(postContent.videoPosters ?? {}), ...(postContent.youtubeThumbnailUrl ? [postContent.youtubeThumbnailUrl] : [])];
     const external = postContent.youtubeVideoUrl ? [postContent.youtubeVideoUrl] : [];
     let job;
     try {
@@ -579,6 +589,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       canvasInstanceId: z.string().cuid().nullable().optional(),
       canvasTemplateId: z.string().cuid().nullable().optional(),
       canvasDesigns: canvasDesignsBody.optional(),
+      videoPosters: videoPostersBody.optional(),
       designSource: designSourceBody,
     }).safeParse(req.body);
     if (!body.success) return reply.status(400).send({ error: body.error.flatten() });
@@ -636,6 +647,16 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     // computed for EVERY edit so a text-only write cannot resurrect a picture a concurrent edit removed.
     const current = (() => { try { return JSON.parse(job.content) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } })();
     const finalMedia = body.data.mediaUrls ?? (Array.isArray(current.mediaUrls) ? current.mediaUrls.filter((u): u is string => typeof u === "string").map((u) => toStoredUrl(u)) : []);
+    // Stills of videos: a map that is sent must fit the final media list (400 otherwise); one that is only kept loses the entries of a video this edit removed
+    if (body.data.videoPosters !== undefined) {
+      const checked = normalizeVideoPosters(body.data.videoPosters, finalMedia);
+      if ("error" in checked) return reply.status(400).send({ error: checked.error, code: "INVALID_VIDEO_POSTER" });
+      body.data.videoPosters = changes.videoPosters = checked.posters;
+    } else if (body.data.mediaUrls !== undefined) {
+      const kept = videoPostersOf(current);
+      const pruned = Object.fromEntries(Object.entries(kept).filter(([video]) => finalMedia.includes(video)));
+      if (Object.keys(pruned).length !== Object.keys(kept).length) changes.videoPosters = pruned;
+    }
     if (body.data.mediaUrls !== undefined || body.data.canvasDesigns !== undefined) {
       const stored = designsOfContent(current);
       const resolved = await resolveDesigns({ sent: body.data.canvasDesigns, stored, mediaUrls: finalMedia, userId, workspaceId, db: prisma, storage });
@@ -646,6 +667,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       const existing = JSON.parse(job.content) as Record<string, unknown>;
       const merged: Record<string, unknown> = { ...existing, ...changes, ...(type ?? {}) };
       if (Array.isArray(merged.canvasDesigns) && merged.canvasDesigns.length === 0) delete merged.canvasDesigns; // no design left: no key left
+      if (Object.keys(videoPostersOf(merged)).length === 0) delete merged.videoPosters;
       // The Studio writes content.canvasExport from its own tab (POST /jobs/:id/design-export). This form never edits that
       // key, so carry the stored one over: a save that read the content before the Studio's write must not drop the export.
       const latest = await prisma.postJob.findFirst({ where: { id, workspaceId }, select: { content: true } });
@@ -707,6 +729,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const canvasUrls = finalMedia.filter(isCanvasDesignUploadPath);
     const attached = [
       ...(body.data.mediaUrls !== undefined || canvasUrls.length > 0 ? finalMedia : []),
+      ...Object.values(body.data.videoPosters ?? {}),
       ...(body.data.youtubeThumbnailUrl ? [body.data.youtubeThumbnailUrl] : []),
       ...(body.data.youtubeVideoUrl ? [body.data.youtubeVideoUrl] : []),
     ];
@@ -737,6 +760,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
             const base = fresh ? (JSON.parse(fresh.content) as Record<string, unknown>) : {};
             const merged: Record<string, unknown> = { ...base, ...changes, ...(type ?? {}) };
             if (Array.isArray(merged.canvasDesigns) && merged.canvasDesigns.length === 0) delete merged.canvasDesigns;
+            if (Object.keys(videoPostersOf(merged)).length === 0) delete merged.videoPosters;
             updateData.content = JSON.stringify(merged);
           }
           // The write carries the state this edit was checked in (not updatedAt: the Studio's export bumps it). Someone who approved, sent
@@ -770,7 +794,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     // Files this edit dropped: removed only when nothing else uses them (another post, a repeat or a duplicate, a Library item, a template),
     // under the same locks as the writers above. A draft is kept by the team, so the file may be a colleague's upload: the author's and the
     // editor's uploads go, anyone else's stays. Best effort: a failure leaves a file behind, never breaks the edit.
-    if (body.data.mediaUrls !== undefined || body.data.youtubeThumbnailUrl !== undefined) {
+    if (body.data.mediaUrls !== undefined || body.data.youtubeThumbnailUrl !== undefined || body.data.videoPosters !== undefined) {
       try {
         const now = new Set(contentMediaUrls(updated.content));
         await releaseMedia(storage, [...held].filter((u) => !now.has(u)), [job.userId, userId]);

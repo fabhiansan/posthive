@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { missingForReview } from "./submitReadiness";
 import {
   EMPTY_FORM,
+  captureVideoPoster,
   actionsFor,
   changedFields,
   contentChanged,
@@ -122,6 +123,34 @@ describe("changedFields: a save sends only what the person changed", () => {
     expect(changedFields(loaded(), { ...loaded(), designFigmaUrl: "https://figma.com/design/x" })).toEqual({ designFigmaUrl: "https://figma.com/design/x" });
     const withLink = { ...loaded(), designFigmaUrl: "https://figma.com/design/x" };
     expect(changedFields(withLink, { ...withLink, designFigmaUrl: "" })).toEqual({ designFigmaUrl: "" });
+  });
+});
+
+describe("videoPosters: the still of each uploaded video", () => {
+  const withVideo = (posters: unknown) => formFromJob(job({ content: JSON.stringify({ ...STORED, mediaUrls: ["/uploads/a.png", "/uploads/v.mp4"], videoPosters: posters }) }));
+
+  it("is read from the stored post, keeping only strings keyed by a file the post still has", () => {
+    expect(withVideo({ "/uploads/v.mp4": "/uploads/v.jpg", "/uploads/gone.mp4": "/uploads/g.jpg", "/uploads/a.png": 5 }).videoPosters).toEqual({ "/uploads/v.mp4": "/uploads/v.jpg" });
+    expect(withVideo("nope").videoPosters).toEqual({});
+    expect(loaded().videoPosters).toEqual({});
+  });
+
+  it("is sent whole when it changed, also when removing the video empties it; never when it did not", () => {
+    const before = withVideo({});
+    const added = { ...before, videoPosters: { "/uploads/v.mp4": "/uploads/v.jpg" } };
+    expect(changedFields(before, added)).toEqual({ videoPosters: { "/uploads/v.mp4": "/uploads/v.jpg" } });
+    expect(changedFields(added, added)).toEqual({});
+    expect(changedFields(added, { ...added, mediaUrls: ["/uploads/a.png"] })).toEqual({ mediaUrls: ["/uploads/a.png"], videoPosters: {} });
+  });
+
+  it("goes into a new post's content only when there is one", () => {
+    const form = { ...EMPTY_FORM, mediaUrls: ["/uploads/v.mp4"], videoPosters: { "/uploads/v.mp4": "/uploads/v.jpg", "/uploads/x.mp4": "/uploads/x.jpg" } };
+    expect((createBody(form, true) as { content: Record<string, unknown> }).content.videoPosters).toEqual({ "/uploads/v.mp4": "/uploads/v.jpg" });
+    expect((createBody(EMPTY_FORM, true) as { content: Record<string, unknown> }).content).not.toHaveProperty("videoPosters");
+  });
+
+  it("captureVideoPoster gives null where there is no browser video", async () => {
+    expect(await captureVideoPoster(new File(["x"], "v.mp4", { type: "video/mp4" }))).toBeNull();
   });
 });
 

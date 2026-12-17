@@ -384,6 +384,84 @@ describe("POST /jobs: the pictures of a new post", () => {
   });
 });
 
+// The still of a video (content.videoPosters): the bell draws it, so it is checked like a picture and kept alive like one.
+describe("videoPosters: the still of a video", () => {
+  const ACCOUNT = "cmw0000000000000000000000";
+  const mine = (url: string, userId = "head-of-marketing") => h.uploads!.rows.set(url, { url, userId, claimedAt: null });
+  const create = (videoPosters: unknown, mediaUrls = ["/uploads/v.mp4"]) =>
+    app.inject({ method: "POST", url: "/jobs", payload: { draft: true, accountIds: [ACCOUNT], content: { text: "Caption", mediaUrls, videoPosters } } });
+  const withVideo = (videoPosters: Record<string, string> = { "/uploads/v.mp4": "/uploads/p.jpg" }) =>
+    draft({ content: JSON.stringify({ title: "T", mediaUrls: ["/uploads/v.mp4"], videoPosters }) });
+  const storedContent = () => JSON.parse((call("updateMany")[0].args as { data: { content: string } }).data.content) as Record<string, unknown>;
+
+  beforeEach(() => {
+    mine("/uploads/v.mp4");
+    mine("/uploads/p.jpg");
+  });
+
+  it("a new post stores the map and claims the video and its still in the same transaction", async () => {
+    h.viewer = "head-of-marketing";
+    const res = await create({ "/uploads/v.mp4": "/uploads/p.jpg" });
+    expect(res.statusCode).toBe(201);
+    expect(JSON.parse((call("create")[0].args as { data: { content: string } }).data.content).videoPosters).toEqual({ "/uploads/v.mp4": "/uploads/p.jpg" });
+    expect((call("upload.updateMany")[0].args as { where: { url: { in: string[] } } }).where.url.in.sort()).toEqual(["/uploads/p.jpg", "/uploads/v.mp4"]);
+  });
+
+  it("a still that is not the person's upload is refused (409), an outside address too (400), and nothing is stored", async () => {
+    h.viewer = "head-of-marketing";
+    mine("/uploads/theirs.jpg", "someone-else");
+    expect((await create({ "/uploads/v.mp4": "/uploads/theirs.jpg" })).statusCode).toBe(409);
+    const external = await create({ "/uploads/v.mp4": "https://example.com/p.jpg" });
+    expect([external.statusCode, external.json().code]).toEqual([400, "INVALID_MEDIA_URL"]);
+    expect(call("create")).toHaveLength(0);
+  });
+
+  it("a key that is not a video of the post, or a value that is a video or unsafe, is a 400 and nothing is stored", async () => {
+    h.viewer = "head-of-marketing";
+    for (const map of [{ "/uploads/other.mp4": "/uploads/p.jpg" }, { "/uploads/v.mp4": "/uploads/v.mp4" }, { "/uploads/v.mp4": "javascript:alert(1)" }, { "/uploads/v.mp4": "/uploads/a/b/p.jpg" }]) {
+      const res = await create(map);
+      expect([res.statusCode, res.json().code], JSON.stringify(map)).toEqual([400, "INVALID_VIDEO_POSTER"]);
+    }
+    expect((await create("x")).statusCode).toBe(400);
+    expect(call("create")).toHaveLength(0);
+  });
+
+  it("an edit that sends a map claims the new still, and refuses a bad key before writing", async () => {
+    mine("/uploads/p2.jpg", "colleague");
+    h.job = withVideo();
+    const bad = await patch({ videoPosters: { "/uploads/nope.mp4": "/uploads/p2.jpg" } });
+    expect([bad.statusCode, bad.json().code]).toEqual([400, "INVALID_VIDEO_POSTER"]);
+    expect(call("updateMany")).toHaveLength(0);
+    expect((await patch({ videoPosters: { "/uploads/v.mp4": "/uploads/p2.jpg" } })).statusCode).toBe(200);
+    expect(storedContent().videoPosters).toEqual({ "/uploads/v.mp4": "/uploads/p2.jpg" });
+    // only the new still is claimed; the video and the old still are only locked
+    expect((call("upload.updateMany")[0].args as { where: unknown }).where).toEqual({ url: { in: ["/uploads/p2.jpg"] }, userId: "colleague" });
+  });
+
+  it("replacing the still releases the old one when nothing else uses it; clearing the map drops the key", async () => {
+    mine("/uploads/p2.jpg", "colleague");
+    h.job = withVideo();
+    await patch({ videoPosters: { "/uploads/v.mp4": "/uploads/p2.jpg" } });
+    expect(storage.delete).toHaveBeenCalledWith("/uploads/p.jpg");
+    expect(storage.delete).not.toHaveBeenCalledWith("/uploads/v.mp4");
+    h.calls = [];
+    expect((await patch({ videoPosters: {} })).statusCode).toBe(200);
+    expect(storedContent()).not.toHaveProperty("videoPosters");
+  });
+
+  it("an edit that removes the video prunes its entry and releases the still with it; one that keeps the video leaves the map alone", async () => {
+    h.job = withVideo();
+    await patch({ mediaUrls: ["/uploads/v.mp4"], title: "Same video" });
+    expect(call("updateMany")).toHaveLength(1);
+    expect(storedContent().videoPosters).toEqual({ "/uploads/v.mp4": "/uploads/p.jpg" });
+    h.calls = [];
+    await patch({ mediaUrls: [] });
+    expect(storedContent()).not.toHaveProperty("videoPosters");
+    expect(storage.delete).toHaveBeenCalledWith("/uploads/p.jpg");
+    expect(storage.delete).toHaveBeenCalledWith("/uploads/v.mp4");
+  });
+});
+
 const submit = () => app.inject({ method: "POST", url: "/jobs/p1/submit" });
 
 describe("POST /jobs/:id/submit: a colleague sends the head's draft for review", () => {

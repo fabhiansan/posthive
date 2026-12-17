@@ -5,19 +5,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-const h = vi.hoisted(() => ({ uploads: [] as string[], seconds: 30 as number | null, next: 0 }));
+const h = vi.hoisted(() => ({ uploads: [] as string[], seconds: 30 as number | null, next: 0, poster: null as Blob | null, posterTypes: [] as string[], posterFails: false, captured: 0 }));
 
 vi.mock("@/lib/api", () => ({
   apiFetch: vi.fn(async (_path: string, init: { body: FormData }) => {
     const file = init.body.get("file") as File;
     h.uploads.push(file.name);
+    if (file.name === "poster.jpg") {
+      h.posterTypes.push(file.type);
+      if (h.posterFails) throw new Error("poster upload failed");
+    }
     return { url: `/uploads/u${++h.next}.${file.name.split(".").pop()}` };
   }),
   assetUrl: (u: string) => u,
 }));
 vi.mock("@/lib/post-editor", async () => {
   const real = await vi.importActual<typeof import("@/lib/post-editor")>("@/lib/post-editor");
-  return { ...real, readVideoSeconds: async () => h.seconds };
+  return { ...real, readVideoSeconds: async () => h.seconds, captureVideoPoster: async () => { h.captured++; return h.poster; } };
 });
 
 import { apiFetch } from "@/lib/api";
@@ -28,7 +32,7 @@ import { UploadDesignCard } from "./UploadDesignCard";
 function Stateful({ platforms }: { platforms: string[] }) {
   const [urls, setUrls] = useState<string[]>([]);
   return (
-    <UploadDesignCard format="carousel" mediaUrls={urls} canvasDesigns={[]} platforms={platforms} designFigmaUrl="" designExport={null}
+    <UploadDesignCard format="carousel" mediaUrls={urls} canvasDesigns={[]} videoPosters={{}} platforms={platforms} designFigmaUrl="" designExport={null}
       onMedia={(p) => setUrls(p.mediaUrls ?? [])} onFigma={() => {}} onDetachExport={async () => {}} onBusy={() => {}} />
   );
 }
@@ -36,7 +40,7 @@ function Stateful({ platforms }: { platforms: string[] }) {
 const onMedia = vi.fn();
 const card = (props: Partial<Parameters<typeof UploadDesignCard>[0]> = {}) =>
   render(
-    <UploadDesignCard format="single" mediaUrls={[]} canvasDesigns={[]} platforms={["instagram"]} designFigmaUrl="" designExport={null}
+    <UploadDesignCard format="single" mediaUrls={[]} canvasDesigns={[]} videoPosters={{}} platforms={["instagram"]} designFigmaUrl="" designExport={null}
       onMedia={onMedia} onFigma={() => {}} onDetachExport={async () => {}} onBusy={() => {}} {...props} />,
   );
 const file = (name: string, type: string, size = 1000) => new File([new Uint8Array(size)], name, { type });
@@ -46,6 +50,10 @@ beforeEach(() => {
   h.uploads = [];
   h.seconds = 30;
   h.next = 0;
+  h.poster = null;
+  h.posterTypes = [];
+  h.posterFails = false;
+  h.captured = 0;
   onMedia.mockReset();
 });
 afterEach(cleanup);
@@ -85,7 +93,8 @@ describe("Card C: a video for Instagram", () => {
   it("a WEBP picture is accepted and uploaded", async () => {
     card({ format: "carousel" });
     await choose(file("slide.webp", "image/webp"));
-    await waitFor(() => expect(onMedia).toHaveBeenCalledWith({ mediaUrls: ["/uploads/u1.webp"], canvasDesigns: [] }));
+    await waitFor(() => expect(onMedia).toHaveBeenCalledWith({ mediaUrls: ["/uploads/u1.webp"], canvasDesigns: [], videoPosters: {} }));
+    expect(h.captured).toBe(0); // a picture never gets a poster
   });
 
   it("a carousel takes 20 files: with 19 there, only the first of three new ones fits, and the message says 20", async () => {
@@ -99,8 +108,41 @@ describe("Card C: a video for Instagram", () => {
   it("uploads an MP4 of 30 seconds, and on a single post it replaces the picture that was there", async () => {
     card({ mediaUrls: ["/uploads/old.jpg"] });
     await choose(file("clip.mp4", "video/mp4"));
-    await waitFor(() => expect(onMedia).toHaveBeenCalledWith({ mediaUrls: ["/uploads/u1.mp4"], canvasDesigns: [] }));
+    await waitFor(() => expect(onMedia).toHaveBeenCalledWith({ mediaUrls: ["/uploads/u1.mp4"], canvasDesigns: [], videoPosters: {} }));
     expect(h.uploads).toEqual(["clip.mp4"]);
+  });
+
+  it("uploads the still of a video as a JPEG (?keep=1) and reports it by the video's address", async () => {
+    h.poster = new Blob(["jpeg"], { type: "image/jpeg" });
+    card();
+    await choose(file("clip.mp4", "video/mp4"));
+    await waitFor(() => expect(onMedia).toHaveBeenCalledWith({ mediaUrls: ["/uploads/u1.mp4"], canvasDesigns: [], videoPosters: { "/uploads/u1.mp4": "/uploads/u2.jpg" } }));
+    expect(h.uploads).toEqual(["clip.mp4", "poster.jpg"]);
+    expect(h.posterTypes).toEqual(["image/jpeg"]);
+    expect(vi.mocked(apiFetch).mock.calls[1]![0]).toBe("/upload?keep=1");
+  });
+
+  it("a video the browser cannot take a still of, or a still that fails to upload, is still uploaded without one", async () => {
+    card();
+    await choose(file("clip.mp4", "video/mp4")); // capture gives null
+    await waitFor(() => expect(onMedia).toHaveBeenCalledTimes(1));
+    expect(onMedia.mock.calls[0]![0].videoPosters).toEqual({});
+    h.poster = new Blob(["jpeg"], { type: "image/jpeg" });
+    h.posterFails = true;
+    await choose(file("two.mp4", "video/mp4"));
+    await waitFor(() => expect(onMedia).toHaveBeenCalledTimes(2));
+    expect(onMedia.mock.calls[1]![0].videoPosters).toEqual({});
+    expect(screen.queryByText(/failed/)).toBeNull();
+  });
+
+  it("keeps the still of a video already in the post, and takes it away with the video", async () => {
+    h.poster = new Blob(["jpeg"], { type: "image/jpeg" });
+    card({ format: "carousel", mediaUrls: ["/uploads/v.mp4"], videoPosters: { "/uploads/v.mp4": "/uploads/v.jpg" } });
+    await choose(file("a.jpg", "image/jpeg"));
+    await waitFor(() => expect(onMedia).toHaveBeenCalledWith({ mediaUrls: ["/uploads/v.mp4", "/uploads/u1.jpg"], canvasDesigns: [], videoPosters: { "/uploads/v.mp4": "/uploads/v.jpg" } }));
+    expect(h.captured).toBe(0);
+    await userEvent.click(screen.getByRole("button", { name: "Remove the video, file 1" }));
+    expect(onMedia).toHaveBeenLastCalledWith({ mediaUrls: [], canvasDesigns: [], videoPosters: {} });
   });
 
   it("refuses a 2-second clip before uploading it, saying why", async () => {
