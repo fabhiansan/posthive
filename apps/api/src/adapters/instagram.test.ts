@@ -443,12 +443,12 @@ describe("a failed step stops the next ones", () => {
 
 // â”€â”€ 7. everything that is not an approved picture is unchanged â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 describe("a plain (Path B) post is as before", () => {
-  it("one JPEG: its own address, no conversion, no storage read, caption and alt text", async () => {
-    const storage = fakeStorage();
+  it("one JPEG: its own address, no conversion (read only for the 8 MB size check), caption and alt text", async () => {
+    const storage = fakeStorage(new Map([["/uploads/a.jpg", await jpeg(1080, 1080)]]));
     setInstagramStorage(storage as never);
     await create({ mediaUrls: ["/uploads/a.jpg"], altTexts: ["Alt"], locationId: "L1" });
     expect(mediaCalls().map(paramsOf)).toEqual([{ image_url: "https://pub.example/auth/uploads/a.jpg", caption: "Caption", accessibility_caption: "Alt", location_id: "L1" }]);
-    expect(storage.log.reads).toEqual([]);
+    expect(storage.log.reads).toEqual(["/uploads/a.jpg"]);
     expect(storage.log.uploads).toEqual([]);
     expect(publishCalls().map(paramsOf)).toEqual([{ creation_id: "container-1" }]);
   });
@@ -461,7 +461,8 @@ describe("a plain (Path B) post is as before", () => {
     expect(c1).toEqual({ image_url: "https://pub.example/auth/uploads/a.jpg", is_carousel_item: "true", accessibility_caption: "A" });
     expect(c2).toEqual({ image_url: "https://cdn.example/b.jpg", is_carousel_item: "true", accessibility_caption: "B" });
     expect(parent).toEqual({ media_type: "CAROUSEL", children: "container-1,container-2", caption: "Caption" });
-    expect(storage.log.reads).toEqual([]);
+    expect(storage.log.reads).toEqual(["/uploads/a.jpg", "https://cdn.example/b.jpg"]); // read only for the 8 MB size check; unreadable here is fine
+    expect(storage.log.uploads).toEqual([]);
   });
 
   it("a video child still carries media_type VIDEO and is waited for; a reel and a missing image are as before", async () => {
@@ -514,7 +515,7 @@ describe("a carousel that mixes a picture and a video", () => {
 describe("a plain post with a PNG (the Studio draws PNG)", () => {
   const solid = () => sharp({ create: { width: 40, height: 40, channels: 3, background: "#33cc66" } }).png().toBuffer();
   /** Storage as the copy code sees it: any upload returns the next /uploads/copyN.jpg. */
-  const copyStorage = (deleted: string[] = [], read: () => Promise<Buffer> = solid) => {
+  const copyStorage = (deleted: string[] = [], read: (url: string) => Promise<Buffer> = solid) => {
     let n = 0;
     const uploaded: Array<{ mime: string; bytes: Buffer }> = [];
     const s = {
@@ -564,6 +565,7 @@ describe("a plain post with a PNG (the Studio draws PNG)", () => {
     // noise does not compress: a big random picture stays over 8 MB as a JPEG
     const noise = await sharp({ create: { width: 4000, height: 4000, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 120 } } }).png({ compressionLevel: 0 }).toBuffer();
     const s = copyStorage([], async () => noise);
+    s.getBuffer = async (u: string) => (u.endsWith(".png") ? noise : Buffer.alloc(10)); // the small .jpg is not the noise
     setInstagramStorage(s as never);
     await expect(create({ text: "", mediaUrls: ["/uploads/a.jpg", "/uploads/huge.png"], mediaType: "post" })).rejects.toThrow(/File 2 .*8 MB/);
     expect(mediaCalls()).toHaveLength(0);
@@ -576,6 +578,22 @@ describe("a plain post with a PNG (the Studio draws PNG)", () => {
     await create({ text: "", mediaUrls: ["/uploads/a.jpg"], mediaType: "post" });
     expect(upload).not.toHaveBeenCalled();
     expect(paramsOf(mediaCalls()[0]!)).toMatchObject({ image_url: "https://pub.example/auth/uploads/a.jpg" });
+  });
+
+  it("a kept JPEG over 8 MB (?keep=1 allows 10) is refused before Meta is asked, saying which file", async () => {
+    const s = copyStorage([], async () => Buffer.alloc(8_000_001));
+    setInstagramStorage(s as never);
+    await expect(create({ text: "", mediaUrls: ["/uploads/big.jpg"], mediaType: "post" })).rejects.toThrow(/File 1 .*8 MB/);
+    expect(mediaCalls()).toHaveLength(0);
+    expect(s.uploaded).toHaveLength(0);
+  });
+
+  it("a kept JPEG of exactly 8 MB still goes out as it is, with nothing uploaded", async () => {
+    const s = copyStorage([], async () => Buffer.alloc(8_000_000));
+    setInstagramStorage(s as never);
+    await create({ text: "", mediaUrls: ["/uploads/ok.jpeg?v=1"], mediaType: "post" });
+    expect(s.uploaded).toHaveLength(0);
+    expect(paramsOf(mediaCalls()[0]!)).toMatchObject({ image_url: "https://pub.example/auth/uploads/ok.jpeg?v=1" });
   });
 
   it("every PNG of a carousel is converted, in order", async () => {

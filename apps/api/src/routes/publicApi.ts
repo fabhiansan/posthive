@@ -346,8 +346,8 @@ export async function publicApiRoutes(
 
     let images: string[] | undefined;
     if (body.images !== undefined) {
-      const list = Array.isArray(body.images) && body.images.length <= 10 ? mediaUrlList(body.images) : null;
-      if (list === null) return reply.status(400).send({ error: "images must be an array of at most 10 URLs" });
+      const list = Array.isArray(body.images) && body.images.length <= MAX_POST_FILES ? mediaUrlList(body.images) : null;
+      if (list === null) return reply.status(400).send({ error: `images must be an array of at most ${MAX_POST_FILES} URLs` });
       images = list;
     }
 

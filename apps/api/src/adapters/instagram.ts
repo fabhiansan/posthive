@@ -216,12 +216,23 @@ function isVideoUrl(url: string): boolean {
 // derived JPEG is content-addressed (approvedImageUrl) and kept so a retry reuses it; it is never in `copies`.
 const needsJpeg = (url: string): boolean => /\.(png|webp)(\?|$)/i.test(url);
 
+const isJpegUrl = (url: string): boolean => /\.jpe?g(\?|$)/i.test(url);
+
 async function asJpeg(url: string, publicUrl: string, copies: string[], n: number): Promise<string> {
-  if (!storageAdapter || !needsJpeg(url)) return publicUrl;
+  if (!storageAdapter) return publicUrl;
+  const overLimit = () => new Error(`File ${n} is over 8 MB once it is a JPEG, which is more than Instagram takes. Export it smaller and upload it again.`);
+  if (!needsJpeg(url)) {
+    // A kept JPEG (?keep=1 allows up to 10 MB) goes out as it is, but is size-checked first. Unreadable here (e.g. an external URL): Meta decides.
+    if (isJpegUrl(url)) {
+      const kept = await storageAdapter.getBuffer(url).catch(() => null);
+      if (kept && kept.length > MAX_IMAGE_BYTES) throw overLimit();
+    }
+    return publicUrl;
+  }
   // flatten: a JPEG has no transparency, so what was transparent becomes white (instead of black)
   const jpeg = await sharp(await storageAdapter.getBuffer(url)).flatten({ background: "#ffffff" }).jpeg({ quality: 92 }).toBuffer();
   // uploads are kept as they were sent (up to 10 MB), so the JPEG can be over what Instagram takes: say which file, before Meta is asked
-  if (jpeg.length > MAX_IMAGE_BYTES) throw new Error(`File ${n} is over 8 MB once it is a JPEG, which is more than Instagram takes. Export it smaller and upload it again.`);
+  if (jpeg.length > MAX_IMAGE_BYTES) throw overLimit();
   const copy = await storageAdapter.upload(jpeg, "image/jpeg");
   copies.push(copy);
   return publicMediaUrl(copy);

@@ -69,6 +69,7 @@ vi.mock("../lib/mediaDelete.js", async () => {
           { url: "/uploads/canvas-designs/s1/p.png", userId: "u1", claimedAt: new Date() },
           { url: "/uploads/old.png", userId: "u1", claimedAt: new Date() },
           { url: "/uploads/new.png", userId: "u1", claimedAt: new Date() },
+          ...Array.from({ length: 20 }, (_, i) => ({ url: `/uploads/p${i}.png`, userId: "u1", claimedAt: new Date() })),
         ]),
         upload: { updateMany: vi.fn(async () => ({ count: 1 })) },
         postJobTarget: {
@@ -155,6 +156,19 @@ describe("public API T7 compatibility and provenance gates", () => {
     const res = await app.inject({ method: "PATCH", url: "/api/v1/posts/p1", payload: { images: [newUrl] } });
     expect(res.statusCode).toBe(200);
     expect(h.released).toEqual([[oldUrl]]);
+  });
+
+  it("PATCH takes up to MAX_POST_FILES (20) images, like POST: 11 and 20 pass, 21 is refused", async () => {
+    const urls = (n: number) => Array.from({ length: n }, (_, i) => `/uploads/p${i}.png`);
+    h.job = job({ content: JSON.stringify({ text: "Caption", mediaUrls: [] }) });
+    for (const n of [11, 20]) {
+      const ok = await app.inject({ method: "PATCH", url: "/api/v1/posts/p1", payload: { images: urls(n) } });
+      expect([n, ok.statusCode]).toEqual([n, 200]);
+    }
+    h.updates = [];
+    const res = await app.inject({ method: "PATCH", url: "/api/v1/posts/p1", payload: { images: urls(21) } });
+    expect([res.statusCode, res.json().error]).toEqual([400, "images must be an array of at most 20 URLs"]);
+    expect(h.updates).toHaveLength(0);
   });
 
   it("PATCH retargeting to Instagram is refused before content, targets or queue are written", async () => {
