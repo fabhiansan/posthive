@@ -31,8 +31,8 @@ vi.mock("@/lib/canvas", () => ({ createInstance: h.createInstance, getInstance: 
 vi.mock("@/lib/track", () => ({ trackEvent: vi.fn() }));
 // The real submitter draws in a canvas; the page's job is only to mount it, stay put and react to its outcome.
 vi.mock("@/components/canvas/CanvasSubmitter", () => ({
-  CanvasSubmitter: ({ instanceId, postId, onDone }: { instanceId: string; postId: string; onDone: (o: { ok: true } | { ok: false; message: string }) => void }) => (
-    <div data-testid="canvas-submitter" data-instance={instanceId} data-post={postId}>
+  CanvasSubmitter: ({ instanceId, postId, action = "submit", scheduledFor, onDone }: { instanceId: string; postId: string; action?: string; scheduledFor?: string; onDone: (o: { ok: true } | { ok: false; message: string }) => void }) => (
+    <div data-testid="canvas-submitter" data-instance={instanceId} data-post={postId} data-action={action} data-scheduled={scheduledFor ?? ""}>
       <button type="button" onClick={() => onDone({ ok: false, message: "The design could not be drawn." })}>fail the send</button>
       <button type="button" onClick={() => onDone({ ok: true })}>finish the send</button>
     </div>
@@ -286,6 +286,229 @@ describe("Edit Content: who sees which buttons", () => {
     expect(calls("/jobs/p1", "PATCH")).toHaveLength(1);
     expect(heard).toHaveBeenCalled();
     window.removeEventListener("ph:post-scheduled", heard);
+  });
+
+  describe("a workspace with no approval", () => {
+    const noApproval = () => {
+      h.perms = { canEditContent: true, canReview: true, canManageTemplates: false, canSubmitOwn: false, loading: false };
+      h.workspace = { ...h.workspace, role: "owner", approvalRequired: false };
+    };
+    const canvasPost = () =>
+      job({
+        content: JSON.stringify({ ...STORED, category: "Case Study", format: "carousel", mediaUrls: [], canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: TEMPLATE.id }),
+        targets: [{ id: "t1", accountId: "acc-li" }],
+      });
+
+    it("a Canvas post: Schedule Post draws the design here and does not call the schedule route itself", async () => {
+      noApproval();
+      current = canvasPost();
+      const heard = vi.fn();
+      window.addEventListener("ph:post-scheduled", heard);
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      await userEvent.type(screen.getByLabelText(/Content description/), "!");
+      await userEvent.click(button("Schedule Post"));
+      const submitter = await screen.findByTestId("canvas-submitter");
+      expect(submitter.getAttribute("data-action")).toBe("schedule");
+      expect(submitter.getAttribute("data-instance")).toBe("ckcccccccccccccccccccccc");
+      expect(submitter.getAttribute("data-post")).toBe("p1");
+      expect(submitter.getAttribute("data-scheduled")).toBe("2030-03-07T01:00:00.000Z");
+      expect(calls("/jobs/p1", "PATCH")).toHaveLength(1); // the edit is saved first
+      expect(calls("/jobs/p1/schedule")).toHaveLength(0);
+      expect(calls("/jobs/p1/submit")).toHaveLength(0);
+      expect(screen.getByRole("button", { name: "Working…" }).hasAttribute("disabled")).toBe(true);
+      expect(screen.getByText("Preparing the design to schedule…")).toBeTruthy();
+
+      await userEvent.click(screen.getByRole("button", { name: "finish the send" }));
+      await waitFor(() => expect(h.push).toHaveBeenCalledWith("/jobs"));
+      expect(h.toast.success).toHaveBeenCalledWith("Post scheduled.");
+      expect(h.toast.success).not.toHaveBeenCalledWith("Sent to the admin for approval.");
+      expect(heard).toHaveBeenCalled();
+      window.removeEventListener("ph:post-scheduled", heard);
+    });
+
+    it("a failed draw says why, schedules nothing and offers Schedule Post again", async () => {
+      noApproval();
+      current = canvasPost();
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      await userEvent.click(button("Schedule Post"));
+      await userEvent.click(await screen.findByRole("button", { name: "fail the send" }));
+      await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("The design could not be drawn."));
+      expect(screen.queryByTestId("canvas-submitter")).toBeNull();
+      expect(h.push).not.toHaveBeenCalled();
+      expect(button("Schedule Post").disabled).toBe(false);
+    });
+
+    it("a Canvas post that misses a required field says so before anything is drawn or uploaded", async () => {
+      noApproval();
+      const base = canvasPost();
+      current = { ...base, content: JSON.stringify({ ...JSON.parse(base.content), text: "" }) };
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      expect(button("Schedule Post").disabled).toBe(true);
+      expect(screen.getByText(/to schedule\.$/)).toBeTruthy();
+      expect(screen.queryByTestId("canvas-submitter")).toBeNull();
+    });
+
+    it("a scheduled Canvas post tells the person that only the date can change; a plain draft and an approval workspace do not", async () => {
+      noApproval();
+      const base = canvasPost();
+      current = { ...base, status: "pending" };
+      const { unmount } = render(<PostEditor jobId="p1" />);
+      await ready();
+      expect(screen.getByText("Only the publishing date can change")).toBeTruthy();
+      unmount();
+      current = canvasPost();
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      expect(screen.queryByText("Only the publishing date can change")).toBeNull();
+    });
+
+    it("a post without a Canvas design (Path B, upload) still schedules straight through the route", async () => {
+      noApproval();
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      await userEvent.click(button("Schedule Post"));
+      await waitFor(() => expect(calls("/jobs/p1/schedule")).toHaveLength(1));
+      expect(bodyOf("/jobs/p1/schedule", "POST")).toEqual({ scheduledFor: "2030-03-07T01:00:00.000Z" });
+      expect(screen.queryByTestId("canvas-submitter")).toBeNull();
+      await waitFor(() => expect(h.push).toHaveBeenCalledWith("/jobs"));
+    });
+
+    // The server refuses a plain (Path B) draft that was sent back until its content is edited (409 CHANGES_REQUESTED): say so first
+    for (const who of ["owner", "admin", "member"] as const) {
+      it(`a plain draft still sent back (${who}) says Revision requested and blocks Schedule Post until the content changes`, async () => {
+        noApproval();
+        h.perms = { ...permissionsFor(who, { approvalRequired: false }), loading: false };
+        h.workspace = { ...h.workspace, role: who };
+        current = job({ approvalStatus: "rejected", reviewNote: "Use the new logo." });
+        render(<PostEditor jobId="p1" />);
+        await ready();
+        expect(screen.getByText("Approval: Revision requested")).toBeTruthy();
+        expect(screen.getByText("Sent back for changes. Edit the post to schedule it.")).toBeTruthy();
+        expect(button("Schedule Post").disabled).toBe(true);
+        expect(screen.queryByRole("button", { name: "Send for Approval" })).toBeNull();
+
+        // only the date or time moved: not a content change
+        await userEvent.selectOptions(screen.getByLabelText("Publishing hour"), "10");
+        expect(screen.getByText("Sent back for changes. Edit the post to schedule it.")).toBeTruthy();
+        expect(button("Schedule Post").disabled).toBe(true);
+
+        // a real edit unblocks it, and the schedule goes through the same save-then-schedule route
+        await userEvent.type(screen.getByLabelText(/Content description/), "!");
+        await waitFor(() => expect(button("Schedule Post").disabled).toBe(false));
+        expect(screen.queryByText("Sent back for changes. Edit the post to schedule it.")).toBeNull();
+        await userEvent.click(button("Schedule Post"));
+        await waitFor(() => expect(calls("/jobs/p1/schedule")).toHaveLength(1));
+        expect(bodyOf("/jobs/p1", "PATCH")).toMatchObject({ text: "Caption here.!" });
+        await waitFor(() => expect(h.push).toHaveBeenCalledWith("/jobs"));
+      });
+    }
+
+    it("a plain draft with a stale pending review still schedules straight away, as a clean draft", async () => {
+      noApproval();
+      current = job({ approvalStatus: "pending", reviewNote: "old note" });
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      expect(screen.getByText("Approval: Not required")).toBeTruthy();
+      expect(button("Schedule Post").disabled).toBe(false);
+      await userEvent.click(button("Schedule Post"));
+      await waitFor(() => expect(calls("/jobs/p1/schedule")).toHaveLength(1));
+    });
+
+    it("with approval on, a sent-back post is still sent again with Send for Approval (unchanged)", async () => {
+      h.perms = { ...h.perms, canSubmitOwn: true };
+      current = job({ approvalStatus: "rejected" });
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      expect(screen.getByText("Approval: Revision requested")).toBeTruthy();
+      expect(screen.getByText("Sent back for changes. Edit the post to send it again.")).toBeTruthy();
+      expect(screen.queryByText(/Edit the post to schedule it/)).toBeNull();
+    });
+
+    it("a Canvas post with requiresApprovedSubmission and a stale sent-back mark is a clean Schedule Post page too", async () => {
+      noApproval();
+      current = { ...job({ approvalStatus: "rejected", targets: [{ id: "t1", accountId: "acc-li" }] }), requiresApprovedSubmission: true } as unknown as ReturnType<typeof job>;
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      expect(screen.getByText("Approval: Not required")).toBeTruthy();
+      expect(screen.queryByText(/Sent back for changes/)).toBeNull();
+      expect(button("Schedule Post").disabled).toBe(false);
+    });
+
+    it("does not tell the person to submit to an admin, and shows no approval status field", async () => {
+      noApproval();
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      expect(screen.queryByText(/Admin/)).toBeNull();
+      expect(screen.queryByText("Approval status")).toBeNull();
+      expect(screen.getByRole("heading", { name: "Publishing workflow" })).toBeTruthy();
+      expect(screen.getByText("Approval: Not required")).toBeTruthy();
+      expect(screen.getByText(/required to schedule/)).toBeTruthy();
+      expect(screen.getByText("Choose one before scheduling")).toBeTruthy();
+      // the template path stays available
+      expect(screen.getByRole("radio", { name: /Use a template/ })).toBeTruthy();
+    });
+
+    it("a locked scheduled post says Scheduled, not Approved", async () => {
+      noApproval();
+      h.perms = { ...h.perms, canEditContent: false };
+      current = job({ status: "pending" });
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      expect(button("Scheduled").disabled).toBe(true);
+      expect(screen.queryByRole("button", { name: "Approved" })).toBeNull();
+    });
+
+    // old review fields from before review was turned off: the policy of the workspace decides, not the post
+    for (const [approvalStatus, who] of [["pending", "member"], ["rejected", "member"], ["pending", "owner"], ["rejected", "owner"]] as const) {
+      it(`a Canvas draft with a stale "${approvalStatus}" review (${who}) is a Schedule Post page, not a review one`, async () => {
+        noApproval();
+        h.perms = { ...permissionsFor(who, { approvalRequired: false }), loading: false };
+        h.workspace = { ...h.workspace, role: who };
+        current = { ...canvasPost(), approvalStatus, reviewNote: "old note" } as unknown as ReturnType<typeof job>;
+        render(<PostEditor jobId="p1" />);
+        await ready();
+        expect(screen.getByText("Approval: Not required")).toBeTruthy();
+        expect(screen.getByText("Content: Draft")).toBeTruthy();
+        expect(screen.queryByText(/In Review|Revision Required|Review workflow/)).toBeNull();
+        expect(screen.queryByText(/in review/i)).toBeNull();
+        expect(screen.queryByRole("button", { name: /In Review|Send for Approval|Save changes/ })).toBeNull();
+        expect(screen.getByRole("heading", { name: "Publishing workflow" })).toBeTruthy();
+        expect(screen.queryByText("Approval status")).toBeNull();
+        expect(button("Save as Draft").disabled).toBe(false);
+
+        await userEvent.click(button("Schedule Post"));
+        const submitter = await screen.findByTestId("canvas-submitter");
+        expect(submitter.getAttribute("data-action")).toBe("schedule");
+        expect(calls("/jobs/p1/submit")).toHaveLength(0);
+        expect(calls("/jobs/p1/schedule")).toHaveLength(0); // CanvasSubmitter makes the call with the drawn files
+        await userEvent.click(screen.getByRole("button", { name: "finish the send" }));
+        await waitFor(() => expect(h.push).toHaveBeenCalledWith("/jobs"));
+        expect(h.toast.success).toHaveBeenCalledWith("Post scheduled.");
+        expect(h.toast.success).not.toHaveBeenCalledWith("Sent to the admin for approval.");
+      });
+    }
+
+    it("a locked scheduled post with a stale approved mark still says Scheduled", async () => {
+      noApproval();
+      h.perms = { ...h.perms, canEditContent: false };
+      current = job({ status: "pending", approvalStatus: "approved" });
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      expect(button("Scheduled").disabled).toBe(true);
+      expect(screen.queryByRole("button", { name: /Approved|In Review/ })).toBeNull();
+    });
+  });
+
+  it("with approval on the page still speaks of Admin approval", async () => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(screen.getByText("Choose one before sending to Admin")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Review workflow" })).toBeTruthy();
+    expect(screen.getByText("Approval status")).toBeTruthy();
+    expect(screen.getByText("Approval: Not submitted")).toBeTruthy();
   });
 
   it("a post of a quarter that is over is a View Content page: the title says so, nothing can be changed or sent", async () => {

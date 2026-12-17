@@ -16,7 +16,7 @@ export function WorkflowCard({ post, approvalFlow }: Props) {
   return (
     <Card className="gap-4 border-0 p-5" role="region" aria-labelledby="workflow-heading">
       <div className="flex items-baseline justify-between gap-3">
-        <h2 id="workflow-heading" className="type-body-sb-m text-fg">Review workflow</h2>
+        <h2 id="workflow-heading" className="type-body-sb-m text-fg">{approvalFlow ? "Review workflow" : "Publishing workflow"}</h2>
         <p className="type-body-r-xs text-muted">Current: {current?.label ?? "Draft"}</p>
       </div>
       <ol className="flex flex-col gap-3">

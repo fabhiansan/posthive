@@ -17,7 +17,7 @@ export function ActionBar({ editor }: { editor: PostEditor }) {
 
   // one line on the left: the reason a button is off (it is text, not a tooltip: a disabled button takes no focus and a tooltip
   // does not show on touch), else whether there is something unsaved
-  const note = readOnlyReason ?? (primary && primaryBlock) ?? (canvasSend ? "Sending the design for review…" : uploading ? "Uploading…" : opening ? "Opening the Studio…" : dirty ? "Unsaved changes" : "All changes saved");
+  const note = readOnlyReason ?? (primary && primaryBlock) ?? (canvasSend ? (canvasSend.action === "schedule" ? "Preparing the design to schedule…" : "Sending the design for review…") : uploading ? "Uploading…" : opening ? "Opening the Studio…" : dirty ? "Unsaved changes" : "All changes saved");
   const reason = Boolean(readOnlyReason || (primary && primaryBlock));
 
   const leave = () => (dirty ? setDiscarding(true) : router.push("/jobs"));

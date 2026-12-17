@@ -36,6 +36,8 @@ type Props = {
   canConnect: boolean;
   /** Read only: nothing here can be changed (the post is locked for this person). */
   locked: boolean;
+  /** The workspace sends posts for review; without it there is no approval status to show. */
+  approvalFlow?: boolean;
 };
 
 /** Marks a required field: the asterisk of the design, hidden from a screen reader (the field says required). */
@@ -56,7 +58,7 @@ function LinkField({ label, value, was, onChange, placeholder }: { label: string
 }
 
 /** Card A of the Edit Content page: what the post says, what it is, when it goes out and where. */
-export function BasicInfoCard({ form, set, stored, post, accounts, canConnect, locked }: Props) {
+export function BasicInfoCard({ form, set, stored, post, accounts, canConnect, locked, approvalFlow = true }: Props) {
   const channels = accounts.filter((a) => form.accountIds.includes(a.id)).map((a) => a.platform);
   const limit = captionLimit(channels, PLATFORM_LIMIT);
   const length = countGraphemes(form.text);
@@ -111,14 +113,16 @@ export function BasicInfoCard({ form, set, stored, post, accounts, canConnect, l
               ))}
             </NativeSelect>
           </label>
-          <div>
-            <span className={LABEL}>Approval status</span>
-            <p className="mt-1.5 rounded-xl bg-neutral-50 px-3 py-2 type-body-r-s text-fg">
-              {post ? `${post.status === "draft" ? "Draft" : "Scheduled"} · ${approvalLabel(post).toLowerCase()}` : "Draft · not submitted"}
-            </p>
-          </div>
+          {approvalFlow && (
+            <div>
+              <span className={LABEL}>Approval status</span>
+              <p className="mt-1.5 rounded-xl bg-neutral-50 px-3 py-2 type-body-r-s text-fg">
+                {post ? `${post.status === "draft" ? "Draft" : "Scheduled"} · ${approvalLabel(post).toLowerCase()}` : "Draft · not submitted"}
+              </p>
+            </div>
+          )}
         </div>
-        <p className="-mt-3 type-body-r-xs text-muted">Approval status is set by the review workflow. It changes when you submit for review.</p>
+        {approvalFlow && <p className="-mt-3 type-body-r-xs text-muted">Approval status is set by the review workflow. It changes when you submit for review.</p>}
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div>

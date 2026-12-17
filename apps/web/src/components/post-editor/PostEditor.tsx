@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FileTextIcon, LockIcon } from "lucide-react";
+import { FileTextIcon, InfoIcon, LockIcon } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
 import { InlineAlert } from "@/components/InlineAlert";
 import { TemplatesHeader } from "@/components/templates/TemplatesHeader";
@@ -37,7 +37,7 @@ export function PostEditor({ jobId = null, startedNew = false }: { jobId?: strin
   const { activeWorkspace } = useWorkspace();
   const { form, set, job, stored, accounts, request, load, readOnlyReason, perms, pickedPath, setPickedPath, disabledA, disabledB, waitingForDesigner } = editor;
   // the post as the cards read it: a post that is not saved yet has none, and an answer with no approval is not in review
-  const post = job ? { status: job.status, approvalStatus: job.approvalStatus ?? null, commentText: job.commentText, updatedAt: job.updatedAt } : null;
+  const post = job ? { status: job.status, approvalStatus: editor.approvalStatus, commentText: job.commentText, updatedAt: job.updatedAt } : null;
   const locked = readOnlyReason !== null;
   const canConnect = canManageAccounts(activeWorkspace?.role, activeWorkspace?.allGroups);
   const savedDesign = designExportImages(editor.designExport);
@@ -55,10 +55,10 @@ export function PostEditor({ jobId = null, startedNew = false }: { jobId?: strin
   // A post of a quarter that is over is only shown here: the page says so instead of inviting an edit
   const viewing = !editor.isNew && job !== null && isPastQuarter(job.scheduledFor);
   // Started in Add Content (this page with no id, or ?new=1 after the draft was saved): it stays Add Content until it is sent
-  const adding = editor.isNew || ((jobId === null || startedNew) && job?.status === "draft" && !job.approvalStatus && !viewing);
+  const adding = editor.isNew || ((jobId === null || startedNew) && job?.status === "draft" && !editor.approvalStatus && !viewing);
   const crumbs = [{ label: "Content List", href: "/jobs" }, { label: adding ? "New content" : `${viewing ? "View" : "Edit"} content · ${crumbLabel(stored)}` }];
   const title = adding ? "Add Content" : viewing ? "View Content" : "Edit Content";
-  const subtitle = viewing ? "The details of this post. Its quarter is over, so it can be read but no longer changed." : "Fill in the details, choose a design path, then submit to Admin for approval.";
+  const subtitle = viewing ? "The details of this post. Its quarter is over, so it can be read but no longer changed." : editor.approvalFlow ? "Fill in the details, choose a design path, then submit to Admin for approval." : "Fill in the details, choose a design path, then schedule it to publish.";
 
 
   return (
@@ -82,7 +82,7 @@ export function PostEditor({ jobId = null, startedNew = false }: { jobId?: strin
 
         {load === "ready" && (
           <>
-            <StatusStrip post={post} stored={stored} request={request} channels={accounts.filter((a) => form.accountIds.includes(a.id)).map((a) => a.platform)} />
+            <StatusStrip post={post} stored={stored} request={request} approvalFlow={editor.approvalFlow} channels={accounts.filter((a) => form.accountIds.includes(a.id)).map((a) => a.platform)} />
 
             {readOnlyReason && (
               <InlineAlert tone="info" role="status" icon={<LockIcon />} title="This post can't be changed" className="border-0">
@@ -90,9 +90,15 @@ export function PostEditor({ jobId = null, startedNew = false }: { jobId?: strin
               </InlineAlert>
             )}
 
+            {editor.dateOnly && (
+              <InlineAlert tone="info" role="status" icon={<InfoIcon />} title="Only the publishing date can change" className="border-0">
+                This post is scheduled with its design saved. You can move its date, but the server refuses any other change.
+              </InlineAlert>
+            )}
+
             <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_26rem]">
               <div className="flex min-w-0 flex-col gap-4">
-                <BasicInfoCard form={form} set={set} stored={stored} post={post} accounts={accounts} canConnect={canConnect} locked={locked} />
+                <BasicInfoCard form={form} set={set} stored={stored} post={post} accounts={accounts} canConnect={canConnect} locked={locked} approvalFlow={editor.approvalFlow} />
 
                 <DesignPathCard
                   picked={pickedPath}
@@ -101,6 +107,7 @@ export function PostEditor({ jobId = null, startedNew = false }: { jobId?: strin
                   disabledA={disabledA}
                   disabledB={disabledB}
                   locked={locked}
+                  approvalFlow={editor.approvalFlow}
                   pathA={
                     <TemplatePicker
                       templates={editor.templates ?? []}
@@ -129,7 +136,7 @@ export function PostEditor({ jobId = null, startedNew = false }: { jobId?: strin
                       onChange={editor.setRequest}
                       onDirtyChange={editor.setBriefDirty}
                       disabled={locked || disabledB !== null}
-                      adminNote={job?.approvalStatus === "rejected" ? (job.reviewNote ?? null) : null}
+                      adminNote={editor.approvalStatus === "rejected" ? (job?.reviewNote ?? null) : null}
                     />
                   }
                 />
@@ -160,7 +167,13 @@ export function PostEditor({ jobId = null, startedNew = false }: { jobId?: strin
             <ActionBar editor={editor} />
             {/* The submission is drawn here, in the background: the person stays on this page (no Studio route). */}
             {editor.canvasSend && (
-              <CanvasSubmitter instanceId={editor.canvasSend.instanceId} postId={editor.canvasSend.postId} onDone={editor.finishCanvasSend} />
+              <CanvasSubmitter
+                instanceId={editor.canvasSend.instanceId}
+                postId={editor.canvasSend.postId}
+                action={editor.canvasSend.action}
+                scheduledFor={editor.canvasSend.scheduledFor}
+                onDone={editor.finishCanvasSend}
+              />
             )}
           </>
         )}

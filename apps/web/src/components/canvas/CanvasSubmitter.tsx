@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { canvasProblem, editorFonts } from "@/lib/canvas";
 import { discardDesignFile, uploadDesignFile } from "@/lib/designExport";
-import { fetchJob } from "@/lib/jobActions";
+import { fetchJob, scheduleCanvasPost } from "@/lib/jobActions";
 import { packSubmission, reviewPlatforms, submissionRender, submitContent, type SubmissionArtifact } from "@/lib/submissions";
 import { slugOf } from "./CanvasEditor";
 import { SlideRasterizer, type RasterHandle } from "./SlideRasterizer";
@@ -17,9 +17,25 @@ export type SubmitOutcome = { ok: true } | { ok: false; message: string };
  * button. It loads the instance exactly as the Studio does (same engine, fonts, decoded images and composed documents)
  * and draws through the Studio's own renderer, so the files are the ones the Studio would have made.
  *
+ * `action` "submit" (default) sends it for review; "schedule" is the workspace without review: the same files, then the
+ * schedule route keeps them as the post's publish snapshot.
+ *
  * It runs once per mount: every mount is a fresh attempt, and the server refuses a second send while one is waiting.
  */
-export function CanvasSubmitter({ instanceId, postId, onDone }: { instanceId: string; postId: string; onDone: (outcome: SubmitOutcome) => void }) {
+export function CanvasSubmitter({
+  instanceId,
+  postId,
+  action = "submit",
+  scheduledFor,
+  onDone,
+}: {
+  instanceId: string;
+  postId: string;
+  action?: "submit" | "schedule";
+  /** ISO instant; required for "schedule". */
+  scheduledFor?: string;
+  onDone: (outcome: SubmitOutcome) => void;
+}) {
   const { engine, design, problem, failure } = useOpenedDesign(instanceId, instanceSource);
   const raster = useRef<RasterHandle>(null);
   const started = useRef(false);
@@ -50,9 +66,14 @@ export function CanvasSubmitter({ instanceId, postId, onDone }: { instanceId: st
 
     void (async () => {
       try {
+        if (action === "schedule" && !scheduledFor) throw new Error("Pick a publishing date and time first.");
         const job = await fetchJob(postId);
         const channels = reviewPlatforms(job.targets.map((t) => t.account?.platform).filter((p): p is string => Boolean(p)));
-        if (!channels.length) throw new Error("This post has no LinkedIn or Instagram account, so there is no design package to send.");
+        if (!channels.length) throw new Error(
+          action === "schedule"
+            ? "This post has no LinkedIn or Instagram account, so there is no design to schedule."
+            : "This post has no LinkedIn or Instagram account, so there is no design package to send.",
+        );
         const base = slugOf(design.name);
         const artifacts: SubmissionArtifact[] = [];
         for (const platform of channels) {
@@ -68,15 +89,19 @@ export function CanvasSubmitter({ instanceId, postId, onDone }: { instanceId: st
           artifacts.push({ ...pack.artifact, files });
         }
         // The version this was drawn from: the server refuses the send if the deck moved since (STALE_DESIGN).
-        await submitContent(postId, { instanceVersion: design.version, artifacts });
+        if (action === "schedule") await scheduleCanvasPost(postId, { scheduledFor: scheduledFor!, instanceVersion: design.version, artifacts });
+        else await submitContent(postId, { instanceVersion: design.version, artifacts });
         done.current({ ok: true });
       } catch (err) {
         // Only this attempt's files: anything already attached to the post or an earlier submission is never touched.
         await Promise.all(created.map((url) => discardDesignFile(url).catch(() => {})));
-        done.current({ ok: false, message: canvasProblem(err, "The design could not be sent for review.") });
+        done.current({
+          ok: false,
+          message: canvasProblem(err, action === "schedule" ? "The design could not be prepared, so the post was not scheduled." : "The design could not be sent for review."),
+        });
       }
     })();
-  }, [docs, design, engine, failure, postId, problem]);
+  }, [action, docs, design, engine, failure, postId, problem, scheduledFor]);
 
   if (!engine || !design) return null;
   return <SlideRasterizer ref={raster} engine={engine} docs={docs} images={design.images} fonts={fonts} />;

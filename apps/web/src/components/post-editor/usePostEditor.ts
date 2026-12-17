@@ -69,7 +69,7 @@ export function usePostEditor(jobId: string | null) {
   /** Add mode: the draft that was created for Studio or a brief, before the page moves to its edit URL. */
   const [createdId, setCreatedId] = useState<string | null>(null);
   /** A Canvas post whose media is being drawn in the background for submission: the page never leaves this route. */
-  const [canvasSend, setCanvasSend] = useState<{ instanceId: string; postId: string } | null>(null);
+  const [canvasSend, setCanvasSend] = useState<{ instanceId: string; postId: string; action: "submit" | "schedule"; scheduledFor?: string } | null>(null);
   const postId = jobId ?? createdId;
   const creating = useRef<Promise<string> | null>(null);
 
@@ -195,15 +195,18 @@ export function usePostEditor(jobId: string | null) {
   const request: DesignRequestView | null = job?.designRequest ?? null;
   const isNew = postId === null;
   const status = job?.status ?? "draft";
-  const approvalStatus = job?.approvalStatus ?? null;
-  const readOnlyReason = job ? editBlock(job, perms) : perms.canEditContent ? null : "Your role can't edit content.";
+  // The workspace's policy decides, not the post: a saved post may still carry old review fields from before review was
+  // turned off (the server clears them when it schedules). Only while the flag has not loaded does the post's own state stand in.
+  const approvalFlow = activeWorkspace ? Boolean(activeWorkspace.approvalRequired) : (job?.approvalStatus ?? null) !== null;
+  // Without review only one old state stays real: a plain (Path B) draft that was sent back. The server refuses to schedule it
+  // until its content is edited, so it must not look like a clean draft. A Canvas post is scheduled from a fresh snapshot instead.
+  const hasCanvas = Boolean(stored.canvasInstanceId) || job?.requiresApprovedSubmission === true;
+  const approvalStatus = approvalFlow ? job?.approvalStatus ?? null : job?.approvalStatus === "rejected" && !hasCanvas ? "rejected" : null;
+  const readOnlyReason = job ? editBlock({ ...job, approvalStatus }, perms) : perms.canEditContent ? null : "Your role can't edit content.";
   /** What the main button says when the post is locked: the workflow state, not a reason to hide every control (Step 5). */
   const lockedActionLabel = readOnlyReason
-    ? approvalStatus === "pending" ? "In Review" : approvalStatus === "approved" || status === "pending" ? "Approved" : "Read-only"
+    ? approvalStatus === "pending" ? "In Review" : approvalStatus === "approved" || (status === "pending" && approvalFlow) ? "Approved" : status === "pending" ? "Scheduled" : "Read-only"
     : null;
-  // A post that already went through review proves the workspace wants approval, even if this tab has not loaded the
-  // workspace flag yet. Scheduling must never stand where a submission is the truthful action.
-  const approvalFlow = Boolean(activeWorkspace?.approvalRequired) || approvalStatus !== null;
   const missing = useMemo(() => editorMissing(stored, form, accounts), [stored, form, accounts]);
   const actions = actionsFor({
     isNew,
@@ -231,8 +234,10 @@ export function usePostEditor(jobId: string | null) {
     (actions.primary?.kind === "submit"
       ? submitBlock({ approvalStatus, contentChanged: contentChanged(initial, form), hasCanvas: Boolean(stored.canvasInstanceId), request }) ?? missingMessage(missing)
       : actions.primary?.kind === "schedule"
-        ? scheduleBlock(form, request)
+        ? scheduleBlock(form, request, undefined, approvalFlow ? undefined : { approvalStatus, contentChanged: contentChanged(initial, form), hasCanvas }) ?? (stored.canvasInstanceId ? missingMessage(missing, "schedule") : null) // a Canvas post is drawn and uploaded first: say what is missing before that, not after
         : null);
+  /** A scheduled Canvas post without review holds its design snapshot: the server accepts only a new date from here on. */
+  const dateOnly = !approvalFlow && status === "pending" && Boolean(stored.canvasInstanceId) && readOnlyReason === null;
 
   // ── Actions ───────────────────────────────────────────────────────────────
 
@@ -311,7 +316,7 @@ export function usePostEditor(jobId: string | null) {
       const id = await persist();
       // A Canvas design is drawn and sent here, from this page, without opening the Studio. The Studio stays the editor.
       if (stored.canvasInstanceId) {
-        setCanvasSend({ instanceId: stored.canvasInstanceId, postId: id });
+        setCanvasSend({ instanceId: stored.canvasInstanceId, postId: id, action: "submit" });
         return;
       }
       await submitForReview(id);
@@ -319,11 +324,23 @@ export function usePostEditor(jobId: string | null) {
       router.push("/jobs");
     });
 
+  function scheduled() {
+    success("Post scheduled.");
+    void trackEvent("post_scheduled", { platforms: accounts.filter((a) => form.accountIds.includes(a.id)).map((a) => a.platform) });
+    window.dispatchEvent(new CustomEvent("ph:post-scheduled"));
+    router.push("/jobs");
+  }
+
   /** The background send finished: back to the Content List, like any other submit, or a message saying why it could not be sent. */
   async function finishCanvasSend(outcome: { ok: true } | { ok: false; message: string }) {
+    const action = canvasSend?.action;
     setCanvasSend(null);
     if (!outcome.ok) {
       toastError(outcome.message);
+      return;
+    }
+    if (action === "schedule") {
+      scheduled();
       return;
     }
     success(SENT_FOR_APPROVAL);
@@ -335,14 +352,16 @@ export function usePostEditor(jobId: string | null) {
       let id = postId;
       if (id) {
         id = await persist();
+        // No review step: a Canvas design is still drawn here, and the server keeps those files as what gets published
+        if (!approvalFlow && stored.canvasInstanceId) {
+          setCanvasSend({ instanceId: stored.canvasInstanceId, postId: id, action: "schedule", scheduledFor: scheduledOf(form)!.toISOString() });
+          return;
+        }
         await apiFetch(`/jobs/${id}/schedule`, { method: "POST", body: JSON.stringify({ scheduledFor: scheduledOf(form)!.toISOString() }) });
       } else {
         await apiFetch("/jobs", { method: "POST", body: JSON.stringify(createBody(form, false)) });
       }
-      success("Post scheduled.");
-      void trackEvent("post_scheduled", { platforms: accounts.filter((a) => form.accountIds.includes(a.id)).map((a) => a.platform) });
-      window.dispatchEvent(new CustomEvent("ph:post-scheduled"));
-      router.push("/jobs");
+      scheduled();
     });
 
   /** The post's id with its unsaved changes saved: a request is checked against the SAVED publishing date, so that is the one the person sees. */
@@ -388,7 +407,7 @@ export function usePostEditor(jobId: string | null) {
     briefDirty, setBriefDirty, busy, request, setRequest: (r: DesignRequestView | null) => setJob((j) => (j ? { ...j, designRequest: r } : j)),
     designExport,
     // what the page may do
-    isNew, postId, status, approvalStatus, readOnlyReason, lockedActionLabel, approvalFlow, missing, actions, primaryBlock, template, perms,
+    isNew, postId, status, approvalStatus, readOnlyReason, lockedActionLabel, approvalFlow, dateOnly, missing, actions, primaryBlock, template, perms,
     // actions
     ensurePost, ensureSaved, persist, saveDraft, savePrimary, submit, schedule, noteCanvas, detachDesignExport,
     canvasSend, finishCanvasSend,
