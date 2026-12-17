@@ -599,8 +599,14 @@ const FRIENDLY_ERRORS: Record<string, string> = {
   "Invalid OAuth access token": "Connection expired or was revoked. Please try connecting again.",
   linkedin_not_configured: "LinkedIn is not set up on this server yet. Ask the person who runs Lilt to add the LinkedIn app.",
   linkedin_pages_not_configured: "LinkedIn Pages are not set up on this server yet. Ask the person who runs Lilt to add the LinkedIn Pages app.",
-  no_linkedin_pages: "You are not an admin of any LinkedIn Page. Ask a Super admin of the Page to give you the Content admin role, then try again.",
+  no_linkedin_pages: "You do not have an approved role on any LinkedIn Company Page. Ask a Page Super admin to give you the ADMINISTRATOR role, then try again.",
   linkedin_pages_failed: "LinkedIn did not give us your Pages. Please try again in a moment.",
+  linkedin_pages_scope_unauthorized: "LinkedIn did not allow the Company Page permissions. Reconnect the LinkedIn Page app and accept every permission it asks for. If it still fails, ask the person who runs Lilt to check the app's Community Management API product and scopes.",
+  linkedin_pages_product_access: "The LinkedIn Page app does not have the Community Management API product enabled. Ask the person who runs Lilt to add that product in the LinkedIn developer portal, then try again.",
+  linkedin_pages_admin_role: "You need the ADMINISTRATOR role on a LinkedIn Company Page to connect it. Ask a Page Super admin to give you the ADMINISTRATOR role, then try again.",
+  linkedin_pages_tier_restricted: "LinkedIn's Community Management API Development Tier does not include this request. Ask the person who runs Lilt to request higher API access in the LinkedIn developer portal, then try again later.",
+  linkedin_pages_rate_limited: "LinkedIn is limiting how many requests this app can make right now. Wait a little while (Development Tier limits reset at midnight UTC), then try again.",
+  linkedin_pages_reconnect: "Your LinkedIn Page connection has expired or is missing permissions. Try connecting the Company Page again.",
 };
 
 /** The words for an OAuth error the API sent back in `?error=`. */

@@ -13,6 +13,9 @@ const h = vi.hoisted(() => {
   // auth.ts reads these when it loads
   vi.stubEnv("INSTAGRAM_APP_ID", "ig");
   vi.stubEnv("INSTAGRAM_APP_SECRET", "ig-secret");
+  vi.stubEnv("LINKEDIN_CLIENT_ID", "personal-id");
+  vi.stubEnv("LINKEDIN_CLIENT_SECRET", "personal-secret");
+  vi.stubEnv("LINKEDIN_REDIRECT_URI", "https://app.example.com/auth/linkedin/callback");
   vi.stubEnv("LINKEDIN_ORG_CLIENT_ID", "pages-id");
   vi.stubEnv("LINKEDIN_ORG_CLIENT_SECRET", "pages-secret");
   vi.stubEnv("LINKEDIN_ORG_REDIRECT_URI", "https://app.example.com/api/auth/linkedin/org/callback");
@@ -20,6 +23,8 @@ const h = vi.hoisted(() => {
     states: new Map<string, { userId: string; nonce: string; expiresAt: Date; data?: string | null }>(),
     accounts: [] as Array<{ id: string; platform: string; displayName: string; workspaceId?: string; credentials: string }>,
     pages: [] as Array<{ id: string; urn: string; name: string; logoUrl: string | null }>,
+    pagesError: null as unknown,
+    requests: [] as Array<{ url: string; method?: string; body?: string }>,
     blocked: new Set<string>(),
     planFull: false,
   };
@@ -66,11 +71,15 @@ vi.mock("../lib/enforcePlan.js", () => ({ enforcePlan: async () => (h.planFull ?
 vi.mock("../lib/avatarStore.js", () => ({ downloadAndStoreAvatar: async (url: string | null) => url }));
 vi.mock("../lib/linkedinPages.js", async (original) => ({
   ...(await original<typeof import("../lib/linkedinPages.js")>()),
-  listPostingPages: async () => h.pages,
+  listPostingPages: async () => {
+    if (h.pagesError) throw h.pagesError;
+    return h.pages;
+  },
 }));
 
 import { authRoutes } from "./auth.js";
 import { decrypt } from "../lib/encryption.js";
+import { LinkedInPagesError } from "../lib/linkedinPages.js";
 
 const BRAGA = { id: "1", urn: "urn:li:organization:1", name: "Braga Technology", logoUrl: null };
 const SIDE = { id: "2", urn: "urn:li:organization:2", name: "Side Page", logoUrl: null };
@@ -79,7 +88,11 @@ let app: FastifyInstance;
 
 beforeAll(async () => {
   // LinkedIn's token endpoint: the only network call left once the Page list is replaced
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ access_token: "page-token", expires_in: 3600, refresh_token: "page-refresh", refresh_token_expires_in: 86400 })));
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string; body?: unknown }) => {
+    const body = typeof init?.body === "string" ? init.body : init?.body instanceof URLSearchParams ? init.body.toString() : undefined;
+    h.requests.push({ url, method: init?.method, body });
+    return Response.json({ access_token: "page-token", expires_in: 3600, refresh_token: "page-refresh", refresh_token_expires_in: 86400 });
+  }));
   app = Fastify();
   await app.register(cookie);
   await app.register(authRoutes);
@@ -95,6 +108,8 @@ beforeEach(() => {
   h.states.clear();
   h.accounts = [];
   h.pages = [];
+  h.pagesError = null;
+  h.requests = [];
   h.blocked.clear();
   h.planFull = false;
 });
@@ -109,14 +124,30 @@ async function connect(user = "u1"): Promise<URL> {
 
 describe("GET /auth/linkedin (the personal profile)", () => {
   it("says it is not set up instead of sending the person to LinkedIn with an empty client", async () => {
-    const res = await app.inject({ method: "GET", url: "/auth/linkedin", headers: { "x-user": "u1" } });
-    expect(res.statusCode).toBe(302);
-    expect(new URL(res.headers.location as string).searchParams.get("error")).toBe("linkedin_not_configured");
+    vi.stubEnv("LINKEDIN_CLIENT_ID", "");
+    try {
+      const res = await app.inject({ method: "GET", url: "/auth/linkedin", headers: { "x-user": "u1" } });
+      expect(res.statusCode).toBe(302);
+      expect(new URL(res.headers.location as string).searchParams.get("error")).toBe("linkedin_not_configured");
+    } finally {
+      vi.stubEnv("LINKEDIN_CLIENT_ID", "personal-id");
+    }
   });
 
   it("from onboarding the answer lands back in onboarding", async () => {
     const res = await app.inject({ method: "GET", url: "/auth/linkedin?from=onboarding", headers: { "x-user": "u1" } });
-    expect(String(res.headers.location)).toContain("/onboarding?step=2");
+    const to = new URL(res.headers.location as string);
+    const state = JSON.parse(Buffer.from(to.searchParams.get("state") ?? "", "base64url").toString()) as { from?: string };
+    expect(state.from).toBe("onboarding");
+  });
+
+  it("asks LinkedIn for the personal scopes only, with the personal app's client", async () => {
+    const res = await app.inject({ method: "GET", url: "/auth/linkedin", headers: { "x-user": "u1" } });
+    const to = new URL(res.headers.location as string);
+    expect(to.origin + to.pathname).toBe("https://www.linkedin.com/oauth/v2/authorization");
+    expect(to.searchParams.get("client_id")).toBe("personal-id");
+    expect(to.searchParams.get("redirect_uri")).toBe("https://app.example.com/auth/linkedin/callback");
+    expect(to.searchParams.get("scope")).toBe("openid profile email w_member_social");
   });
 });
 
@@ -126,7 +157,44 @@ describe("GET /auth/linkedin/org", () => {
     const to = new URL(res.headers.location as string);
     expect(to.origin + to.pathname).toBe("https://www.linkedin.com/oauth/v2/authorization");
     expect(to.searchParams.get("client_id")).toBe("pages-id");
-    expect(to.searchParams.get("scope")).toBe("r_organization_admin w_organization_social");
+    expect(to.searchParams.get("redirect_uri")).toBe("https://app.example.com/api/auth/linkedin/org/callback");
+    expect(to.searchParams.get("scope")).toBe("rw_organization_admin w_organization_social w_organization_social_feed");
+    expect((to.searchParams.get("scope") ?? "").split(" ")).toEqual(
+      expect.arrayContaining(["rw_organization_admin", "w_organization_social", "w_organization_social_feed"]),
+    );
+  });
+});
+
+describe("missing Page app configuration", () => {
+  async function withOrgUnset<T>(fn: () => Promise<T>): Promise<T> {
+    vi.stubEnv("LINKEDIN_ORG_CLIENT_ID", "");
+    vi.stubEnv("LINKEDIN_ORG_CLIENT_SECRET", "");
+    vi.stubEnv("LINKEDIN_ORG_REDIRECT_URI", "");
+    try {
+      return await fn();
+    } finally {
+      vi.stubEnv("LINKEDIN_ORG_CLIENT_ID", "pages-id");
+      vi.stubEnv("LINKEDIN_ORG_CLIENT_SECRET", "pages-secret");
+      vi.stubEnv("LINKEDIN_ORG_REDIRECT_URI", "https://app.example.com/api/auth/linkedin/org/callback");
+    }
+  }
+
+  it("connect fails with linkedin_pages_not_configured without calling LinkedIn or using the personal app", async () => {
+    await withOrgUnset(async () => {
+      const res = await app.inject({ method: "GET", url: "/auth/linkedin/org", headers: { "x-user": "u1" } });
+      expect(res.statusCode).toBe(302);
+      expect(new URL(res.headers.location as string).searchParams.get("error")).toBe("linkedin_pages_not_configured");
+      expect(h.requests).toHaveLength(0);
+    });
+  });
+
+  it("callback fails with linkedin_pages_not_configured without calling LinkedIn or falling back to the personal app", async () => {
+    await withOrgUnset(async () => {
+      const res = await app.inject({ method: "GET", url: "/auth/linkedin/org/callback?code=c&state=x", headers: { "x-user": "u1" } });
+      expect(res.statusCode).toBe(302);
+      expect(new URL(res.headers.location as string).searchParams.get("error")).toBe("linkedin_pages_not_configured");
+      expect(h.requests).toHaveLength(0);
+    });
   });
 });
 
@@ -165,6 +233,59 @@ describe("the callback", () => {
     const forged = Buffer.from(JSON.stringify({ userId: "u1", nonce: "made-up" })).toString("base64url");
     const back = await app.inject({ method: "GET", url: `/auth/linkedin/org/callback?code=c&state=${forged}` });
     expect(new URL(back.headers.location as string).searchParams.get("error")).toBe("invalid_or_expired_state");
+  });
+
+  it("exchanges the code using the Page app's client, secret and redirect", async () => {
+    h.pages = [BRAGA];
+    await connect();
+    const tokenReq = h.requests.find((r) => r.url === "https://www.linkedin.com/oauth/v2/accessToken");
+    expect(tokenReq).toBeTruthy();
+    const body = new URLSearchParams(tokenReq!.body ?? "");
+    expect(body.get("code")).toBe("c");
+    expect(body.get("client_id")).toBe("pages-id");
+    expect(body.get("client_secret")).toBe("pages-secret");
+    expect(body.get("redirect_uri")).toBe("https://app.example.com/api/auth/linkedin/org/callback");
+  });
+
+  it("maps a structured Pages error to its own code, not a generic failure or raw message", async () => {
+    const codes = [
+      "linkedin_pages_scope_unauthorized",
+      "linkedin_pages_product_access",
+      "linkedin_pages_admin_role",
+      "linkedin_pages_tier_restricted",
+      "linkedin_pages_rate_limited",
+      "linkedin_pages_reconnect",
+    ] as const;
+    for (const code of codes) {
+      h.pagesError = new LinkedInPagesError(code, "raw internal detail that must not leak");
+      const back = await connect();
+      const error = back.searchParams.get("error");
+      expect(error).toBe(code);
+      expect(error).not.toContain("raw internal detail");
+    }
+    expect(h.accounts).toHaveLength(0);
+  });
+
+  it("maps LinkedIn's scope authorization errors to the friendly scope code, not raw OAuth text", async () => {
+    for (const query of [
+      "error=unauthorized_scope_error&error_description=Secret+LinkedIn+scope+text",
+      "error=invalid_scope",
+      "error=access_denied&error_description=The+requested+scope+is+not+authorized",
+    ]) {
+      const res = await app.inject({ method: "GET", url: `/auth/linkedin/org/callback?${query}` });
+      const url = new URL(res.headers.location as string);
+      expect(url.searchParams.get("error")).toBe("linkedin_pages_scope_unauthorized");
+      expect(url.searchParams.get("error")).not.toContain("Secret");
+    }
+  });
+
+  it("keeps existing handling for other OAuth errors, descriptions and missing code/state", async () => {
+    const denied = await app.inject({ method: "GET", url: "/auth/linkedin/org/callback?error=access_denied" });
+    expect(new URL(denied.headers.location as string).searchParams.get("error")).toBe("access_denied");
+    const described = await app.inject({ method: "GET", url: "/auth/linkedin/org/callback?error=access_denied&error_description=The+user+denied+your+request" });
+    expect(new URL(described.headers.location as string).searchParams.get("error")).toBe("The user denied your request");
+    const missing = await app.inject({ method: "GET", url: "/auth/linkedin/org/callback" });
+    expect(new URL(missing.headers.location as string).searchParams.get("error")).toBe("missing_code_or_state");
   });
 });
 

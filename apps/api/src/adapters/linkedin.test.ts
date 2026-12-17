@@ -11,6 +11,7 @@ beforeAll(() => {
 });
 
 import { DEFAULT_LI_VERSION, authorOf, linkedInVersion, linkedinAdapter, versionAgeMonths } from "./linkedin.js";
+import { LI_ORG_SCOPES } from "../lib/linkedinPages.js";
 import { explainPublishError, PublishOutcomeUnknown } from "../lib/publishError.js";
 import { encrypt } from "../lib/encryption.js";
 
@@ -129,6 +130,21 @@ describe("a Company Page account", () => {
     expect(sent[0]).toContain("client_id=pages-id");
     expect(sent[0]).not.toContain("personal-id");
     vi.unstubAllEnvs();
+  });
+
+  it("comments as the Page, and the Page scopes include the comment permission", async () => {
+    const sent: Array<{ url: string; method?: string; body?: string }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      sent.push({ url, method: init?.method, body: init?.body });
+      return answer(201, JSON.stringify({ id: "urn:li:comment:1" }));
+    }));
+    const res = await linkedinAdapter.createComment(pageAccount(), { postUrn: "urn:li:share:7" }, "Nice post");
+    expect(res).toEqual({ platformCommentId: "urn:li:comment:1" });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].method).toBe("POST");
+    expect(sent[0].url).toBe(`https://api.linkedin.com/rest/socialActions/${encodeURIComponent("urn:li:activity:7")}/comments`);
+    expect(JSON.parse(sent[0].body!)).toEqual({ actor: "urn:li:organization:42", message: { text: "Nice post" } });
+    expect(LI_ORG_SCOPES.split(" ")).toEqual(expect.arrayContaining(["rw_organization_admin", "w_organization_social", "w_organization_social_feed"]));
   });
 });
 

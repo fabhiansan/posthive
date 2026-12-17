@@ -13,7 +13,7 @@ import { safeReturnTo } from "../lib/auth/returnTo.js";
 import { getDiscordChannels, encryptDiscordCredentials } from "../adapters/discord.js";
 import { tumblrRequestTokenAuth, tumblrAccessTokenAuth, tumblrApiAuthHeader, encryptTumblrCredentials } from "../adapters/tumblr.js";
 import { downloadAndStoreAvatar } from "../lib/avatarStore.js";
-import { LI_ORG_SCOPES, listPostingPages, orgAppConfig, personalAppConfigured, pageCredentials, pagesOfPick, savePick, takePick, type LinkedInPage, type OrgTokens } from "../lib/linkedinPages.js";
+import { LI_ORG_SCOPES, LinkedInPagesError, listPostingPages, orgAppConfig, personalAppConfigured, pageCredentials, pagesOfPick, savePick, takePick, type LinkedInPage, type OrgTokens } from "../lib/linkedinPages.js";
 import { listGBPLocations } from "../adapters/googlebusiness.js";
 import { encryptTikTokCredentials } from "../adapters/tiktok.js";
 import { isSsrfBlocked } from "../lib/ssrf.js";
@@ -559,6 +559,14 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   // Connect → LinkedIn → callback: no Page = an error, one Page = connected at once, several = a pick the person chooses from
   // in a dialog (GET/POST /auth/linkedin/org/pages). Each Page becomes its own "linkedin" account that posts as the Page.
 
+  /** LinkedIn's OAuth error params: scope/product failures become the friendly code, never LinkedIn's raw wording. */
+  function linkedinOrgOAuthError(error: string, description?: string): string {
+    if (/unauthorized_scope_error|invalid_scope|\bscope\b|not\s+authorized|unauthorized/i.test(`${error} ${description ?? ""}`)) {
+      return "linkedin_pages_scope_unauthorized";
+    }
+    return description ?? error;
+  }
+
   /** Saves the chosen Pages as accounts of the workspace; an error text when the role or the plan refuses one. */
   async function connectLinkedInPages(userId: string, workspaceId: string | null, tokens: OrgTokens, pages: LinkedInPage[]): Promise<string | null> {
     if (workspaceId) {
@@ -604,7 +612,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/auth/linkedin/org/callback", async (req, reply) => {
     const { code, state, error, error_description } = req.query as Record<string, string>;
-    if (error) return reply.redirect(buildRedirect(`${WEB_URL}/accounts`, { error: error_description ?? error }));
+    if (error) return reply.redirect(buildRedirect(`${WEB_URL}/accounts`, { error: linkedinOrgOAuthError(error, error_description) }));
     if (!code || !state) return reply.redirect(buildRedirect(`${WEB_URL}/accounts`, { error: "missing_code_or_state" }));
     const config = orgAppConfig();
     if (!config) return reply.redirect(buildRedirect(`${WEB_URL}/accounts`, { error: "linkedin_pages_not_configured" }));
@@ -647,7 +655,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       pages = await listPostingPages(tokens.accessToken);
     } catch (err) {
       console.error("[linkedin pages] listing pages failed:", err);
-      return reply.redirect(buildRedirect(redirectBase, { error: "linkedin_pages_failed" }));
+      const error = err instanceof LinkedInPagesError ? err.code : "linkedin_pages_failed";
+      return reply.redirect(buildRedirect(redirectBase, { error }));
     }
     if (pages.length === 0) return reply.redirect(buildRedirect(redirectBase, { error: "no_linkedin_pages" }));
 
