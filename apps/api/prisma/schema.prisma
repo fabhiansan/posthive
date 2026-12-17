@@ -285,7 +285,17 @@ model PostJob {
   targets       PostJobTarget[]
   designRequest DesignRequest?
   notifications Notification[]
-  submissions   ContentSubmission[]
+  submissions   ContentSubmission[] @relation("PostJobSubmissions")
+  // The exact submission the approver approved (set in the approval transaction, never from a client); the worker publishes its artifacts.
+  approvedSubmissionId String?
+  /// Path A: the post publishes from an approved Canvas submission. Set when a Canvas link is saved and never cleared, so removing
+  /// the link or the submission fails closed instead of falling back to plain uploads.
+  requiresApprovedSubmission Boolean @default(false)
+  approvedSubmission   ContentSubmission? @relation("ApprovedSubmission", fields: [approvedSubmissionId], references: [id], onDelete: SetNull)
+  /// The `publish_ready` snapshot a Path A post was scheduled from in a workspace WITHOUT review (nobody approved it). A separate pointer
+  /// from approvedSubmissionId, which stays strictly admin-approved; never both (CHECK). Set in the scheduling transaction, never by a client.
+  publishingSubmissionId String?
+  publishingSubmission   ContentSubmission? @relation("PublishingSubmission", fields: [publishingSubmissionId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -299,6 +309,8 @@ model PostJob {
   @@index([workspaceId, submittedAt])
   @@index([workspaceId, planId])
   @@index([repeatParentId])
+  @@index([approvedSubmissionId])
+  @@index([publishingSubmissionId])
   @@unique([workspaceId, importKey])
 }
 
@@ -330,11 +342,16 @@ model PostJobTarget {
   account   Account @relation(fields: [accountId], references: [id], onDelete: Restrict)
   accountId String
 
+  // pending | posting (a publishing request is in progress) | post_done | post_failed | comment_done | comment_failed
+  // | post_unknown (the platform may have published it but did not confirm: a person reconciles it, nothing resets it)
   status         String  @default("pending")
   platformPostId String?
   replyContext   String?
   error          String?
+  // The durable claim/fencing token: every claim raises it, a retry never resets it, so a stale worker's write matches no row.
   attempts       Int     @default(0)
+  // Set just before the request that creates the post is sent (every platform; LinkedIn after its uploads). A `posting` target with it set was possibly sent.
+  postRequestAt  DateTime?
   // Added by an account group's mirroring when the post went out (lib/mirroring.ts). Never copied into a duplicate or the next repeat:
   // the group decides again each time, and a person limited to some groups did not pick it.
   mirrored       Boolean @default(false)
@@ -351,6 +368,24 @@ model PostJobTarget {
   @@index([platformPostId])
 }
 
+// Append-only audit of a person resolving a post_unknown target by hand. No foreign keys on purpose: the record must survive
+// the deletion of the post, the target or the user.
+model PublishReconciliation {
+  id            String   @id @default(cuid())
+  workspaceId   String
+  postJobId     String
+  targetId      String
+  platform      String
+  action        String // published | not_published
+  externalId    String?
+  previousError String?
+  byUserId      String
+  createdAt     DateTime @default(now())
+
+  @@index([workspaceId, createdAt])
+  @@index([postJobId])
+}
+
 // One immutable snapshot per "Submit for Review" (Step 5). The Studio's preview lives in content.canvasExport and is
 // disposable; these rows are what the admin reviews and what a later Canvas save can never change. "content" and
 // "targets" are copies taken at submit time, "artifacts" is the rendered platform packages (a LinkedIn carousel PDF, an
@@ -360,7 +395,9 @@ model ContentSubmission {
   id                String   @id @default(cuid())
   workspaceId       String
   postJobId         String
-  postJob           PostJob  @relation(fields: [postJobId], references: [id], onDelete: Cascade)
+  postJob           PostJob  @relation("PostJobSubmissions", fields: [postJobId], references: [id], onDelete: Cascade)
+  approvedFor       PostJob[] @relation("ApprovedSubmission")
+  publishingFor     PostJob[] @relation("PublishingSubmission")
   number            Int // 1, 2, 3 ... per post
   content           Json // the post's content JSON as it was submitted
   commentText       String?
@@ -369,7 +406,9 @@ model ContentSubmission {
   instanceVersion   Int?
   artifacts         Json // SubmissionArtifact[]: platform, format, slides/pages, size, files in order
   mediaUrls         String[] @default([])
-  status            String   @default("pending") // pending | approved | changes_requested | superseded
+  // pending | approved | changes_requested | superseded | publish_ready (an unreviewed snapshot made when a Canvas post is scheduled
+  // in a workspace without review: no reviewer, no note; immutable like the others)
+  status            String   @default("pending")
   note              String?
   submittedByUserId String
   submittedAt       DateTime @default(now())
