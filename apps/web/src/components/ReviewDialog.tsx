@@ -258,6 +258,7 @@ export function ReviewDialog({ job, templates, onClose, onApprove, onReject }: {
                   mediaItems={media}
                   igMediaType={content.mediaType}
                   youtubeType={content.youtubeType}
+                  title={content.title}
                 />
               </div>
             ) : (

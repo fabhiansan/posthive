@@ -42,7 +42,7 @@ export async function slidesToPdf(slides: readonly Buffer[]): Promise<Buffer> {
     width = Math.max(1, Math.round(first.info.width * scale));
     height = Math.max(1, Math.round(first.info.height * scale));
   } catch {
-    throw new Error("A picture of the carousel could not be read, so the LinkedIn document was not made. Upload it again.");
+    throw new Error("Picture 1 of the carousel could not be read, so the LinkedIn document was not made. Upload it again.");
   }
   const images: Buffer[] = [];
   for (const [i, slide] of slides.entries()) {

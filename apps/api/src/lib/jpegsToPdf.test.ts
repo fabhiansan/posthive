@@ -54,6 +54,8 @@ describe("slidesToPdf", () => {
     await expect(slidesToPdf([])).rejects.toThrow(/needs at least one picture/i);
     await expect(slidesToPdf([Buffer.from("not an image")])).rejects.toThrow(/could not be read/i);
     const tiny = await picture(8, 10, "#ffffff");
+    await expect(slidesToPdf([Buffer.from("not an image"), tiny])).rejects.toThrow(/^Picture 1 of the carousel could not be read/); // the first slide is named too
+    await expect(slidesToPdf([tiny, Buffer.from("not an image")])).rejects.toThrow(/^Picture 2 of the carousel could not be read/);
     await expect(slidesToPdf(Array.from({ length: 301 }, () => tiny))).rejects.toThrow(/300/);
   });
 });
