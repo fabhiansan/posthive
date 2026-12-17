@@ -127,6 +127,8 @@ export interface DetailRecord extends ListRecord {
   approvedSubmissionId?: string | null;
   /** Path A in a workspace without review: the `publish_ready` snapshot the post was scheduled from. */
   publishingSubmissionId?: string | null;
+  /** PostJob.designSource: the editor's explicit "direct_upload" marker, null otherwise. */
+  designSource?: string | null;
   /** Newest first. Only what the drawer previews: no content, targets or note. */
   submissions?: { id: string; number: number; status: string; artifacts: unknown; canvasInstanceId: string | null }[];
   designRequest: { status: string; deadline: Date | null; doneAt: Date | null; assignee: { name: string } | null; brief?: string; referenceUrl?: string | null; sentAt?: Date | null; figmaUrl?: string | null; designerNote?: string | null; revisionNote?: string | null; history?: unknown } | null;
@@ -174,6 +176,7 @@ export interface PostDetail extends ListItem {
   requiresApprovedSubmission: boolean;
   approvedSubmissionId: string | null;
   publishingSubmissionId: string | null;
+  designSource: string | null;
   submissions: { id: string; number: number; status: string; artifacts: unknown; canvasInstanceId: string | null }[];
   /** The designer who made the SOURCE template of the Canvas design (set by the route, which has to look it up); null when unknown or not Path A. */
   canvasDesignerName: string | null;
@@ -262,6 +265,7 @@ export function toDetail(job: DetailRecord): PostDetail {
     requiresApprovedSubmission: job.requiresApprovedSubmission === true,
     approvedSubmissionId: job.approvedSubmissionId ?? null,
     publishingSubmissionId: job.publishingSubmissionId ?? null,
+    designSource: job.designSource ?? null,
     submissions: job.submissions ?? [],
     canvasDesignerName: null,
     missing: missingForReview({

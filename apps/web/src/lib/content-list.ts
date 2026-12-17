@@ -73,6 +73,8 @@ export interface ActivityEntry {
 export interface PostDetail extends ListItem {
   assets?: { link: string | null; text: string };
   designPath?: "A" | "B" | null;
+  /** Explicit server value from the editor; null/absent for legacy, other, import and API posts. */
+  designSource?: "direct_upload" | null;
   /** Has a Studio design: it is sent from the editor, which draws the design's files. */
   studio?: boolean;
   designInfo?: { brief: string; referenceUrl: string | null; sentAt: string | null; revisionNote: string | null; designerNote: string | null; inProgress: boolean; history: { kind: "submitted" | "revision" | "review_submitted" | "approved" | "returned"; at: string; by: string | null; figmaUrl: string | null; note: string | null }[] } | null;

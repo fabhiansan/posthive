@@ -904,3 +904,100 @@ describe("PATCH /jobs/:id with approval off: a sent-back Path B draft needs a re
     expect(call("updateMany")[0].args).toMatchObject({ where: { status: "draft", approvalStatus: "rejected" } });
   });
 });
+
+const ACC = "cjld2cjxh0000qzrmn831i7rn";
+const CANVAS_ID = "cjld2cjxh0001qzrmn831i7rn";
+const post = (body: Record<string, unknown>) => app.inject({ method: "POST", url: "/jobs", payload: { draft: true, accountIds: [ACC], ...body } });
+const stored = (content: Record<string, unknown>) => draft({ content: JSON.stringify({ title: "T", text: "Caption", format: "single", mediaUrls: ["/uploads/a.jpg"], ...content }) });
+const wrote = () => call("updateMany").filter((c) => !(c.args as { where: { postJobId?: string } }).where.postJobId).map((c) => (c.args as { data: Record<string, unknown> }).data);
+
+describe("POST /jobs: designSource (the editor's explicit direct upload)", () => {
+  const created = () => (call("create")[0]?.args as { data: Record<string, unknown> } | undefined)?.data;
+
+  it("direct_upload with an uploaded file: stored", async () => {
+    const res = await post({ designSource: "direct_upload", content: { text: "Hi", mediaUrls: ["/uploads/new.jpg"] } });
+    expect(res.statusCode).toBe(201);
+    expect(created()).toMatchObject({ designSource: "direct_upload" });
+  });
+
+  it("direct_upload with no file: refused, nothing created", async () => {
+    const res = await post({ designSource: "direct_upload", content: { text: "Hi" } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: "DESIGN_SOURCE_INVALID" });
+    expect(call("create")).toHaveLength(0);
+  });
+
+  it.each(["canvasInstanceId", "canvasTemplateId"])("direct_upload with a raw %s in the content: refused", async (key) => {
+    const res = await post({ designSource: "direct_upload", content: { mediaUrls: ["/uploads/new.jpg"], [key]: CANVAS_ID } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: "DESIGN_SOURCE_INVALID" });
+    expect(call("create")).toHaveLength(0);
+  });
+
+  it("without designSource the create data has no such property", async () => {
+    const res = await post({ content: { mediaUrls: ["/uploads/new.jpg"] } });
+    expect(res.statusCode).toBe(201);
+    expect(created()).not.toHaveProperty("designSource");
+  });
+
+  it.each(["template", "other"])("an invalid value (%s): 400, nothing created", async (value) => {
+    const res = await post({ designSource: value, content: { mediaUrls: ["/uploads/new.jpg"] } });
+    expect(res.statusCode).toBe(400);
+    expect(call("create")).toHaveLength(0);
+  });
+});
+
+describe("PATCH /jobs/:id: designSource", () => {
+  it("direct_upload on a clean draft with media: written", async () => {
+    h.job = stored({});
+    const res = await patch({ designSource: "direct_upload" });
+    expect(res.statusCode).toBe(200);
+    expect(wrote()[0]).toMatchObject({ designSource: "direct_upload" });
+  });
+
+  it("direct_upload with no media: refused", async () => {
+    h.job = stored({ mediaUrls: [] });
+    const res = await patch({ designSource: "direct_upload" });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: "DESIGN_SOURCE_INVALID" });
+    expect(call("updateMany")).toHaveLength(0);
+  });
+
+  it("direct_upload on a post with a design request (even a draft brief): refused", async () => {
+    h.job = draft({ designRequest: { id: "dr1" } });
+    const res = await patch({ designSource: "direct_upload" });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: "DESIGN_SOURCE_INVALID" });
+    expect(call("updateMany")).toHaveLength(0);
+  });
+
+  it.each([
+    ["a stored canvasInstanceId", () => stored({ canvasInstanceId: CANVAS_ID }), {}],
+    ["a stored canvasTemplateId", () => stored({ canvasTemplateId: CANVAS_ID }), {}],
+    ["stored canvasDesigns (even cleared in the same save)", () => stored({ canvasDesigns: [{ url: "/uploads/a.jpg" }] }), { canvasDesigns: [] }],
+    ["requiresApprovedSubmission", () => draft({ requiresApprovedSubmission: true }), {}],
+    ["an incoming canvasInstanceId", () => stored({}), { canvasInstanceId: CANVAS_ID }],
+    ["an incoming canvasTemplateId", () => stored({}), { canvasTemplateId: CANVAS_ID }],
+  ])("direct_upload with %s: refused", async (_n, make, extra) => {
+    h.job = make();
+    const res = await patch({ designSource: "direct_upload", ...extra });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: "DESIGN_SOURCE_INVALID" });
+    expect(call("updateMany")).toHaveLength(0);
+  });
+
+  it("an unrelated edit keeps a stored classification: no designSource key written", async () => {
+    h.job = stored({});
+    (h.job as Record<string, unknown>).designSource = "direct_upload";
+    const res = await patch({ text: "Edited" });
+    expect(res.statusCode).toBe(200);
+    expect(wrote()[0]).not.toHaveProperty("designSource");
+  });
+
+  it("an invalid value: 400, nothing written", async () => {
+    h.job = stored({});
+    const res = await patch({ designSource: "template" });
+    expect(res.statusCode).toBe(400);
+    expect(call("updateMany")).toHaveLength(0);
+  });
+});

@@ -112,6 +112,18 @@ function contentType(pillar: Pillar | null | undefined, category: Category | nul
 // The Figma (or any https) link to the customised design, or the copywriting / supporting-assets link; "" clears it
 const designLink = z.string().trim().max(500).refine((v) => v === "" || (v.startsWith("https://") && safeLink(v) !== null), "Use an https link");
 
+// The editor's explicit "direct upload" marker (Path A, own media, no template): never inferred, never backfilled
+const designSourceBody = z.literal("direct_upload").optional();
+const designSourceInvalid = (error: string) => ({ error, code: "DESIGN_SOURCE_INVALID" });
+const hasMedia = (urls: unknown): boolean => Array.isArray(urls) && urls.some((u) => typeof u === "string" && u.trim() !== "");
+/** A plain content object that names a template or Canvas design (a non-empty id or a non-empty canvasDesigns list). */
+const hasCanvasLink = (c: unknown): boolean => {
+  if (!c || typeof c !== "object") return false;
+  const o = c as Record<string, unknown>;
+  return ["canvasInstanceId", "canvasTemplateId"].some((k) => typeof o[k] === "string" && (o[k] as string).trim() !== "") ||
+    (Array.isArray(o.canvasDesigns) && o.canvasDesigns.length > 0);
+};
+
 // Content keys PATCH /jobs/:id may change. A key that is not sent keeps its stored value; null or "" clears it.
 const CONTENT_KEYS = [
   "text", "mediaUrls", "mediaType", "youtubeType", "youtubeVideoMode", "youtubeVideoUrl", "youtubeThumbnailUrl",
@@ -154,6 +166,7 @@ const createJobBody = z.object({
     assetNotes: designLink.optional(),
   }),
   commentText: z.string().optional(),
+  designSource: designSourceBody,
   // A draft may have no account yet (the Edit Content page saves one before a channel is picked); scheduling needs one
   accountIds: z.array(z.string().cuid()).default([]),
   dryRun: z.boolean().default(false),
@@ -220,7 +233,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const parsed = createJobBody.safeParse(req.body);
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
 
-    const { scheduledFor, draft, content, commentText, accountIds, dryRun, repeatInterval, repeatEndsAt } = parsed.data;
+    const { scheduledFor, draft, content, commentText, accountIds, dryRun, repeatInterval, repeatEndsAt, designSource } = parsed.data;
 
     if (!draft && !scheduledFor) {
       return reply.status(400).send({ error: "scheduledFor is required when not saving as draft" });
@@ -246,6 +259,13 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     // Approved Canvas designs: checked on the server from its own records, and only for pictures the post really has (a subset of mediaUrls)
     const resolved = await resolveDesigns({ sent: sentDesigns ?? [], stored: [], mediaUrls: postContent.mediaUrls, userId, workspaceId, db: prisma, storage });
     if (isRefusal(resolved)) return reply.status(resolved.status).send(resolved.body);
+    // The schema strips unknown keys, so the raw body is checked too: a direct upload names no template and no Canvas design
+    if (designSource === "direct_upload") {
+      if (!hasMedia(postContent.mediaUrls)) return reply.status(400).send(designSourceInvalid("A direct upload needs at least one uploaded file."));
+      if (resolved.designs.length > 0 || hasCanvasLink((req.body as { content?: unknown } | null)?.content)) {
+        return reply.status(400).send(designSourceInvalid("A direct upload cannot be linked to a template or a Canvas design."));
+      }
+    }
     const storedContent = resolved.designs.length > 0 ? { ...postContent, canvasDesigns: resolved.designs } : postContent;
     const metadataProblem = canvasDesignMetadataProblem(storedContent);
     if (metadataProblem) return reply.status(400).send({ error: metadataProblem, code: "DESIGN_METADATA_REQUIRED" });
@@ -313,6 +333,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
           content: JSON.stringify(type ? { ...storedContent, ...type } : storedContent),
           commentText: commentText ?? null,
           dryRun,
+          ...(designSource ? { designSource } : {}),
           userId,
           workspaceId,
           repeatInterval: repeatInterval ?? null,
@@ -546,6 +567,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       canvasInstanceId: z.string().cuid().nullable().optional(),
       canvasTemplateId: z.string().cuid().nullable().optional(),
       canvasDesigns: canvasDesignsBody.optional(),
+      designSource: designSourceBody,
     }).safeParse(req.body);
     if (!body.success) return reply.status(400).send({ error: body.error.flatten() });
     if (body.data.mediaUrls) {
@@ -561,7 +583,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
 
     const job = await prisma.postJob.findFirst({
       where: { id, workspaceId },
-      select: { status: true, content: true, commentText: true, approvalStatus: true, approvedSubmissionId: true, publishingSubmissionId: true, requiresApprovedSubmission: true, scheduledFor: true, userId: true, targets: { select: { accountId: true, account: { select: { platform: true } } } } },
+      select: { status: true, content: true, commentText: true, approvalStatus: true, approvedSubmissionId: true, publishingSubmissionId: true, requiresApprovedSubmission: true, scheduledFor: true, userId: true, designRequest: { select: { id: true } }, targets: { select: { accountId: true, account: { select: { platform: true } } } } },
     });
     if (!job) return reply.status(404).send({ error: "Job not found" });
     const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
@@ -621,6 +643,16 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     }
     const metadataProblem = canvasDesignMetadataProblem(updateData.content ?? job.content);
     if (metadataProblem) return reply.status(409).send({ error: metadataProblem, code: "DESIGN_METADATA_REQUIRED" });
+    // Written only when the editor sends it (absent keeps the stored value). Refused for a post that has, or ever had, a design path of its own.
+    if (body.data.designSource !== undefined) {
+      const resulting = updateData.content !== undefined ? (JSON.parse(updateData.content as string) as unknown) : current;
+      if (job.designRequest) return reply.status(400).send(designSourceInvalid("This post has a design request, so it cannot be a direct upload."));
+      if (job.requiresApprovedSubmission || hasCanvasLink(current) || hasCanvasLink(resulting)) {
+        return reply.status(400).send(designSourceInvalid("This post is linked to a template or a Canvas design, so it cannot be a direct upload."));
+      }
+      if (!hasMedia(finalMedia)) return reply.status(400).send(designSourceInvalid("A direct upload needs at least one uploaded file."));
+      updateData.designSource = body.data.designSource;
+    }
     if (body.data.commentText !== undefined) {
       updateData.commentText = body.data.commentText || null;
     }

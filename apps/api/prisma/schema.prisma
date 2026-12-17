@@ -296,6 +296,9 @@ model PostJob {
   /// from approvedSubmissionId, which stays strictly admin-approved; never both (CHECK). Set in the scheduling transaction, never by a client.
   publishingSubmissionId String?
   publishingSubmission   ContentSubmission? @relation("PublishingSubmission", fields: [publishingSubmissionId], references: [id], onDelete: SetNull)
+  /// Explicit editor value only ("direct_upload": Path A, Marketing's own uploaded media, no template). Never inferred from the media and never
+  /// backfilled: legacy, imported, public API, MCP, duplicated and repeated posts stay null.
+  designSource String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

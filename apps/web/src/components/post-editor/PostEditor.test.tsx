@@ -1583,3 +1583,89 @@ describe("Add Content", () => {
     expect(calls("/jobs", "POST")).toHaveLength(0);
   });
 });
+
+describe("Edit Content: Direct Upload marker (designSource)", () => {
+  const png = (n = "d.png") => new File(["x"], n, { type: "image/png" });
+  const upload = (n?: string) => userEvent.upload(screen.getByLabelText("Choose design files"), png(n));
+  const withUpload = () => {
+    const base = h.apiFetch.getMockImplementation()!;
+    h.apiFetch.mockImplementation(async (path: string, init?: { method?: string; body?: string }) => (path === "/upload?keep=1" ? { url: "/uploads/new.png" } : base(path, init as never)));
+  };
+
+  it("Add: Path A with no template or request and a new upload creates the draft with a top-level designSource, never in content", async () => {
+    withUpload();
+    render(<PostEditor />);
+    await screen.findByRole("heading", { name: "Add Content" });
+    await userEvent.type(screen.getByLabelText(/Content title/), "New idea");
+    await userEvent.click(screen.getByRole("radio", { name: /Use a template/ }));
+    await upload();
+    await waitFor(() => expect(button("Save as Draft").disabled).toBe(false));
+    await userEvent.click(button("Save as Draft"));
+    await waitFor(() => expect(calls("/jobs", "POST")).toHaveLength(1));
+    const body = bodyOf("/jobs", "POST");
+    expect(body.designSource).toBe("direct_upload");
+    expect(body.content.designSource).toBeUndefined();
+  });
+
+  it("Add: no upload means no designSource", async () => {
+    render(<PostEditor />);
+    await screen.findByRole("heading", { name: "Add Content" });
+    await userEvent.type(screen.getByLabelText(/Content title/), "New idea");
+    await userEvent.click(screen.getByRole("radio", { name: /Use a template/ }));
+    await userEvent.click(button("Save as Draft"));
+    await waitFor(() => expect(calls("/jobs", "POST")).toHaveLength(1));
+    expect(bodyOf("/jobs", "POST")).not.toHaveProperty("designSource");
+  });
+
+  it("Edit: a newly uploaded file sends designSource with the media; the next unrelated save does not repeat it", async () => {
+    withUpload();
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(screen.getByRole("radio", { name: /Use a template/ }));
+    await upload();
+    await waitFor(() => expect(button("Save as Draft").disabled).toBe(false));
+    await userEvent.click(button("Save as Draft"));
+    await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
+    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ mediaUrls: ["/uploads/new.png"], designSource: "direct_upload" });
+    await userEvent.type(screen.getByLabelText(/Content title/), "!");
+    await userEvent.click(button("Save as Draft"));
+    await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(2));
+    expect(JSON.parse(calls("/jobs/p1", "PATCH")[1][1].body)).not.toHaveProperty("designSource");
+  });
+
+  it("Edit: a text-only edit or a removed file never sends designSource", async () => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(screen.getByRole("radio", { name: /Use a template/ }));
+    await userEvent.type(screen.getByLabelText(/Content title/), "!");
+    await userEvent.click(screen.getByRole("button", { name: "Remove file 1" }));
+    await userEvent.click(button("Save as Draft"));
+    await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
+    expect(bodyOf("/jobs/p1", "PATCH")).not.toHaveProperty("designSource");
+    expect(bodyOf("/jobs/p1", "PATCH")).toHaveProperty("mediaUrls", []);
+  });
+
+  it("a post with a Canvas link never gets designSource, even with a new upload", async () => {
+    withUpload();
+    current = job({ content: JSON.stringify({ ...STORED, canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: TEMPLATE.id }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await upload();
+    await waitFor(() => expect(button("Save as Draft").disabled).toBe(false));
+    await userEvent.click(button("Save as Draft"));
+    await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
+    expect(bodyOf("/jobs/p1", "PATCH")).not.toHaveProperty("designSource");
+  });
+
+  it("Path B with a done request never gets designSource, even with a new upload", async () => {
+    withUpload();
+    current = job({ designRequest: request({ status: "done", doneAt: "2030-03-03T08:00:00.000Z", figmaUrl: "https://www.figma.com/design/Xk3aPq/env" }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await upload();
+    await waitFor(() => expect(button("Save as Draft").disabled).toBe(false));
+    await userEvent.click(button("Save as Draft"));
+    await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
+    expect(bodyOf("/jobs/p1", "PATCH")).not.toHaveProperty("designSource");
+  });
+});

@@ -67,6 +67,8 @@ export function usePostEditor(jobId: string | null) {
   const [form, setForm] = useState<PostForm>(EMPTY_FORM);
   const [briefDirty, setBriefDirty] = useState(false);
   const [pickedPath, setPickedPath] = useState<"A" | "B" | null>(null);
+  /** Direct Upload was saved on the post in this session (the reload may not carry it), so it is not sent again. */
+  const [directSaved, setDirectSaved] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState<Busy>(null);
   /** The Studio is being opened: it saves on the post by itself, so no other save runs meanwhile (two writes of one post's JSON would lose one). */
@@ -230,6 +232,16 @@ export function usePostEditor(jobId: string | null) {
   const waitingForDesigner = shownPath(pickedPath, pathOf(request, template !== null, Boolean(stored.canvasInstanceId)), disabledA, disabledB) === "B" && request?.status !== "done";
 
   const link = saveBlock(form, initial);
+
+  /** Explicit marker for the server: Path A PICKED by the person (never inferred), no request or Template/Canvas link, some media, and not sent before. */
+  const directUpload = (): { designSource?: "direct_upload" } =>
+    pickedPath === "A" && !disabledA &&
+    request === null &&
+    !stored.canvasInstanceId && !stored.canvasTemplateId && form.canvasDesigns.length === 0 && job?.requiresApprovedSubmission !== true &&
+    form.mediaUrls.length > 0 &&
+    job?.designSource !== "direct_upload" && !directSaved
+      ? { designSource: "direct_upload" }
+      : {};
   const primaryBlock =
     link ??
     // a request already sent says "Waiting for the design from …" in submitBlock / scheduleBlock
@@ -274,7 +286,9 @@ export function usePostEditor(jobId: string | null) {
 
   async function create(): Promise<string> {
     const sent = form;
-    const created = await apiFetch<{ id: string }>("/jobs", { method: "POST", body: JSON.stringify(createBody(sent, true)) });
+    const marker = directUpload();
+    const created = await apiFetch<{ id: string }>("/jobs", { method: "POST", body: JSON.stringify({ ...createBody(sent, true), ...marker }) });
+    if (marker.designSource) setDirectSaved(true);
     const saved = await fetchJob(created.id);
     setJob(saved);
     setCreatedId(created.id);
@@ -290,9 +304,11 @@ export function usePostEditor(jobId: string | null) {
   /** A save: creates the draft in Add mode, else sends the changed keys (nothing at all when none changed). */
   async function persist(): Promise<string> {
     if (!postId) return ensurePost();
-    const body = changedFields(initial, form);
+    const marker = directUpload();
+    const body: Record<string, unknown> = { ...changedFields(initial, form), ...marker };
     if (Object.keys(body).length > 0) {
       const saved = await apiFetch<{ content: string }>(`/jobs/${postId}`, { method: "PATCH", body: JSON.stringify(body) });
+      if (marker.designSource) setDirectSaved(true);
       // adopt the designs the server stored (their measured sizes); every other field stays as the person has it
       const designs = saved?.content ? formFromJob({ content: saved.content, scheduledFor: null, targets: [] }).canvasDesigns : form.canvasDesigns;
       setInitial({ ...form, canvasDesigns: designs });
@@ -401,7 +417,7 @@ export function usePostEditor(jobId: string | null) {
         }
         await apiFetch(`/jobs/${id}/schedule`, { method: "POST", body: JSON.stringify({ scheduledFor: scheduledOf(form)!.toISOString() }) });
       } else {
-        await apiFetch("/jobs", { method: "POST", body: JSON.stringify(createBody(form, false)) });
+        await apiFetch("/jobs", { method: "POST", body: JSON.stringify({ ...createBody(form, false), ...directUpload() }) });
       }
       scheduled();
     });

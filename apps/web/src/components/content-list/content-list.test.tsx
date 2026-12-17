@@ -1011,4 +1011,69 @@ describe("ContentDrawer", () => {
       expect(srcs()).toEqual(["http://api.test/uploads/b.png"]);
     });
   });
+
+  describe("Direct Upload (designSource)", () => {
+    const direct = (patch: Partial<PostDetail> = {}) => detail({ designSource: "direct_upload", designPath: null, designRequest: null, requiresApprovedSubmission: false, studio: false, pillar: "Educational", format: "single", media: ["/uploads/d.png"], ...patch });
+    const srcs = () => [...screen.getByRole("dialog").querySelectorAll("img")].map((i) => i.getAttribute("src")).filter((s) => s?.startsWith("http://api.test"));
+    const noDirect = (dialog: HTMLElement) => expect(within(dialog).queryByText("Direct Upload")).toBeNull();
+
+    it("an uploaded image: Design status says Direct Upload, the design information and designer detail cards are gone, the preview stays", async () => {
+      await open(direct());
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByRole("heading", { name: "Design status" })).toBeTruthy();
+      expect(within(dialog).getByText("Direct Upload")).toBeTruthy();
+      expect(within(dialog).queryByRole("heading", { name: "Design Information" })).toBeNull();
+      expect(within(dialog).queryByRole("heading", { name: "Designer detail" })).toBeNull();
+      expect(srcs()).toEqual(["http://api.test/uploads/d.png"]);
+      expect(dialog.textContent).not.toContain("Not set");
+      expect(dialog.textContent).not.toMatch(/No designer assignment|Designer \(PIC\)|Not assigned/);
+    });
+
+    it("a video has no media in the detail (as the API returns it): same sections, the existing empty preview, no <video>", async () => {
+      await open(direct({ media: [] }));
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByText("Direct Upload")).toBeTruthy();
+      expect(within(dialog).queryByRole("heading", { name: "Design Information" })).toBeNull();
+      expect(within(dialog).queryByRole("heading", { name: "Designer detail" })).toBeNull();
+      expect(dialog.textContent).not.toContain("Not set");
+      expect(dialog.querySelector("video")).toBeNull(); // known limitation: video preview is out of scope
+    });
+
+    it("Path A signals win over designSource, and a missing template is Unavailable, never Direct Upload", async () => {
+      await open(direct({ requiresApprovedSubmission: true, canvasDesignerName: "Dewi Designer" }));
+      let dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByText("Designer (PIC)")).toBeTruthy();
+      expect(within(dialog).getByText("Dewi Designer")).toBeTruthy();
+      noDirect(dialog);
+      cleanup();
+      await open(direct({ studio: true, canvasDesignerName: null }));
+      dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByText("Unavailable")).toBeTruthy();
+      noDirect(dialog);
+    });
+
+    it("Path B wins over designSource", async () => {
+      await open(direct({ designPath: "B", designRequest: { status: "sent", assignee: "Dewi", deadline: "2026-03-01T03:00:00.000Z" } as PostDetail["designRequest"] }));
+      const dialog = screen.getByRole("dialog");
+      for (const t of ["Design path", "Design deadline", "Reference", "Design status", "Designer detail"]) expect(within(dialog).getByText(t)).toBeTruthy();
+      noDirect(dialog);
+      cleanup();
+      await open(direct({ designRequest: { status: "draft", assignee: "Dewi", deadline: null } as PostDetail["designRequest"] }));
+      expect(within(screen.getByRole("dialog")).getByText("Designer detail")).toBeTruthy();
+      noDirect(screen.getByRole("dialog"));
+    });
+
+    it("a legacy, import or API post (no designSource) keeps the old fallback and is never Direct Upload", async () => {
+      for (const designSource of [undefined, null]) {
+        await open(direct({ designSource, media: [] }));
+        const dialog = screen.getByRole("dialog");
+        expect(within(dialog).getByText("Not determined")).toBeTruthy();
+        expect(within(dialog).getByText("No designer assignment")).toBeTruthy();
+        expect(within(dialog).getByText("Designer detail")).toBeTruthy();
+        expect(within(dialog).getAllByText("Not set").length).toBeGreaterThan(0);
+        noDirect(dialog);
+        cleanup();
+      }
+    });
+  });
 });

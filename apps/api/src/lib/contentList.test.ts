@@ -157,6 +157,14 @@ describe("toDetail: Path A fields", () => {
   });
 });
 
+describe("toDetail: designSource", () => {
+  it("maps the explicit direct_upload marker and defaults a legacy record to null", () => {
+    expect(toDetail(detail({ designSource: "direct_upload" })).designSource).toBe("direct_upload");
+    expect(toDetail(detail({ designSource: null })).designSource).toBeNull();
+    expect(toDetail(detail()).designSource).toBeNull();
+  });
+});
+
 describe("toDetail", () => {
   it("shares delivered history during revision without exposing the new designer draft", () => {
     const d = toDetail(detail({ designRequest: {

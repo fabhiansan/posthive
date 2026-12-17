@@ -494,6 +494,13 @@ describe("GET /jobs/:id/detail", () => {
     expect(res.json().activity[0]).toMatchObject({ kind: "imported", by: "Putri" });
   });
 
+  it("answers designSource: direct_upload as stored, null for a legacy post", async () => {
+    h.job = detailRow({ designSource: "direct_upload" });
+    expect((await app.inject({ method: "GET", url: "/jobs/p1/detail" })).json().designSource).toBe("direct_upload");
+    h.job = detailRow();
+    expect((await app.inject({ method: "GET", url: "/jobs/p1/detail" })).json().designSource).toBeNull();
+  });
+
   it("lists what the post still lacks before review, from the content and the accounts it has", async () => {
     h.job = detailRow({ content: JSON.stringify({ title: "T", text: "C", category: "Blog Post", format: "single" }), targets: [] });
     expect((await app.inject({ method: "GET", url: "/jobs/p1/detail" })).json().missing).toEqual(["accounts", "media"]);

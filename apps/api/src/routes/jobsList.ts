@@ -31,6 +31,7 @@ const DETAIL_SELECT = {
   requiresApprovedSubmission: true,
   approvedSubmissionId: true,
   publishingSubmissionId: true,
+  designSource: true,
   submissions: { orderBy: { number: "desc" }, select: { id: true, number: true, status: true, artifacts: true, canvasInstanceId: true } },
   reviewedBy: { select: { name: true } },
   user: { select: { name: true } },

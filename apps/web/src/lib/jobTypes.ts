@@ -47,6 +47,8 @@ export interface Job {
   reviewNote?: string | null;
   /** Path A (Canvas Studio) post; a Canvas link in the content says the same. Absent from an older server. */
   requiresApprovedSubmission?: boolean | null;
+  /** `direct_upload` once Marketing picked Path A and uploaded the design itself. */
+  designSource?: string | null;
   reviewedBy?: { name: string } | null;
   reviewedAt?: string | null;
   /** Every Submit for Review, newest first: an immutable record of what the admin decided on (Step 5). */

@@ -84,6 +84,8 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
   }, [id, version]);
 
   const pathA = post ? isPathA(post) : false;
+  // Only the server's explicit value counts; Template and Path B signals always win, a missing value is never Direct Upload.
+  const directUpload = Boolean(post) && post!.designSource === "direct_upload" && !pathA && post!.designPath !== "B" && post!.designPath !== "A" && !post!.designRequest;
   const category = post ? normalizeCategory(post.category) : null;
   const template = category ? templatesByCategory(templates).get(category) : undefined;
   const limit = post ? captionLimit(post.channels, PLATFORM_LIMIT) : null;
@@ -248,7 +250,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
                   </div>
                 </section>
                 </Card>
-                <Card className="gap-4 p-4 sm:p-5">
+                {!directUpload && <Card className="gap-4 p-4 sm:p-5">
                   <h3 className="type-body-sb-m">Design Information</h3>
                   {pathA ? (
                     // a Studio post has one designer, the template's; never the owner, the sender or the approver
@@ -264,9 +266,9 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
                   </dl>
                   )}
                   {!pathA && post.designPath === "A" && <DesignReferenceCard template={template} category={category} />}
-                </Card>
-                {!pathA && <DesignStatus post={post} />}
-                {!pathA && <Card className="gap-3 p-4 sm:p-5">
+                </Card>}
+                {!pathA && <DesignStatus post={post} directUpload={directUpload} />}
+                {!pathA && !directUpload && <Card className="gap-3 p-4 sm:p-5">
                   <h3 className="type-body-sb-m">Designer detail</h3>
                   <dl className="grid gap-3">
                     <InfoTile label="Notes / Instructions">{post.designInfo?.brief || "Not provided"}</InfoTile>
@@ -367,7 +369,11 @@ function DesignSection({ post, pathA }: { post: PostDetail; pathA: boolean }) {
   );
 }
 
-function DesignStatus({ post }: { post: PostDetail }) {
+function DesignStatus({ post, directUpload = false }: { post: PostDetail; directUpload?: boolean }) {
+  if (directUpload) return <Card className="gap-4 p-4 sm:p-5">
+    <h3 className="type-body-sb-m">Design status</h3>
+    <p className="type-body-r-s text-muted">Direct Upload</p>
+  </Card>;
   const r = post.designRequest;
   const info = post.designInfo;
   const stage = post.approvalStatus === "approved" ? 4 : r?.status === "sent" && info?.revisionNote ? 3 : r?.status === "done" ? 2 : info?.inProgress ? 1 : 0;
