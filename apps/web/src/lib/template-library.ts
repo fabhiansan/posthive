@@ -13,7 +13,7 @@ export const PAGE_SIZE = 8;
 
 export const FORMATS: { value: TemplateFormat; label: string }[] = [
   { value: "carousel", label: "Carousel" },
-  { value: "single", label: "Single image" },
+  { value: "single", label: "Single Image/Video" },
   { value: "reel_cover", label: "Reel cover" },
   { value: "story", label: "Story" },
   { value: "video", label: "Video" },
@@ -31,7 +31,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 // ── What a card says ────────────────────────────────────────────────────────
 
-/** "Carousel · 5 slides", "Single image", "Reel cover · 9:16"; null when the designer left the format out. */
+/** "Carousel · 5 slides", "Single Image/Video", "Reel cover · 9:16"; null when the designer left the format out. */
 export function formatText(t: Pick<DesignTemplate, "format" | "slides">): string | null {
   if (!t.format) return null;
   const label = FORMATS.find((f) => f.value === t.format)?.label ?? t.format;

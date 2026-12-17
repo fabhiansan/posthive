@@ -942,7 +942,7 @@ describe("dashboard page: the design team's dashboard", () => {
     expect(later.getByText("in 3 d").className).not.toContain("text-red-500");
     expect(soon.getByText("in 4 h").className).toContain("text-red-500");
     expect(soon.getByText("In progress")).toBeTruthy();
-    expect(soon.getByText("Single image")).toBeTruthy();
+    expect(soon.getByText("Single Image/Video")).toBeTruthy();
   });
 
   it("a task with no deadline says so, in both date columns", async () => {

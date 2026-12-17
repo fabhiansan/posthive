@@ -69,13 +69,13 @@ describe("TemplateInfoStep: cover image", () => {
 describe("TemplateInfoStep: content format", () => {
   const formatSelect = () => document.getElementById("upload-format") as HTMLSelectElement;
 
-  it("one Figma frame: Single image, read-only, set automatically", () => {
+  it("one Figma frame: Single Image/Video, read-only, set automatically", () => {
     render(<Host autoFormat="single" />);
     expect(formatSelect().value).toBe("single");
     expect(formatSelect().disabled).toBe(true);
     expect(formatSelect().closest("label")!.textContent).not.toMatch(/Optional/);
     expect(screen.getByText("Set automatically from the selected Figma frames.")).toBeTruthy();
-    expect(formatSelect().selectedOptions[0].textContent).toBe("Single image");
+    expect(formatSelect().selectedOptions[0].textContent).toBe("Single Image/Video");
   });
 
   it("two or more Figma frames: Carousel, read-only, set automatically", () => {

@@ -406,6 +406,7 @@ describe("ContentDrawer", () => {
     await open(detail());
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("Content format")).toBeTruthy();
+    expect(within(dialog).getByText("Single Image/Video")).toBeTruthy(); // fixture format stays "single"
     expect(within(dialog).queryByText("Priority")).toBeNull();
   });
 

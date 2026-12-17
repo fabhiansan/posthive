@@ -805,7 +805,7 @@ describe("Upload Template: template information", () => {
     expect(calls().filter((c) => c.startsWith("POST /"))).toEqual(["POST /templates", "POST /canvas/templates/t1/design"]);
   });
 
-  it("a one-frame Figma design shows Single image read-only and saves format single", async () => {
+  it("a one-frame Figma design shows Single Image/Video read-only and saves format single", async () => {
     h.routes["GET /canvas/designs/free"] = () => {
       const d = design("free", "text");
       return { design: { ...d.design, format: "single" } };

@@ -16,6 +16,7 @@ import {
   actionProblems,
   firstField,
   FIELD_DOM_ID,
+  FORMAT_OPTIONS,
   imageProblem,
   MAX_FILES,
   mediaFileProblem,
@@ -404,7 +405,7 @@ describe("actionsFor: the buttons of the bar", () => {
 describe("the cards' texts", () => {
   it("the format line counts the slides of a carousel", () => {
     expect(formatLine("", 0)).toBeNull();
-    expect(formatLine("single", 3)).toBe("Single image");
+    expect(formatLine("single", 3)).toBe("Single Image/Video");
     expect(formatLine("carousel", 5)).toBe("Carousel · 5 slides");
     expect(formatLine("carousel", 1)).toBe("Carousel · 1 slide");
     expect(formatLine("carousel", 0)).toBe("Carousel");
@@ -481,9 +482,10 @@ describe("a post takes 20 files at most: an Instagram carousel", () => {
 });
 
 describe("formatLine names a single video", () => {
-  it("a single post of one video is not 'Single image'", () => {
+  it("a single post of one video is 'Single video'; the stored value stays 'single'", () => {
     expect(formatLine("single", 1, true)).toBe("Single video");
-    expect(formatLine("single", 1)).toBe("Single image");
+    expect(formatLine("single", 1)).toBe("Single Image/Video");
+    expect(FORMAT_OPTIONS.find((o) => o.value === "single")?.label).toBe("Single Image/Video");
     expect(formatLine("carousel", 3, true)).toBe("Carousel · 3 slides");
   });
 });

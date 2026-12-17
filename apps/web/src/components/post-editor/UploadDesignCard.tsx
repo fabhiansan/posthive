@@ -172,7 +172,7 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
             </Button>
           </div>
           <p className="mt-1 type-body-r-xxs text-muted">
-            {designExport.format === "carousel" ? `${designExport.slides} slides` : "Single image"} · saved from the Studio, read-only
+            {designExport.format === "carousel" ? `${designExport.slides} slides` : "Single Image/Video"} · saved from the Studio, read-only
           </p>
           <ol aria-label="Saved design preview" className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-5">
             {[...designExport.files].sort((a, b) => (a.slide ?? 0) - (b.slide ?? 0)).map((file) => (

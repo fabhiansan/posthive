@@ -79,7 +79,7 @@ describe("dueParts and formatOf", () => {
 
   it("the format Marketing picked, or a dash", () => {
     expect(formatOf({ format: "carousel" })).toBe("Carousel");
-    expect(formatOf({ format: "single" })).toBe("Single image");
+    expect(formatOf({ format: "single" })).toBe("Single Image/Video");
     expect(formatOf({ format: null })).toBe("—");
   });
 });

@@ -138,8 +138,8 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** "Carousel", "Single image", or a dash while Marketing has not picked a format. */
-export const formatOf = (t: Pick<TaskItem, "format">): string => (t.format === "carousel" ? "Carousel" : t.format === "single" ? "Single image" : "—");
+/** "Carousel", "Single Image/Video", or a dash while Marketing has not picked a format. */
+export const formatOf = (t: Pick<TaskItem, "format">): string => (t.format === "carousel" ? "Carousel" : t.format === "single" ? "Single Image/Video" : "—");
 
 /** The date of a task as two lines: "Mon 17 Nov, 09:00 WIB" is too long for a cell, so day and time. null when there is none. */
 export function dueParts(iso: string | null): { day: string; time: string } | null {

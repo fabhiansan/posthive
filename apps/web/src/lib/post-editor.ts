@@ -19,7 +19,7 @@ export const EDITOR_PLATFORMS = ["linkedin", "instagram"] as const;
 export type PostFormat = "single" | "carousel";
 
 export const FORMAT_OPTIONS: { value: PostFormat; label: string }[] = [
-  { value: "single", label: "Single image" },
+  { value: "single", label: "Single Image/Video" },
   { value: "carousel", label: "Carousel" },
 ];
 
@@ -421,10 +421,10 @@ export function actionsFor(a: { isNew: boolean; status: string; approvalStatus: 
 
 // ── What the cards say ──────────────────────────────────────────────────────
 
-/** "Carousel · 5 slides", "Single image" (or "Single video" when the one file is a video), or null while no format is picked. */
+/** "Carousel · 5 slides", "Single Image/Video" (or "Single video" when the one file is a video), or null while no format is picked. */
 export function formatLine(format: PostFormat | "", files: number, video = false): string | null {
   if (!format) return null;
-  if (format === "single") return video ? "Single video" : "Single image";
+  if (format === "single") return video ? "Single video" : "Single Image/Video";
   return files > 0 ? `Carousel · ${files} ${files === 1 ? "slide" : "slides"}` : "Carousel";
 }
 

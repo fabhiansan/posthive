@@ -207,7 +207,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
                   </div>
                   <dl className="mt-3 grid gap-3 sm:grid-cols-2">
                     <InfoTile label="Content pillar">{post.pillar ?? "Not set"}</InfoTile>
-                    <InfoTile label="Content format">{post.format === "carousel" ? `Carousel${post.media.length ? ` · ${post.media.length} slides` : ""}` : post.format === "single" ? "Single image" : "Not set"}</InfoTile>
+                    <InfoTile label="Content format">{post.format === "carousel" ? `Carousel${post.media.length ? ` · ${post.media.length} slides` : ""}` : post.format === "single" ? "Single Image/Video" : "Not set"}</InfoTile>
                     <InfoTile label="Publishing platform">
                       {post.channels.length > 0 ? post.channels.map(platformLabel).join(" · ") : "No channel yet"}
                     </InfoTile>

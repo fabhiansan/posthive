@@ -80,7 +80,7 @@ export function ExportDialog({ open, onClose, platforms, slides, width, height, 
           {targets.map((platform) => (
             <div key={platform} className="rounded-xl border border-border bg-surface p-3">
               <p className="type-body-sb-s text-fg">
-                {platform === "generic" ? "Design" : platformLabel(platform)} · {slides > 1 ? "Carousel" : "Single Image"} · {slides} {slides === 1 ? "slide" : "slides"}
+                {platform === "generic" ? "Design" : platformLabel(platform)} · {slides > 1 ? "Carousel" : "Single Image/Video"} · {slides} {slides === 1 ? "slide" : "slides"}
               </p>
               <p className="mt-0.5 type-body-r-xs text-muted">{result(formats[platform] ?? defaultFormat(platform))}</p>
               <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label={`${platform === "generic" ? "Design" : platformLabel(platform)} format`}>

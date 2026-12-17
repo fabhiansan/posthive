@@ -41,7 +41,7 @@ export function PreviewCard({ form, accounts, workspaceName, templateName, reque
   const igMediaType = media.length === 1 && media[0].isVideo ? "reel" : "post";
   const channels = tabs.map(platformLabel).join(" · ");
   const design = designExport
-    ? designExport.format === "carousel" ? `${designExport.slides} slides · Studio` : "Single image · Studio"
+    ? designExport.format === "carousel" ? `${designExport.slides} slides · Studio` : "Single Image/Video · Studio"
     : uploads.length > 0 ? `${uploads.length} ${uploads.length === 1 ? "file" : "files"}` : request ? (request.status === "done" ? designLine(request) : `Requested · ${requestLine(request)}`) : "—";
 
   return (

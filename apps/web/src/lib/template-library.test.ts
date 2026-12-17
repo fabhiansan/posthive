@@ -48,7 +48,7 @@ describe("what a card says", () => {
   it("format: a carousel counts its slides; reel and story show the ratio; the rest are their name", () => {
     expect(formatText(t())).toBe("Carousel · 5 slides");
     expect(formatText(t({ slides: null }))).toBe("Carousel");
-    expect(formatText(t({ format: "single", slides: null }))).toBe("Single image");
+    expect(formatText(t({ format: "single", slides: null }))).toBe("Single Image/Video");
     expect(formatText(t({ format: "reel_cover", slides: null }))).toBe("Reel cover · 9:16");
     expect(formatText(t({ format: "story", slides: null }))).toBe("Story · 9:16");
     expect(formatText(t({ format: "video", slides: null }))).toBe("Video");
