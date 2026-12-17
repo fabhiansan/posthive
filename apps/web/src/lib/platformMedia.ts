@@ -22,7 +22,7 @@ export function platformMediaProblems(mediaUrls: readonly string[], platforms: r
         else if (VIDEO.has(f.ext) && !IG_VIDEO.has(f.ext)) problems.push(`Instagram takes MP4 or MOV videos only. File ${f.n} is a ${f.ext.toUpperCase()}: export it as MP4 and upload it again.`);
       }
     } else if (platform === "linkedin" && files.some((f) => f.ext !== null && VIDEO.has(f.ext)) && files.length > 1) {
-      problems.push("LinkedIn takes one video on its own. Remove the other files, or untick LinkedIn.");
+      problems.push("LinkedIn shows a carousel as a document, which cannot hold a video, and a video is posted on its own. Remove the other files, or untick LinkedIn or pause its account group (Instagram still goes out).");
     }
   }
   return problems;

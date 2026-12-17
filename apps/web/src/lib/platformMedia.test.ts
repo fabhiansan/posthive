@@ -18,7 +18,7 @@ describe("platformMediaProblems (the editor's copy of the server rule)", () => {
   it("LinkedIn: one video on its own and pictures (PNG included) pass; two videos, or a video with pictures, do not", () => {
     expect(platformMediaProblems(["/uploads/v.mp4"], ["linkedin"])).toEqual([]);
     expect(platformMediaProblems(["/uploads/a.png"], ["linkedin"])).toEqual([]);
-    const sentence = ["LinkedIn takes one video on its own. Remove the other files, or untick LinkedIn."];
+    const sentence = ["LinkedIn shows a carousel as a document, which cannot hold a video, and a video is posted on its own. Remove the other files, or untick LinkedIn or pause its account group (Instagram still goes out)."];
     expect(platformMediaProblems(["/uploads/v.mp4", "/uploads/w.mov"], ["linkedin"])).toEqual(sentence);
     expect(platformMediaProblems(["/uploads/v.mp4", "/uploads/a.png"], ["linkedin"])).toEqual(sentence);
   });

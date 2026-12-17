@@ -60,7 +60,7 @@ export function PreviewCard({ form, accounts, workspaceName, templateName, reque
       />
 
       <div className="min-w-0 overflow-hidden rounded-xl">
-        <PlatformPreview account={account} text={form.text} commentText="" mediaItems={media} igMediaType={igMediaType} />
+        <PlatformPreview account={account} text={form.text} commentText="" mediaItems={media} igMediaType={igMediaType} title={form.title} />
         {media.length === 0 && (
           <p className="mt-2 rounded-xl border border-dashed border-border px-4 py-6 text-center type-body-r-xs text-muted">
             {designExport ? "This Studio design was saved as a PDF. Open it from Upload design." : "Design preview. Choose a template or upload a design."}

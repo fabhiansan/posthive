@@ -44,7 +44,7 @@ describe("LinkedIn", () => {
   });
 
   it("refuses two videos, or a video with pictures: the rest would be dropped without a word", () => {
-    const sentence = ["LinkedIn takes one video on its own. Remove the other files, or untick LinkedIn."];
+    const sentence = ["LinkedIn shows a carousel as a document, which cannot hold a video, and a video is posted on its own. Remove the other files, or untick LinkedIn or pause its account group (Instagram still goes out)."];
     expect(platformMediaProblems(post(["/uploads/v.mp4", "/uploads/w.mov"]), ["linkedin"])).toEqual(sentence);
     expect(platformMediaProblems(post(["/uploads/v.mp4", "/uploads/a.png"]), ["linkedin"])).toEqual(sentence);
   });

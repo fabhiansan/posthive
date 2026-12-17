@@ -326,11 +326,62 @@ describe("runJob: Path A fails safely", () => {
   });
 
   it("one failing channel does not stop the other", async () => {
-    h.subs.set("sub-1", approved({ artifacts: [IG] })); // no LinkedIn artifact
+    h.subs.set("sub-1", approved({ artifacts: [LI] })); // no Instagram artifact: nothing approved to build Instagram from
     await runJob(job(canvasContent, ["instagram", "linkedin"]));
+    expect(h.createPost.linkedin).toHaveBeenCalledTimes(1);
+    failedBefore("instagram", "t1");
+    expect(written("t2").some((d) => d.status === "post_done")).toBe(true);
+  });
+});
+
+describe("runJob: a carousel on LinkedIn is a document, however the post got there", () => {
+  const pictures = async () => {
+    const sharp = (await import("sharp")).default;
+    const make = (c: string) => sharp({ create: { width: 108, height: 135, channels: 3, background: c } }).png().toBuffer();
+    const map = new Map<string, Buffer>([["/u/1.png", await make("#cc3333")], ["/u/2.png", await make("#33cc33")], ["/u/3.png", await make("#3333cc")]]);
+    setRunnerStorage({ getBuffer: async (url: string) => { const b = map.get(url); if (!b) throw new Error("ENOENT"); return b; } } as never);
+  };
+  const carousel = { text: "Caption", title: "Q4 launch", mediaUrls: ["/u/1.png", "/u/2.png", "/u/3.png"] };
+
+  it("Path B: Instagram gets the three pictures, LinkedIn one three-page document named after the post", async () => {
+    await pictures();
+    await runJob(job(carousel, ["instagram", "linkedin"], { approvedSubmissionId: null }));
+    expect(sentTo("instagram")).toMatchObject({ mediaUrls: ["/u/1.png", "/u/2.png", "/u/3.png"] });
+    expect(sentTo("instagram")!.media).toBeUndefined();
+    expect(sentTo("linkedin")).toMatchObject({ mediaUrls: [], media: { kind: "document", slides: 3, title: "Q4 launch", file: { pages: 3, mimeType: "application/pdf" } } });
+  });
+
+  it("a LinkedIn account that an account group mirrors Instagram to gets the same document (the runner decides per target, not per tick)", async () => {
+    await pictures();
+    const mirrored = job(carousel, ["instagram", "linkedin"], { approvedSubmissionId: null }) as unknown as { targets: Array<Record<string, unknown>> };
+    mirrored.targets[1].mirrored = true;
+    await runJob(mirrored as never);
+    expect(sentTo("linkedin")).toMatchObject({ media: { kind: "document", slides: 3 } });
+  });
+
+  it("Path A with only an Instagram package approved: LinkedIn (added by mirroring) gets a document of the approved slides", async () => {
+    await pictures();
+    h.subs.set("sub-1", approved({ artifacts: [art("instagram", "png", ["/u/1.png", "/u/2.png", "/u/3.png"])], content: { text: "Snapshot", title: "Approved title", canvasInstanceId: "ci1" } }));
+    await runJob(job(canvasContent, ["instagram", "linkedin"]));
+    expect(sentTo("instagram")).toMatchObject({ media: { kind: "image_set", urls: ["/u/1.png", "/u/2.png", "/u/3.png"] } });
+    expect(sentTo("linkedin")).toMatchObject({ mediaUrls: [], media: { kind: "document", slides: 3, title: "Approved title" } });
+  });
+
+  it("a carousel with a video: LinkedIn fails with its reason and Instagram still goes out", async () => {
+    await pictures();
+    await runJob(job({ text: "Caption", mediaUrls: ["/u/1.png", "/u/2.png", "/u/v.mp4"] }, ["instagram", "linkedin"], { approvedSubmissionId: null }));
     expect(h.createPost.instagram).toHaveBeenCalledTimes(1);
-    failedBefore("linkedin", "t2");
+    expect(h.createPost.linkedin).not.toHaveBeenCalled();
+    const failed = written("t2").find((d) => d.status === "post_failed");
+    expect(failed?.error).toMatch(/a document, which cannot hold a video/);
     expect(written("t1").some((d) => d.status === "post_done")).toBe(true);
+  });
+
+  it("a picture that cannot be read fails the LinkedIn target with its number and posts no document, no bare text", async () => {
+    await pictures();
+    await runJob(job({ ...carousel, mediaUrls: ["/u/1.png", "/u/gone.png"] }, ["linkedin"], { approvedSubmissionId: null }));
+    expect(h.createPost.linkedin).not.toHaveBeenCalled();
+    expect(written("t1").find((d) => d.status === "post_failed")?.error).toMatch(/Picture 2 of the carousel could not be read/);
   });
 });
 

@@ -9,6 +9,7 @@
 
 import { ARTIFACT_PLATFORMS, submissionArtifactSchema, type SubmissionArtifact } from "../lib/contentSubmission.js";
 import type { PublishMedia } from "../adapters/types.js";
+import { MAX_PDF_SLIDES, slidesToPdf } from "../lib/jpegsToPdf.js";
 
 export type { SubmissionArtifact };
 
@@ -165,6 +166,32 @@ function pdfFilename(url: string): string {
   return /\.pdf$/i.test(name) ? name : `${name}.pdf`;
 }
 
+const isVideoFile = (u: string) => /\.(mp4|mov|m4v|webm|quicktime)(\?|#|$)/i.test(u);
+const isPdfFile = (u: string) => /\.pdf(\?|#|$)/i.test(u);
+
+/** What LinkedIn shows above a document: the post's title, else "Carousel" (it must have one). */
+const documentTitle = (content: { title?: unknown }): string => (nonEmpty(typeof content.title === "string" ? content.title.trim() : null) ?? "Carousel").slice(0, 200);
+
+/**
+ * A carousel on LinkedIn is ONE document with a page per slide (a multi-image post is only a grid you cannot swipe). It is made here, at
+ * publish time and per LinkedIn target, from the slides' own files: a post mirrored from Instagram needs no second upload, and nothing is
+ * stored. Fails closed with a sentence (no address, no secret) when a slide cannot be read.
+ */
+async function carouselDocument(urls: string[], title: string, readFile: ((url: string) => Promise<unknown>) | undefined): Promise<{ ok: true; media: PublishMedia } | { ok: false; error: string }> {
+  if (urls.length > MAX_PDF_SLIDES) return fail(`A LinkedIn document takes ${MAX_PDF_SLIDES} pages at most, and this post has ${urls.length} slides.`);
+  if (!readFile) return fail("The pictures of this carousel could not be read from storage, so the LinkedIn document was not made. Try again.");
+  const slides: Buffer[] = [];
+  for (const [i, url] of urls.entries()) {
+    let bytes: unknown;
+    try { bytes = await readFile(url); } catch { return fail(`Picture ${i + 1} of the carousel could not be read from storage, so the LinkedIn document was not made. Upload it again.`); }
+    if (!(bytes instanceof Uint8Array) || bytes.length === 0) return fail(`Picture ${i + 1} of the carousel could not be read from storage, so the LinkedIn document was not made. Upload it again.`);
+    slides.push(Buffer.from(bytes));
+  }
+  let pdf: Buffer;
+  try { pdf = await slidesToPdf(slides); } catch (err) { return fail(err instanceof Error ? err.message : "The LinkedIn document could not be made."); }
+  return { ok: true, media: { kind: "document", format: "pdf", url: urls[0], slides: urls.length, title, file: { bytes: pdf, filename: "carousel.pdf", mimeType: "application/pdf", pages: urls.length } } };
+}
+
 export async function resolveTargetMedia(input: {
   job: { id: string; workspaceId: string | null; approvedSubmissionId?: string | null; publishingSubmissionId?: string | null; requiresApprovedSubmission?: boolean | null };
   content: { mediaUrls?: unknown; canvasInstanceId?: unknown };
@@ -182,7 +209,14 @@ export async function resolveTargetMedia(input: {
     const urlsOf = (c: { mediaUrls?: unknown }): string[] => (Array.isArray(c.mediaUrls) ? (c.mediaUrls as string[]) : []);
     if (!source.pathA) {
       const bound = input.job.approvedSubmissionId ? input.submission : null;
-      return { ok: true, source: "content_media", mediaUrls: urlsOf(content), ...(bound ? { submissionId: bound.id } : {}) };
+      const own = urlsOf(content);
+      // LinkedIn: two or more pictures are a carousel, and a carousel is a document. A video or a PDF among them is another rule's case.
+      if (platform === "linkedin" && own.length > 1 && !own.some((u) => isVideoFile(u) || isPdfFile(u))) {
+        const doc = await carouselDocument(own, documentTitle(content as { title?: unknown }), readFile);
+        if (!doc.ok) return doc;
+        return { ok: true, source: "content_media", media: doc.media, mediaUrls: [], ...(bound ? { submissionId: bound.id } : {}) };
+      }
+      return { ok: true, source: "content_media", mediaUrls: own, ...(bound ? { submissionId: bound.id } : {}) };
     }
     const submission = input.submission as ApprovedSubmission;
 
@@ -191,6 +225,21 @@ export async function resolveTargetMedia(input: {
       return { ok: true, source: "content_media", mediaUrls: urlsOf(source.content), submissionId: submission.id };
     }
 
+    // LinkedIn with no approved package of its own (an account group mirrored the post from Instagram, which is never in the list the
+    // reviewer saw): the approved Instagram slides are the same design, so the document is made from them. Nothing unapproved goes out.
+    const hasOwn = Array.isArray(submission.artifacts) && submission.artifacts.some((a) => typeof a === "object" && a !== null && (a as { platform?: unknown }).platform === platform);
+    if (platform === "linkedin" && !hasOwn) {
+      const ig = selectArtifactMedia(submission.artifacts, "instagram");
+      if (ig.ok && ig.media.kind === "image_set") {
+        const slides = ig.media.urls;
+        if (slides.length === 1) {
+          return { ok: true, source: "canvas_artifact", media: { kind: "image_set", urls: slides, format: ig.media.format, slides: 1 }, mediaUrls: slides, submissionId: submission.id, artifactFormat: ig.artifact.format, fileCount: 1 };
+        }
+        const doc = await carouselDocument(slides, documentTitle(source.content as { title?: unknown }), readFile);
+        if (!doc.ok) return doc;
+        return { ok: true, source: "canvas_artifact", media: doc.media, mediaUrls: [], submissionId: submission.id, artifactFormat: "pdf", fileCount: 1 };
+      }
+    }
     const picked = selectArtifactMedia(submission.artifacts, platform);
     if (!picked.ok) return picked;
     if (picked.media.kind === "document") {
@@ -207,7 +256,7 @@ export async function resolveTargetMedia(input: {
       return {
         ok: true,
         source: "canvas_artifact",
-        media: { ...picked.media, file: { bytes, filename: pdfFilename(picked.media.url), mimeType: "application/pdf", pages: picked.artifact.slides } },
+        media: { ...picked.media, title: documentTitle(source.content as { title?: unknown }), file: { bytes, filename: pdfFilename(picked.media.url), mimeType: "application/pdf", pages: picked.artifact.slides } },
         mediaUrls: picked.mediaUrls,
         submissionId: submission.id,
         artifactFormat: picked.artifact.format,

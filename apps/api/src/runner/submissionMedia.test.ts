@@ -1,5 +1,7 @@
 // Which media each publish target gets: the approved Canvas artifact of ITS platform (Path A) or content.mediaUrls (Path B).
+import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
+import { pdfPages } from "../lib/contentSubmission.js";
 import { approvedPublishSource, isCanvasPost, resolveTargetMedia, selectArtifactMedia, type ApprovedSubmission } from "./submissionMedia.js";
 
 const art = (platform: string, format: string, files: string[], slides = files.length) => ({ platform, format, slides, width: 1080, height: 1350, files });
@@ -115,6 +117,89 @@ describe("Path A: LinkedIn", () => {
     ["a PDF in two files", art("linkedin", "pdf", ["/u/1.pdf", "/u/2.pdf"], 2)],
   ])("%s is refused", async (_n, artifact) => {
     expect(await failure({ platform: "linkedin", submission: sub({ artifacts: [artifact] }) })).toMatch(/linkedin/);
+  });
+});
+
+// A carousel goes to LinkedIn as ONE document (a page per slide), made here from the slides' own files, for whichever way the post got to
+// LinkedIn: ticked on the post, or added by an account group that mirrors Instagram to it.
+describe("a carousel for LinkedIn is a document made from its pictures", () => {
+  const slide = (color: string) => sharp({ create: { width: 108, height: 135, channels: 3, background: color } }).png().toBuffer();
+  const files = async () => new Map<string, Buffer>([["/u/1.png", await slide("#cc3333")], ["/u/2.png", await slide("#33cc33")], ["/u/3.jpg", await sharp(await slide("#3333cc")).jpeg().toBuffer()]]);
+  const reader = (map: Map<string, Buffer>) => vi.fn(async (url: string) => { const b = map.get(url); if (!b) throw new Error("ENOENT https://secret.example/x?token=abc"); return b; });
+  const pathB = (over: Partial<Parameters<typeof resolveTargetMedia>[0]> & { platform: string }) =>
+    resolveTargetMedia({ job: { id: "job-1", workspaceId: "ws-1", approvedSubmissionId: null }, content: { mediaUrls: ["/u/1.png", "/u/2.png", "/u/3.jpg"], title: "Q4 launch" } as never, submission: null, ...over });
+
+  it("Path B: three pictures on LinkedIn become one PDF of three pages, named after the post, and mediaUrls stays empty", async () => {
+    const read = reader(await files());
+    const r = await pathB({ platform: "linkedin", readFile: read });
+    expect(r).toMatchObject({ ok: true, source: "content_media", media: { kind: "document", format: "pdf", slides: 3, title: "Q4 launch", file: { mimeType: "application/pdf", pages: 3, filename: "carousel.pdf" } }, mediaUrls: [] });
+    const bytes = (r as { media: { file: { bytes: Buffer } } }).media.file.bytes;
+    expect(pdfPages(Buffer.from(bytes))).toBe(3);
+    expect(read.mock.calls.map((c) => c[0])).toEqual(["/u/1.png", "/u/2.png", "/u/3.jpg"]); // the order of the slides
+  });
+
+  it("a post with no title is called \"Carousel\"", async () => {
+    const r = await pathB({ platform: "linkedin", readFile: reader(await files()), content: { mediaUrls: ["/u/1.png", "/u/2.png"], title: "  " } as never });
+    expect(r).toMatchObject({ ok: true, media: { title: "Carousel", slides: 2 } });
+  });
+
+  it("the same post on Instagram keeps its pictures as they are: nothing is read, nothing is made", async () => {
+    const read = reader(await files());
+    expect(await pathB({ platform: "instagram", readFile: read })).toEqual({ ok: true, source: "content_media", mediaUrls: ["/u/1.png", "/u/2.png", "/u/3.jpg"] });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("one picture, or one video, is not a carousel: LinkedIn gets it as before", async () => {
+    expect(await pathB({ platform: "linkedin", content: { mediaUrls: ["/u/1.png"] } as never })).toEqual({ ok: true, source: "content_media", mediaUrls: ["/u/1.png"] });
+    expect(await pathB({ platform: "linkedin", content: { mediaUrls: ["/u/v.mp4"] } as never })).toEqual({ ok: true, source: "content_media", mediaUrls: ["/u/v.mp4"] });
+  });
+
+  it("a carousel with a video is left alone here: the video rule fails that target with its own reason, and Instagram still goes", async () => {
+    const r = await pathB({ platform: "linkedin", content: { mediaUrls: ["/u/1.png", "/u/v.mp4"] } as never });
+    expect(r).toEqual({ ok: true, source: "content_media", mediaUrls: ["/u/1.png", "/u/v.mp4"] });
+  });
+
+  it.each([
+    ["no reader", undefined, /could not be read/],
+    ["a picture that is missing from storage", reader(new Map()), /Picture 1 .*could not be read/],
+  ])("%s fails closed with a sentence that holds no address or secret, never posting the pictures one by one", async (_n, readFile, message) => {
+    const r = await pathB({ platform: "linkedin", readFile: readFile as never });
+    expect(r).toMatchObject({ ok: false, error: expect.stringMatching(message) });
+    expect((r as { error: string }).error).not.toMatch(/secret|token|\/u\//);
+  });
+
+  it("a picture that is not an image fails the target with its number", async () => {
+    const map = await files();
+    map.set("/u/2.png", Buffer.from("not an image"));
+    const r = await pathB({ platform: "linkedin", readFile: reader(map) });
+    expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/Picture 2 of the carousel could not be read/) });
+  });
+
+  it("Path A, mirrored to LinkedIn: no LinkedIn package was approved, so the document is made from the approved Instagram slides, in order", async () => {
+    const map = await files();
+    const read = reader(map);
+    const submission = sub({ artifacts: [art("instagram", "png", ["/u/1.png", "/u/2.png", "/u/3.jpg"])], content: { text: "Snapshot text", title: "Approved title", canvasInstanceId: "ci1" } });
+    const r = await resolve({ platform: "linkedin", submission, readFile: read });
+    expect(r).toMatchObject({ ok: true, source: "canvas_artifact", media: { kind: "document", slides: 3, title: "Approved title", file: { pages: 3 } }, mediaUrls: [], submissionId: "sub-1" });
+    expect(read.mock.calls.map((c) => c[0])).toEqual(["/u/1.png", "/u/2.png", "/u/3.jpg"]);
+  });
+
+  it("Path A, mirrored: a single approved Instagram picture goes to LinkedIn as a single picture", async () => {
+    const submission = sub({ artifacts: [art("instagram", "png", ["/u/1.png"])] });
+    const r = await resolve({ platform: "linkedin", submission, readFile: reader(await files()) });
+    expect(r).toMatchObject({ ok: true, media: { kind: "image_set", urls: ["/u/1.png"], slides: 1 }, mediaUrls: ["/u/1.png"] });
+  });
+
+  it("Path A: an approved LinkedIn package is still used as it is, and the Instagram slides are not touched", async () => {
+    const read = reader(await files());
+    const r = await resolve({ platform: "linkedin", readFile: async (u: string) => (u === "/u/deck.pdf" ? Buffer.from("%PDF-1.4 approved") : read(u)) });
+    expect(r).toMatchObject({ ok: true, media: { kind: "document", url: "/u/deck.pdf" } });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("Path A: with neither a LinkedIn nor an Instagram package there is nothing approved to build from, and it says so", async () => {
+    const r = await resolve({ platform: "linkedin", submission: sub({ artifacts: [] }), readFile: reader(await files()) });
+    expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/no linkedin artifact/) });
   });
 });
 

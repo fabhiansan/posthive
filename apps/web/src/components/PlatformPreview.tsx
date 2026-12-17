@@ -396,13 +396,19 @@ export function InstagramPreview({ account, text, commentText, mediaItems = [], 
   );
 }
 
-function LinkedInPreview({ account, text, commentText, images }: {
+function LinkedInPreview({ account, text, commentText, images, title }: {
   account: Account;
   text: string;
   commentText: string;
   images: UploadedImage[];
+  /** The post's title: what LinkedIn shows above a document. */
+  title?: string;
 }) {
   const initial = account.displayName[0]?.toUpperCase() ?? "?";
+  // two or more pictures are a carousel, and LinkedIn shows a carousel as ONE document you swipe (the server sends a PDF, a page per slide)
+  const [page, setPage] = useState(0);
+  const isDocument = images.length > 1;
+  const at = Math.min(page, images.length - 1);
   return (
     <div className={cn(CARD, "shadow-xs")}>
       {/* Header bar */}
@@ -436,14 +442,34 @@ function LinkedInPreview({ account, text, commentText, images }: {
           <p className="type-body-r-s italic text-neutral-500">Start writing your post for a preview…</p>
         )}
 
-        {/* Images */}
-        {images.length > 0 && (
-          <div className={`mt-3 rounded-lg overflow-hidden grid gap-0.5 ${images.length === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
-            {images.slice(0, 4).map((img, i) => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img key={i} src={img.previewUrl} alt=""
-                className={`w-full object-cover ${images.length === 1 ? "h-52" : "h-32"}`} />
-            ))}
+        {/* One picture */}
+        {images.length === 1 && (
+          <div className="mt-3 rounded-lg overflow-hidden">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={images[0].previewUrl} alt="" className="w-full object-cover h-52" />
+          </div>
+        )}
+
+        {/* A carousel: one document, one page at a time */}
+        {isDocument && (
+          <div className="mt-3 overflow-hidden rounded-lg border border-[#e0dfdc]">
+            <div className="relative bg-[#f3f2ef]">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={images[at].previewUrl} alt="" className="mx-auto max-h-72 w-auto object-contain" />
+              <button type="button" aria-label="Previous page" onClick={() => setPage(Math.max(0, at - 1))} disabled={at === 0}
+                className="absolute left-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 transition-opacity disabled:opacity-0">
+                <svg className="size-3.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" /></svg>
+              </button>
+              <button type="button" aria-label="Next page" onClick={() => setPage(Math.min(images.length - 1, at + 1))} disabled={at === images.length - 1}
+                className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 transition-opacity disabled:opacity-0">
+                <svg className="size-3.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" /></svg>
+              </button>
+              <span className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2 py-0.5 text-xs font-semibold text-white">Page {at + 1} of {images.length}</span>
+            </div>
+            <div className="flex items-center justify-between gap-3 bg-white px-3 py-2">
+              <p className="min-w-0 truncate text-sm font-semibold text-[#191919]">{title?.trim() || "Carousel"}</p>
+              <span className="shrink-0 text-xs text-[#666666]">PDF · {images.length} pages</span>
+            </div>
           </div>
         )}
 
@@ -1189,13 +1215,15 @@ function TikTokPreview({ account, text, video }: { account: Account; text: strin
   );
 }
 
-export function PlatformPreview({ account, text, commentText, mediaItems = [], igMediaType, youtubeType }: {
+export function PlatformPreview({ account, text, commentText, mediaItems = [], igMediaType, youtubeType, title }: {
   account: Account;
   text: string;
   commentText: string;
   mediaItems?: UploadedImage[];
   igMediaType?: "post" | "reel" | "story";
   youtubeType?: "short" | "video";
+  /** The post's title, shown above a LinkedIn carousel (a document). */
+  title?: string;
 }) {
   const images = mediaItems.filter(m => !m.isVideo);
   const video = mediaItems.find(m => m.isVideo) ?? null;
@@ -1204,7 +1232,7 @@ export function PlatformPreview({ account, text, commentText, mediaItems = [], i
     return <InstagramPreview account={account} text={text} commentText={commentText} mediaItems={mediaItems} igMediaType={igMediaType} />;
   }
   if (account.platform === "linkedin") {
-    return <LinkedInPreview account={account} text={text} commentText={commentText} images={images} />;
+    return <LinkedInPreview account={account} text={text} commentText={commentText} images={images} title={title} />;
   }
   if (account.platform === "pixelfed") {
     return <PixelfedPreview account={account} text={text} commentText={commentText} images={images} video={video} />;

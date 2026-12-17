@@ -30,7 +30,7 @@ export interface AnalyticsResult {
  */
 export type PublishMedia =
   | { kind: "image_set"; urls: string[]; format: "png" | "jpeg"; slides: number }
-  | { kind: "document"; format: "pdf"; url: string; slides: number; file?: PublishDocumentFile };
+  | { kind: "document"; format: "pdf"; url: string; slides: number; file?: PublishDocumentFile; /** What LinkedIn shows above the document: the post's title. Left out, the file name is used. */ title?: string };
 
 /** The approved PDF's bytes, read from storage by the worker (runner/submissionMedia.ts), never from a URL in the adapter. */
 export type PublishDocumentFile = { bytes: Uint8Array; filename: string; mimeType: "application/pdf"; pages: number };

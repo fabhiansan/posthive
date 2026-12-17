@@ -206,7 +206,6 @@ async function uploadVideo(
 // A PDF is posted as a document (the Studio's LinkedIn carousel is one PDF, a page per slide): register the upload, PUT the file to the
 // address LinkedIn answers with, and the post carries the document's URN (Documents API: 100 MB, 300 pages).
 const DOC_MAX_BYTES = 100 * 1024 * 1024; // LinkedIn Documents API limits
-const MAX_LI_IMAGES = 9; // pictures in one multi-image post
 const DOC_MAX_PAGES = 300;
 const DOC_POLL_FIRST_MS = 1_000;
 const DOC_POLL_MAX_MS = 5_000;
@@ -326,7 +325,7 @@ export const linkedinAdapter: PlatformAdapter = {
     if (content.media?.kind === "document") {
       const bytes = checkDocument(content.media, author);
       const documentUrn = await uploadDocument(token, author, bytes);
-      mediaContent = { media: { id: documentUrn, title: content.media.file!.filename } };
+      mediaContent = { media: { id: documentUrn, title: content.media.title ?? content.media.file!.filename } };
     }
 
     // An approved Canvas image must not silently go out as a text-only post: its upload failure fails the target.
@@ -352,19 +351,13 @@ export const linkedinAdapter: PlatformAdapter = {
       const videoUrn = await uploadVideo(token, author, buffer);
       mediaContent = { media: { id: videoUrn } };
     } else if (storageAdapter && imageUrls.length > 0) {
-      // LinkedIn takes nine pictures in one post. A carousel can have 20 slides: the rest is never dropped without a word.
-      if (imageUrls.length > MAX_LI_IMAGES) throw new Error(`LinkedIn takes ${MAX_LI_IMAGES} pictures in one post, and this post has ${imageUrls.length}. Remove some, or untick LinkedIn.`);
-      const imageUrns = await Promise.all(
-        imageUrls.map(async (url) => {
-          const buffer = await storageAdapter!.getBuffer(url);
-          const ext = url.split(".").pop()?.toLowerCase() ?? "jpg";
-          const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
-          return uploadImage(token, author, buffer, mime);
-        })
-      );
-      mediaContent = imageUrns.length === 1
-        ? { media: { id: imageUrns[0] } }
-        : { multiImage: { images: imageUrns.map(id => ({ id, altText: "" })) } };
+      // Several pictures are a carousel, and the runner turns a carousel into ONE document (runner/submissionMedia.ts), which is the only way
+      // LinkedIn shows slides you can swipe (a multi-image post is only a grid). So one picture is all that reaches here; more is a bug, never a grid.
+      if (imageUrls.length > 1) throw new Error("A LinkedIn carousel is sent as one document, not as separate pictures. Send the post again.");
+      const buffer = await storageAdapter.getBuffer(imageUrls[0]);
+      const ext = imageUrls[0].split(".").pop()?.toLowerCase() ?? "jpg";
+      const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
+      mediaContent = { media: { id: await uploadImage(token, author, buffer, mime) } };
     }
 
     // Posts API (/rest/posts) — available on Default Tier "Share on LinkedIn"

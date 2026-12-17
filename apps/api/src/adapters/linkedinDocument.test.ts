@@ -431,10 +431,11 @@ describe("images and video are unchanged", () => {
     expect(postContent()).toEqual({ media: { id: "urn:li:image:I1" } });
   });
 
-  it("Path B: several images become multiImage", async () => {
+  it("Path B: several images are never a grid: the runner sends a carousel as one document, so the adapter refuses them", async () => {
     store(); route();
-    await publish(person(), undefined, { mediaUrls: ["/u/a.png", "/u/b.png"] });
-    expect(postContent()).toEqual({ multiImage: { images: [{ id: "urn:li:image:I1", altText: "" }, { id: "urn:li:image:I2", altText: "" }] } });
+    const err = await failure(publish(person(), undefined, { mediaUrls: ["/u/a.png", "/u/b.png"] }));
+    expect(String((err as Error).message)).toMatch(/one document/);
+    expect(posts()).toHaveLength(0);
   });
 
   it("Path B: a failed image upload fails closed: no text-only post, and it is a plain failure (nothing was sent)", async () => {

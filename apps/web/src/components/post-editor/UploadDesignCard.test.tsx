@@ -139,7 +139,7 @@ describe("Card C: what a channel cannot take", () => {
 
   it("LinkedIn: a video with pictures is refused; one video on its own, or no problem, gives no warning", () => {
     const { unmount } = card({ format: "carousel", mediaUrls: ["/uploads/v.mp4", "/uploads/a.jpg"], platforms: ["linkedin"] });
-    expect(screen.getByText("LinkedIn takes one video on its own. Remove the other files, or untick LinkedIn.")).toBeTruthy();
+    expect(screen.getByText("LinkedIn shows a carousel as a document, which cannot hold a video, and a video is posted on its own. Remove the other files, or untick LinkedIn or pause its account group (Instagram still goes out).")).toBeTruthy();
     unmount();
     const alone = card({ mediaUrls: ["/uploads/v.mp4"], platforms: ["linkedin"] });
     expect(screen.queryByText(/can't go to every channel/)).toBeNull();

@@ -36,7 +36,7 @@ export function platformMediaProblems(content: unknown, platforms: Iterable<stri
       }
       if (parsed.mediaType === "reel" && !files.some((f) => f.ext !== null && VIDEO.has(f.ext))) problems.push("A Reel needs a video. Upload an MP4 or MOV, or post the pictures as a regular post.");
     } else if (platform === "linkedin" && files.some((f) => f.ext !== null && VIDEO.has(f.ext)) && files.length > 1) {
-      problems.push("LinkedIn takes one video on its own. Remove the other files, or untick LinkedIn.");
+      problems.push("LinkedIn shows a carousel as a document, which cannot hold a video, and a video is posted on its own. Remove the other files, or untick LinkedIn or pause its account group (Instagram still goes out).");
     }
   }
   return problems;

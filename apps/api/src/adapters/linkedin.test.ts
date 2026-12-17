@@ -158,8 +158,8 @@ describe("a video that cannot be uploaded", () => {
   });
 });
 
-describe("more pictures than LinkedIn takes in one post", () => {
-  it("nine go out as they are; ten fail the post with the number, instead of silently dropping the tenth (a carousel can have 20 slides)", async () => {
+describe("pictures that reach the adapter one by one", () => {
+  it("one picture goes out as it is; several are refused, because a carousel is sent as one document and never as a grid", async () => {
     const { setLinkedInStorage } = await import("./linkedin.js");
     setLinkedInStorage({ getBuffer: async () => Buffer.from("jpg bytes") } as never);
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
@@ -169,9 +169,9 @@ describe("more pictures than LinkedIn takes in one post", () => {
       return answer(201, "", { "x-restli-id": "urn:li:share:1" });
     }));
     const pictures = (n: number) => Array.from({ length: n }, (_, i) => `/uploads/s${i}.jpg`);
-    await expect(linkedinAdapter.createPost(account(), { text: "Hi", mediaUrls: pictures(9) })).resolves.toBeTruthy();
+    await expect(linkedinAdapter.createPost(account(), { text: "Hi", mediaUrls: pictures(1) })).resolves.toBeTruthy();
     h.calls = [];
-    await expect(linkedinAdapter.createPost(account(), { text: "Hi", mediaUrls: pictures(10) })).rejects.toThrow(/9 pictures/);
+    await expect(linkedinAdapter.createPost(account(), { text: "Hi", mediaUrls: pictures(2) })).rejects.toThrow(/one document/);
     expect(h.calls).toHaveLength(0); // refused before anything was uploaded or posted
   });
 });
@@ -198,6 +198,21 @@ describe("a PDF (the Studio's LinkedIn carousel is one PDF with a page per slide
     ]);
     expect(JSON.parse(sent[0].body!)).toEqual({ initializeUploadRequest: { owner: "urn:li:person:1" } });
     expect(JSON.parse(sent[3].body!).content).toEqual({ media: { id: "urn:li:document:D1", title: "Deck-linkedin.pdf" } });
+  });
+
+  it("a carousel document is titled after the post, not after its file (LinkedIn shows the title above the pages)", async () => {
+    const pdf = Buffer.from("%PDF-1.4\n/Type /Page\n/Type /Page\n%%EOF\n");
+    const sent: Array<{ url: string; body?: string }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { body?: unknown }) => {
+      sent.push({ url, body: typeof init?.body === "string" ? init.body : undefined });
+      if (url.includes("/rest/documents?action=initializeUpload")) return answer(200, JSON.stringify({ value: { uploadUrl: "https://www.linkedin.com/dms-uploads/doc", document: "urn:li:document:D1" } }));
+      if (url === "https://www.linkedin.com/dms-uploads/doc") return answer(201, "");
+      if (url.includes("/rest/documents/")) return answer(200, JSON.stringify({ status: "AVAILABLE" }));
+      return answer(201, "", { "x-restli-id": "urn:li:share:9" });
+    }));
+    await linkedinAdapter.createPost(account(), { text: "Deck", mediaUrls: [], media: { kind: "document", format: "pdf", url: "/u/1.png", slides: 2, title: "Q4 launch", file: { bytes: pdf, filename: "carousel.pdf", mimeType: "application/pdf", pages: 2 } } });
+    const post = sent.find((c) => c.url.includes("/rest/posts"))!;
+    expect(JSON.parse(post.body!).content).toEqual({ media: { id: "urn:li:document:D1", title: "Q4 launch" } });
   });
 
   it("an upload address that is not a LinkedIn host is refused: the file and the token are not sent, and no post is made", async () => {
