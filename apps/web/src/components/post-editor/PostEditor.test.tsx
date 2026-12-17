@@ -98,6 +98,8 @@ const calls = (path: string, method?: string) =>
 const bodyOf = (path: string, method: string) => JSON.parse(calls(path, method)[0][1].body);
 const ready = async () => screen.findByRole("heading", { name: "Edit Content" });
 const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
+/** The box above the action bar: every reason the pressed button could not go on. Null while there is none. */
+const problemsBox = () => document.getElementById("action-problems");
 
 beforeEach(() => {
   window.history.replaceState(null, "", "/"); // Add mode moves the address to /jobs/<id>/edit?new=1
@@ -147,13 +149,167 @@ describe("Edit Content: what a save sends", () => {
   });
 });
 
+// A button is never silently off. It stays pressable; pressing it says every reason, marks the field each reason belongs to, and
+// scrolls to the first one. Nothing is sent until nothing is wrong. The marks appear only after the first press and go one by one as
+// the fields are filled.
+describe("Edit Content: a button that cannot go on says why when it is pressed", () => {
+  const withFields = (patch: Record<string, unknown>) => ({ ...STORED, ...patch });
+  const alertBox = () => problemsBox() as HTMLElement;
+
+  it("Send for Approval stays pressable while fields are empty, and nothing is marked before it is pressed", async () => {
+    current = job({ content: JSON.stringify(withFields({ title: "", format: undefined })) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(button("Send for Approval").disabled).toBe(false);
+    expect(screen.queryByText("Add a content title.")).toBeNull();
+    expect(screen.getByLabelText(/Content title/).getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("pressing it lists EVERY empty field, marks each one, focuses the first, and sends nothing", async () => {
+    current = job({ content: JSON.stringify(withFields({ title: "", format: undefined })) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(button("Send for Approval"));
+    const box = within(alertBox());
+    expect(box.getByText("Add a content title.")).toBeTruthy();
+    expect(box.getByText("Choose a format.")).toBeTruthy();
+    expect(screen.getByLabelText(/Content title/).getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByLabelText(/Content title/)).toBe(document.activeElement); // the first field on the page
+    expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+    expect(calls("/jobs/p1/submit")).toHaveLength(0);
+  });
+
+  it("each mark and each line of the box goes as its field is filled; when none is left the box is gone and the next press sends", async () => {
+    current = job({ content: JSON.stringify(withFields({ title: "", format: undefined })) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(button("Send for Approval"));
+    await userEvent.type(screen.getByLabelText(/Content title/), "A title");
+    expect(within(alertBox()).queryByText("Add a content title.")).toBeNull();
+    expect(within(alertBox()).getByText("Choose a format.")).toBeTruthy();
+    expect(screen.getByLabelText(/Content title/).getAttribute("aria-invalid")).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText(/Content format/), "single");
+    expect(document.getElementById("action-problems")).toBeNull();
+    await userEvent.click(button("Send for Approval"));
+    await waitFor(() => expect(calls("/jobs/p1/submit")).toHaveLength(1));
+  });
+
+  it("a reason that is about the whole post (the design is with the designer) is listed too, with no field to mark", async () => {
+    current = job({ designRequest: request() });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(button("Send for Approval").disabled).toBe(false);
+    await userEvent.click(button("Send for Approval"));
+    expect(within(alertBox()).getByText(/Waiting for the design from Rina S\./)).toBeTruthy();
+    expect(calls("/jobs/p1/submit")).toHaveLength(0);
+  });
+
+  it("Save as Draft is pressable with a design link that is not a link: pressing says so on that field, and saves nothing", async () => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.type(screen.getByPlaceholderText("Paste a Figma frame link"), "nope");
+    expect(button("Save as Draft").disabled).toBe(false);
+    await userEvent.click(button("Save as Draft"));
+    expect(within(alertBox()).getByText(/Fix the design link first/)).toBeTruthy();
+    expect(screen.getByPlaceholderText("Paste a Figma frame link").getAttribute("aria-invalid")).toBe("true");
+    expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+  });
+
+  it("Schedule Post (no review step) says the missing date and channel when it is pressed", async () => {
+    h.workspace = { ...h.workspace, approvalRequired: false };
+    h.perms = { ...h.perms, canSubmitOwn: false };
+    current = job({ scheduledFor: null, targets: [] });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(button("Schedule Post").disabled).toBe(false);
+    await userEvent.click(button("Schedule Post"));
+    const box = within(alertBox());
+    expect(box.getByText("Pick a publishing date.")).toBeTruthy();
+    expect(box.getByText("Pick at least one channel.")).toBeTruthy();
+    expect(calls("/jobs/p1/schedule")).toHaveLength(0);
+  });
+
+  it("a button stays pressable even while the box lists reasons, so the person can press again after fixing one", async () => {
+    current = job({ content: JSON.stringify(withFields({ title: "", format: undefined })) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(button("Send for Approval"));
+    expect(problemsBox()).not.toBeNull();
+    expect(button("Send for Approval").disabled).toBe(false);
+    expect(button("Save as Draft").disabled).toBe(false);
+  });
+
+  it("the date, the channel and the design (media) fields are marked too, each by its own mark", async () => {
+    h.workspace = { ...h.workspace, approvalRequired: false };
+    h.perms = { ...h.perms, canSubmitOwn: false };
+    current = job({ scheduledFor: null, targets: [], content: JSON.stringify(withFields({ mediaUrls: [] })) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    const dateBox = () => document.getElementById("field-date")!;
+    const channelBox = () => document.getElementById("field-accounts")!;
+    const mediaBox = () => document.getElementById("field-media")!;
+    expect(dateBox().className).not.toContain("ring-red-400");
+    await userEvent.click(button("Schedule Post"));
+    expect(dateBox().className).toContain("ring-red-400");
+    expect(channelBox().className).toContain("ring-red-400");
+    expect(mediaBox().getAttribute("aria-invalid")).toBe("true");
+    expect(mediaBox().className).toContain("border-red-400");
+  });
+
+  it("the content type and the format are marked too, each on its own select", async () => {
+    current = job({ content: JSON.stringify(withFields({ category: null, pillar: null, format: undefined })) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    const category = () => document.getElementById("editor-category")!;
+    const format = () => document.getElementById("field-format")!;
+    expect(category().getAttribute("aria-invalid")).toBeNull();
+    expect(format().getAttribute("aria-invalid")).toBeNull();
+    await userEvent.click(button("Send for Approval"));
+    expect(category().getAttribute("aria-invalid")).toBe("true");
+    expect(format().getAttribute("aria-invalid")).toBe("true");
+    await userEvent.selectOptions(format(), "single");
+    expect(format().getAttribute("aria-invalid")).toBeNull();
+    expect(category().getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("a copywriting link changed into something that is not a link is marked on its own field", async () => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.type(screen.getByLabelText(/Copywriting link/), "not a link");
+    await userEvent.click(button("Save as Draft"));
+    expect(screen.getByLabelText(/Copywriting link/).getAttribute("aria-invalid")).toBe("true");
+    expect(problemsBox()!.textContent).toContain("Fix the copywriting link first.");
+  });
+
+  it("a mark is only on the field that is still wrong: filling the caption clears its mark, not the others", async () => {
+    current = job({ content: JSON.stringify(withFields({ title: "", text: "" })) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(button("Send for Approval"));
+    expect(screen.getByLabelText(/Content title/).getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByLabelText(/Content description/).getAttribute("aria-invalid")).toBe("true");
+    await userEvent.type(screen.getByLabelText(/Content description/), "Hello");
+    expect(screen.getByLabelText(/Content description/).getAttribute("aria-invalid")).toBeNull();
+    expect(screen.getByLabelText(/Content title/).getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("a button is off only while the page is working", async () => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(button("Send for Approval").disabled).toBe(false);
+    expect(button("Save as Draft").disabled).toBe(false);
+  });
+});
+
 describe("Edit Content: Submit for Review", () => {
-  it("is off while a format is missing, and says what to add", async () => {
+  it("with a format missing it still presses, and says what to add", async () => {
     current = job({ content: JSON.stringify({ ...STORED, format: undefined }) });
     render(<PostEditor jobId="p1" />);
     await ready();
-    await waitFor(() => expect(screen.getByRole("status", { name: "" }).textContent).toContain("Add a format"));
-    expect(button("Send for Approval").disabled).toBe(true);
+    expect(button("Send for Approval").disabled).toBe(false);
+    await userEvent.click(button("Send for Approval"));
+    expect(problemsBox()!.textContent).toContain("Choose a format.");
+    expect(calls("/jobs/p1/submit")).toHaveLength(0);
   });
 
   it("a complete post: saves its change, sends it for review, and goes back to the list", async () => {
@@ -259,12 +415,13 @@ describe("Edit Content: Submit for Review", () => {
     expect((button("Send for Approval") as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("is off while the design is with the designer, naming them, and the Path A cards are off too", async () => {
+  it("while the design is with the designer, pressing names them, and the Path A cards are off", async () => {
     current = job({ designRequest: request() });
     render(<PostEditor jobId="p1" />);
     await ready();
-    expect(button("Send for Approval").disabled).toBe(true);
-    expect(screen.getByRole("status", { name: "" }).textContent).toContain("Waiting for the design from Rina S.");
+    await userEvent.click(button("Send for Approval"));
+    expect(problemsBox()!.textContent).toContain("Waiting for the design from Rina S.");
+    expect(calls("/jobs/p1/submit")).toHaveLength(0);
     expect((screen.getByRole("radio", { name: /Path A/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getAllByText(/Design requested · Rina S\./).length).toBeGreaterThan(0);
   });
@@ -346,8 +503,8 @@ describe("Edit Content: who sees which buttons", () => {
       current = { ...base, content: JSON.stringify({ ...JSON.parse(base.content), text: "" }) };
       render(<PostEditor jobId="p1" />);
       await ready();
-      expect(button("Schedule Post").disabled).toBe(true);
-      expect(screen.getByText(/to schedule\.$/)).toBeTruthy();
+      await userEvent.click(button("Schedule Post"));
+      expect(problemsBox()!.textContent).toContain("Write the caption.");
       expect(screen.queryByTestId("canvas-submitter")).toBeNull();
     });
 
@@ -386,19 +543,18 @@ describe("Edit Content: who sees which buttons", () => {
         render(<PostEditor jobId="p1" />);
         await ready();
         expect(screen.getByText("Approval: Revision requested")).toBeTruthy();
-        expect(screen.getByText("Sent back for changes. Edit the post to schedule it.")).toBeTruthy();
-        expect(button("Schedule Post").disabled).toBe(true);
         expect(screen.queryByRole("button", { name: "Send for Approval" })).toBeNull();
+        await userEvent.click(button("Schedule Post"));
+        expect(problemsBox()!.textContent).toContain("Sent back for changes. Edit the post to schedule it.");
+        expect(calls("/jobs/p1/schedule")).toHaveLength(0);
 
         // only the date or time moved: not a content change
         await userEvent.selectOptions(screen.getByLabelText("Publishing hour"), "10");
-        expect(screen.getByText("Sent back for changes. Edit the post to schedule it.")).toBeTruthy();
-        expect(button("Schedule Post").disabled).toBe(true);
+        expect(problemsBox()!.textContent).toContain("Sent back for changes. Edit the post to schedule it.");
 
-        // a real edit unblocks it, and the schedule goes through the same save-then-schedule route
+        // a real edit clears the reason (the box goes), and the schedule goes through the same save-then-schedule route
         await userEvent.type(screen.getByLabelText(/Content description/), "!");
-        await waitFor(() => expect(button("Schedule Post").disabled).toBe(false));
-        expect(screen.queryByText("Sent back for changes. Edit the post to schedule it.")).toBeNull();
+        await waitFor(() => expect(problemsBox()).toBeNull());
         await userEvent.click(button("Schedule Post"));
         await waitFor(() => expect(calls("/jobs/p1/schedule")).toHaveLength(1));
         expect(bodyOf("/jobs/p1", "PATCH")).toMatchObject({ text: "Caption here.!" });
@@ -423,8 +579,9 @@ describe("Edit Content: who sees which buttons", () => {
       render(<PostEditor jobId="p1" />);
       await ready();
       expect(screen.getByText("Approval: Revision requested")).toBeTruthy();
-      expect(screen.getByText("Sent back for changes. Edit the post to send it again.")).toBeTruthy();
-      expect(screen.queryByText(/Edit the post to schedule it/)).toBeNull();
+      await userEvent.click(button("Send for Approval"));
+      expect(problemsBox()!.textContent).toContain("Sent back for changes. Edit the post to send it again.");
+      expect(problemsBox()!.textContent).not.toContain("Edit the post to schedule it");
     });
 
     it("a Canvas post with requiresApprovedSubmission and a stale sent-back mark is a clean Schedule Post page too", async () => {
@@ -602,10 +759,11 @@ describe("Edit Content: nothing goes out while the designer has the design to ma
     render(<PostEditor jobId="p1" />);
     await ready();
     await userEvent.type(screen.getByLabelText(/Content description/), "!");
-    await waitFor(() => expect(screen.getByRole("status", { name: "" }).textContent).toContain("Send the design request to a designer, or pick Path A to add the design yourself."));
-    expect(button("Send for Approval").disabled).toBe(true);
+    await userEvent.click(button("Send for Approval"));
+    expect(problemsBox()!.textContent).toContain("Send the design request to a designer, or pick Path A to add the design yourself.");
+    expect(calls("/jobs/p1/submit")).toHaveLength(0);
     await userEvent.click(screen.getByRole("radio", { name: /Path A/ }));
-    await waitFor(() => expect(button("Send for Approval").disabled).toBe(false));
+    await waitFor(() => expect(problemsBox()).toBeNull()); // the reason is gone with the path that caused it
   });
 });
 
@@ -841,8 +999,11 @@ describe("Edit Content: Path B, the design request", () => {
     render(<PostEditor jobId="p1" />);
     await ready();
     await userEvent.type(screen.getByLabelText(/Supporting assets link/), "not a link");
-    expect((await screen.findByRole("alert")).textContent).toContain("https://");
-    expect(button("Save as Draft").disabled).toBe(true);
+    expect((await screen.findAllByRole("alert"))[0].textContent).toContain("https://");
+    expect(button("Save as Draft").disabled).toBe(false);
+    await userEvent.click(button("Save as Draft"));
+    expect(problemsBox()!.textContent).toContain("Fix the supporting assets link first.");
+    expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
   });
 
   it("an empty designer list says so and Send stays off", async () => {
@@ -882,7 +1043,9 @@ describe("Edit Content: Path B, the design request", () => {
     render(<PostEditor jobId="p1" />);
     await ready();
     expect(await screen.findByText(/is no longer in the design team/)).toBeTruthy();
-    expect(button("Send for Approval").disabled).toBe(true);
+    await userEvent.click(button("Send for Approval"));
+    expect(problemsBox()!.textContent).toContain("Waiting for the design from");
+    expect(calls("/jobs/p1/submit")).toHaveLength(0);
   });
 });
 
@@ -1017,13 +1180,14 @@ describe("Edit Content: what the review found", () => {
     expect((screen.getByLabelText(/Brief for designer/) as HTMLTextAreaElement).value).toBe("Five slides, blue palette");
   });
 
-  it("a design link the server would refuse turns the save off and says why, instead of failing with the title and caption", async () => {
+  it("a design link the server would refuse stops the save and says why, instead of failing with the title and caption", async () => {
     render(<PostEditor jobId="p1" />);
     await ready();
     await userEvent.type(screen.getByLabelText(/Figma link to your customised design/), "figma.com/design/abc");
     await userEvent.type(screen.getByLabelText(/Content title/), "!");
-    expect(button("Save as Draft").disabled).toBe(true);
-    expect(screen.getByRole("status", { name: "" }).textContent).toContain("Fix the design link first.");
+    expect(button("Save as Draft").disabled).toBe(false);
+    await userEvent.click(button("Save as Draft"));
+    expect(problemsBox()!.textContent).toContain("Fix the design link first.");
     expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
   });
 
@@ -1337,13 +1501,15 @@ describe("Add Content", () => {
     expect(bodyOf("/jobs", "POST")).toMatchObject({ draft: true, content: { title: "New idea" } });
   });
 
-  it("a scheduled post needs a date, a channel and a caption: the button says which is missing", async () => {
+  it("a scheduled post needs a date, a channel and a caption: pressing the button says which is missing", async () => {
     // No approval in this workspace: a new post is scheduled, not submitted (the flag and the permission agree).
     h.perms = { canEditContent: true, canReview: false, canManageTemplates: false, canSubmitOwn: false, loading: false };
     h.workspace = { ...h.workspace, approvalRequired: false };
     render(<PostEditor />);
     await screen.findByRole("heading", { name: "Add Content" });
-    expect(button("Schedule Post").disabled).toBe(true);
-    expect(screen.getByRole("status", { name: "" }).textContent).toContain("Pick a publishing date");
+    expect(button("Schedule Post").disabled).toBe(false);
+    await userEvent.click(button("Schedule Post"));
+    expect(problemsBox()!.textContent).toContain("Pick a publishing date");
+    expect(calls("/jobs", "POST")).toHaveLength(0);
   });
 });

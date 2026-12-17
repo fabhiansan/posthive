@@ -13,6 +13,8 @@ import {
   editorMissing,
   formFromJob,
   formatLine,
+  actionProblems,
+  firstField,
   imageProblem,
   MAX_FILES,
   mediaFileProblem,
@@ -501,5 +503,71 @@ describe("a video for Instagram: checked in the browser before it is uploaded", 
     expect(videoLengthProblem("v.mp4", 901)).toBe("v.mp4 is 15 min 1 s long. Instagram takes videos of 3 seconds to 15 minutes.");
     expect(videoLengthProblem("v.mp4", null)).toBeNull();
     expect(videoLengthProblem("v.mp4", Number.NaN)).toBeNull();
+  });
+});
+
+// ── What stops a button, field by field ────────────────────────────────────────────────────────────────────────────────────
+// A button is never silently off: pressing it lists every reason, and a reason that belongs to a field marks that field.
+import type { MissingField } from "./submitReadiness";
+
+describe("actionProblems: every reason a button cannot go on, with the field it belongs to", () => {
+  const complete = { ...EMPTY_FORM, title: "T", text: "Caption", category: "Blog Post", format: "single" as const, date: "2999-01-01", accountIds: ["a1"], mediaUrls: ["/uploads/a.jpg"] };
+  const base = { form: complete, missing: [] as MissingField[], kind: "submit" as const, blocks: [] as string[] };
+
+  it("a complete post has no problem", () => {
+    expect(actionProblems(base)).toEqual([]);
+  });
+
+  it("each missing field names its own field, in the order of the form, with a sentence that says what to do", () => {
+    const missing: MissingField[] = ["title", "caption", "category", "format", "date", "accounts", "media"];
+    expect(actionProblems({ ...base, missing })).toEqual([
+      { field: "title", text: "Add a content title." },
+      { field: "caption", text: "Write the caption." },
+      { field: "category", text: "Pick a content type." },
+      { field: "format", text: "Choose a format." },
+      { field: "date", text: "Pick a publishing date." },
+      { field: "accounts", text: "Pick at least one channel." },
+      { field: "media", text: "Upload the design (a picture or a video)." },
+    ]);
+  });
+
+  it("a reason that is not a field of the form (a design link, a designer, a post in review) is listed too, with no field", () => {
+    expect(actionProblems({ ...base, blocks: ["This post is in review."] })).toEqual([{ field: null, text: "This post is in review." }]);
+  });
+
+  it("the same sentence is never listed twice (a block and a missing field can say the same thing)", () => {
+    const out = actionProblems({ ...base, missing: ["date"], blocks: ["Pick a publishing date.", "Pick a publishing date."] });
+    expect(out.filter((p) => p.text === "Pick a publishing date.")).toHaveLength(1);
+  });
+
+  it("a copywriting or assets link changed into a non-link marks its own field; one left as imported text does not", () => {
+    const text = { ...complete, designCopy: "ask Rina", assetNotes: "ask Rina" };
+    expect(actionProblems({ ...base, form: text, initial: text })).toEqual([]);
+    expect(actionProblems({ ...base, form: { ...text, assetNotes: "still not a link" }, initial: text })).toEqual([{ field: "assetNotes", text: expect.stringMatching(/^Fix the supporting assets link first\./) }]);
+    expect(actionProblems({ ...base, form: { ...text, designCopy: "nope" }, initial: text })).toEqual([{ field: "designCopy", text: expect.stringMatching(/^Fix the copywriting link first\./) }]);
+  });
+
+  it("a design link that is not a link marks its own field", () => {
+    expect(actionProblems({ ...base, form: { ...complete, designFigmaUrl: "nope" } })).toEqual([{ field: "designFigmaUrl", text: expect.stringMatching(/^Fix the design link first\./) }]);
+  });
+
+  it("Schedule Post also says a publishing time that has passed, on the date field", () => {
+    expect(actionProblems({ ...base, kind: "schedule", blocks: ["The publishing time has already passed."], form: { ...complete, date: "2000-01-01" } })).toEqual([{ field: "date", text: "The publishing time has already passed." }]);
+  });
+
+  it("Save as Draft stops only on a link the server would refuse, never on a missing field", () => {
+    expect(actionProblems({ ...base, kind: "draft", missing: ["title", "media"] })).toEqual([]);
+    expect(actionProblems({ ...base, kind: "draft", form: { ...complete, designFigmaUrl: "nope" } })).toEqual([{ field: "designFigmaUrl", text: expect.stringMatching(/design link/) }]);
+  });
+});
+
+describe("firstField: the page scrolls to the first marked field, in the order of the form", () => {
+  it("is the field that comes first on the page, not the first one listed", () => {
+    expect(firstField([{ field: "media", text: "m" }, { field: "title", text: "t" }])).toBe("title");
+    expect(firstField([{ field: null, text: "x" }, { field: "accounts", text: "a" }])).toBe("accounts");
+  });
+  it("is null when no problem belongs to a field", () => {
+    expect(firstField([{ field: null, text: "x" }])).toBeNull();
+    expect(firstField([])).toBeNull();
   });
 });

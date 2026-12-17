@@ -19,6 +19,7 @@ import { ActionBar } from "./ActionBar";
 import { BasicInfoCard } from "./BasicInfoCard";
 import { CanvasSubmitter } from "@/components/canvas/CanvasSubmitter";
 import { DesignPathCard } from "./DesignPathCard";
+import { EditorMarksProvider } from "./editorMarks";
 import { DesignRequestForm } from "./DesignRequestForm";
 import { PreviewCard } from "./PreviewCard";
 import { StatusStrip } from "./StatusStrip";
@@ -62,6 +63,7 @@ export function PostEditor({ jobId = null, startedNew = false }: { jobId?: strin
 
 
   return (
+    <EditorMarksProvider value={editor.marked}>
     <div className="theme-dashboard flex-1 overflow-y-auto bg-background">
       <TrialUrgentBanner />
       <div className="mx-auto flex max-w-[110rem] flex-col gap-4 p-4 pt-16 md:p-6 md:pt-6">
@@ -179,5 +181,6 @@ export function PostEditor({ jobId = null, startedNew = false }: { jobId?: strin
         )}
       </div>
     </div>
+    </EditorMarksProvider>
   );
 }

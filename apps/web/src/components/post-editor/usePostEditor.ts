@@ -13,12 +13,15 @@ import { shownPath } from "./DesignPathCard";
 import type { DesignRequestView, Job } from "@/lib/jobTypes";
 import {
   EMPTY_FORM,
+  FIELD_DOM_ID,
+  actionProblems,
   actionsFor,
   changedFields,
   contentChanged,
   createBody,
   editBlock,
   editorMissing,
+  firstField,
   formFromJob,
   parseContent,
   pathOf,
@@ -26,6 +29,8 @@ import {
   scheduleBlock,
   scheduledOf,
   submitBlock,
+  type ActionProblem,
+  type EditorField,
   type PostForm,
   SENT_FOR_APPROVAL,
 } from "@/lib/post-editor";
@@ -236,6 +241,19 @@ export function usePostEditor(jobId: string | null) {
       : actions.primary?.kind === "schedule"
         ? scheduleBlock(form, request, undefined, approvalFlow ? undefined : { approvalStatus, contentChanged: contentChanged(initial, form), hasCanvas }) ?? (stored.canvasInstanceId ? missingMessage(missing, "schedule") : null) // a Canvas post is drawn and uploaded first: say what is missing before that, not after
         : null);
+  // Every reason the main button and Save as Draft cannot go on, with the field it belongs to. Worked out live, so a mark goes as its field is
+  // filled. They are shown only once a button was pressed (`attempted`), so a new form does not open full of errors.
+  const primaryKind = actions.primary?.kind ?? "save";
+  const primaryProblems = useMemo(
+    () => actionProblems({ form, initial, missing: primaryKind === "submit" || primaryKind === "schedule" ? missing : [], kind: primaryKind, blocks: [primaryBlock] }),
+    [form, initial, missing, primaryKind, primaryBlock],
+  );
+  const draftProblems = useMemo(() => actionProblems({ form, initial, missing: [], kind: "draft", blocks: [] }), [form, initial]);
+  /** Which button was pressed last: the box lists that button's reasons. */
+  const [pressed, setPressed] = useState<"primary" | "draft" | null>(null);
+  const problems = pressed === "draft" ? draftProblems : pressed === "primary" ? primaryProblems : [];
+  const marked = useMemo(() => new Set<EditorField>(problems.flatMap((p) => (p.field ? [p.field] : []))), [problems]);
+
   /** A scheduled Canvas post without review holds its design snapshot: the server accepts only a new date from here on. */
   const dateOnly = !approvalFlow && status === "pending" && Boolean(stored.canvasInstanceId) && readOnlyReason === null;
 
@@ -295,6 +313,20 @@ export function usePostEditor(jobId: string | null) {
     } finally {
       setBusy(null);
     }
+  }
+
+  /** Presses a button: with something wrong it lists every reason, marks the fields, scrolls to the first, and runs nothing. */
+  function press(which: "primary" | "draft", list: ActionProblem[], go: () => void): void {
+    if (list.length === 0) {
+      setPressed(null);
+      go();
+      return;
+    }
+    setPressed(which);
+    const field = firstField(list);
+    const target = field ? document.getElementById(FIELD_DOM_ID[field]) : null;
+    target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    target?.focus?.({ preventScroll: true });
   }
 
   const saveDraft = () =>
@@ -402,12 +434,14 @@ export function usePostEditor(jobId: string | null) {
 
   return {
     // state
-    job, stored, load, loadError, accounts, templates, templatesLoading: templatesState.loading, form, initial, set, dirty, uploading, setUploading, opening, setOpening, saveBlocked: link,
+    job, stored, load, loadError, accounts, templates, templatesLoading: templatesState.loading, form, initial, set, dirty, uploading, setUploading, opening, setOpening,
     pickedPath, setPickedPath, disabledA, disabledB, waitingForDesigner,
     briefDirty, setBriefDirty, busy, request, setRequest: (r: DesignRequestView | null) => setJob((j) => (j ? { ...j, designRequest: r } : j)),
     designExport,
     // what the page may do
-    isNew, postId, status, approvalStatus, readOnlyReason, lockedActionLabel, approvalFlow, dateOnly, missing, actions, primaryBlock, template, perms,
+    isNew, postId, status, approvalStatus, readOnlyReason, lockedActionLabel, approvalFlow, dateOnly, missing, actions, template, perms,
+    // why a button cannot go on: the lines of the box (only after a press), the marked fields, and the guarded buttons
+    problems, marked, pressPrimary: () => press("primary", primaryProblems, () => void (actions.primary?.kind === "submit" ? submit() : actions.primary?.kind === "schedule" ? schedule() : savePrimary())), pressDraft: () => press("draft", draftProblems, () => void saveDraft()),
     // actions
     ensurePost, ensureSaved, persist, saveDraft, savePrimary, submit, schedule, noteCanvas, detachDesignExport,
     canvasSend, finishCanvasSend,

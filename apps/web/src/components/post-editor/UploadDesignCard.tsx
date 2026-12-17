@@ -11,6 +11,7 @@ import { apiFetch, assetUrl } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { DesignExport } from "@/lib/designExport";
 import { designImageProblems, pruneDesigns, type PostDesign } from "@/lib/designImage";
+import { useEditorMarks } from "./editorMarks";
 import { IG_MAX_MB, IMAGE_TYPES, MAX_FILES, MAX_IMAGE_MB, MAX_VIDEO_MB, VIDEO_TYPES, designLinkProblem, isVideoUrl, mediaFileProblem, readVideoSeconds, videoLengthProblem, type PostFormat } from "@/lib/post-editor";
 import { platformMediaProblems, ratioProblems, type PictureSize } from "@/lib/platformMedia";
 import { DESIGN_DISCLOSURE } from "./ApprovedDesignPicker";
@@ -45,6 +46,7 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
   const [working, setWorking] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const [touched, setTouched] = useState(false);
+  const { invalid, domId } = useEditorMarks();
   const [detaching, setDetaching] = useState(false);
   // the size of each uploaded picture, read from the picture once it has loaded (the server never opens a file when it checks a post)
   const [sizes, setSizes] = useState<Record<string, { width: number; height: number }>>({});
@@ -130,7 +132,10 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
       </div>
 
       <div
-        className={cn("dropzone flex flex-col items-center gap-2 px-4 py-8 text-center", over && "border-brand-500 bg-brand-100/40")}
+        id={domId("media")}
+        tabIndex={-1}
+        aria-invalid={invalid("media")}
+        className={cn("dropzone flex flex-col items-center gap-2 px-4 py-8 text-center outline-none", over && "border-brand-500 bg-brand-100/40", invalid("media") && "border-red-400")}
         onDragOver={(e) => { e.preventDefault(); if (!disabled) setOver(true); }}
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
@@ -268,7 +273,7 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, platforms, 
           <span className="type-body-sb-xs text-muted">Figma link to your customised design (optional)</span>
           <span className="relative mt-1.5 block">
             <LinkIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-neutral-500" />
-            <Input type="url" value={designFigmaUrl} disabled={disabled} onChange={(e) => onFigma(e.target.value)} onBlur={() => setTouched(true)} placeholder="Paste a Figma frame link" className="pl-9" aria-invalid={link ? true : undefined} />
+            <Input id={domId("designFigmaUrl")} type="url" value={designFigmaUrl} disabled={disabled} onChange={(e) => onFigma(e.target.value)} onBlur={() => setTouched(true)} placeholder="Paste a Figma frame link" className="pl-9" aria-invalid={link ? true : invalid("designFigmaUrl")} />
           </span>
         </label>
         {link ? <p role="alert" className="mt-1.5 type-body-r-xs text-red-600">{link}</p> : <p className="mt-1.5 type-body-r-xs text-muted">Kept on the post so reviewers can open the source file.</p>}

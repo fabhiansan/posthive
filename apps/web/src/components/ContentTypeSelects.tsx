@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "@/lib/cn";
 import type { ReactNode } from "react";
 import { ChevronDownIcon } from "lucide-react";
 import { CATEGORY_INFO, PILLARS, categoriesFor, normalizeCategory, pillarFor, type Category, type Pillar } from "../lib/contentTypes";
@@ -27,7 +28,7 @@ function normalizePillar(raw: string | null | undefined): Pillar | null {
 // Content pillar → category (docs/content-types.md). Picking a pillar narrows the
 // categories; "No pillar" is Ask Me Anything. Stored values may be free text from an
 // import — those show as "(unknown)" until the user picks a real one.
-export function ContentTypeSelects({ pillar, category, onChange, takenCategories, idPrefix = "content-type", disabled, chevron }: {
+export function ContentTypeSelects({ pillar, category, onChange, takenCategories, idPrefix = "content-type", disabled, chevron, categoryInvalid }: {
   pillar: string | null | undefined;
   category: string | null | undefined;
   onChange: (next: ContentType) => void;
@@ -37,6 +38,8 @@ export function ContentTypeSelects({ pillar, category, onChange, takenCategories
   disabled?: boolean;
   /** Draw our own arrow instead of the browser's (the template-info step). */
   chevron?: boolean;
+  /** The category is marked as a problem (the Edit Content page, after a button that cannot go on was pressed). */
+  categoryInvalid?: boolean;
 }) {
   const field = chevron ? "field appearance-none pr-9" : "field mt-1.5";
   const wrap = (select: ReactNode) => (chevron ? <SelectChevron>{select}</SelectChevron> : select);
@@ -85,8 +88,8 @@ export function ContentTypeSelects({ pillar, category, onChange, takenCategories
       <label className="block" htmlFor={`${idPrefix}-category`}>
         <span className="type-body-sb-xs text-muted">Content category</span>
         {wrap(
-          <select id={`${idPrefix}-category`} value={categoryValue} disabled={disabled}
-            onChange={(e) => pickCategory(e.target.value)} className={field}>
+          <select id={`${idPrefix}-category`} value={categoryValue} disabled={disabled} aria-invalid={categoryInvalid || undefined}
+            onChange={(e) => pickCategory(e.target.value)} className={cn(field, categoryInvalid && "border-red-400")}>
             <option value="">Choose a category</option>
             {groups.length === 1
               ? categoriesFor(groups[0]).map((c) => (

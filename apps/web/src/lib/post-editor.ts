@@ -315,6 +315,83 @@ export function scheduleBlock(form: PostForm, request: DesignRequestView | null 
   return null;
 }
 
+// ── What stops a button, field by field ─────────────────────────────────────────────────────────────────────────────────────
+// A button is never silently off: pressing it lists every reason, and a reason that belongs to a field marks that field and scrolls to it.
+
+/** The fields of the form a problem can belong to; the order is the order of the page, top to bottom. */
+export const FIELD_ORDER = ["title", "caption", "category", "format", "date", "accounts", "media", "designFigmaUrl", "designCopy", "assetNotes"] as const;
+export type EditorField = (typeof FIELD_ORDER)[number];
+
+export interface ActionProblem {
+  /** The field to mark and scroll to; null for a reason that is about the post as a whole (in review, with a designer). */
+  field: EditorField | null;
+  text: string;
+}
+
+const FIELD_TEXT: Record<MissingField, { field: EditorField; text: string }> = {
+  title: { field: "title", text: "Add a content title." },
+  caption: { field: "caption", text: "Write the caption." },
+  category: { field: "category", text: "Pick a content type." },
+  format: { field: "format", text: "Choose a format." },
+  date: { field: "date", text: "Pick a publishing date." },
+  accounts: { field: "accounts", text: "Pick at least one channel." },
+  media: { field: "media", text: "Upload the design (a picture or a video)." },
+};
+
+/** The field a block sentence is about, when it is one of the sentences scheduleBlock / saveBlock say. */
+function fieldOfBlock(text: string): EditorField | null {
+  if (/design link/i.test(text)) return "designFigmaUrl";
+  if (/copywriting link/i.test(text)) return "designCopy";
+  if (/supporting assets link/i.test(text)) return "assetNotes";
+  if (/publishing (date|time)/i.test(text)) return "date";
+  if (/\bchannel\b/i.test(text)) return "accounts";
+  if (/\bcaption\b/i.test(text)) return "caption";
+  return null;
+}
+
+/** Where each field sits on the page: the element the page scrolls to and focuses (a field with no input of its own is a focusable wrapper). */
+export const FIELD_DOM_ID: Record<EditorField, string> = {
+  title: "field-title",
+  caption: "field-caption",
+  category: "editor-category",
+  format: "field-format",
+  date: "field-date",
+  accounts: "field-accounts",
+  media: "field-media",
+  designFigmaUrl: "field-designFigmaUrl",
+  designCopy: "field-designCopy",
+  assetNotes: "field-assetNotes",
+};
+
+/**
+ * Every reason the button cannot go on, so pressing it can say all of them at once. `missing` is the form's empty required fields,
+ * `blocks` the other sentences the editor already works out (in review, with a designer, a link that is not a link). Save as Draft stops
+ * only on what the server would refuse (a bad link), never on an empty field. No sentence is listed twice.
+ */
+export function actionProblems(a: { form: PostForm; initial?: PostForm; missing: readonly MissingField[]; kind: "submit" | "schedule" | "save" | "draft"; blocks: readonly (string | null)[] }): ActionProblem[] {
+  const out: ActionProblem[] = [];
+  const seen = new Set<string>();
+  const add = (p: ActionProblem) => {
+    // one line per sentence and one per field: a field said once ("Pick a publishing date.") is not said again by a block that means the same
+    const key = p.field ?? p.text;
+    if (seen.has(p.text) || seen.has(key)) return;
+    seen.add(p.text);
+    seen.add(key);
+    out.push(p);
+  };
+  // what saveBlock refuses (the same rule the server applies): the design link, and a copywriting or assets link that was changed into a non-link
+  const save = saveBlock(a.form, a.initial);
+  if (a.kind !== "draft") for (const m of a.missing) add(FIELD_TEXT[m]);
+  for (const b of [...a.blocks, save]) if (b) add({ field: fieldOfBlock(b), text: b });
+  return out;
+}
+
+/** The field that comes first on the page among the problems (the page scrolls to it), or null when none belongs to a field. */
+export function firstField(problems: readonly ActionProblem[]): EditorField | null {
+  const fields = new Set(problems.flatMap((p) => (p.field ? [p.field] : [])));
+  return FIELD_ORDER.find((f) => fields.has(f)) ?? null;
+}
+
 export interface EditorActions {
   /** The button that only saves; null when saving is the primary action. */
   secondary: string | null;

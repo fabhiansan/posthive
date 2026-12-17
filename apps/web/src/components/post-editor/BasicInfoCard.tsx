@@ -3,6 +3,8 @@
 import { CircleHelpIcon } from "lucide-react";
 import { ContentTypeSelects } from "@/components/ContentTypeSelects";
 import { DatePicker } from "@/components/DatePicker";
+import { cn } from "@/lib/cn";
+import { useEditorMarks } from "./editorMarks";
 import { InlineAlert } from "@/components/InlineAlert";
 import type { Account } from "@/components/PlatformPreview";
 import { countGraphemes, PLATFORM_LIMIT } from "@/components/PlatformPreview";
@@ -46,12 +48,12 @@ const Req = () => <span className="text-red-600" aria-hidden="true"> *</span>;
 const LABEL = "type-body-sb-xs text-muted";
 
 /** A link the designer is given. A plan import may have left plain text here: it shows as it is, and only a change to it has to be a link. */
-function LinkField({ label, value, was, onChange, placeholder }: { label: string; value: string; was: string; onChange: (v: string) => void; placeholder: string }) {
+function LinkField({ label, value, was, onChange, placeholder, id, marked }: { label: string; value: string; was: string; onChange: (v: string) => void; placeholder: string; id: string; marked?: true }) {
   const problem = value !== was ? designLinkProblem(value) : null;
   return (
     <label className="block">
       <span className={LABEL}>{label}</span>
-      <Input value={value} maxLength={500} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="mt-1.5" aria-invalid={problem ? true : undefined} />
+      <Input id={id} value={value} maxLength={500} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="mt-1.5" aria-invalid={problem ? true : marked} />
       {problem && <span role="alert" className="mt-1.5 block type-body-r-xs text-red-600">{problem}</span>}
     </label>
   );
@@ -65,6 +67,7 @@ export function BasicInfoCard({ form, set, stored, post, accounts, canConnect, l
   const over = limit !== null && length > limit;
   const notes = legacyNotes(form, accounts, post?.commentText);
   const today = wibDateKey(new Date());
+  const { invalid, domId } = useEditorMarks();
   const files = form.mediaUrls.length;
   const line = formatLine(form.format, files, files === 1 && isVideoUrl(form.mediaUrls[0]));
 
@@ -85,13 +88,13 @@ export function BasicInfoCard({ form, set, stored, post, accounts, canConnect, l
       <fieldset disabled={locked} className="m-0 flex min-w-0 flex-col gap-5 border-0 p-0">
         <label className="block">
           <span className={LABEL}>Content title<Req /></span>
-          <Input value={form.title} maxLength={200} onChange={(e) => set({ title: e.target.value })} className="mt-1.5" required aria-required="true" />
+          <Input id={domId("title")} value={form.title} maxLength={200} onChange={(e) => set({ title: e.target.value })} className="mt-1.5" aria-required="true" aria-invalid={invalid("title")} />
         </label>
 
         <div>
           <label className="block">
             <span className={LABEL}>Content description / caption<Req /></span>
-            <Textarea value={form.text} onChange={(e) => set({ text: e.target.value })} rows={6} className="mt-1.5 resize-y" aria-required="true" aria-invalid={over || undefined} />
+            <Textarea id={domId("caption")} value={form.text} onChange={(e) => set({ text: e.target.value })} rows={6} className="mt-1.5 resize-y" aria-required="true" aria-invalid={over || invalid("caption")} />
           </label>
           <p className={over ? "mt-1.5 flex items-center gap-1.5 type-body-r-xs text-red-600" : "mt-1.5 flex items-center gap-1.5 type-body-r-xs text-muted"} role={over ? "alert" : undefined}>
             <CircleHelpIcon aria-hidden="true" className="size-3.5" />
@@ -101,12 +104,12 @@ export function BasicInfoCard({ form, set, stored, post, accounts, canConnect, l
           </p>
         </div>
 
-        <ContentTypeSelects pillar={form.pillar} category={form.category} onChange={(t) => set({ pillar: t.pillar, category: t.category })} idPrefix="editor" />
+        <ContentTypeSelects pillar={form.pillar} category={form.category} onChange={(t) => set({ pillar: t.pillar, category: t.category })} idPrefix="editor" categoryInvalid={invalid("category")} />
 
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="block">
             <span className={LABEL}>Content format<Req /></span>
-            <NativeSelect value={form.format} onChange={(e) => set({ format: e.target.value as PostFormat | "" })} containerClassName="mt-1.5" aria-required="true">
+            <NativeSelect id={domId("format")} value={form.format} onChange={(e) => set({ format: e.target.value as PostFormat | "" })} containerClassName="mt-1.5" aria-required="true" aria-invalid={invalid("format")}>
               <NativeSelectOption value="">Choose a format</NativeSelectOption>
               {FORMAT_OPTIONS.map((f) => (
                 <NativeSelectOption key={f.value} value={f.value}>{f.value === "carousel" && line?.startsWith("Carousel") ? line : f.label}</NativeSelectOption>
@@ -127,7 +130,7 @@ export function BasicInfoCard({ form, set, stored, post, accounts, canConnect, l
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <span className={LABEL}>Publishing date<Req /></span>
-            <div className="mt-1.5">
+            <div id={domId("date")} tabIndex={-1} className={cn("mt-1.5 rounded-xl outline-none", invalid("date") && "ring-2 ring-red-400")}>
               <DatePicker value={form.date} onChange={(date) => set({ date })} min={today} placeholder="Pick a date" required />
             </div>
           </div>
@@ -138,12 +141,14 @@ export function BasicInfoCard({ form, set, stored, post, accounts, canConnect, l
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <LinkField label="Copywriting link (optional)" value={form.designCopy} was={stored.designCopy ?? ""} onChange={(designCopy) => set({ designCopy })} placeholder="https://docs.google.com/…" />
-          <LinkField label="Supporting assets link (optional)" value={form.assetNotes} was={stored.assetNotes ?? ""} onChange={(assetNotes) => set({ assetNotes })} placeholder="https://drive.google.com/…" />
+          <LinkField id={domId("designCopy")} marked={invalid("designCopy")} label="Copywriting link (optional)" value={form.designCopy} was={stored.designCopy ?? ""} onChange={(designCopy) => set({ designCopy })} placeholder="https://docs.google.com/…" />
+          <LinkField id={domId("assetNotes")} marked={invalid("assetNotes")} label="Supporting assets link (optional)" value={form.assetNotes} was={stored.assetNotes ?? ""} onChange={(assetNotes) => set({ assetNotes })} placeholder="https://drive.google.com/…" />
         </div>
         <p className="-mt-3 type-body-r-xs text-muted">The designer opens these from their task. A plan import fills them in.</p>
 
+        <div id={domId("accounts")} tabIndex={-1} className={cn("rounded-xl outline-none", invalid("accounts") && "ring-2 ring-red-400 ring-offset-4 ring-offset-surface")}>
         <PlatformCards accounts={accounts} accountIds={form.accountIds} onChange={(accountIds) => set({ accountIds })} canConnect={canConnect} disabled={locked} />
+        </div>
       </fieldset>
 
       {(notes.otherChannels.length > 0 || notes.customText || notes.firstComment) && (
