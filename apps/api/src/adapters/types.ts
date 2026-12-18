@@ -21,7 +21,23 @@ export interface AnalyticsResult {
   reposts?: number;
   replies?: number;
   views?: number;       // impressions / views (platform-specific)
+  /** Instagram reach, LinkedIn unique impressions. */
+  reach?: number;
+  /** Instagram saves. LinkedIn has none, so it stays undefined (stored as null, never 0). */
+  saves?: number;
+  /** LinkedIn clicks. Instagram gives none per post, so it stays undefined. */
+  clicks?: number;
   fetchedAt: string;   // ISO timestamp
+  /** What the platform would not give and why, one line each. Never stored; the probe script prints it. */
+  notes?: string[];
+}
+
+/** One account's numbers for one day (YYYY-MM-DD, the platform's own day). undefined = the platform did not say, 0 = it did. */
+export interface DailyStat {
+  day: string;
+  views?: number;
+  reach?: number;
+  followersGained?: number;
 }
 
 /**
@@ -105,4 +121,23 @@ export interface PlatformAdapter {
     account: Account,
     platformPostId: string
   ): Promise<AnalyticsResult>;
+
+  /** false for an account that has no analytics to read (a personal LinkedIn profile). Left out = it can. */
+  canReadAnalytics?(account: Account): boolean;
+
+  /**
+   * When the person must reconnect the account, if that is not simply `Account.expiresAt`: LinkedIn renews its 60-day access token by
+   * itself and needs the person only when the year-long refresh token ends. null = no such date is known (fall back to expiresAt).
+   */
+  reconnectBy?(account: Account): Date | null;
+
+  /**
+   * The account's own numbers per day, `from` to `to` inclusive (YYYY-MM-DD). A day the platform cannot give yet is left out of the answer
+   * (never filled with 0); `notes` collects what could not be read.
+   */
+  getAccountDaily?(
+    account: Account,
+    from: string,
+    to: string
+  ): Promise<{ days: DailyStat[]; notes: string[] }>;
 }

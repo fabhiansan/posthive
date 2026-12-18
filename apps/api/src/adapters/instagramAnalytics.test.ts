@@ -1,0 +1,166 @@
+// What Instagram analytics asks Meta and what it does with the answers. Meta is a fake; the rules pinned here come from its docs:
+// a metric a post type lacks fails the whole request, views/reach per account arrive as one total per request, follower_count is
+// a series kept 30 days back, and "no data" is never turned into 0.
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../lib/prisma.js", () => ({ prisma: { account: { update: vi.fn() } } }));
+beforeAll(() => { process.env.ENCRYPTION_KEY = "0".repeat(64); });
+
+import { DEFAULT_IG_VERSION, dayOfEndTime, instagramApiVersion, instagramAdapter, probeMediaInsights, readAccountDaily, readMediaMetrics } from "./instagram.js";
+import { encrypt } from "../lib/encryption.js";
+
+type Req = { path: string; params: Record<string, string> };
+let calls: Req[];
+let answer: (r: Req) => { status?: number; body: unknown };
+
+const account = () => ({ id: "a1", platform: "instagram", credentials: encrypt(JSON.stringify({ accessToken: "tok-secret-1234", userId: "IG1" })) }) as never;
+const metric = (name: string, value: number) => ({ name, values: [{ value }] });
+const total = (name: string, value: number) => ({ name, total_value: { value } });
+
+beforeEach(() => {
+  calls = [];
+  answer = () => ({ body: { data: [] } });
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const url = new URL(input);
+    const req = { path: url.pathname.replace(/^\/v[\d.]+/, ""), params: Object.fromEntries(url.searchParams) };
+    calls.push(req);
+    const { status = 200, body } = answer(req);
+    return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  }));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("the API version", () => {
+  it("defaults to a current one (not the v21.0 that Meta retires on 21 Jan 2027)", () => {
+    expect(DEFAULT_IG_VERSION).not.toBe("v21.0");
+    expect(DEFAULT_IG_VERSION).toMatch(/^v\d+\.\d+$/);
+  });
+  it("INSTAGRAM_API_VERSION changes it; a value that is not vN.N is ignored so a typo cannot stop posting", () => {
+    expect(instagramApiVersion("v27.0")).toBe("v27.0");
+    expect(instagramApiVersion(" v27.0 ")).toBe("v27.0");
+    for (const bad of ["", "27.0", "v27", "v27.0.1", "latest", "../v1.0", undefined]) expect(instagramApiVersion(bad)).toBe(DEFAULT_IG_VERSION);
+  });
+  it("calls go to the configured version", async () => {
+    let seen = "";
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => { seen = input; return new Response(JSON.stringify({ data: [metric("views", 1)] }), { status: 200 }); }));
+    await instagramAdapter.getAnalytics!(account(), "M1");
+    expect(seen).toContain(`graph.instagram.com/${DEFAULT_IG_VERSION}/M1/insights`);
+  });
+});
+
+describe("a post's numbers", () => {
+  it("asks for all six at once and keeps every one, saves included", async () => {
+    answer = () => ({ body: { data: [metric("views", 900), metric("reach", 700), metric("likes", 50), metric("comments", 4), metric("shares", 6), metric("saved", 12)] } });
+    const r = await instagramAdapter.getAnalytics!(account(), "M1");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.params.metric).toBe("views,reach,likes,comments,shares,saved");
+    expect(r).toMatchObject({ views: 900, reach: 700, likes: 50, replies: 4, reposts: 6, saves: 12 });
+    expect(r.clicks).toBeUndefined(); // Instagram gives no clicks per post: never a 0
+  });
+
+  it("a real zero stays a zero, a metric Meta left out stays undefined", async () => {
+    answer = () => ({ body: { data: [metric("views", 0), metric("likes", 0)] } });
+    const r = await instagramAdapter.getAnalytics!(account(), "M1");
+    expect(r.views).toBe(0);
+    expect(r.likes).toBe(0);
+    expect(r.saves).toBeUndefined();
+    expect(r.reach).toBeUndefined();
+  });
+
+  it("when one metric makes the whole request fail, the others are asked alone and the failing one is named in notes, not zeroed", async () => {
+    answer = (r) => {
+      if (r.params.metric!.includes(",")) return { status: 400, body: { error: { message: "metric reach is not supported for this media" } } };
+      if (r.params.metric === "reach") return { status: 400, body: { error: { message: "reach not supported" } } };
+      return { body: { data: [metric(r.params.metric!, 5)] } };
+    };
+    const { values, notes } = await readMediaMetrics("tok", "M1");
+    expect([...values.keys()].sort()).toEqual(["comments", "likes", "saved", "shares", "views"]);
+    expect(values.has("reach")).toBe(false);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatch(/^reach: /);
+  });
+
+  it("a metric that only works with period=lifetime is retried that way", async () => {
+    answer = (r) => {
+      if (r.params.metric!.includes(",")) return { status: 400, body: { error: { message: "x" } } };
+      if (r.params.metric === "saved" && !r.params.period) return { status: 400, body: { error: { message: "needs period" } } };
+      return { body: { data: [metric(r.params.metric!, 3)] } };
+    };
+    const { values, notes } = await readMediaMetrics("tok", "M1");
+    expect(values.get("saved")).toBe(3);
+    expect(notes).toEqual([]);
+    expect(calls.some((c) => c.params.metric === "saved" && c.params.period === "lifetime")).toBe(true);
+  });
+
+  it("a post for which Meta gives nothing at all is an error, not a row of zeros", async () => {
+    answer = () => ({ status: 400, body: { error: { message: "media not found" } } });
+    await expect(instagramAdapter.getAnalytics!(account(), "M1")).rejects.toThrow(/views|media not found/i);
+  });
+
+  it("the probe tries every metric alone and reports each refusal without the token", async () => {
+    answer = (r) => (r.params.metric === "views" ? { body: { data: [metric("views", 77)] } } : { status: 400, body: { error: { message: `bad ${r.params.metric} tok-secret-1234` } } });
+    const out = await probeMediaInsights(account(), "M1");
+    expect(out.views).toEqual({ ok: true, value: 77 });
+    expect(out.reach).toMatchObject({ ok: false });
+    expect(JSON.stringify(out)).not.toContain("tok-secret-1234");
+  });
+});
+
+describe("an account's days", () => {
+  const TODAY = "2026-12-18";
+
+  it("one request per day for views and reach (Meta answers a total for the range), never today, and stores each day on its own date", async () => {
+    answer = (r) => ({ body: { data: [total(r.params.metric!, r.params.metric === "views" ? 100 : 80)] } });
+    const { days } = await readAccountDaily("tok", "IG1", "2026-12-14", "2026-12-18", TODAY);
+    expect(days.map((d) => d.day)).toEqual(["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17"]);
+    expect(days.every((d) => d.views === 100 && d.reach === 80)).toBe(true);
+    const viewCalls = calls.filter((c) => c.params.metric === "views");
+    expect(viewCalls).toHaveLength(4);
+    expect(viewCalls[0]!.params).toMatchObject({ metric_type: "total_value", period: "day", since: String(Date.parse("2026-12-14T00:00:00Z") / 1000), until: String(Date.parse("2026-12-15T00:00:00Z") / 1000) });
+  });
+
+  it("follower_count is one series, 30 days back at most, each value placed on the day its end_time closes", async () => {
+    answer = (r) => {
+      if (r.params.metric === "follower_count") {
+        return { body: { data: [{ name: "follower_count", values: [{ value: 7, end_time: "2026-12-16T08:00:00+0000" }, { value: 0, end_time: "2026-12-17T08:00:00+0000" }] }] } };
+      }
+      return { body: { data: [] } };
+    };
+    const { days } = await readAccountDaily("tok", "IG1", "2026-09-01", "2026-12-18", TODAY);
+    const f = calls.find((c) => c.params.metric === "follower_count")!;
+    expect(f.params.since).toBe(String(Date.parse("2026-11-19T00:00:00Z") / 1000)); // today minus 29 days, not September
+    expect(days.find((d) => d.day === "2026-12-15")?.followersGained).toBe(7);
+    expect(days.find((d) => d.day === "2026-12-16")?.followersGained).toBe(0); // a real zero
+  });
+
+  it("a part that fails leaves its days out and says why; the other parts are still read", async () => {
+    answer = (r) => (r.params.metric === "views"
+      ? { status: 400, body: { error: { message: "views refused" } } }
+      : r.params.metric === "reach"
+        ? { body: { data: [total("reach", 9)] } }
+        : { body: { data: [] } });
+    const { days, notes } = await readAccountDaily("tok", "IG1", "2026-12-16", "2026-12-17", TODAY);
+    expect(days.map((d) => ({ day: d.day, views: d.views, reach: d.reach }))).toEqual([
+      { day: "2026-12-16", views: undefined, reach: 9 },
+      { day: "2026-12-17", views: undefined, reach: 9 },
+    ]);
+    expect(notes.some((n) => n.includes("views refused"))).toBe(true);
+  });
+
+  it("the same refusal twice in a row stops the per-day requests for that metric", async () => {
+    answer = () => ({ status: 400, body: { error: { message: "nope" } } });
+    await readAccountDaily("tok", "IG1", "2026-12-01", "2026-12-17", TODAY);
+    expect(calls.filter((c) => c.params.metric === "views")).toHaveLength(2);
+  });
+
+  it("asks for nothing when the range is only today or later", async () => {
+    const r = await readAccountDaily("tok", "IG1", "2026-12-18", "2026-12-18", TODAY);
+    expect(r.days).toEqual([]);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("an end_time reads as the day BEFORE it, and a value that is not a time reads as nothing", () => {
+    expect(dayOfEndTime("2026-12-16T08:00:00+0000")).toBe("2026-12-15");
+    expect(dayOfEndTime("nonsense")).toBeNull();
+  });
+});

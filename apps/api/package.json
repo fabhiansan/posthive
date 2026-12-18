@@ -14,7 +14,8 @@
     "db:studio": "prisma studio",
     "db:seed-dev": "tsx scripts/seed-dev.ts",
     "fig:measure": "tsx scripts/fig-measure.ts",
-    "fig:f3-measure": "tsx scripts/fig-f3-measure.ts"
+    "fig:f3-measure": "tsx scripts/fig-f3-measure.ts",
+    "analytics:probe": "tsx scripts/analytics-probe.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.115.0",

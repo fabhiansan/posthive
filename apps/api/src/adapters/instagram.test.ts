@@ -82,7 +82,7 @@ function fakeMeta() {
   let created = 0;
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input);
-    const req: Req = { url, method: init?.method ?? "GET", path: url.pathname.replace("/v21.0", ""), params: Object.fromEntries(url.searchParams), init };
+    const req: Req = { url, method: init?.method ?? "GET", path: url.pathname.replace("/v25.0", ""), params: Object.fromEntries(url.searchParams), init };
     calls.push(req);
     const isMedia = req.path.endsWith("/IG1/media") && req.method === "POST";
     const index = isMedia ? mediaCalls().length - 1 : -1;
@@ -132,7 +132,7 @@ describe("a carousel of approved pictures", () => {
     for (const c of [...media, ...publishCalls()]) {
       expect(c.method).toBe("POST");
       expect(c.init?.body).toBeUndefined();
-      expect(c.url.origin + c.url.pathname.split("/").slice(0, 2).join("/")).toBe("https://graph.instagram.com/v21.0");
+      expect(c.url.origin + c.url.pathname.split("/").slice(0, 2).join("/")).toBe("https://graph.instagram.com/v25.0");
     }
     // children are created before the parent, the parent before publish
     const order = calls.filter((c) => c.method === "POST").map((c) => (c.path.endsWith("media_publish") ? "publish" : "media"));

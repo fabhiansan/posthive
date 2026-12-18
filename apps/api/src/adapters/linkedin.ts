@@ -22,7 +22,8 @@ import { prisma } from "../lib/prisma.js";
 import type { StorageAdapter } from "../lib/storage.js";
 import { PublishError, PublishOutcomeUnknown } from "../lib/publishError.js";
 import { pdfPages } from "../lib/contentSubmission.js";
-import type { CommentResult, PlatformAdapter, PostResult, PublishHooks, PublishMedia } from "./types.js";
+import type { AnalyticsResult, CommentResult, DailyStat, PlatformAdapter, PostResult, PublishHooks, PublishMedia } from "./types.js";
+import { dayStartMs, utcDay } from "../lib/analyticsDays.js";
 
 const API_BASE = "https://api.linkedin.com";
 
@@ -411,7 +412,133 @@ export const linkedinAdapter: PlatformAdapter = {
     const data = await res.json() as { id?: string };
     return { platformCommentId: data.id ?? "unknown" };
   },
+
+  /** Only a Company Page has statistics to read: a personal profile's token cannot (and the Page app is the one with the reporting scope). */
+  canReadAnalytics(account: Account): boolean {
+    return Boolean(getCredentials(account).organizationUrn);
+  },
+
+  reconnectBy(account: Account): Date | null {
+    const creds = getCredentials(account);
+    return creds.organizationUrn && Number.isFinite(creds.refreshExpiresAt) ? new Date(creds.refreshExpiresAt) : null;
+  },
+
+  async getAnalytics(account: Account, platformPostId: string): Promise<AnalyticsResult> {
+    const creds = getCredentials(account);
+    if (!creds.organizationUrn) throw new Error("LinkedIn gives statistics for a Company Page only.");
+    return readPostStatistics(creds.accessToken, creds.organizationUrn, platformPostId);
+  },
+
+  async getAccountDaily(account: Account, from: string, to: string): Promise<{ days: DailyStat[]; notes: string[] }> {
+    const creds = getCredentials(account);
+    if (!creds.organizationUrn) return { days: [], notes: ["LinkedIn gives statistics for a Company Page only."] };
+    return readPageDaily(creds.accessToken, creds.organizationUrn, from, to, Date.now());
+  },
 };
+
+// ── Analytics ───────────────────────────────────────────────────────────────
+
+interface ShareStatistics {
+  impressionCount?: number;
+  uniqueImpressionsCount?: number;
+  uniqueImpressionsCounts?: number; // the docs spell it both ways
+  clickCount?: number;
+  likeCount?: number;
+  commentCount?: number;
+  shareCount?: number;
+}
+
+/** What LinkedIn said about a request that did not work: the status and a short, link-free piece of its answer (never the token). */
+async function statisticsError(what: string, res: Response): Promise<Error> {
+  const body = (await res.text().catch(() => "")).replace(/https?:\/\/\S+/gi, "[link]").replace(/\s+/g, " ").slice(0, 300);
+  return new Error(`LinkedIn ${what} failed (${res.status}): ${body}`);
+}
+
+/**
+ * A post's lifetime numbers from the Page's share statistics (organic only; the document of a carousel counts like any post). The post is
+ * asked for by the kind its id says it is (`share` or `ugcPost`). A post with no action yet is not listed by LinkedIn at all: that is
+ * zeros, not a failure. LinkedIn has no per-post saves, so `saves` stays undefined.
+ */
+export async function readPostStatistics(token: string, organizationUrn: string, postUrn: string): Promise<AnalyticsResult> {
+  const kind = /^urn:li:(share|ugcPost):\d+$/.exec(postUrn)?.[1];
+  if (!kind) throw new Error("This LinkedIn post has an id that statistics cannot be asked for.");
+  const param = kind === "share" ? "shares" : "ugcPosts";
+  const path =
+    `/rest/organizationalEntityShareStatistics?q=organizationalEntity` +
+    `&organizationalEntity=${encodeURIComponent(organizationUrn)}&${param}=List(${encodeURIComponent(postUrn)})`;
+  const res = await liRequest("GET", path, token);
+  if (!res.ok) throw await statisticsError("statistics", res);
+  const data = (await res.json()) as { elements?: Array<{ totalShareStatistics?: ShareStatistics }> };
+  const s = data.elements?.[0]?.totalShareStatistics ?? {};
+  const n = (v: number | undefined): number => (typeof v === "number" ? Math.max(0, v) : 0); // a like on sponsored content that was undone can read negative
+  return {
+    views: n(s.impressionCount),
+    reach: n(s.uniqueImpressionsCount ?? s.uniqueImpressionsCounts),
+    likes: n(s.likeCount),
+    replies: n(s.commentCount),
+    reposts: n(s.shareCount),
+    clicks: n(s.clickCount),
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+const MS_DAY = 86_400_000;
+
+/**
+ * The Page's own numbers per day (UTC days): impressions from the share statistics, new followers from the follower statistics. LinkedIn
+ * keeps 12 months, and gives followers only up to two days ago. start is included and end is not, for both. A part that fails leaves
+ * its days out and says why in `notes`; an empty day is a 0 only for the days LinkedIn answered for.
+ */
+export async function readPageDaily(token: string, organizationUrn: string, from: string, to: string, nowMs: number): Promise<{ days: DailyStat[]; notes: string[] }> {
+  const byDay = new Map<string, DailyStat>();
+  const notes: string[] = [];
+  const touch = (day: string): DailyStat => {
+    let d = byDay.get(day);
+    if (!d) byDay.set(day, (d = { day }));
+    return d;
+  };
+  const org = encodeURIComponent(organizationUrn);
+  const earliest = nowMs - 360 * MS_DAY;
+  const startMs = Math.max(dayStartMs(from), Math.floor(earliest / MS_DAY) * MS_DAY);
+  const todayMs = Math.floor(nowMs / MS_DAY) * MS_DAY;
+  const range = (endMs: number) => `timeIntervals=(timeRange:(start:${startMs},end:${endMs}),timeGranularityType:DAY)`;
+
+  const sharesEnd = Math.min(dayStartMs(to) + MS_DAY, todayMs); // today is not over
+  if (startMs < sharesEnd) {
+    try {
+      const res = await liRequest("GET", `/rest/organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=${org}&${range(sharesEnd)}`, token);
+      if (!res.ok) throw await statisticsError("daily statistics", res);
+      const data = (await res.json()) as { elements?: Array<{ timeRange?: { start?: number }; totalShareStatistics?: ShareStatistics }> };
+      for (const e of data.elements ?? []) {
+        if (typeof e.timeRange?.start !== "number") continue;
+        const s = e.totalShareStatistics ?? {};
+        const d = touch(utcDay(e.timeRange.start));
+        d.views = Math.max(0, s.impressionCount ?? 0);
+        d.reach = Math.max(0, s.uniqueImpressionsCount ?? s.uniqueImpressionsCounts ?? 0);
+      }
+    } catch (err) {
+      notes.push(err instanceof Error ? err.message : "daily statistics failed");
+    }
+  }
+
+  const followersEnd = Math.min(dayStartMs(to) + MS_DAY, todayMs - 2 * MS_DAY); // the newest day LinkedIn has is two days back
+  if (startMs < followersEnd) {
+    try {
+      const res = await liRequest("GET", `/rest/organizationalEntityFollowerStatistics?q=organizationalEntity&organizationalEntity=${org}&${range(followersEnd)}`, token);
+      if (!res.ok) throw await statisticsError("follower statistics", res);
+      const data = (await res.json()) as { elements?: Array<{ timeRange?: { start?: number }; followerGains?: { organicFollowerGain?: number } }> };
+      for (const e of data.elements ?? []) {
+        if (typeof e.timeRange?.start !== "number") continue;
+        touch(utcDay(e.timeRange.start)).followersGained = Math.max(0, e.followerGains?.organicFollowerGain ?? 0);
+      }
+    } catch (err) {
+      notes.push(err instanceof Error ? err.message : "follower statistics failed");
+    }
+  }
+
+  return { days: [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1)), notes };
+}
+
 
 export async function encryptLinkedInCredentials(
   accessToken: string,

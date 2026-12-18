@@ -228,6 +228,17 @@ describe("POST /jobs/:id/targets/:targetId/reconcile", () => {
     expect(h.scheduled).toEqual([]);
   });
 
+  it("published: the channel gets its publish time (analytics counts the post in that month); not published: it gets none", async () => {
+    h.job = makeJob([target("t1", "post_unknown")]);
+    const before = Date.now();
+    await reconcile({ action: "published", externalId: URN });
+    expect(h.job.targets[0].publishedAt).toBeInstanceOf(Date);
+    expect(h.job.targets[0].publishedAt.getTime()).toBeGreaterThanOrEqual(before);
+    h.job = makeJob([target("t1", "post_unknown")]);
+    expect((await reconcile({ action: "not_published", confirmDuplicateRisk: true })).statusCode).toBe(200);
+    expect(h.job.targets[0].publishedAt).toBeUndefined();
+  });
+
   it("published while another channel is still failed: the post stays failed and no repeat is spawned", async () => {
     h.job = makeJob([target("t1", "post_unknown"), target("t2", "post_failed")]);
     const res = await reconcile({ action: "published", externalId: URN });

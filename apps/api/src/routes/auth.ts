@@ -13,6 +13,7 @@ import { safeReturnTo } from "../lib/auth/returnTo.js";
 import { getDiscordChannels, encryptDiscordCredentials } from "../adapters/discord.js";
 import { tumblrRequestTokenAuth, tumblrAccessTokenAuth, tumblrApiAuthHeader, encryptTumblrCredentials } from "../adapters/tumblr.js";
 import { downloadAndStoreAvatar } from "../lib/avatarStore.js";
+import { INSTAGRAM_API } from "../adapters/instagram.js";
 import { LI_ORG_SCOPES, LinkedInPagesError, listPostingPages, orgAppConfig, personalAppConfigured, pageCredentials, pagesOfPick, savePick, takePick, type LinkedInPage, type OrgTokens } from "../lib/linkedinPages.js";
 import { listGBPLocations } from "../adapters/googlebusiness.js";
 import { encryptTikTokCredentials } from "../adapters/tiktok.js";
@@ -396,7 +397,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     let avatarUrl: string | null = null;
     try {
       const profileRes = await fetch(
-        `https://graph.instagram.com/v21.0/me?fields=id,username,profile_picture_url&access_token=${longToken}`
+        `${INSTAGRAM_API}/me?fields=id,username,profile_picture_url&access_token=${longToken}`
       );
       const profileText = await profileRes.text();
       if (!profileRes.ok) {

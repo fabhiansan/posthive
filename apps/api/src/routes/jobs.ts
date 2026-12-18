@@ -1221,8 +1221,8 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
           where: { id: targetId, postJobId: id, status: "post_unknown" },
           data: published
             ? commentOwed
-              ? { status: "comment_failed", platformPostId: externalId, replyContext: null, error: "The post is published and its id is recorded, but its first comment was not added. Add the comment on the platform itself." }
-              : { status: "comment_done", platformPostId: externalId, replyContext: null, error: null }
+              ? { status: "comment_failed", platformPostId: externalId, replyContext: null, publishedAt: new Date(), error: "The post is published and its id is recorded, but its first comment was not added. Add the comment on the platform itself." }
+              : { status: "comment_done", platformPostId: externalId, replyContext: null, publishedAt: new Date(), error: null }
             : { status: "pending", error: null, postRequestAt: null, platformPostId: null },
         });
         if (moved.count !== 1) throw new RetryRefused(409, { error: "This channel was already settled.", code: "TARGET_CHANGED" });

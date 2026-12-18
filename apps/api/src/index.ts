@@ -64,7 +64,7 @@ import { startStatsCron, runStatsCronNow } from "./lib/statsCron.js";
 import { startCleanupCron, setCleanupStorage, runCleanupNow } from "./lib/cleanupCron.js";
 import { startOnboardingCron } from "./lib/onboardingCron.js";
 import { startStuckJobCron } from "./lib/stuckJobCron.js";
-import { analyticsRoutes } from "./routes/analytics.js";
+import { analyticsOverviewRoutes } from "./routes/analyticsOverview.js";
 import { trackRoutes } from "./routes/track.js";
 import { feedbackRoutes } from "./routes/feedback.js";
 import { aiRoutes } from "./routes/ai.js";
@@ -225,7 +225,7 @@ async function main() {
   await app.register(publicApiRoutes, { storage });
   await app.register(mcpRoutes);
   await app.register(oauthRoutes);
-  await app.register(analyticsRoutes);
+  await app.register(analyticsOverviewRoutes);
   await app.register(trackRoutes);
   await app.register(feedbackRoutes);
   await app.register(aiRoutes);

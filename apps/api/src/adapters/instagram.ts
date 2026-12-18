@@ -1,12 +1,26 @@
 import type { Account } from "@prisma/client";
 import { decrypt, encrypt } from "../lib/encryption.js";
-import type { AnalyticsResult, CommentResult, PlatformAdapter, PostResult } from "./types.js";
+import type { AnalyticsResult, CommentResult, DailyStat, PlatformAdapter, PostResult } from "./types.js";
+import { addDays, dayStartMs, eachDay, utcDay } from "../lib/analyticsDays.js";
 import { prisma } from "../lib/prisma.js";
 import type { StorageAdapter } from "../lib/storage.js";
 import crypto from "node:crypto";
 import sharp, { type Metadata } from "sharp";
 
-const API = "https://graph.instagram.com/v21.0";
+/**
+ * Meta retires each Graph API version about two years after it ships (v21.0 ends 21 Jan 2027). The default is a version with a long
+ * life left; INSTAGRAM_API_VERSION changes it on the server without a deploy, and a value that is not "v<number>.<number>" is ignored,
+ * so a typo cannot stop posting.
+ * shortcut: a fixed version moved by hand; replace it with the newest one the Graph API changelog lists before the old one expires.
+ */
+export const DEFAULT_IG_VERSION = "v25.0";
+export function instagramApiVersion(env: string | undefined = process.env.INSTAGRAM_API_VERSION): string {
+  const v = env?.trim();
+  return v && /^v\d{1,3}\.\d{1,2}$/.test(v) ? v : DEFAULT_IG_VERSION;
+}
+const API = `https://graph.instagram.com/${instagramApiVersion()}`;
+/** The versioned base other files call (the OAuth callback reads the profile with it). */
+export const INSTAGRAM_API = API;
 
 let storageAdapter: StorageAdapter | null = null;
 export function setInstagramStorage(s: StorageAdapter): void {
@@ -366,40 +380,142 @@ export const instagramAdapter: PlatformAdapter = {
 
   async getAnalytics(account: Account, platformPostId: string): Promise<AnalyticsResult> {
     const { accessToken } = getCredentials(account);
-
-    // Meta's reach/impressions metrics are broken for Reels since Sep 2024.
-    // Fetch basic metrics first; attempt reach separately and swallow the error.
-    const res = await apiGet<{
-      data: Array<{ name: string; values?: Array<{ value: number }> }>;
-    }>(
-      `/${platformPostId}/insights`,
-      accessToken,
-      { metric: "likes,comments,saved,shares", period: "lifetime" },
-    );
-    const get = (name: string): number =>
-      res.data.find((m) => m.name === name)?.values?.[0]?.value ?? 0;
-
-    let views: number | undefined;
-    try {
-      const reachRes = await apiGet<{
-        data: Array<{ name: string; values?: Array<{ value: number }> }>;
-      }>(
-        `/${platformPostId}/insights`,
-        accessToken,
-        { metric: "reach", period: "lifetime" },
-      );
-      const v = reachRes.data.find((m) => m.name === "reach")?.values?.[0]?.value;
-      if (v !== undefined) views = v;
-    } catch {
-      // Meta API does not support reach for Reels — silently omit
-    }
-
+    const { values, notes } = await readMediaMetrics(accessToken, platformPostId);
+    if (values.size === 0) throw new Error(notes[0] ?? "Instagram gave no numbers for this post.");
     return {
-      likes:     get("likes"),
-      replies:   get("comments"),
-      reposts:   get("shares"),
-      views,
+      likes: values.get("likes"),
+      replies: values.get("comments"),
+      reposts: values.get("shares"),
+      saves: values.get("saved"),
+      reach: values.get("reach"),
+      views: values.get("views"),
       fetchedAt: new Date().toISOString(),
+      notes,
     };
   },
+
+  async getAccountDaily(account: Account, from: string, to: string): Promise<{ days: DailyStat[]; notes: string[] }> {
+    const { accessToken, userId } = getCredentials(account);
+    return readAccountDaily(accessToken, userId, from, to, utcDay(Date.now()));
+  },
 };
+
+// ── Analytics ───────────────────────────────────────────────────────────────
+
+type MetricRow = { name: string; values?: Array<{ value?: number; end_time?: string }>; total_value?: { value?: number } };
+
+const POST_METRICS = ["views", "reach", "likes", "comments", "shares", "saved"] as const;
+
+function metricValue(rows: MetricRow[], name: string): number | undefined {
+  const row = rows.find((r) => r.name === name);
+  const v = row?.total_value?.value ?? row?.values?.[0]?.value;
+  return typeof v === "number" ? v : undefined;
+}
+
+/**
+ * One post's numbers. A metric the post's type does not have fails the WHOLE request, so all six are asked at once and, only if that
+ * fails, one by one (a metric is tried as it is, then with period=lifetime, which older versions wanted). What Meta will not give is
+ * left out and named in `notes`; it is never turned into 0.
+ */
+export async function readMediaMetrics(token: string, mediaId: string): Promise<{ values: Map<string, number>; notes: string[] }> {
+  const values = new Map<string, number>();
+  const notes: string[] = [];
+  try {
+    const all = await apiGet<{ data: MetricRow[] }>(`/${mediaId}/insights`, token, { metric: POST_METRICS.join(",") });
+    for (const m of POST_METRICS) {
+      const v = metricValue(all.data ?? [], m);
+      if (v !== undefined) values.set(m, v);
+    }
+    return { values, notes };
+  } catch {
+    // fall through: ask for each metric alone
+  }
+  for (const m of POST_METRICS) {
+    let lastError: unknown;
+    for (const extra of [{}, { period: "lifetime" }] as Array<Record<string, string>>) {
+      try {
+        const one = await apiGet<{ data: MetricRow[] }>(`/${mediaId}/insights`, token, { metric: m, ...extra });
+        const v = metricValue(one.data ?? [], m);
+        if (v !== undefined) values.set(m, v);
+        lastError = undefined;
+        break;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    if (lastError) notes.push(`${m}: ${lastError instanceof Error ? lastError.message : "failed"}`);
+  }
+  return { values, notes };
+}
+
+/** For the probe script: every metric asked ALONE, so each one shows whether Meta gives it for this post and with what. Reads only. */
+export async function probeMediaInsights(account: Account, mediaId: string): Promise<Record<string, { ok: true; value?: number } | { ok: false; error: string }>> {
+  const { accessToken } = getCredentials(account);
+  const out: Record<string, { ok: true; value?: number } | { ok: false; error: string }> = {};
+  for (const m of POST_METRICS) {
+    try {
+      const res = await apiGet<{ data: MetricRow[] }>(`/${mediaId}/insights`, accessToken, { metric: m });
+      out[m] = { ok: true, value: metricValue(res.data ?? [], m) };
+    } catch (err) {
+      out[m] = { ok: false, error: err instanceof Error ? err.message : "failed" };
+    }
+  }
+  return out;
+}
+
+/** The day a daily value belongs to: Meta stamps it with the END of the day it covers. */
+export function dayOfEndTime(endTime: string): string | null {
+  const t = Date.parse(endTime);
+  return Number.isFinite(t) ? utcDay(t - 86_400_000) : null;
+}
+
+/**
+ * An account's own numbers per day, `from` to `to`. Today is never asked (it is not over). views and reach come one request per day
+ * (Meta gives them as a single total for the range asked); new followers come as one series, which Meta keeps only 30 days back and only
+ * for an account with 100 followers or more. A part that fails leaves its days out and says why in `notes`.
+ */
+export async function readAccountDaily(token: string, userId: string, from: string, to: string, today: string): Promise<{ days: DailyStat[]; notes: string[] }> {
+  const byDay = new Map<string, DailyStat>();
+  const notes: string[] = [];
+  const touch = (day: string): DailyStat => {
+    let d = byDay.get(day);
+    if (!d) byDay.set(day, (d = { day }));
+    return d;
+  };
+  const last = addDays(today, -1);
+  const end = to < last ? to : last;
+  if (from > end) return { days: [], notes };
+
+  for (const metric of ["views", "reach"] as const) {
+    let misses = 0;
+    for (const day of eachDay(from, end)) {
+      const since = Math.floor(dayStartMs(day) / 1000);
+      try {
+        const res = await apiGet<{ data: MetricRow[] }>(`/${userId}/insights`, token, { metric, metric_type: "total_value", period: "day", since: String(since), until: String(since + 86_400) });
+        const v = metricValue(res.data ?? [], metric);
+        if (v !== undefined) touch(day)[metric] = v;
+        misses = 0;
+      } catch (err) {
+        notes.push(`${metric} ${day}: ${err instanceof Error ? err.message : "failed"}`);
+        if (++misses >= 2) break; // the same refusal every day is not worth a request per day
+      }
+    }
+  }
+
+  // follower_count: 30 days back at most, and not today
+  const followFrom = from < addDays(today, -29) ? addDays(today, -29) : from;
+  if (followFrom <= end) {
+    try {
+      const since = Math.floor(dayStartMs(followFrom) / 1000);
+      const res = await apiGet<{ data: MetricRow[] }>(`/${userId}/insights`, token, { metric: "follower_count", period: "day", since: String(since), until: String(Math.floor(dayStartMs(addDays(end, 1)) / 1000)) });
+      for (const v of res.data?.find((r) => r.name === "follower_count")?.values ?? []) {
+        const day = v.end_time ? dayOfEndTime(v.end_time) : null;
+        if (day && day >= followFrom && day <= end && typeof v.value === "number") touch(day).followersGained = v.value;
+      }
+    } catch (err) {
+      notes.push(`follower_count: ${err instanceof Error ? err.message : "failed"}`);
+    }
+  }
+
+  return { days: [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1)), notes };
+}

@@ -1,9 +1,9 @@
 import { PILLARS, type Pillar } from "./contentTypes";
 import { formatTime, wibDateKey } from "./datetime";
 import { shortName } from "./dashboard-format";
+import { csvLines } from "./csv";
 import { formatPlanDate } from "./import-rows";
 import { platformLabel } from "./platforms";
-import { saveFile } from "./save-file";
 import { hasFigmaSource, hasUsableSource, type DesignTemplate, type TemplateFormat, type TemplatePlatform } from "./templates";
 
 // The Template Library page (docs/design/designer-template.png): what a card says, how the list is filtered, counted,
@@ -251,14 +251,6 @@ export function marketingLine(c: LibraryCounts): string {
 
 const CSV_HEAD = ["Category", "Pillar", "Format", "Platforms", "Status", "Figma link", "Created", "Created by"];
 
-// A spreadsheet reads a cell that starts with one of these as a formula, and a name or a link is typed by a person
-const FORMULA_START = /^[=+\-@\t\r]/;
-
-function cell(value: string): string {
-  const safe = FORMULA_START.test(value) ? `'${value}` : value;
-  return `"${safe.replace(/"/g, '""')}"`;
-}
-
 /** The templates as CSV, one row each, in the order given. */
 export function toCsv(list: readonly DesignTemplate[]): string {
   const rows = list.map((t) => {
@@ -274,10 +266,5 @@ export function toCsv(list: readonly DesignTemplate[]): string {
       t.createdBy ?? "",
     ];
   });
-  return [CSV_HEAD, ...rows].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
-}
-
-/** Gives the browser the CSV to save. The BOM in front makes Excel read it as UTF-8. */
-export function downloadCsv(name: string, csv: string): void {
-  saveFile(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }), name);
+  return csvLines([CSV_HEAD, ...rows]);
 }

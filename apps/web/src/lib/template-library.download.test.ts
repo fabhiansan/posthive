@@ -2,7 +2,7 @@
 // The file the "Export list" button hands to the browser. The link to it must live on after the click: Safari and Firefox
 // may still be reading the file when the click returns, so it is let go a little later, not at once.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { downloadCsv } from "./template-library";
+import { downloadCsv } from "./csv";
 
 const clicked: Array<{ href: string; download: string }> = [];
 

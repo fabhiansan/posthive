@@ -32,7 +32,7 @@ vi.mock("next/navigation", () => {
 vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
 }));
-vi.mock("@/lib/template-library", async (orig) => ({ ...(await orig<typeof import("@/lib/template-library")>()), downloadCsv: h.csv }));
+vi.mock("@/lib/csv", async (orig) => ({ ...(await orig<typeof import("@/lib/csv")>()), downloadCsv: h.csv }));
 vi.mock("@/lib/useNotifications", () => ({
   useNotifications: () => ({ unread: 0, items: null, loading: false, error: null, load: vi.fn(), markRead: vi.fn(), markAllRead: vi.fn() }),
 }));

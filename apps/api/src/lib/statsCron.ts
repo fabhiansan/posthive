@@ -1,23 +1,40 @@
 /**
- * Stats sync cron — runs every 6 hours.
+ * Analytics sync — runs at 00:00 and 12:00 UTC. Instagram and LinkedIn only (the Analytics page shows nothing else).
  *
- * Fetches engagement stats (likes, reposts, replies) for all published
- * PostJobTargets on supported platforms within the last 90 days, then
- * upserts results into the PostStats table.
+ * Two jobs, each one pass:
+ *  1. Posts: the lifetime numbers of every published Instagram / LinkedIn target go into PostStats. A post with no numbers yet is taken
+ *     up to 90 days after it went out (this is also the one-time backfill of posts that went out before Analytics existed); a post that
+ *     has numbers is refreshed while it is younger than 30 days and its numbers are older than 11 hours.
+ *  2. Accounts: each connected account's own numbers per day go into AccountDailyStats. A new account gets its history (Instagram keeps 30
+ *     days of followers, LinkedIn 12 months; we take 90 for LinkedIn), later runs read again from 3 days before the newest stored day,
+ *     because the platforms correct the last two days after the fact.
  *
- * Each adapter must implement getAnalytics().
+ * What a platform did not give is stored as null, never 0, and a write never turns a number we have into null. Other platforms' PostStats
+ * rows are left alone and no longer refreshed.
  */
 
 import cron from "node-cron";
+import type { Account } from "@prisma/client";
 import { prisma } from "./prisma.js";
 import { adapters } from "../adapters/index.js";
+import type { DailyStat } from "../adapters/types.js";
+import { addDays, columnOfDay, utcDay } from "./analyticsDays.js";
+import { PUBLISHED_STATUSES } from "./analyticsOverview.js";
 
-const SUPPORTED = new Set(["bluesky", "mastodon", "pixelfed", "threads", "instagram", "facebook"]);
-const RECENCY_MS  = 11 * 60 * 60 * 1000; // skip targets synced within 11h
-const BATCH = 5;                          // concurrent platform API calls
-const BATCH_DELAY_MS = 300;               // pause between batches (rate-limit headroom)
+export const ANALYTICS_PLATFORMS = ["instagram", "linkedin"] as const;
+const RECENCY_MS = 11 * 60 * 60 * 1000; // skip targets synced within 11h
+const REFRESH_DAYS = 30; // a post younger than this is refreshed
+const FIRST_FETCH_DAYS = 90; // a post with no numbers yet is taken up to this old
+const DAILY_BACKFILL_DAYS: Record<string, number> = { instagram: 30, linkedin: 90 };
+const DAILY_REREAD_DAYS = 3;
+const BATCH = 5; // concurrent platform API calls
+const BATCH_DELAY_MS = 300; // pause between batches (rate-limit headroom)
+const PAGE_SIZE = 500;
+const DAY_MS = 86_400_000;
 
 let isRunning = false;
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function runStatsCronNow(): Promise<void> {
   if (isRunning) {
@@ -25,102 +42,148 @@ export async function runStatsCronNow(): Promise<void> {
     return;
   }
   isRunning = true;
-
   try {
-    const postCutoff   = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const recentCutoff = new Date(Date.now() - RECENCY_MS);
-    const PAGE_SIZE = 500;
-
-    const baseWhere = {
-      status: { in: ["done", "post_done", "comment_done"] },
-      platformPostId: { not: null },
-      account: { platform: { in: Array.from(SUPPORTED) } },
-      postJob: { scheduledFor: { gte: postCutoff } },
-      OR: [
-        { stats: null },
-        { stats: { fetchedAt: { lt: recentCutoff } } },
-      ],
-    };
-
-    const targetSelect = {
-      id: true,
-      platformPostId: true,
-      account: {
-        select: {
-          id: true, platform: true, displayName: true,
-          credentials: true, refreshToken: true, expiresAt: true,
-        },
-      },
-    };
-
-    let ok = 0, fail = 0, total = 0;
-    let cursor: string | undefined;
-
-    // Cursor-paginated loop — never loads more than PAGE_SIZE rows at once
-    for (;;) {
-      const page = await prisma.postJobTarget.findMany({
-        where: baseWhere,
-        orderBy: { id: "asc" },
-        take: PAGE_SIZE,
-        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-        select: targetSelect,
-      });
-
-      if (!page.length) break;
-      cursor = page[page.length - 1].id;
-      total += page.length;
-
-      for (let i = 0; i < page.length; i += BATCH) {
-        await Promise.allSettled(
-          page.slice(i, i + BATCH).map(async (t) => {
-            const adapter = adapters.find((a) => a.name === t.account!.platform);
-            if (!adapter?.getAnalytics) return;
-
-            try {
-              const stats = await adapter.getAnalytics(
-                t.account as Parameters<typeof adapter.getAnalytics>[0],
-                t.platformPostId!,
-              );
-              await prisma.postStats.upsert({
-                where: { targetId: t.id },
-                create: {
-                  targetId: t.id,
-                  likes:     stats.likes    ?? 0,
-                  reposts:   stats.reposts  ?? 0,
-                  replies:   stats.replies  ?? 0,
-                  views:     stats.views    ?? null,
-                  fetchedAt: new Date(stats.fetchedAt),
-                },
-                update: {
-                  likes:     stats.likes    ?? 0,
-                  reposts:   stats.reposts  ?? 0,
-                  replies:   stats.replies  ?? 0,
-                  views:     stats.views    ?? null,
-                  fetchedAt: new Date(stats.fetchedAt),
-                },
-              });
-              ok++;
-            } catch (e) {
-              fail++;
-              console.warn(`[stats-cron] target ${t.id} failed:`, (e as Error).message);
-            }
-          }),
-        );
-
-        if (i + BATCH < page.length) {
-          await new Promise((r) => setTimeout(r, BATCH_DELAY_MS));
-        }
-      }
-    }
-
-    if (!total) {
-      console.log("[stats-cron] nothing stale to sync");
-      return;
-    }
-    console.log(`[stats-cron] done — ${ok} synced, ${fail} failed (${total} total)`);
+    await syncPostStats();
+    await syncAccountDaily();
   } finally {
     isRunning = false;
   }
+}
+
+/** The numbers of the targets that are due, written to PostStats. */
+export async function syncPostStats(now: number = Date.now()): Promise<{ ok: number; fail: number; total: number }> {
+  const recentCutoff = new Date(now - RECENCY_MS);
+  const where = {
+    status: { in: PUBLISHED_STATUSES },
+    platformPostId: { not: null },
+    account: { platform: { in: [...ANALYTICS_PLATFORMS] } },
+    postJob: { dryRun: false }, // a dry run has a made-up post id: the platform would be asked about it for 90 days
+    OR: [
+      { stats: null, publishedAt: { gte: new Date(now - FIRST_FETCH_DAYS * DAY_MS) } },
+      { stats: { fetchedAt: { lt: recentCutoff } }, publishedAt: { gte: new Date(now - REFRESH_DAYS * DAY_MS) } },
+    ],
+  };
+  let ok = 0, fail = 0, total = 0;
+  let cursor: string | undefined;
+
+  // Cursor-paginated loop — never loads more than PAGE_SIZE rows at once
+  for (;;) {
+    const page = await prisma.postJobTarget.findMany({
+      where,
+      orderBy: { id: "asc" },
+      take: PAGE_SIZE,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      select: { id: true, platformPostId: true, account: true },
+    });
+    if (!page.length) break;
+    cursor = page[page.length - 1].id;
+    total += page.length;
+
+    for (let i = 0; i < page.length; i += BATCH) {
+      await Promise.allSettled(
+        page.slice(i, i + BATCH).map(async (t) => {
+          const adapter = adapters.find((a) => a.name === t.account.platform);
+          if (!adapter?.getAnalytics || adapter.canReadAnalytics?.(t.account) === false) return;
+          try {
+            const account = await adapter.refreshTokenIfNeeded(t.account);
+            const stats = await adapter.getAnalytics(account, t.platformPostId!);
+            const data = {
+              likes: stats.likes ?? 0,
+              reposts: stats.reposts ?? 0,
+              replies: stats.replies ?? 0,
+              views: stats.views ?? null,
+              reach: stats.reach ?? null,
+              saves: stats.saves ?? null,
+              clicks: stats.clicks ?? null,
+              fetchedAt: new Date(stats.fetchedAt),
+            };
+            await prisma.postStats.upsert({ where: { targetId: t.id }, create: { targetId: t.id, ...data }, update: data });
+            ok++;
+          } catch (e) {
+            fail++;
+            console.warn(`[stats-cron] target ${t.id} failed:`, (e as Error).message);
+          }
+        }),
+      );
+      if (i + BATCH < page.length) await pause(BATCH_DELAY_MS);
+    }
+  }
+
+  if (!total) console.log("[stats-cron] no post numbers are due");
+  else console.log(`[stats-cron] posts — ${ok} synced, ${fail} failed (${total} due)`);
+  return { ok, fail, total };
+}
+
+/** The window of days one account needs read: its whole history when it has none stored, else from 3 days before the newest. */
+export function dailyWindow(platform: string, newestStored: string | null, today: string): { from: string; to: string } {
+  const back = addDays(today, -(DAILY_BACKFILL_DAYS[platform] ?? 30));
+  const from = newestStored ? addDays(newestStored, -DAILY_REREAD_DAYS) : back;
+  return { from: from < back ? back : from, to: today };
+}
+
+/**
+ * Writes one account's days. A field the platform did not give is not written, so a number we already hold is never wiped by a later
+ * run that could not read it; a day with nothing at all is skipped.
+ */
+export async function saveDailyStats(accountId: string, days: DailyStat[], fetchedAt: Date): Promise<number> {
+  let written = 0;
+  for (const d of days) {
+    const data: { views?: number; reach?: number; followersGained?: number } = {};
+    if (d.views !== undefined) data.views = d.views;
+    if (d.reach !== undefined) data.reach = d.reach;
+    if (d.followersGained !== undefined) data.followersGained = d.followersGained;
+    if (Object.keys(data).length === 0) continue;
+    const day = columnOfDay(d.day);
+    await prisma.accountDailyStats.upsert({
+      where: { accountId_day: { accountId, day } },
+      create: { accountId, day, ...data, fetchedAt },
+      update: { ...data, fetchedAt },
+    });
+    written++;
+  }
+  return written;
+}
+
+/** Each connected Instagram and LinkedIn account's own numbers per day. */
+export async function syncAccountDaily(now: number = Date.now()): Promise<{ ok: number; fail: number }> {
+  const today = utcDay(now);
+  let ok = 0, fail = 0;
+  let cursor: string | undefined;
+
+  for (;;) {
+    const page: Account[] = await prisma.account.findMany({
+      where: { platform: { in: [...ANALYTICS_PLATFORMS] }, workspaceId: { not: null } },
+      orderBy: { id: "asc" },
+      take: 100,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+    if (!page.length) break;
+    cursor = page[page.length - 1].id;
+
+    for (const acct of page) {
+      const adapter = adapters.find((a) => a.name === acct.platform);
+      if (!adapter?.getAccountDaily) continue;
+      try {
+        if (adapter.canReadAnalytics?.(acct) === false) continue; // inside the try: it opens the credentials, and one bad account must not stop the rest
+        const newest = await prisma.accountDailyStats.findFirst({ where: { accountId: acct.id }, orderBy: { day: "desc" }, select: { day: true } });
+        const { from, to } = dailyWindow(acct.platform, newest ? utcDay(newest.day) : null, today);
+        const account = await adapter.refreshTokenIfNeeded(acct);
+        const { days, notes } = await adapter.getAccountDaily(account, from, to);
+        for (const note of notes) console.warn(`[stats-cron] account ${acct.id} (${acct.platform}): ${note}`);
+        await saveDailyStats(acct.id, days, new Date(now));
+        // an account that gave nothing at all and said why is a failure; one that simply had nothing new is not
+        if (days.length === 0 && notes.length > 0) fail++;
+        else ok++;
+      } catch (e) {
+        fail++;
+        console.warn(`[stats-cron] account ${acct.id} (${acct.platform}) failed:`, (e as Error).message);
+      }
+      await pause(BATCH_DELAY_MS);
+    }
+  }
+
+  if (ok + fail > 0) console.log(`[stats-cron] accounts — ${ok} synced, ${fail} failed`);
+  return { ok, fail };
 }
 
 export function startStatsCron(): void {

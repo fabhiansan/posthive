@@ -120,6 +120,16 @@ describe("runJob: Path A media", () => {
     expect(written("t1").some((d) => d.status === "post_done")).toBe(true);
   });
 
+  it("a target that went out is stamped with the time it really went out; one that failed gets no publish time", async () => {
+    h.createPost.linkedin.mockRejectedValue(new Error("LinkedIn could not process the PDF."));
+    const before = Date.now();
+    await runJob(job(canvasContent, ["instagram", "linkedin"]));
+    const done = written("t1").find((d) => d.status === "post_done")!;
+    expect(done.publishedAt).toBeInstanceOf(Date);
+    expect((done.publishedAt as Date).getTime()).toBeGreaterThanOrEqual(before);
+    expect(written("t2").every((d) => d.publishedAt === undefined)).toBe(true);
+  });
+
   it("a LinkedIn adapter failure leaves Instagram's success alone and Instagram never gets the PDF", async () => {
     h.createPost.linkedin.mockRejectedValue(new Error("LinkedIn could not process the PDF."));
     await runJob(job(canvasContent, ["instagram", "linkedin"]));

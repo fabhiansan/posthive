@@ -533,7 +533,7 @@ async function runTarget(
     const stored = JSON.stringify(postResult.replyContext);
     let recorded: boolean;
     try {
-      recorded = await settle({ status: "post_done", platformPostId: postResult.platformPostId, replyContext: stored, error: null });
+      recorded = await settle({ status: "post_done", platformPostId: postResult.platformPostId, replyContext: stored, error: null, publishedAt: new Date() });
     } catch (err) {
       // The platform has the post but we could not say so: the id is the only way to find it. The rethrow leaves the target `posting`,
       // and the marker makes the recovery settle it as post_unknown (never as "not sent").

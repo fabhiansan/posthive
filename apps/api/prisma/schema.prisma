@@ -231,6 +231,7 @@ model Account {
 
   targets      PostJobTarget[]
   groupMembers AccountGroupMember[]
+  dailyStats   AccountDailyStats[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -358,6 +359,9 @@ model PostJobTarget {
   // Added by an account group's mirroring when the post went out (lib/mirroring.ts). Never copied into a duplicate or the next repeat:
   // the group decides again each time, and a person limited to some groups did not pick it.
   mirrored       Boolean @default(false)
+  // When the platform took the post (the runner sets it as the target becomes post_done; a person's "it was published" check sets it too).
+  // Analytics counts a post in the month it really went out, not the month it was scheduled for. Old rows were filled from updatedAt.
+  publishedAt DateTime?
 
   stats PostStats?
 
@@ -369,6 +373,7 @@ model PostJobTarget {
   @@index([accountId])
   @@index([accountId, status])
   @@index([platformPostId])
+  @@index([accountId, publishedAt])
 }
 
 // Append-only audit of a person resolving a post_unknown target by hand. No foreign keys on purpose: the record must survive
@@ -434,12 +439,35 @@ model PostStats {
   reposts Int  @default(0)
   replies Int  @default(0)
   views   Int?
+  // Analytics (Instagram and LinkedIn): null means the platform does not give the number, 0 means it does and it is zero.
+  reach  Int?
+  saves  Int?
+  clicks Int?
 
   fetchedAt DateTime
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([targetId])
+}
+
+// One connected account's numbers for one day, as the PLATFORM reports them (its own day: LinkedIn's is UTC). The Analytics chart and
+// "new followers" read this; it is account-level, so it is not the sum of the posts' own views. null = the platform did not say.
+// A day is rewritten for a few days after it (the platforms correct their numbers), `fetchedAt` says when it was last read.
+model AccountDailyStats {
+  id        String  @id @default(cuid())
+  accountId String
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  day             DateTime @db.Date
+  views           Int?
+  reach           Int?
+  followersGained Int? // gross: people who stopped following are not taken off
+
+  fetchedAt DateTime
+  createdAt DateTime @default(now())
+
+  @@unique([accountId, day])
 }
 
 // Email verification token — single-use, 24-hour TTL.
