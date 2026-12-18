@@ -38,11 +38,11 @@ async function probePosts(accountId: string, platform: string, account: Awaited<
     line(`  post ${t.platformPostId} (${kind}, published ${t.publishedAt?.toISOString() ?? "?"})`);
     if (platform === "instagram") {
       const each = await probeMediaInsights(account, t.platformPostId!);
-      for (const [metric, r] of Object.entries(each)) line(`    ${metric.padEnd(9)} ${r.ok ? (r.value === undefined ? "answered, no value" : String(r.value)) : "REFUSED: " + r.error}`);
+      for (const [metric, r] of Object.entries(each)) line(`    ${metric.padEnd(14)} ${r.ok ? (r.value === undefined ? "answered, no value" : String(r.value)) : "REFUSED: " + r.error}`);
     }
     try {
       const s = await adapter.getAnalytics!(account, t.platformPostId!);
-      line(`    -> what the app would store: ${short({ views: s.views, reach: s.reach, likes: s.likes, comments: s.replies, shares: s.reposts, saves: s.saves, clicks: s.clicks })}`);
+      line(`    -> what the app would store: ${short({ views: s.views, reach: s.reach, likes: s.likes, comments: s.replies, shares: s.reposts, saves: s.saves, clicks: s.clicks, profileVisits: s.profileVisits, follows: s.follows })}`);
       for (const n of s.notes ?? []) line(`    note: ${n}`);
     } catch (e) {
       line(`    -> getAnalytics FAILED: ${(e as Error).message}`);

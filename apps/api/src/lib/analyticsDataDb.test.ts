@@ -88,6 +88,12 @@ describe.skipIf(!URL)("analytics data on PostgreSQL", () => {
     await db.postStats.delete({ where: { targetId: "t-ad-ig-done" } });
   });
 
+  it("PostStats takes null for profile visits and follows too, and keeps a real 0 apart from it", async () => {
+    await db.postStats.upsert({ where: { targetId: "t-ad-done" }, create: { targetId: "t-ad-done", fetchedAt: new Date() }, update: { profileVisits: null, follows: 0 } });
+    const row = await db.postStats.findUniqueOrThrow({ where: { targetId: "t-ad-done" } });
+    expect([row.profileVisits, row.follows]).toEqual([null, 0]);
+  });
+
   it("PostStats takes null for reach, saves and clicks and keeps a real 0 apart from it", async () => {
     await db.postStats.upsert({ where: { targetId: "t-ad-done" }, create: { targetId: "t-ad-done", fetchedAt: new Date() }, update: { reach: null, saves: null, clicks: 0 } });
     const row = await db.postStats.findUniqueOrThrow({ where: { targetId: "t-ad-done" } });

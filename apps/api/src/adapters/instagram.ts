@@ -389,6 +389,8 @@ export const instagramAdapter: PlatformAdapter = {
       saves: values.get("saved"),
       reach: values.get("reach"),
       views: values.get("views"),
+      profileVisits: values.get("profile_visits"),
+      follows: values.get("follows"),
       fetchedAt: new Date().toISOString(),
       notes,
     };
@@ -405,6 +407,8 @@ export const instagramAdapter: PlatformAdapter = {
 type MetricRow = { name: string; values?: Array<{ value?: number; end_time?: string }>; total_value?: { value?: number } };
 
 const POST_METRICS = ["views", "reach", "likes", "comments", "shares", "saved"] as const;
+// Asked in a request of their own: a post type that lacks them (a Reel) fails the request, and it must not take the six above with it.
+const PROFILE_METRICS = ["profile_visits", "follows"] as const;
 
 function metricValue(rows: MetricRow[], name: string): number | undefined {
   const row = rows.find((r) => r.name === name);
@@ -415,9 +419,16 @@ function metricValue(rows: MetricRow[], name: string): number | undefined {
 /**
  * One post's numbers. A metric the post's type does not have fails the WHOLE request, so all six are asked at once and, only if that
  * fails, one by one (a metric is tried as it is, then with period=lifetime, which older versions wanted). What Meta will not give is
- * left out and named in `notes`; it is never turned into 0.
+ * left out and named in `notes`; it is never turned into 0. Profile visits and follows follow in a request of their own, and only
+ * when the six gave something (a post Meta no longer knows would fail them too).
  */
 export async function readMediaMetrics(token: string, mediaId: string): Promise<{ values: Map<string, number>; notes: string[] }> {
+  const { values, notes } = await readSix(token, mediaId);
+  if (values.size > 0) await readProfileMetrics(token, mediaId, values, notes);
+  return { values, notes };
+}
+
+async function readSix(token: string, mediaId: string): Promise<{ values: Map<string, number>; notes: string[] }> {
   const values = new Map<string, number>();
   const notes: string[] = [];
   try {
@@ -448,11 +459,27 @@ export async function readMediaMetrics(token: string, mediaId: string): Promise<
   return { values, notes };
 }
 
+/**
+ * Profile visits and follows, in ONE request. If Meta refuses it (a Reel has neither) both stay empty and the refusal goes to `notes`:
+ * asking again one by one would only cost every Reel two more failed requests at every sync for 30 days.
+ */
+async function readProfileMetrics(token: string, mediaId: string, values: Map<string, number>, notes: string[]): Promise<void> {
+  try {
+    const both = await apiGet<{ data: MetricRow[] }>(`/${mediaId}/insights`, token, { metric: PROFILE_METRICS.join(",") });
+    for (const m of PROFILE_METRICS) {
+      const v = metricValue(both.data ?? [], m);
+      if (v !== undefined) values.set(m, v);
+    }
+  } catch (err) {
+    notes.push(`${PROFILE_METRICS.join(",")}: ${err instanceof Error ? err.message : "failed"}`);
+  }
+}
+
 /** For the probe script: every metric asked ALONE, so each one shows whether Meta gives it for this post and with what. Reads only. */
 export async function probeMediaInsights(account: Account, mediaId: string): Promise<Record<string, { ok: true; value?: number } | { ok: false; error: string }>> {
   const { accessToken } = getCredentials(account);
   const out: Record<string, { ok: true; value?: number } | { ok: false; error: string }> = {};
-  for (const m of POST_METRICS) {
+  for (const m of [...POST_METRICS, ...PROFILE_METRICS]) {
     try {
       const res = await apiGet<{ data: MetricRow[] }>(`/${mediaId}/insights`, accessToken, { metric: m });
       out[m] = { ok: true, value: metricValue(res.data ?? [], m) };

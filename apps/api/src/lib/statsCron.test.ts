@@ -89,6 +89,21 @@ describe("what is written for a post", () => {
     expect(h.statsUpserts[2].update).toMatchObject({ saves: 2, clicks: null });
   });
 
+  it("Instagram's profile visits and follows are written; a run that could not read them keeps the stored ones (the key is left out of the update)", async () => {
+    h.targets = [target("t1"), target("t2")];
+    h.postAnswer = { views: 10, profileVisits: 31, follows: 0, fetchedAt: "2026-12-18T01:00:00.000Z" };
+    await syncPostStats(NOW);
+    expect(h.statsUpserts[0].create).toMatchObject({ profileVisits: 31, follows: 0 });
+    expect(h.statsUpserts[0].update).toMatchObject({ profileVisits: 31, follows: 0 });
+    h.targets = [target("t3")];
+    h.postAnswer = { views: 12, fetchedAt: "2026-12-18T02:00:00.000Z" }; // Meta did not give them this time
+    await syncPostStats(NOW);
+    expect(h.statsUpserts[2].update).not.toHaveProperty("profileVisits");
+    expect(h.statsUpserts[2].update).not.toHaveProperty("follows");
+    expect(h.statsUpserts[2].create).not.toHaveProperty("profileVisits"); // a new row has them empty (the column's default), never 0
+    expect(h.statsUpserts[2].create).not.toHaveProperty("follows");
+  });
+
   it("a real zero is written as 0", async () => {
     h.targets = [target("t1", "linkedin")];
     h.postAnswer = { views: 0, reach: 0, clicks: 0, likes: 0, fetchedAt: "2026-12-18T01:00:00.000Z" };

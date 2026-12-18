@@ -443,6 +443,9 @@ model PostStats {
   reach  Int?
   saves  Int?
   clicks Int?
+  // Instagram only (a feed post; a Reel and LinkedIn give neither): visits to the profile from the post, and followers it brought.
+  profileVisits Int?
+  follows       Int?
 
   fetchedAt DateTime
   createdAt DateTime @default(now())

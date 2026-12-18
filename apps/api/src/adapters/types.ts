@@ -27,6 +27,9 @@ export interface AnalyticsResult {
   saves?: number;
   /** LinkedIn clicks. Instagram gives none per post, so it stays undefined. */
   clicks?: number;
+  /** Instagram only: profile visits from the post, and followers it brought. undefined when the post type or platform has none. */
+  profileVisits?: number;
+  follows?: number;
   fetchedAt: string;   // ISO timestamp
   /** What the platform would not give and why, one line each. Never stored; the probe script prints it. */
   notes?: string[];

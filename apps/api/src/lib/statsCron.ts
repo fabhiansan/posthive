@@ -97,7 +97,13 @@ export async function syncPostStats(now: number = Date.now()): Promise<{ ok: num
               clicks: stats.clicks ?? null,
               fetchedAt: new Date(stats.fetchedAt),
             };
-            await prisma.postStats.upsert({ where: { targetId: t.id }, create: { targetId: t.id, ...data }, update: data });
+            // Instagram's profile visits and follows are only asked for a post's first month and a Reel never has them: a run that
+            // did not get them leaves the stored ones alone (a new row has them empty: the column's default)
+            const profile = {
+              ...(stats.profileVisits !== undefined ? { profileVisits: stats.profileVisits } : {}),
+              ...(stats.follows !== undefined ? { follows: stats.follows } : {}),
+            };
+            await prisma.postStats.upsert({ where: { targetId: t.id }, create: { targetId: t.id, ...data, ...profile }, update: { ...data, ...profile } });
             ok++;
           } catch (e) {
             fail++;

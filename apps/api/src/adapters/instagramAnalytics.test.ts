@@ -14,6 +14,7 @@ let calls: Req[];
 let answer: (r: Req) => { status?: number; body: unknown };
 
 const account = () => ({ id: "a1", platform: "instagram", credentials: encrypt(JSON.stringify({ accessToken: "tok-secret-1234", userId: "IG1" })) }) as never;
+const SIX = "views,reach,likes,comments,shares,saved";
 const metric = (name: string, value: number) => ({ name, values: [{ value }] });
 const total = (name: string, value: number) => ({ name, total_value: { value } });
 
@@ -49,11 +50,15 @@ describe("the API version", () => {
 });
 
 describe("a post's numbers", () => {
-  it("asks for all six at once and keeps every one, saves included", async () => {
-    answer = () => ({ body: { data: [metric("views", 900), metric("reach", 700), metric("likes", 50), metric("comments", 4), metric("shares", 6), metric("saved", 12)] } });
+  it("asks for the six at once (and profile visits and follows in a second request) and keeps every one, saves included", async () => {
+    answer = (r) => ({ body: { data: r.params.metric === "profile_visits,follows"
+      ? [metric("profile_visits", 31), metric("follows", 5)]
+      : [metric("views", 900), metric("reach", 700), metric("likes", 50), metric("comments", 4), metric("shares", 6), metric("saved", 12)] } });
     const r = await instagramAdapter.getAnalytics!(account(), "M1");
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
     expect(calls[0]!.params.metric).toBe("views,reach,likes,comments,shares,saved");
+    expect(calls[1]!.params.metric).toBe("profile_visits,follows");
+    expect(r).toMatchObject({ profileVisits: 31, follows: 5 });
     expect(r).toMatchObject({ views: 900, reach: 700, likes: 50, replies: 4, reposts: 6, saves: 12 });
     expect(r.clicks).toBeUndefined(); // Instagram gives no clicks per post: never a 0
   });
@@ -69,12 +74,12 @@ describe("a post's numbers", () => {
 
   it("when one metric makes the whole request fail, the others are asked alone and the failing one is named in notes, not zeroed", async () => {
     answer = (r) => {
-      if (r.params.metric!.includes(",")) return { status: 400, body: { error: { message: "metric reach is not supported for this media" } } };
+      if (r.params.metric === SIX) return { status: 400, body: { error: { message: "metric reach is not supported for this media" } } };
       if (r.params.metric === "reach") return { status: 400, body: { error: { message: "reach not supported" } } };
-      return { body: { data: [metric(r.params.metric!, 5)] } };
+      return { body: { data: r.params.metric!.split(",").map((m) => metric(m, 5)) } }; // one row per metric asked
     };
     const { values, notes } = await readMediaMetrics("tok", "M1");
-    expect([...values.keys()].sort()).toEqual(["comments", "likes", "saved", "shares", "views"]);
+    expect([...values.keys()].sort()).toEqual(["comments", "follows", "likes", "profile_visits", "saved", "shares", "views"]);
     expect(values.has("reach")).toBe(false);
     expect(notes).toHaveLength(1);
     expect(notes[0]).toMatch(/^reach: /);
@@ -82,7 +87,7 @@ describe("a post's numbers", () => {
 
   it("a metric that only works with period=lifetime is retried that way", async () => {
     answer = (r) => {
-      if (r.params.metric!.includes(",")) return { status: 400, body: { error: { message: "x" } } };
+      if (r.params.metric === SIX) return { status: 400, body: { error: { message: "x" } } };
       if (r.params.metric === "saved" && !r.params.period) return { status: 400, body: { error: { message: "needs period" } } };
       return { body: { data: [metric(r.params.metric!, 3)] } };
     };
@@ -90,6 +95,44 @@ describe("a post's numbers", () => {
     expect(values.get("saved")).toBe(3);
     expect(notes).toEqual([]);
     expect(calls.some((c) => c.params.metric === "saved" && c.params.period === "lifetime")).toBe(true);
+  });
+
+  it("profile visits and follows are their own request, so a post type that lacks them (a Reel) keeps its six numbers", async () => {
+    answer = (r) => (r.params.metric === "views,reach,likes,comments,shares,saved"
+      ? { body: { data: [metric("views", 10), metric("reach", 8), metric("likes", 2), metric("comments", 0), metric("shares", 1), metric("saved", 0)] } }
+      : { status: 400, body: { error: { message: "metric follows is not supported for this media" } } });
+    const r = await instagramAdapter.getAnalytics!(account(), "M1");
+    expect(r).toMatchObject({ views: 10, reach: 8, saves: 0 });
+    expect(r.profileVisits).toBeUndefined(); // never a 0
+    expect(r.follows).toBeUndefined();
+  });
+
+  it("when the pair fails (a Reel) both stay empty after ONE request, the six keep their numbers, and the refusal is named in notes", async () => {
+    answer = (r) => {
+      const m = r.params.metric!;
+      if (m === "views,reach,likes,comments,shares,saved") return { body: { data: [metric("views", 1)] } };
+      return { status: 400, body: { error: { message: "follows not supported for this media" } } };
+    };
+    const { values, notes } = await readMediaMetrics("tok", "M1");
+    expect(values.get("views")).toBe(1);
+    expect(values.has("profile_visits")).toBe(false);
+    expect(values.has("follows")).toBe(false);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatch(/^profile_visits,follows: .*not supported/);
+    expect(calls.filter((c) => c.params.metric !== "views,reach,likes,comments,shares,saved")).toHaveLength(1); // no one-by-one retries
+  });
+
+  it("a real zero for follows stays 0", async () => {
+    answer = (r) => ({ body: { data: r.params.metric === "profile_visits,follows" ? [metric("profile_visits", 0), metric("follows", 0)] : [metric("views", 1)] } });
+    const r = await instagramAdapter.getAnalytics!(account(), "M1");
+    expect(r.profileVisits).toBe(0);
+    expect(r.follows).toBe(0);
+  });
+
+  it("when the six gave nothing the post is gone: the two extras are not even asked", async () => {
+    answer = () => ({ status: 400, body: { error: { message: "media not found" } } });
+    await readMediaMetrics("tok", "M1");
+    expect(calls.some((c) => c.params.metric === "profile_visits,follows" || c.params.metric === "follows")).toBe(false);
   });
 
   it("a post for which Meta gives nothing at all is an error, not a row of zeros", async () => {
@@ -101,6 +144,7 @@ describe("a post's numbers", () => {
     answer = (r) => (r.params.metric === "views" ? { body: { data: [metric("views", 77)] } } : { status: 400, body: { error: { message: `bad ${r.params.metric} tok-secret-1234` } } });
     const out = await probeMediaInsights(account(), "M1");
     expect(out.views).toEqual({ ok: true, value: 77 });
+    expect(Object.keys(out)).toEqual(expect.arrayContaining(["profile_visits", "follows"])); // the two this page shows are probed too
     expect(out.reach).toMatchObject({ ok: false });
     expect(JSON.stringify(out)).not.toContain("tok-secret-1234");
   });

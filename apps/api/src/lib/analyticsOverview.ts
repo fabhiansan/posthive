@@ -86,6 +86,17 @@ const previousMonth = (key: string): string => {
   return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
 };
 
+/** The months a person can pick: this one back to the first one with a published post (newest first, at most three years). */
+export function monthList(now: Date, firstPublishedAt: Date | null): Array<{ key: string; label: string }> {
+  const firstKey = firstPublishedAt ? wibKey(firstPublishedAt).slice(0, 7) : null;
+  const months: Array<{ key: string; label: string }> = [];
+  for (let key = wibKey(now).slice(0, 7); months.length < MAX_MONTHS; key = previousMonth(key)) {
+    months.push({ key, label: labelOf(key) });
+    if (!firstKey || key <= firstKey) break;
+  }
+  return months;
+}
+
 export interface Window {
   key: string;
   label: string;
@@ -139,19 +150,19 @@ export function changePct(current: number | null, previous: number | null): numb
   return Math.round(((current - previous) / previous) * 100);
 }
 
-const sum = (values: Array<number | null>): number | null => {
+export const sum = (values: Array<number | null>): number | null => {
   const given = values.filter((v): v is number => v !== null);
   return given.length ? given.reduce((a, b) => a + b, 0) : null;
 };
-const round1 = (n: number): number => Math.round(n * 10) / 10;
-const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+export const round1 = (n: number): number => Math.round(n * 10) / 10;
+export const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
 // ── Contents of a window ────────────────────────────────────────────────────
 
-const firstOut = (c: ContentRow): number => Math.min(...c.targets.map((t) => t.publishedAt.getTime()));
+export const firstOut = (c: ContentRow): number => Math.min(...c.targets.map((t) => t.publishedAt.getTime()));
 
 /** The contents whose FIRST channel went out inside the window, narrowed to the platforms asked for. */
-function contentsIn(rows: ContentRow[], win: Window, platforms: readonly AnalyticsPlatform[]): ContentRow[] {
+export function contentsIn<T extends ContentRow>(rows: T[], win: Window, platforms: readonly AnalyticsPlatform[]): T[] {
   return rows
     .filter((c) => c.targets.length > 0 && firstOut(c) >= win.from.getTime() && firstOut(c) < win.to.getTime())
     .filter((c) => c.targets.some((t) => platforms.includes(t.platform)));
@@ -300,19 +311,12 @@ export function buildOverview(input: OverviewInput) {
   const updating = addDays(utcDay(now), -2); // the last two whole days are still corrected by the platforms (up to 48 hours)
 
   const ranked = rankContents(current, platforms);
-  const firstKey = input.firstPublishedAt ? wibKey(input.firstPublishedAt).slice(0, 7) : null;
-  const thisMonth = wibKey(now).slice(0, 7);
-  const months: Array<{ key: string; label: string }> = [];
-  for (let key = thisMonth; months.length < MAX_MONTHS; key = previousMonth(key)) {
-    months.push({ key, label: labelOf(key) });
-    if (!firstKey || key <= firstKey) break;
-  }
 
   return {
     month: { key: win.key, label: win.label, running: win.running },
     platform: input.platform,
     compare: { label: cmp.label },
-    months,
+    months: monthList(now, input.firstPublishedAt),
     sync: { lastSyncedAt: input.lastSyncedAt ? input.lastSyncedAt.toISOString() : null, platforms: accountBanner(input.accounts, now) },
     cards: {
       views: { ...views, change: changePct(views.total, split((t) => t.views, previous).total) },

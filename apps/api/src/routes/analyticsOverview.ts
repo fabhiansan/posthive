@@ -1,33 +1,16 @@
 import type { FastifyInstance } from "fastify";
-import type { Account } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { getUser, getWorkspaceId, getWorkspaceRole, isContentRole, withAuth } from "../lib/auth/withAuth.js";
-import { adapters } from "../adapters/index.js";
 import { columnOfDay } from "../lib/analyticsDays.js";
-import { wibKey } from "../lib/dashboardData.js";
 import {
-  PUBLISHED_STATUSES, buildOverview, compareWindow, monthWindow, parseMonth,
-  type AnalyticsPlatform, type BannerAccount, type ContentRow, type DailyRow, type PlatformFilter,
+  buildOverview, compareWindow, monthWindow,
+  type AnalyticsPlatform, type BannerAccount, type ContentRow, type DailyRow,
 } from "../lib/analyticsOverview.js";
 import { contentOf } from "../lib/dashboardData.js";
+import { FORBIDDEN, JOB_LIMIT, PLATFORMS, inspectAccount, parseQuestion, publishedTarget } from "../lib/analyticsQuery.js";
 
-const PLATFORMS = ["instagram", "linkedin"] satisfies AnalyticsPlatform[];
-/** A safety cap, not a page: a month holds tens of contents. The page shows totals, so a workspace past this would show a cut month. */
-const JOB_LIMIT = 2000;
 /** Two months of days for at most a few accounts per platform. */
 const DAILY_LIMIT = 4000;
-
-const FORBIDDEN = { error: "Analytics is for the people who write and approve content.", code: "FORBIDDEN" } as const;
-
-/**
- * A channel that really went out, on an account whose numbers the sync can read. Never a personal LinkedIn profile: it would count as
- * published and stay "no data" forever.
- */
-const publishedTarget = (accountIds: string[]) => ({
-  status: { in: PUBLISHED_STATUSES },
-  platformPostId: { not: null },
-  accountId: { in: accountIds },
-});
 
 export async function analyticsOverviewRoutes(app: FastifyInstance): Promise<void> {
   // GET /analytics/overview?month=YYYY-MM&platform=all|instagram|linkedin — the Overview tab, read from what the sync stored
@@ -37,13 +20,10 @@ export async function analyticsOverviewRoutes(app: FastifyInstance): Promise<voi
     const workspaceId = getWorkspaceId(req);
     if (!isContentRole(await getWorkspaceRole(user.id, workspaceId))) return reply.status(403).send(FORBIDDEN);
 
-    const q = req.query as { month?: string; platform?: string };
     const now = new Date();
-    const month = q.month === undefined ? wibKey(now).slice(0, 7) : parseMonth(q.month);
-    if (!month) return reply.status(400).send({ error: "month must look like 2026-12.", code: "INVALID_MONTH" });
-    if (month > wibKey(now).slice(0, 7)) return reply.status(400).send({ error: "That month has not started yet.", code: "INVALID_MONTH" });
-    const platform = q.platform ?? "all";
-    if (platform !== "all" && !PLATFORMS.includes(platform as AnalyticsPlatform)) return reply.status(400).send({ error: "platform must be all, instagram or linkedin.", code: "INVALID_PLATFORM" });
+    const question = parseQuestion(req.query as { month?: string; platform?: string }, now);
+    if (!question.ok) return reply.status(400).send(question.body);
+    const { month, platform } = question;
 
     const win = monthWindow(month, now);
     const cmp = compareWindow(month, now);
@@ -51,7 +31,7 @@ export async function analyticsOverviewRoutes(app: FastifyInstance): Promise<voi
 
     // Credentials are read only to ask the adapter "can this account be read, and when must it be reconnected"; they never go in the answer.
     const accounts = await prisma.account.findMany({ where: accountFilter, select: { id: true, platform: true, expiresAt: true, credentials: true } });
-    const inspected = accounts.map((a) => inspect(a));
+    const inspected = accounts.map((a) => inspectAccount(a));
     const banner: BannerAccount[] = accounts.map((a, i) => ({ platform: a.platform as AnalyticsPlatform, expiresAt: inspected[i]!.reconnectBy ?? a.expiresAt, canRead: inspected[i]!.canRead }));
     const published = publishedTarget(accounts.filter((_, i) => inspected[i]!.canRead).map((a) => a.id));
 
@@ -92,20 +72,8 @@ export async function analyticsOverviewRoutes(app: FastifyInstance): Promise<voi
     const newest = [lastDaily._max.fetchedAt, lastPost._max.fetchedAt].filter((d): d is Date => d !== null).sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
 
     return reply.send(
-      buildOverview({ month, platform: platform as PlatformFilter, now, contents, daily: days, accounts: banner, lastSyncedAt: newest, firstPublishedAt: first._min.publishedAt }),
+      buildOverview({ month, platform, now, contents, daily: days, accounts: banner, lastSyncedAt: newest, firstPublishedAt: first._min.publishedAt }),
     );
   });
 }
 
-/**
- * What the adapter says about an account: can its statistics be read (a LinkedIn Company Page can, a personal profile cannot), and when
- * must the person reconnect it. An account whose credentials do not open is not "connected".
- */
-function inspect(account: Pick<Account, "platform" | "credentials">): { canRead: boolean; reconnectBy: Date | null } {
-  const adapter = adapters.find((a) => a.name === account.platform);
-  try {
-    return { canRead: adapter?.canReadAnalytics?.(account as Account) ?? true, reconnectBy: adapter?.reconnectBy?.(account as Account) ?? null };
-  } catch {
-    return { canRead: false, reconnectBy: null };
-  }
-}
