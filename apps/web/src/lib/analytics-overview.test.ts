@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  bannerItems, changeBadge, chartRows, dayLabel, formatCount, formatFollowers, formatRate, isEmptyOverview, overviewCsv, overviewCsvName, postsDelta, syncLine,
+  bannerItems, changeBadge, chartRows, currentMonth, dayLabel, formatCount, formatFollowers, formatRate, isEmptyOverview, overviewCsv, overviewCsvName, postsDelta, syncLine,
   type ApiOverview, type OverviewDay,
 } from "./analytics-overview";
 
@@ -52,6 +52,14 @@ describe("dates", () => {
   it("the sync line is in WIB, and says so when nothing was synced yet", () => {
     expect(syncLine("2026-12-14T19:00:00.000Z")).toBe("Last synced 15 Dec 2026, 02:00");
     expect(syncLine(null)).toBe("Not synced yet");
+  });
+});
+
+describe("the month we are in", () => {
+  it("is the WIB month, as the server names it", () => {
+    expect(currentMonth(new Date("2026-12-18T05:00:00Z"))).toEqual({ key: "2026-12", label: "Dec 2026" });
+    expect(currentMonth(new Date("2026-11-30T17:30:00Z"))).toEqual({ key: "2026-12", label: "Dec 2026" }); // 00:30 WIB on 1 Dec
+    expect(currentMonth(new Date("2026-11-30T16:59:00Z"))).toEqual({ key: "2026-11", label: "Nov 2026" });
   });
 });
 

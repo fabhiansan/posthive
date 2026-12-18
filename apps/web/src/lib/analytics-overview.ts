@@ -89,6 +89,14 @@ export function postsDelta(delta: number): Badge {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+/** The month we are in, WIB, named the way the server names its months ("Dec 2026"). */
+export function currentMonth(now: Date): { key: string; label: string } {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit" }).formatToParts(now);
+  const year = parts.find((p) => p.type === "year")?.value ?? "";
+  const month = parts.find((p) => p.type === "month")?.value ?? "01";
+  return { key: `${year}-${month}`, label: `${MONTHS[Number(month) - 1]} ${year}` };
+}
+
 /** "5 Nov" for 2026-11-05. */
 export function dayLabel(day: string): string {
   return `${Number(day.slice(8))} ${MONTHS[Number(day.slice(5, 7)) - 1]}`;

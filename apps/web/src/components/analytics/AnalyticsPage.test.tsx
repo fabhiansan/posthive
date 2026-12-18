@@ -4,11 +4,12 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import type { ApiOverview } from "@/lib/analytics-overview";
 
-const h = vi.hoisted(() => ({ apiFetch: vi.fn(), download: vi.fn(), role: "member", allGroups: true }));
+const h = vi.hoisted(() => ({ apiFetch: vi.fn(), download: vi.fn(), role: "member", allGroups: true, search: "" }));
 
 vi.mock("@/lib/csv", async (orig) => ({ ...(await orig<typeof import("@/lib/csv")>()), downloadCsv: h.download }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(h.search) }));
 vi.mock("@/lib/api", () => ({ apiFetch: h.apiFetch, assetUrl: (u: string) => u, API_BASE: "https://api.test" }));
-vi.mock("@/context/AuthContext", () => ({ useAuth: () => ({ user: { name: "Putri Anggraini", avatarUrl: null, role: h.role } }) }));
+vi.mock("@/context/AuthContext", () => ({ useAuth: () => ({ user: { id: "u1", name: "Putri Anggraini", avatarUrl: null, role: h.role } }) }));
 vi.mock("@/context/WorkspaceContext", () => ({ useWorkspace: () => ({ activeWorkspace: { id: "ws-1", role: h.role, allGroups: h.allGroups, approvalRequired: true }, loading: false }) }));
 vi.mock("@/components/notifications/NotificationBell", () => ({ NotificationBell: () => null }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
@@ -18,7 +19,7 @@ vi.mock("recharts", () => {
   return { ResponsiveContainer: Pass, LineChart: Pass, Line: () => null, XAxis: () => null, YAxis: () => null, CartesianGrid: () => null, Tooltip: () => null };
 });
 
-import { AnalyticsOverview } from "./AnalyticsOverview";
+import { AnalyticsPage } from "./AnalyticsPage";
 
 const content = (n: number, patch = {}) => ({ id: `p${n}`, title: `Content ${n}`, pillar: "Educational", category: "Tips / How To", format: "Carousel · 4 slides", channels: "Both" as const, engagement: 400 - n * 10, views: 5000 - n * 100, ...patch });
 
@@ -45,13 +46,13 @@ const overview = (patch: Partial<ApiOverview> = {}): ApiOverview => ({
 const ok = (o: ApiOverview) => h.apiFetch.mockResolvedValue(o);
 const card = (name: string) => screen.getByRole("article", { name });
 
-beforeEach(() => { h.apiFetch.mockReset(); h.download.mockReset(); h.role = "member"; h.allGroups = true; });
+beforeEach(() => { h.apiFetch.mockReset(); h.download.mockReset(); h.search = ""; window.history.replaceState(null, "", "/analytics"); h.role = "member"; h.allGroups = true; });
 afterEach(cleanup);
 
 describe("the page", () => {
   it("asks for this month and all platforms, then shows the five cards with their numbers", async () => {
     ok(overview());
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     expect(await screen.findByRole("heading", { name: "Analytics", level: 1 })).toBeTruthy();
     expect(h.apiFetch).toHaveBeenCalledWith("/analytics/overview?platform=all");
     expect(within(card("Total views")).getByText("33,610")).toBeTruthy();
@@ -65,7 +66,7 @@ describe("the page", () => {
 
   it("with both platforms the rate card says it is per platform and shows each; the number is not combined", async () => {
     ok(overview());
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     const rate = await waitFor(() => card("Engagement rate"));
     expect(within(rate).getByText("Per platform")).toBeTruthy();
     expect(rate.textContent).toContain("9.8%");
@@ -74,7 +75,7 @@ describe("the page", () => {
 
   it("a figure with nothing to compare with shows a dash, not a percent; a drop reads as down", async () => {
     ok(overview());
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     const followers = await waitFor(() => card("New followers"));
     expect(followers.textContent).toContain("–");
     expect(card("Total engagement").textContent).toContain("Down 8%");
@@ -84,20 +85,21 @@ describe("the page", () => {
 });
 
 describe("the tabs and the controls", () => {
-  it("Overview is the one open tab; the others are shown with Soon and cannot be opened; there is no Consistency tab", async () => {
+  it("Overview and Posts are the open tabs; the others are shown with Soon and cannot be opened; there is no Consistency tab", async () => {
     ok(overview());
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     await screen.findByRole("heading", { name: "Analytics", level: 1 });
     const tabs = screen.getByRole("tablist", { name: "Analytics sections" });
-    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "PostsSoon", "Pillar & formatSoon", "MirroringSoon", "AudienceSoon"]);
+    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "Posts", "Pillar & formatSoon", "MirroringSoon", "AudienceSoon"]);
     expect(within(tabs).getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
-    for (const name of [/Posts/, /Pillar/, /Mirroring/, /Audience/]) expect((within(tabs).getByRole("tab", { name }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(tabs).getByRole("tab", { name: "Posts" }) as HTMLButtonElement).disabled).toBe(false);
+    for (const name of [/Pillar/, /Mirroring/, /Audience/]) expect((within(tabs).getByRole("tab", { name }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByText(/consistency/i)).toBeNull();
   });
 
   it("has no Workspace or Marketer filter", async () => {
     ok(overview());
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     await screen.findByRole("heading", { name: "Analytics", level: 1 });
     expect(screen.queryByText(/Workspace:/)).toBeNull();
     expect(screen.queryByText(/Marketer/)).toBeNull();
@@ -106,7 +108,7 @@ describe("the tabs and the controls", () => {
   it("picking a platform asks again with it and the cards follow the answer; the month picker asks for that month", async () => {
     const user = userEvent.setup();
     ok(overview());
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     await screen.findByRole("heading", { name: "Analytics", level: 1 });
     h.apiFetch.mockResolvedValue(overview({
       platform: "linkedin",
@@ -129,7 +131,7 @@ describe("the export", () => {
   it("saves what is on the screen as lilt-analytics-<month>.csv", async () => {
     const user = userEvent.setup();
     ok(overview());
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     await user.click(await screen.findByRole("button", { name: "Export" }));
     expect(h.download).toHaveBeenCalledTimes(1);
     const [name, csv] = h.download.mock.calls[0] as [string, string];
@@ -141,7 +143,7 @@ describe("the export", () => {
   it("follows the filter: with LinkedIn picked the file is the LinkedIn answer", async () => {
     const user = userEvent.setup();
     ok(overview());
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     await screen.findByRole("article", { name: "Total views" });
     h.apiFetch.mockResolvedValue(overview({ platform: "linkedin", cards: { ...overview().cards, views: { total: 19090, byPlatform: { linkedin: 19090 }, change: 3 } } }));
     await user.click(screen.getByRole("radio", { name: /LinkedIn/ }));
@@ -152,12 +154,12 @@ describe("the export", () => {
 
   it("is off while there is nothing to save: loading, an error, or an empty month", async () => {
     h.apiFetch.mockReturnValue(new Promise(() => {}));
-    const first = render(<AnalyticsOverview />);
+    const first = render(<AnalyticsPage />);
     expect((screen.getByRole("button", { name: "Export" }) as HTMLButtonElement).disabled).toBe(true);
     first.unmount();
 
     h.apiFetch.mockRejectedValue(new Error("The server is not answering."));
-    const second = render(<AnalyticsOverview />);
+    const second = render(<AnalyticsPage />);
     await screen.findByText("We couldn't load your analytics");
     expect((screen.getByRole("button", { name: "Export" }) as HTMLButtonElement).disabled).toBe(true);
     second.unmount();
@@ -166,7 +168,7 @@ describe("the export", () => {
       cards: { ...overview().cards, views: { total: null, byPlatform: {}, change: null }, engagement: { total: null, byPlatform: {}, change: null }, followers: { total: null, byPlatform: {}, change: null }, posts: { total: 0, both: 0, one: 0, byPlatform: {}, delta: 0 } },
       daily: { days: [{ day: "2026-12-01", instagram: null, linkedin: null }], updatingFrom: null }, top: [], bottom: [],
     }));
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     await screen.findByText("No numbers for Dec 2026 yet");
     expect((screen.getByRole("button", { name: "Export" }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -174,7 +176,7 @@ describe("the export", () => {
   it("is off while new numbers load, so an old answer is never saved under the new filter", async () => {
     const user = userEvent.setup();
     ok(overview());
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     await screen.findByRole("article", { name: "Total views" });
     h.apiFetch.mockReturnValue(new Promise(() => {}));
     await user.click(screen.getByRole("radio", { name: /LinkedIn/ }));
@@ -186,7 +188,7 @@ describe("a request that fails", () => {
   it("never leaves the numbers of the old question under the new filter: only the error and Try again stay", async () => {
     const user = userEvent.setup();
     ok(overview());
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     await screen.findByRole("article", { name: "Total views" });
     h.apiFetch.mockRejectedValue(new Error("The server is not answering."));
     await user.click(screen.getByRole("radio", { name: /LinkedIn/ }));
@@ -197,11 +199,53 @@ describe("a request that fails", () => {
   });
 });
 
+describe("the platform switch", () => {
+  it("clicking the platform already picked keeps it, and never asks with an empty platform", async () => {
+    const user = userEvent.setup();
+    ok(overview());
+    render(<AnalyticsPage />);
+    await screen.findByRole("article", { name: "Total views" });
+    await user.click(screen.getByRole("radio", { name: "All platforms" }));
+    expect(screen.getByRole("radio", { name: "All platforms" }).getAttribute("aria-checked")).toBe("true");
+    for (const [url] of h.apiFetch.mock.calls) expect(url).toBe("/analytics/overview?platform=all");
+  });
+});
+
+describe("the period picker", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("before any answer it shows the month we are in, and cannot be opened (there is nothing to pick from yet)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-18T05:00:00Z"));
+    h.apiFetch.mockRejectedValue(new Error("Internal Server Error"));
+    render(<AnalyticsPage />);
+    await screen.findByText("We couldn't load your analytics");
+    const period = screen.getByRole("combobox", { name: "Period" }) as HTMLSelectElement;
+    expect(period.value).toBe("2026-12");
+    expect(period.selectedOptions[0]?.textContent).toBe("Dec 2026");
+    expect(period.disabled).toBe(true);
+  });
+
+  it("after a failed request the months it already knew stay, so the person can pick another one", async () => {
+    const user = userEvent.setup();
+    ok(overview());
+    render(<AnalyticsPage />);
+    await screen.findByRole("article", { name: "Total views" });
+    h.apiFetch.mockRejectedValue(new Error("Internal Server Error"));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Period" }), "2026-11");
+    await screen.findByText("We couldn't load your analytics");
+    const period = screen.getByRole("combobox", { name: "Period" }) as HTMLSelectElement;
+    expect(period.disabled).toBe(false);
+    expect(period.value).toBe("2026-11");
+    expect([...period.options].map((o) => o.value)).toEqual(["2026-12", "2026-11"]);
+  });
+});
+
 describe("while the new numbers load", () => {
   it("the old ones are dimmed and the period picker shows the month just chosen, not the old one", async () => {
     const user = userEvent.setup();
     ok(overview());
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     await screen.findByRole("article", { name: "Total views" });
     expect(screen.getByRole("article", { name: "Total views" }).closest("[aria-busy]")?.getAttribute("aria-busy")).toBe("false");
     h.apiFetch.mockReturnValue(new Promise(() => {}));
@@ -218,7 +262,7 @@ describe("answers that arrive late", () => {
     const user = userEvent.setup();
     let late: (o: ApiOverview) => void = () => {};
     h.apiFetch.mockImplementationOnce(() => Promise.resolve(overview())).mockImplementationOnce(() => new Promise<ApiOverview>((r) => { late = r; }));
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     await screen.findByRole("article", { name: "Total views" });
     await user.click(screen.getByRole("radio", { name: /Instagram/ })); // slow answer, still on its way
     h.apiFetch.mockResolvedValue(overview({ platform: "linkedin", cards: { ...overview().cards, views: { total: 777, byPlatform: { linkedin: 777 }, change: null } } }));
@@ -234,7 +278,7 @@ describe("answers that arrive late", () => {
 describe("the sync banner", () => {
   it("shows when it last synced and each platform; a platform that needs the person has a button to the connect trip", async () => {
     ok(overview());
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     const banner = await screen.findByRole("region", { name: "Data sync" });
     expect(banner.textContent).toContain("Last synced 15 Dec 2026, 02:00");
     expect(banner.textContent).toContain("Instagram connected");
@@ -246,7 +290,7 @@ describe("the sync banner", () => {
 
   it("a platform that is not connected has Connect, which goes to the Platform tab of Settings", async () => {
     ok(overview({ sync: { lastSyncedAt: null, platforms: [{ platform: "instagram", status: "connected", daysLeft: null, accounts: 1 }, { platform: "linkedin", status: "not_connected", daysLeft: null, accounts: 0 }] } }));
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     const banner = await screen.findByRole("region", { name: "Data sync" });
     expect(banner.textContent).toContain("Not synced yet");
     expect(within(banner).getByRole("link", { name: "Connect LinkedIn" }).getAttribute("href")).toBe("/settings?tab=platform");
@@ -255,7 +299,7 @@ describe("the sync banner", () => {
   it("someone who cannot manage accounts sees the state but no button", async () => {
     h.role = "member"; h.allGroups = false;
     ok(overview());
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     const banner = await screen.findByRole("region", { name: "Data sync" });
     expect(banner.textContent).toContain("LinkedIn · access expires in 6 days");
     expect(within(banner).queryByRole("link")).toBeNull();
@@ -265,7 +309,7 @@ describe("the sync banner", () => {
 describe("the lists", () => {
   it("Top and Bottom 5 link each content to its post in the Content List", async () => {
     ok(overview());
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     const top = await screen.findByRole("region", { name: "Top 5 contents" });
     const row = within(top).getByRole("link", { name: /Content 1/ });
     expect(row.getAttribute("href")).toBe("/jobs?open=p1");
@@ -277,7 +321,7 @@ describe("the lists", () => {
 
   it("with no Bottom list from the server (six contents or fewer) the section is not drawn", async () => {
     ok(overview({ bottom: [] }));
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     await screen.findByRole("region", { name: "Top 5 contents" });
     expect(screen.queryByRole("region", { name: "Bottom 5 contents" })).toBeNull();
   });
@@ -286,7 +330,7 @@ describe("the lists", () => {
 describe("the chart", () => {
   it("is described for a screen reader, and says the numbers are the whole account's, not the posts'", async () => {
     ok(overview());
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     const chart = await screen.findByRole("img", { name: /Daily views, Dec 2026, Instagram and LinkedIn/ });
     expect(chart).toBeTruthy();
     const section = screen.getByRole("region", { name: "Views per day" });
@@ -299,7 +343,7 @@ describe("the chart", () => {
   it("with one platform picked only that platform is in the legend", async () => {
     ok(overview({ platform: "instagram" }));
     const user = userEvent.setup();
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     await screen.findByRole("region", { name: "Views per day" });
     await user.click(screen.getByRole("radio", { name: /Instagram/ }));
     await waitFor(() => expect(screen.getByRole("region", { name: "Views per day" }).textContent).not.toContain("LinkedIn impressions"));
@@ -312,7 +356,7 @@ describe("what is not there", () => {
       cards: { ...overview().cards, views: { total: null, byPlatform: {}, change: null }, engagement: { total: null, byPlatform: {}, change: null }, followers: { total: null, byPlatform: {}, change: null }, posts: { total: 0, both: 0, one: 0, byPlatform: {}, delta: 0 } },
       daily: { days: [{ day: "2026-12-01", instagram: null, linkedin: null }], updatingFrom: null }, top: [], bottom: [],
     }));
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     expect(await screen.findByText("No numbers for Dec 2026 yet")).toBeTruthy();
     expect(screen.queryByRole("article", { name: "Total views" })).toBeNull();
     expect(screen.getByRole("region", { name: "Data sync" })).toBeTruthy(); // the banner stays: it is how the person finds out why
@@ -320,7 +364,7 @@ describe("what is not there", () => {
 
   it("posts that have no numbers yet are said so, above the cards", async () => {
     ok(overview({ noDataPosts: 2 }));
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     expect(await screen.findByText("2 posts have no numbers yet")).toBeTruthy();
     ok(overview({ noDataPosts: 1 }));
   });
@@ -328,7 +372,7 @@ describe("what is not there", () => {
   it("a failed request shows the reason with Try again, which asks again", async () => {
     const user = userEvent.setup();
     h.apiFetch.mockRejectedValueOnce(new Error("The server is not answering."));
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     expect(await screen.findByText("We couldn't load your analytics")).toBeTruthy();
     expect(screen.getByText(/The server is not answering/)).toBeTruthy();
     ok(overview());
@@ -339,7 +383,7 @@ describe("what is not there", () => {
 
   it("while the first answer is on its way there is a loading state, never zeroes", () => {
     h.apiFetch.mockReturnValue(new Promise(() => {}));
-    render(<AnalyticsOverview />);
+    render(<AnalyticsPage />);
     expect(screen.getByLabelText("Loading analytics")).toBeTruthy();
     expect(screen.queryByRole("article")).toBeNull();
   });

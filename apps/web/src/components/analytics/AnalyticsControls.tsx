@@ -1,5 +1,4 @@
 import { DownloadIcon } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -7,7 +6,9 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { PLATFORMS, PLATFORM_NAME, type PlatformFilter } from "@/lib/analytics-overview";
 import { PlatformDot } from "./PlatformDot";
 
-// The tabs the design draws. Only Overview exists yet: the others are shown so the page looks like the design, but cannot be opened.
+// The tabs the design draws. Overview and Posts exist; the others are shown so the page looks like the design, but cannot be opened.
+export type AnalyticsTab = "overview" | "posts";
+const OPEN: readonly string[] = ["overview", "posts"];
 const TABS = [
   { value: "overview", label: "Overview" },
   { value: "posts", label: "Posts" },
@@ -17,53 +18,62 @@ const TABS = [
 ] as const;
 
 type Props = {
+  tab: AnalyticsTab;
+  onTab: (tab: AnalyticsTab) => void;
   platform: PlatformFilter;
   onPlatform: (platform: PlatformFilter) => void;
   /** The month on screen, and the months that can be picked (newest first). */
   month: string;
   months: Array<{ key: string; label: string }>;
+  /** False until the server has said which months exist. */
+  canPickMonth: boolean;
   onMonth: (month: string) => void;
   /** Saves what is on the screen as a CSV. Without numbers on screen there is nothing to save. */
-  onExport: () => void;
+  onExport?: () => void;
   canExport: boolean;
 };
 
-/** The tab group, the platform switch and the period: the row under the page title. */
-export function AnalyticsControls({ platform, onPlatform, month, months, onMonth, onExport, canExport }: Props) {
+/**
+ * The tab group, the platform switch, the period and Export: one row under the page title, as in the design. When the row is too
+ * narrow, the controls move under the tabs as one group (Export stays next to the period) instead of squeezing the tabs.
+ * Every control is 44px high, as in the design.
+ */
+export function AnalyticsControls({ tab, onTab, platform, onPlatform, month, months, canPickMonth, onMonth, onExport, canExport }: Props) {
   return (
-    <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-      <Tabs value="overview" className="min-w-0">
-        <TabsList aria-label="Analytics sections" className="max-w-full overflow-x-auto">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <Tabs value={tab} onValueChange={(v) => OPEN.includes(v) && onTab(v as AnalyticsTab)} className="min-w-0 max-w-full">
+        {/* justify-start: a centred row that is too wide spills off the left, where it cannot be scrolled to */}
+        <TabsList aria-label="Analytics sections" className="h-11 max-w-full justify-start overflow-x-auto [scrollbar-width:none]">
           {TABS.map((t) => (
-            <TabsTrigger key={t.value} value={t.value} disabled={t.value !== "overview"} className="px-4 py-2">
+            <TabsTrigger key={t.value} value={t.value} disabled={!OPEN.includes(t.value)} className="shrink-0 self-stretch px-4">
               {t.label}
-              {t.value !== "overview" && <Badge variant="plain" className="px-1.5 py-0 type-body-sb-xxs">Soon</Badge>}
+              {!OPEN.includes(t.value) && <span className="type-body-sb-xxs text-neutral-500">Soon</span>}
             </TabsTrigger>
           ))}
         </TabsList>
       </Tabs>
 
       <div className="flex flex-wrap items-center gap-3">
-        <ToggleGroup type="single" variant="pill" value={platform} onValueChange={(v) => onPlatform(v as PlatformFilter)} aria-label="Platform" className="rounded-full border border-border bg-surface p-1">
-          <ToggleGroupItem value="all" size="lg">All platforms</ToggleGroupItem>
+        <ToggleGroup type="single" variant="pill" value={platform} onValueChange={(v) => v && onPlatform(v as PlatformFilter)} aria-label="Platform">
+          <ToggleGroupItem value="all" size="lg" className="py-1.25">All platforms</ToggleGroupItem>
           {PLATFORMS.map((p) => (
-            <ToggleGroupItem key={p} value={p} size="lg">
+            <ToggleGroupItem key={p} value={p} size="lg" className="py-1.25">
               <PlatformDot platform={p} />
               {PLATFORM_NAME[p]}
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
 
-        <label className="flex items-center gap-2 rounded-xl border border-border bg-surface pl-3 type-body-r-s text-muted">
+        <label className="flex h-11 items-center gap-1 rounded-xl border border-border bg-surface pl-3 type-body-r-s text-muted">
           Period:
-          <NativeSelect aria-label="Period" value={month} onChange={(e) => onMonth(e.target.value)} containerClassName="w-auto" className="rounded-l-none border-0 bg-transparent type-body-sb-s">
+          <NativeSelect aria-label="Period" value={month} disabled={!canPickMonth} onChange={(e) => onMonth(e.target.value)} containerClassName="w-auto" className="rounded-l-none border-0 bg-transparent pl-1 type-body-sb-s text-fg">
             {months.map((m) => (
               <option key={m.key} value={m.key}>{m.label}</option>
             ))}
           </NativeSelect>
         </label>
 
-        <Button variant="secondary" disabled={!canExport} onClick={onExport}>
+        <Button variant="olive" className="h-11" disabled={!canExport || !onExport} onClick={onExport}>
           <DownloadIcon />
           Export
         </Button>
