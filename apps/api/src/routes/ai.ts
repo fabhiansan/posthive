@@ -4,7 +4,7 @@ import { withAuth, getUser, getWorkspaceId, getWorkspaceRole } from "../lib/auth
 import { prisma } from "../lib/prisma.js";
 import { userLimit } from "../lib/userRateLimit.js";
 import { getAiConfig } from "../lib/ai/config.js";
-import { createDeepseekProvider } from "../lib/ai/provider.js";
+import { createAiProvider } from "../lib/ai/provider.js";
 import { generateSuggestions, generateTextSchema, mapAiError, requestProblem } from "../lib/ai/generateText.js";
 
 const ACTIONS = {
@@ -70,7 +70,7 @@ export async function aiRoutes(app: FastifyInstance) {
     const parsed = generateTextSchema.safeParse(req.body);
     if (!parsed.success) return reply.status(400).send({ error: requestProblem(parsed.error), code: "INVALID_REQUEST" });
 
-    const state = getAiConfig();
+    const state = getAiConfig(process.env, "generate_text");
     if (state.status === "disabled") {
       return reply.status(503).send({ error: "AI text generation is currently disabled.", code: "AI_DISABLED" });
     }
@@ -85,7 +85,7 @@ export async function aiRoutes(app: FastifyInstance) {
 
     try {
       const suggestions = await generateSuggestions(
-        createDeepseekProvider(state.config),
+        createAiProvider(state.config),
         parsed.data,
         workspace?.name ? { workspaceName: workspace.name } : null,
       );

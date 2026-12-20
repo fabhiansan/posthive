@@ -15,17 +15,43 @@ export interface AiTextProvider {
   complete(input: { system: string; user: string }): Promise<string>;
 }
 
+export interface AiProviderOptions {
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}
+
 export const AI_REQUEST_TIMEOUT_MS = 20_000;
 
-/** DeepSeek chat completions; the endpoint, key and model come from config. */
-export function createDeepseekProvider(config: AiConfig, opts: { fetchImpl?: typeof fetch; timeoutMs?: number } = {}): AiTextProvider {
+/** The base URL as the OpenAI-compatible chat completions endpoint (appended unless it is already there). */
+export function chatCompletionsUrl(base: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(base.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  const path = url.pathname.replace(/\/+$/, "");
+  url.pathname = path.endsWith("/chat/completions") ? path : `${path}/chat/completions`;
+  url.search = "";
+  url.hash = "";
+  return url.toString();
+}
+
+/** Any gateway that speaks OpenAI chat completions; base URL, key and model all come from config. */
+export function createOpenAiCompatibleProvider(
+  config: Pick<AiConfig, "baseUrl" | "apiKey" | "model">,
+  opts: AiProviderOptions = {},
+): AiTextProvider {
   return {
     async complete({ system, user }) {
+      const endpoint = chatCompletionsUrl(config.baseUrl);
+      if (!endpoint) throw new AiProviderError("unavailable");
       const doFetch = opts.fetchImpl ?? fetch;
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? AI_REQUEST_TIMEOUT_MS);
       try {
-        const res = await doFetch(config.endpoint, {
+        const res = await doFetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.apiKey}` },
           body: JSON.stringify({
@@ -58,4 +84,12 @@ export function createDeepseekProvider(config: AiConfig, opts: { fetchImpl?: typ
       }
     },
   };
+}
+
+/** The adapter for the config's protocol; a new protocol is one more case, features never change. */
+export function createAiProvider(config: AiConfig, opts: AiProviderOptions = {}): AiTextProvider {
+  switch (config.protocol) {
+    case "openai-compatible":
+      return createOpenAiCompatibleProvider(config, opts);
+  }
 }

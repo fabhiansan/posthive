@@ -48,14 +48,14 @@ afterAll(async () => {
   await app.close();
 });
 
-const ENV = { AI_GENERATION_ENABLED: "true", AI_PROVIDER: "deepseek", AI_API_BASE_URL: "https://api.example.test/v1", AI_API_KEY: "sk-secret-key", AI_MODEL: "model-x" };
+const ENV = { AI_GENERATION_ENABLED: "true", AI_PROTOCOL: "openai-compatible", AI_API_BASE_URL: "https://api.example.test/v1", AI_API_KEY: "sk-secret-key", AI_MODEL: "model-x" };
 const BODY = { prompt: "Write a headline", type: "headline", tone: "professional", length: "short" };
 const completion = (content: string) => new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 });
 const THREE = '{"suggestions":["One","Two","Three"]}';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 const setEnv = (env: Record<string, string>) => {
-  for (const k of Object.keys(ENV)) delete process.env[k];
+  for (const k of [...Object.keys(ENV), "AI_PROVIDER", "AI_MODEL_GENERATE_TEXT"]) delete process.env[k];
   Object.assign(process.env, env);
 };
 const post = (body: unknown = BODY) => app.inject({ method: "POST", url: "/ai/generate-text", payload: body as object });
@@ -135,8 +135,9 @@ describe("config states", () => {
   it.each([
     ["missing key", { AI_API_KEY: "" }],
     ["missing model", { AI_MODEL: "" }],
+    ["missing base url", { AI_API_BASE_URL: "" }],
     ["invalid base url", { AI_API_BASE_URL: "nope" }],
-    ["unsupported provider", { AI_PROVIDER: "other" }],["missing provider", { AI_PROVIDER: "" }],
+    ["unsupported protocol", { AI_PROTOCOL: "anthropic-messages" }],
   ])("enabled with %s: 503 AI_NOT_CONFIGURED, no provider call", async (_n, patch) => {
     setEnv({ ...ENV, ...patch });
     const res = await post();
@@ -144,17 +145,40 @@ describe("config states", () => {
     expect(res.json()).toEqual({ error: "AI text generation is not configured yet.", code: "AI_NOT_CONFIGURED" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
-  it("is ready with AI_PROVIDER=deepseek", async () => {
+  it.each([
+    ["no protocol (default)", {}],
+    ["legacy AI_PROTOCOL=deepseek", { AI_PROTOCOL: "deepseek" }],
+    ["legacy AI_PROVIDER=deepseek", { AI_PROVIDER: "deepseek" }],
+    ["arbitrary AI_PROVIDER label", { AI_PROVIDER: "whatever" }],
+  ])("is ready with %s", async (_n, patch) => {
+    const { AI_PROTOCOL: _p, ...rest } = ENV;
+    setEnv({ ...rest, ...patch });
     expect((await post()).statusCode).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 
-describe("endpoint", () => {
-  it("defaults to the DeepSeek base URL and honors AI_API_BASE_URL", async () => {
-    setEnv({ ...ENV, AI_API_BASE_URL: "" });
+describe("gateway and model are configuration only", () => {
+  const RUNCOMPUTER = { AI_API_BASE_URL: "https://api.runcomputer.id/v1", AI_MODEL: "qwen4-35b-a3b" };
+  it("calls an arbitrary OpenAI-compatible gateway with an arbitrary model id", async () => {
+    setEnv({ ...ENV, ...RUNCOMPUTER });
+    expect((await post()).statusCode).toBe(200);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://api.runcomputer.id/v1/chat/completions");
+    expect(JSON.parse(init.body).model).toBe("qwen4-35b-a3b");
+  });
+  it("AI_MODEL_GENERATE_TEXT overrides AI_MODEL; blank falls back; works without AI_MODEL", async () => {
+    setEnv({ ...ENV, ...RUNCOMPUTER, AI_MODEL_GENERATE_TEXT: "other-model" });
     await post();
-    expect(fetchMock.mock.calls[0][0]).toBe("https://api.deepseek.com/chat/completions");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe("other-model");
+
+    setEnv({ ...ENV, ...RUNCOMPUTER, AI_MODEL_GENERATE_TEXT: "  " });
+    await post();
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).model).toBe("qwen4-35b-a3b");
+
+    setEnv({ ...ENV, AI_MODEL: "", AI_MODEL_GENERATE_TEXT: "only-override" });
+    await post();
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body).model).toBe("only-override");
   });
 });
 
