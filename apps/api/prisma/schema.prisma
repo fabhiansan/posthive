@@ -422,10 +422,63 @@ model ContentSubmission {
   submittedAt       DateTime @default(now())
   reviewedByUserId  String?
   reviewedAt        DateTime?
+  // Feedback of a changes_requested decision (migration 20261219140000): what to revise ([] | [text_data] | [design] | [text_data, design], canonical order),
+  // the trimmed General Note, and the suggested title/caption ({ title?, text? }, only fields that differ from `content`). Set once, in the
+  // pending -> changes_requested update, then immutable (the guard trigger); [] / null for every other status and every legacy row. Account
+  // deletion erases `generalNote` with `note`.
+  revisionCategories String[] @default([])
+  generalNote       String?
+  textSuggestions   Json?
+  reviewTargets     ReviewSlideTarget[] @relation("SubmissionReviewTargets")
+  reviewComments    ReviewComment[]     @relation("SubmissionReviewComments")
 
   @@unique([postJobId, number])
   @@index([workspaceId, status])
   @@index([postJobId])
+}
+
+// Review comments, Phase 1 data foundation (docs/comments/02). A slide target is one reviewable visual unit of ONE submission, built from
+// the immutable snapshot by lib/reviewTargets.ts and created in the transaction that creates the submission. Immutable (triggers refuse
+// UPDATE; a direct DELETE is refused, only the cascade from the submission/post/workspace deletes). `sourceKey` is server-internal and is
+// never sent to a client. workspaceId/postJobId carry no FK (the submission owns both; a trigger checks they match it on insert).
+model ReviewSlideTarget {
+  id           String            @id @default(cuid())
+  workspaceId  String
+  postJobId    String
+  submissionId String
+  submission   ContentSubmission @relation("SubmissionReviewTargets", fields: [submissionId], references: [id], onDelete: Cascade)
+  position     Int // 1-based; order and display only, not the identity
+  sourceKey    String? // Canvas slideId captured at snapshot time when known; SERVER-INTERNAL, never in an API payload
+  kind         String // image | video | pdf_page (CHECK in the migration)
+  mediaUrl     String // the slide image / video file / the PDF (pdf_page)
+  posterUrl    String? // video poster when one exists
+  width        Int?
+  height       Int?
+  createdAt    DateTime          @default(now())
+  comment      ReviewComment?
+
+  @@unique([submissionId, position])
+  @@unique([id, submissionId]) // lets ReviewComment prove its target belongs to the same submission
+  @@index([workspaceId, postJobId])
+}
+
+// One-way, immutable Admin feedback on one target (written only by Reject, a later phase). One per target in Phase 1: no status, reply,
+// edit or anchor columns. The author id has no FK, like the other immutable rows.
+model ReviewComment {
+  id           String            @id @default(cuid())
+  workspaceId  String
+  submissionId String
+  submission   ContentSubmission @relation("SubmissionReviewComments", fields: [submissionId], references: [id], onDelete: Cascade)
+  targetId     String            @unique // one comment per slide target per cycle (Phase 1)
+  target       ReviewSlideTarget @relation(fields: [targetId, submissionId], references: [id, submissionId], onDelete: Cascade)
+  authorId     String // the Admin; no FK
+  body         String // trimmed, 1..2000 code points (CHECK in the migration)
+  categories   String[]          @default(["text_data", "design"]) // 1..2 of text_data|design, canonical order (CHECK in the migration); legacy rows and raw inserts default to both
+  createdAt    DateTime          @default(now())
+
+  @@unique([targetId, submissionId]) // Prisma needs the unique pair on the defining side of a one-to-one composite relation; implied by targetId @unique
+  @@index([submissionId])
+  @@index([workspaceId, createdAt])
 }
 
 // Cached engagement stats per PostJobTarget - synced every 6h by statsCron.

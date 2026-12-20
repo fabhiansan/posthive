@@ -2,7 +2,7 @@
 import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import { pdfPages } from "../lib/contentSubmission.js";
-import { approvedPublishSource, isCanvasPost, resolveTargetMedia, selectArtifactMedia, type ApprovedSubmission } from "./submissionMedia.js";
+import { approvedPublishSource, canvasInstanceOf, isCanvasJob, isCanvasPost, resolveTargetMedia, selectArtifactMedia, type ApprovedSubmission } from "./submissionMedia.js";
 
 const art = (platform: string, format: string, files: string[], slides = files.length) => ({ platform, format, slides, width: 1080, height: 1350, files });
 const IG = art("instagram", "png", ["/u/1.png", "/u/2.png", "/u/3.png"]);
@@ -373,6 +373,24 @@ describe("isCanvasPost", () => {
     expect(isCanvasPost({}, { canvasInstanceId: "ci1" })).toBe(true);
     expect(isCanvasPost({}, {}, { canvasInstanceId: "ci1" })).toBe(true);
     expect(isCanvasPost({ requiresApprovedSubmission: false }, { canvasInstanceId: "" }, { canvasInstanceId: null })).toBe(false);
+  });
+
+  it("a whitespace-only link (post or submission) is no link; a padded one is kept as is, so it can only fail closed", () => {
+    for (const blank of ["  ", "\t\n", " "]) {
+      expect(canvasInstanceOf({ canvasInstanceId: blank })).toBeNull();
+      expect(canvasInstanceOf({ canvasInstanceId: blank }, { canvasInstanceId: blank })).toBeNull();
+      expect(isCanvasPost({ requiresApprovedSubmission: false }, { canvasInstanceId: blank }, { canvasInstanceId: blank })).toBe(false);
+      expect(isCanvasJob({ content: JSON.stringify({ canvasInstanceId: blank }) })).toBe(false);
+    }
+    expect(canvasInstanceOf({ canvasInstanceId: " ci1 " })).toBe(" ci1 ");
+    expect(canvasInstanceOf({ canvasInstanceId: "  " }, { canvasInstanceId: "ci1" })).toBe("ci1");
+  });
+
+  it("a Studio-gated post with a whitespace-only link publishes nothing (fail closed), and so does a snapshot with a whitespace link", () => {
+    const gated = { ...job, requiresApprovedSubmission: true };
+    expect(approvedPublishSource({ job: gated, content: { canvasInstanceId: "  " }, submission: null })).toMatchObject({ ok: false });
+    expect(approvedPublishSource({ job: gated, content: { canvasInstanceId: "  " }, submission: sub({ canvasInstanceId: "  ", content: { text: "t", canvasInstanceId: "  " } }) })).toMatchObject({ ok: false });
+    expect(approvedPublishSource({ job: gated, content: { canvasInstanceId: "ci1" }, submission: sub({ canvasInstanceId: "ci1", content: { text: "t", canvasInstanceId: "  " } }) })).toMatchObject({ ok: false });
   });
 });
 

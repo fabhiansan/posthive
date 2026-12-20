@@ -13,6 +13,7 @@
     "db:generate": "prisma generate",
     "db:studio": "prisma studio",
     "db:seed-dev": "tsx scripts/seed-dev.ts",
+    "review:backfill-targets": "tsx src/scripts/backfill-review-targets.ts",
     "fig:measure": "tsx scripts/fig-measure.ts",
     "fig:f3-measure": "tsx scripts/fig-f3-measure.ts",
     "analytics:probe": "tsx scripts/analytics-probe.ts"

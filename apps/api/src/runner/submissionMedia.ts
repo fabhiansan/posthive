@@ -10,6 +10,7 @@
 import { ARTIFACT_PLATFORMS, submissionArtifactSchema, type SubmissionArtifact } from "../lib/contentSubmission.js";
 import type { PublishMedia } from "../adapters/types.js";
 import { MAX_PDF_SLIDES, slidesToPdf } from "../lib/jpegsToPdf.js";
+import { canvasInstanceIdOf } from "../lib/canvasInstanceId.js";
 
 export type { SubmissionArtifact };
 
@@ -76,8 +77,7 @@ export function selectArtifactMedia(artifacts: unknown, platform: string): Selec
 
 /** Path A is the Canvas link on the post or on its submission; a post that merely has images is Path B. */
 export function canvasInstanceOf(content: { canvasInstanceId?: unknown }, submission?: Pick<ApprovedSubmission, "canvasInstanceId"> | null): string | null {
-  if (typeof content.canvasInstanceId === "string" && content.canvasInstanceId) return content.canvasInstanceId;
-  return submission?.canvasInstanceId ?? null;
+  return canvasInstanceIdOf(content.canvasInstanceId) ?? canvasInstanceIdOf(submission?.canvasInstanceId);
 }
 
 /** What the public API and MCP answer when asked to approve a Canvas post: it is approved in the app's review only. */
@@ -145,9 +145,9 @@ export function approvedPublishSource(input: {
     if (typeof snapshot !== "object" || snapshot === null || Array.isArray(snapshot) || typeof (snapshot as { text?: unknown }).text !== "string") {
       return fail("The approved submission has no readable content; resubmit the design for review.");
     }
-    const live = nonEmpty(content.canvasInstanceId);
-    const stored = nonEmpty(submission.canvasInstanceId);
-    const inSnapshot = nonEmpty((snapshot as { canvasInstanceId?: unknown }).canvasInstanceId);
+    const live = canvasInstanceIdOf(content.canvasInstanceId);
+    const stored = canvasInstanceIdOf(submission.canvasInstanceId);
+    const inSnapshot = canvasInstanceIdOf((snapshot as { canvasInstanceId?: unknown }).canvasInstanceId);
     if (!live || !stored || !inSnapshot) return fail("The approved submission is not for this post's Canvas design; resubmit the design for review.");
     if (live !== stored || stored !== inSnapshot) return fail("The approved design is not the design this post uses; resubmit the design for review.");
     return { ok: true, pathA: true, content: snapshot as Record<string, unknown>, commentText: typeof submission.commentText === "string" ? submission.commentText : null, submissionId: submission.id };
