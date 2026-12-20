@@ -1,6 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import Anthropic from "@anthropic-ai/sdk";
-import { withAuth, getUser } from "../lib/auth/withAuth.js";
+import { withAuth, getUser, getWorkspaceId, getWorkspaceRole } from "../lib/auth/withAuth.js";
+import { prisma } from "../lib/prisma.js";
+import { userLimit } from "../lib/userRateLimit.js";
+import { getAiConfig } from "../lib/ai/config.js";
+import { createDeepseekProvider } from "../lib/ai/provider.js";
+import { generateSuggestions, generateTextSchema, mapAiError, requestProblem } from "../lib/ai/generateText.js";
 
 const ACTIONS = {
   fix_grammar:        "Fix any grammar, spelling, and punctuation errors in this social media caption. Do not use em dashes. Return only the corrected caption with no explanation.",
@@ -46,5 +51,49 @@ export async function aiRoutes(app: FastifyInstance) {
     if (result.type !== "text") return reply.status(500).send({ error: "Unexpected response" });
 
     return reply.send({ text: result.text.trim() });
+  });
+
+  // Canvas Studio "Generate text": stateless, three suggestions, nothing is stored or applied.
+  app.post("/ai/generate-text", { preHandler: [withAuth], config: userLimit(20) }, async (req, reply) => {
+    const userId = getUser(req).id;
+    let workspaceId: string | null = null;
+    try {
+      workspaceId = getWorkspaceId(req);
+    } catch {
+      /* the person has no workspace */
+    }
+    // Membership is re-checked here, not trusted from the header alone.
+    if (!workspaceId || !(await getWorkspaceRole(userId, workspaceId))) {
+      return reply.status(403).send({ error: "You don't have access to this workspace.", code: "WORKSPACE_FORBIDDEN" });
+    }
+
+    const parsed = generateTextSchema.safeParse(req.body);
+    if (!parsed.success) return reply.status(400).send({ error: requestProblem(parsed.error), code: "INVALID_REQUEST" });
+
+    const state = getAiConfig();
+    if (state.status === "disabled") {
+      return reply.status(503).send({ error: "AI text generation is currently disabled.", code: "AI_DISABLED" });
+    }
+    if (state.status === "not_configured") {
+      return reply.status(503).send({ error: "AI text generation is not configured yet.", code: "AI_NOT_CONFIGURED" });
+    }
+
+    // Brand context comes from the authorized workspace only, never from the request; optional, so a failure just drops it.
+    const workspace = await prisma.workspace
+      .findUnique({ where: { id: workspaceId }, select: { name: true } })
+      .catch(() => null);
+
+    try {
+      const suggestions = await generateSuggestions(
+        createDeepseekProvider(state.config),
+        parsed.data,
+        workspace?.name ? { workspaceName: workspace.name } : null,
+      );
+      return reply.send({ suggestions });
+    } catch (err) {
+      const mapped = mapAiError(err);
+      req.log.warn({ code: mapped.code }, "AI text generation failed"); // never the error object: it could carry provider text
+      return reply.status(mapped.status).send({ error: mapped.error, code: mapped.code });
+    }
   });
 }

@@ -2,8 +2,8 @@
 // Reopen in Studio from the revision page: the Comments tab (the Admin's feedback, read only, per slide) and Finish Editing
 // (save + attach, then back to the revision page; never a submit). The engine, the stage and the panels are stand-ins.
 import { useEffect } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { CanvasDocument } from "posthive-canvas";
 
@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   upload: vi.fn(),
   submit: vi.fn(),
   draw: vi.fn(),
+  generate: vi.fn(),
   toast: { error: vi.fn(), warning: vi.fn(), success: vi.fn() },
 }));
 
@@ -25,6 +26,7 @@ vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: str
 vi.mock("@/components/Toast", () => ({ useToast: () => h.toast }));
 vi.mock("@/lib/canvas", async (orig) => ({ ...(await orig<typeof import("@/lib/canvas")>()), editorFonts: () => ({}), ensureFonts: async () => {} }));
 vi.mock("@/lib/jobActions", async (orig) => ({ ...(await orig<typeof import("@/lib/jobActions")>()), fetchJob: h.fetchJob }));
+vi.mock("@/lib/aiGenerate", async (orig) => ({ ...(await orig<typeof import("@/lib/aiGenerate")>()), generateText: h.generate }));
 vi.mock("@/lib/review", async (orig) => ({ ...(await orig<typeof import("@/lib/review")>()), fetchSubmissionReview: h.review }));
 vi.mock("@/lib/submissions", () => ({ packSubmission: vi.fn(), reviewPlatforms: () => [], submissionRender: () => "png", submitContent: h.submit }));
 vi.mock("@/lib/designExport", () => ({
@@ -149,7 +151,7 @@ const expectNoCommentsTab = async () => {
   await waitFor(() => expect(h.fetchJob).toHaveBeenCalled());
   await new Promise((r) => setTimeout(r, 50)); // let the feedback settle
   expect(screen.queryByRole("tab", { name: "Comments" })).toBeNull();
-  expect(screen.getAllByRole("tab")).toHaveLength(2);
+  expect(screen.getAllByRole("tab")).toHaveLength(3); // Properties, Assistant, AI Generate
   expect(screen.queryByRole("button", { name: /Hide Comments|Show Comments/ })).toBeNull();
 };
 
@@ -174,7 +176,7 @@ describe("Comments tab", () => {
   it("sits beside Assistant, and Assistant still works", async () => {
     openRevision();
     await commentsTab();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Properties", "Assistant", "Comments"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Properties", "Assistant", "AI Generate", "Comments"]);
     await userEvent.click(screen.getByRole("tab", { name: "Assistant" }));
     expect(screen.getByText("assistant")).toBeTruthy();
   });
@@ -433,7 +435,7 @@ describe("Comments tab", () => {
   it("is absent and fetches nothing without a post", () => {
     open("");
     expect(screen.queryByRole("tab", { name: "Comments" })).toBeNull();
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getAllByRole("tab")).toHaveLength(3); // Properties, Assistant, AI Generate
     expect(h.fetchJob).not.toHaveBeenCalled();
     expect(h.review).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /Finish Editing/ })).toBeNull();
@@ -686,10 +688,10 @@ describe("Comments tab", () => {
         h.review.mockResolvedValue(spatialReview());
         openRevision();
         await waitOverlay();
-        expect(screen.getByRole("button", { name: "Properties, assistant and comments" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Properties, assistant, AI Generate and comments" })).toBeTruthy();
         expect(screen.queryByRole("dialog")).toBeNull();
         await userEvent.click(screen.getByRole("button", { name: "Pin 2 of 4 on Slide 1, Admin Ana: Pin two" }));
-        const dialog = await screen.findByRole("dialog", { name: "Properties, assistant and comments" });
+        const dialog = await screen.findByRole("dialog", { name: "Properties, assistant, AI Generate and comments" });
         expect(within(dialog).getByRole("tab", { name: "Comments" }).getAttribute("aria-selected")).toBe("true");
         const item = within(dialog).getByRole("button", { name: sidebarName("Pin 2, comment by Admin Ana: Pin two") });
         expect(item.getAttribute("aria-pressed")).toBe("true");
@@ -768,5 +770,113 @@ describe("Finish Editing", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(h.attach).toHaveBeenCalled());
     expect(h.push).not.toHaveBeenCalled();
+  });
+});
+
+describe("AI Generate", () => {
+  // The real engine with a stage that can select a layer and lists the text it draws; every edit runs through the editor's own history.
+  let real!: typeof import("posthive-canvas");
+  let aiEngine!: CanvasEngine;
+  beforeAll(async () => {
+    real = await vi.importActual<typeof import("posthive-canvas")>("posthive-canvas");
+    function SelectStage({ doc: d, onSelect }: { doc: CanvasDocument; onSelect(id: string | null): void }) {
+      return (
+        <div>
+          <button onClick={() => onSelect("t1")}>select title</button>
+          <button onClick={() => onSelect("p1")}>select protected</button>
+          <button onClick={() => onSelect(null)}>select none</button>
+          <ul data-testid="stage-texts">{d.nodes.map((n) => (n.type === "text" ? <li key={n.id}>{n.text}</li> : null))}</ul>
+        </div>
+      );
+    }
+    aiEngine = { ...real, CanvasStage: SelectStage } as unknown as CanvasEngine;
+  });
+  beforeEach(() => h.generate.mockReset().mockResolvedValue([{ id: "s1", text: "One" }, { id: "s2", text: "Two" }, { id: "s3", text: "Three" }]));
+
+  const openAi = (search = "", slides = 1) => {
+    h.search = new URLSearchParams(search);
+    const d = real.createDocument();
+    const withTitle = real.addNode(d, { ...real.createText(d), id: "t1", name: "Title", text: "Old title", permission: "text" });
+    const document = real.addNode(withTitle, { ...real.createText(d), id: "p1", name: "Legal", text: "Protected", permission: "protected" });
+    const ids = ["sa", "sb"].slice(0, slides);
+    const overrides = { schemaVersion: 2, format: slides > 1 ? "carousel" : "single", slides, fields: ids.map(() => []), slideIds: ids };
+    const inst = { ...instance, document, manifest: { schemaVersion: 1, fields: [{ nodeId: "t1", kind: "text" }] }, overrides } as unknown as React.ComponentProps<typeof InstanceEditor>["instance"];
+    return render(<InstanceEditor engine={aiEngine} instance={inst} />);
+  };
+  const texts = () => within(screen.getByTestId("stage-texts")).getAllByRole("listitem").map((li) => li.textContent);
+  const cards = () => within(screen.getByRole("region", { name: "Suggestions" }));
+  const undo = () => fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+  const redo = () => fireEvent.keyDown(document.body, { key: "z", ctrlKey: true, shiftKey: true });
+  async function generate(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("tab", { name: "AI Generate" }));
+    await user.type(screen.getByLabelText("What should it say?"), "Spring");
+    await user.click(screen.getByRole("button", { name: "Generate text" }));
+    await screen.findByText("3 suggestions");
+  }
+
+  it("a selected text layer: sends its words and the slide's other text, applies only its text, and undo/redo are one step", async () => {
+    const user = userEvent.setup();
+    openAi();
+    await user.click(screen.getByText("select title"));
+    await generate(user);
+    expect(h.generate).toHaveBeenCalledWith({
+      prompt: "Spring", type: "headline", tone: "professional", length: "short",
+      context: { selectedLayer: { id: "t1", type: "text", text: "Old title" }, slide: { id: "sa", texts: ["Protected"] }, designTitle: "Spring" },
+    });
+    await user.click(screen.getByText("select none")); // the suggestions stay with the layer they were written for
+    await user.click(within(cards().getByText("Option 1").closest("li")!).getByRole("button", { name: "Apply to layer" }));
+    expect(texts()).toEqual(["One", "Protected"]);
+    expect(h.toast.success).toHaveBeenCalledWith("Title updated");
+    undo();
+    expect(texts()).toEqual(["Old title", "Protected"]); // one step back
+    redo();
+    expect(texts()).toEqual(["One", "Protected"]);
+  });
+
+  it("no selection, or a layer Marketing cannot select: adds a text layer, as one undo step", async () => {
+    const user = userEvent.setup();
+    openAi();
+    await user.click(screen.getByText("select protected")); // refused by the editor: nothing is selected
+    await generate(user);
+    expect(h.generate.mock.calls[0][0].context.selectedLayer).toBeUndefined();
+    await user.click(within(cards().getByText("Option 2").closest("li")!).getByRole("button", { name: "Add as text layer" }));
+    expect(texts()).toEqual(["Old title", "Protected", "Two"]);
+    expect(h.toast.success).toHaveBeenCalledWith("Text layer added");
+    undo();
+    expect(texts()).toEqual(["Old title", "Protected"]);
+    redo();
+    expect(texts()).toEqual(["Old title", "Protected", "Two"]);
+  });
+
+  it("a layer on another slide cannot be applied to; Add as text layer goes on the slide on screen", async () => {
+    const user = userEvent.setup();
+    openAi("", 2);
+    await user.click(screen.getByText("select title"));
+    await generate(user);
+    await user.click(screen.getByRole("button", { name: "go 2" }));
+    expect(screen.getByText(/is on another slide/)).toBeTruthy();
+    for (const b of screen.getAllByRole("button", { name: "Apply to layer" })) expect((b as HTMLButtonElement).disabled).toBe(true);
+    await user.click(within(cards().getByText("Option 3").closest("li")!).getByRole("button", { name: "Add as text layer" }));
+    expect(texts()).toEqual(["Old title", "Protected", "Three"]); // slide 2 now has the added layer
+    await user.click(screen.getByRole("button", { name: "go 1" }));
+    expect(texts()).toEqual(["Old title", "Protected"]);
+    expect((screen.getAllByRole("button", { name: "Apply to layer" })[0] as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("sends the post's platform and caption when the post loads, and nothing when it does not", async () => {
+    const user = userEvent.setup();
+    h.fetchJob.mockResolvedValue(job({ content: JSON.stringify({ text: "Launch caption" }), targets: [{ account: { platform: "linkedin" } }] }));
+    openAi("post=p1");
+    await waitFor(() => expect(h.fetchJob).toHaveBeenCalled());
+    await act(async () => {});
+    await generate(user);
+    expect(h.generate.mock.calls[0][0].context.post).toEqual({ platform: "linkedin", caption: "Launch caption" });
+    cleanup();
+    h.generate.mockClear();
+    h.fetchJob.mockRejectedValue(new Error("down"));
+    openAi("post=p1");
+    await act(async () => {});
+    await generate(userEvent.setup());
+    expect(h.generate.mock.calls[0][0].context.post).toBeUndefined();
   });
 });

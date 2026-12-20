@@ -10,6 +10,7 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/s
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/cn";
 import { AiChatPanel } from "./AiChatPanel";
+import { AiGeneratePanel, useAiGenerateSession, type AiEditorBridge } from "./AiGeneratePanel";
 
 interface CanvasShellProps {
   title: string;
@@ -37,6 +38,8 @@ interface CanvasShellProps {
   properties: React.ReactNode;
   /** The Comments tab beside Assistant (the Admin's feedback on a post); no tab when left out. */
   comments?: React.ReactNode;
+  /** What the AI Generate tab reads from and writes to the open design. Without it the tab can generate but not place text. */
+  aiGenerate?: AiEditorBridge;
   /** Controlled right-panel tab (optional: the shell owns the state when omitted). */
   panel?: string;
   onPanelChange?(value: string): void;
@@ -86,7 +89,7 @@ function revealTab(row: HTMLElement, tabEl: HTMLElement) {
   else if (box.right > rowBox.right - pad) row.scrollLeft += box.right - rowBox.right + pad;
 }
 
-function RightPanelContent({ tab, onTabChange, comments, properties }: { tab: string; onTabChange(value: string): void; comments?: React.ReactNode; properties: React.ReactNode }) {
+function RightPanelContent({ tab, onTabChange, comments, properties, aiPanel }: { tab: string; onTabChange(value: string): void; comments?: React.ReactNode; properties: React.ReactNode; aiPanel: React.ReactNode }) {
   const rowRef = useRef<HTMLDivElement>(null);
   // Focus already reveals its tab; remember it so the active-tab effect below does not scroll twice for automatic activation.
   const focusRevealed = useRef<HTMLElement | null>(null);
@@ -122,6 +125,9 @@ function RightPanelContent({ tab, onTabChange, comments, properties }: { tab: st
           <TabsTrigger value="assistant" className="shrink-0">
             <SparklesIcon /> Assistant
           </TabsTrigger>
+          <TabsTrigger value="ai" className="shrink-0">
+            <SparklesIcon /> AI Generate
+          </TabsTrigger>
           {comments && (
             <TabsTrigger value="comments" className="shrink-0">
               <MessageSquareIcon /> Comments
@@ -137,6 +143,10 @@ function RightPanelContent({ tab, onTabChange, comments, properties }: { tab: st
       <TabsContent value="assistant" forceMount className="flex min-h-0 flex-col data-[state=inactive]:hidden">
         <AiChatPanel />
       </TabsContent>
+      {/* Mounted too, and its state lives in the shell, so a half-written prompt and the suggestions survive tab and sheet changes. */}
+      <TabsContent value="ai" forceMount className="flex min-h-0 flex-col data-[state=inactive]:hidden">
+        {aiPanel}
+      </TabsContent>
       {comments && (
         <TabsContent value="comments" className="flex min-h-0 min-w-0 flex-col overflow-y-auto overflow-x-hidden">
           {comments}
@@ -150,8 +160,9 @@ function RightPanelContent({ tab, onTabChange, comments, properties }: { tab: st
  * The standalone Canvas layout: no dashboard sidebar. Layers and the right panel sit beside the
  * editor on large screens and open as sheets below that.
  */
-export function CanvasShell({ title, onRename, nameMaxLength, status, banner, onBeforeLeave, backHref = "/canvas", backLabel = "Back to canvas", toolbar, actions, layers, properties, comments, panel, onPanelChange, openRightPanelSignal = 0, propertiesSignal = 0, footer, children }: CanvasShellProps) {
+export function CanvasShell({ title, onRename, nameMaxLength, status, banner, onBeforeLeave, backHref = "/canvas", backLabel = "Back to canvas", toolbar, actions, layers, properties, comments, aiGenerate, panel, onPanelChange, openRightPanelSignal = 0, propertiesSignal = 0, footer, children }: CanvasShellProps) {
   const router = useRouter();
+  const aiSession = useAiGenerateSession();
   const [innerTab, setInnerTab] = useState("properties");
   const [rightOpen, setRightOpen] = useState(false);
   const tab = panel ?? innerTab;
@@ -172,8 +183,8 @@ export function CanvasShell({ title, onRename, nameMaxLength, status, banner, on
   }, [openRightPanelSignal]);
 
   // The right panel is rendered twice (beside the editor, and inside the narrow-screen sheet), both from one tab state.
-  const rightPanel = <RightPanelContent tab={tab} onTabChange={setTab} comments={comments} properties={properties} />;
-  const rightPanelTitle = comments ? "Properties, assistant and comments" : "Properties and assistant";
+  const rightPanel = <RightPanelContent tab={tab} onTabChange={setTab} comments={comments} properties={properties} aiPanel={<AiGeneratePanel session={aiSession} bridge={aiGenerate} />} />;
+  const rightPanelTitle = comments ? "Properties, assistant, AI Generate and comments" : "Properties, assistant and AI Generate";
 
   return (
     <div className="theme-dashboard flex h-dvh flex-col bg-background">

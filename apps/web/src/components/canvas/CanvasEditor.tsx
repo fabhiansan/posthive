@@ -11,6 +11,8 @@ import { useCapabilities } from "@/lib/capabilities";
 import { STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, canvasProblem, deleteSlideAt, designDeck, documentFonts, editorFonts, ensureFonts, getDesign, isCanvasDeck, loadAsset, moveSlideBy, saveDesign, storedArt, uploadCanvasAsset, type CanvasDeck } from "@/lib/canvas";
 import { figRestore } from "@/lib/figRestore";
 import type { CanvasEngine, LoadedDesign } from "./useCanvasBootstrap";
+import { aiTargetCheck, buildAiCapture } from "@/lib/aiGenerate";
+import type { AiEditorBridge } from "./AiGeneratePanel";
 import { CanvasShell } from "./CanvasShell";
 import { ExportMenu } from "./ExportMenu";
 import { Inspector } from "./Inspector";
@@ -54,7 +56,7 @@ export const slugOf = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}
  * browser only; everything runtime is taken from it, never imported. Mount it once per design (key it by id).
  */
 export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngine; design?: LoadedDesign; backHref?: string }) {
-  const { CanvasStage, createDocument, createShape, createText, createImage, addNode, updateNode, removeNode, moveNode, nodeById, canAdd, cleanName, textRoom, editableLayers, groupBounds, moveSubtree, reorderSubtree, LIMITS } = engine;
+  const { CanvasStage, createDocument, createShape, createText, createImage, addNode, updateNode, removeNode, moveNode, nodeById, canAdd, cleanName, cleanText, textRoom, editableLayers, groupBounds, moveSubtree, reorderSubtree, LIMITS } = engine;
   const { createHistory, commit, seal, undo, redo, canUndo, canRedo, ExportError } = engine;
   const toast = useToast();
   // The paint capability of this tab's first /health answer: it never flips mid-session, so the editor keeps
@@ -243,6 +245,31 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
     setSelection(node.id);
   };
 
+  // ── AI Generate: what the tab reads and writes (always the live deck, never a copy) ──
+  const slideId = deck.slideIds[active];
+  const aiBridge: AiEditorBridge = {
+    capture: () => buildAiCapture({ slideId, nodes: doc.nodes, selectedId, designTitle: name }),
+    checkTarget: (t) => aiTargetCheck(t, { slideId, node: nodeById(doc, t.layerId ?? null), editable: true }),
+    onApplyToLayer: (t, text) => {
+      const check = aiTargetCheck(t, { slideId, node: nodeById(doc, t.layerId ?? null), editable: true });
+      if (!check.valid || !t.layerId) return { ok: false, message: check.reason ?? "This layer can't be changed." };
+      const clean = cleanText(text);
+      if (clean.length > textRoom(doc, t.layerId)) return { ok: false, message: "This design has reached its text limit." };
+      patch(t.layerId, { text: clean }, null); // one undo step; the selection is left as it is
+      return { ok: true };
+    },
+    onAddTextLayer: (_t, text) => {
+      const clean = cleanText(text);
+      const node = createText(doc);
+      const why = canAdd(doc, { ...node, text: clean });
+      if (why) return { ok: false, message: why };
+      // Added empty, then filled: updateNode sizes the box to the text, all in the same undo step.
+      edit((d) => updateNode(addNode(d, { ...node, text: "" }), node.id, { text: clean }));
+      setSelection(node.id);
+      return { ok: true };
+    },
+  };
+
   const remove = useCallback(() => {
     if (!selectedId) return;
     edit((d) => removeNode(d, selectedId));
@@ -348,6 +375,7 @@ export function CanvasEditor({ engine, design, backHref }: { engine: CanvasEngin
         ) : undefined}
         onBeforeLeave={design ? beforeLeave : undefined}
         propertiesSignal={textSignal}
+        aiGenerate={aiBridge}
         toolbar={
           <Toolbar
             onAdd={(type) => add(type === "text" ? createText(doc) : createShape(doc, type))}

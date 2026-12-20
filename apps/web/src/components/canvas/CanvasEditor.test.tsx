@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   raster: vi.fn(),
   draw: vi.fn(),
   exported: undefined as Promise<Blob[]> | undefined,
+  ai: null as null | import("./AiGeneratePanel").AiEditorBridge,
 }));
 
 vi.mock("@/components/Toast", () => ({ useToast: () => ({ warning: () => {}, error: () => {}, success: () => {} }) }));
@@ -25,8 +26,9 @@ vi.mock("./useAutosave", () => ({
 }));
 // Everything around the stage is out of scope here; the shell only passes its children through.
 vi.mock("./CanvasShell", () => ({
-  CanvasShell: ({ children, footer, backHref, backLabel, onBeforeLeave }: { children: React.ReactNode; footer?: React.ReactNode; backHref?: string; backLabel?: string; onBeforeLeave?: () => Promise<boolean> }) => (
+  CanvasShell: ({ children, footer, backHref, backLabel, onBeforeLeave, aiGenerate }: { children: React.ReactNode; footer?: React.ReactNode; backHref?: string; backLabel?: string; onBeforeLeave?: () => Promise<boolean>; aiGenerate?: import("./AiGeneratePanel").AiEditorBridge }) => (
     <>
+      {void (h.ai = aiGenerate ?? null)}
       <button data-testid="back" data-href={backHref ?? ""} data-label={backLabel ?? ""} onClick={() => { void onBeforeLeave?.(); }} />
       {children}
       {footer}
@@ -241,5 +243,72 @@ describe("CanvasEditor, Figma import unload guard", () => {
     seed("d1", "imp-1");
     render(<CanvasEditor engine={engine} design={loaded(doc(100))} backHref="/templates/upload" />);
     expect(guard().dataset.active).toBe("false");
+  });
+});
+
+describe("CanvasEditor, AI Generate", () => {
+  // The real engine, with only the stage faked: the text goes through the same updateNode / history the editor always uses.
+  let real!: typeof import("posthive-canvas");
+  let aiEngine!: CanvasEngine;
+  beforeEach(async () => {
+    real = await vi.importActual<typeof import("posthive-canvas")>("posthive-canvas");
+    aiEngine = { ...real, CanvasStage: (engine as unknown as { CanvasStage: never }).CanvasStage } as unknown as CanvasEngine;
+  });
+  const withTitle = () => {
+    const d = real.createDocument();
+    return real.addNode(d, { ...real.createText(d), id: "t1", name: "Title", text: "Old title" });
+  };
+  const nodes = () => (h.autosave!.value as { slides: CanvasDocument[] }).slides[0].nodes as Array<{ id: string; text?: string; height: number }>;
+  const target = (patch: Record<string, unknown> = {}) => ({ ...h.ai!.capture().target, mode: "layer" as const, layerId: "t1", layerType: "text", layerName: "Title", ...patch });
+  const undo = () => fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+  const redo = () => fireEvent.keyDown(document.body, { key: "z", ctrlKey: true, shiftKey: true });
+
+  it("hands the AI tab the slide, the design name and the other text, and nothing else", () => {
+    render(<CanvasEditor engine={aiEngine} design={loaded(withTitle())} />);
+    const { target: t, context } = h.ai!.capture();
+    expect(t).toEqual({ mode: "new", slideId: "slide-1" });
+    expect(context).toEqual({ slide: { id: "slide-1", texts: ["Old title"] }, designTitle: "Imported" });
+  });
+
+  it("Apply to layer changes only the text, as one undo step", () => {
+    render(<CanvasEditor engine={aiEngine} design={loaded(withTitle())} />);
+    const before = nodes()[0];
+    let result: unknown;
+    act(() => { result = h.ai!.onApplyToLayer(target(), "A new headline"); });
+    expect(result).toEqual({ ok: true });
+    expect(nodes()).toHaveLength(1);
+    expect(nodes()[0]).toEqual({ ...before, text: "A new headline" });
+    act(() => undo());
+    expect(nodes()[0].text).toBe("Old title"); // one step back, not two
+    act(() => redo());
+    expect(nodes()[0].text).toBe("A new headline");
+  });
+
+  it("Add as text layer puts one sized text layer on the active slide, as one undo step", () => {
+    render(<CanvasEditor engine={aiEngine} design={loaded(withTitle())} />);
+    let result: unknown;
+    act(() => { result = h.ai!.onAddTextLayer({ mode: "new", slideId: "slide-1" }, "Line one\nLine two"); });
+    expect(result).toEqual({ ok: true });
+    expect(nodes()).toHaveLength(2);
+    expect(nodes()[1].text).toBe("Line one\nLine two");
+    expect(nodes()[1].height).toBeGreaterThan(nodes()[0].height); // two lines are taller than one
+    act(() => undo());
+    expect(nodes()).toHaveLength(1);
+    act(() => redo());
+    expect(nodes()).toHaveLength(2);
+  });
+
+  it("refuses a layer that was deleted, is not text, or is on another slide, and changes nothing", () => {
+    render(<CanvasEditor engine={aiEngine} design={loaded(withTitle())} />);
+    const before = h.autosave!.value;
+    expect(h.ai!.checkTarget(target())).toEqual({ valid: true });
+    expect(h.ai!.checkTarget(target({ layerId: "gone" })).valid).toBe(false);
+    expect(h.ai!.checkTarget(target({ slideId: "slide-9" })).reason).toMatch(/another slide/);
+    for (const bad of [target({ layerId: "gone" }), target({ slideId: "slide-9" })]) {
+      let result: { ok: boolean } | undefined;
+      act(() => { result = h.ai!.onApplyToLayer(bad, "Nope"); });
+      expect(result!.ok).toBe(false);
+    }
+    expect(h.autosave!.value).toBe(before); // no history entry
   });
 });

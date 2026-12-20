@@ -103,25 +103,25 @@ describe("the Comments tab", () => {
   it("sits beside Assistant in the right panel and in the narrow-screen sheet, and Assistant is unchanged", async () => {
     shell({ comments: <p>admin feedback</p> });
     const desktop = screen.getAllByRole("tab").map((t) => t.textContent?.trim());
-    expect(desktop).toEqual(["Properties", "Assistant", "Comments"]);
+    expect(desktop).toEqual(["Properties", "Assistant", "AI Generate", "Comments"]);
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Comments" }), { button: 0 });
     expect(screen.getByText("admin feedback")).toBeTruthy();
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Assistant" }), { button: 0 });
     expect(screen.getByText("assistant")).toBeTruthy();
     expect(screen.queryByText("admin feedback")).toBeNull();
     // the sheet renders the same panel when it opens
-    await userEvent.click(screen.getByRole("button", { name: "Properties, assistant and comments" }));
-    expect(within(screen.getByRole("dialog", { name: "Properties, assistant and comments" })).getByRole("tab", { name: "Comments" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Properties, assistant, AI Generate and comments" }));
+    expect(within(screen.getByRole("dialog", { name: "Properties, assistant, AI Generate and comments" })).getByRole("tab", { name: "Comments" })).toBeTruthy();
   });
 
   it("keeps the trigger and sheet title unchanged when there are no comments, and includes comments when present", () => {
     shell();
-    expect(screen.getByRole("button", { name: "Properties and assistant" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Properties, assistant and comments" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Properties, assistant and AI Generate" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Properties, assistant, AI Generate and comments" })).toBeNull();
     cleanup();
     shell({ comments: <p>admin feedback</p> });
-    const trigger = screen.getByRole("button", { name: "Properties, assistant and comments" });
-    expect(trigger.getAttribute("title")).toBe("Properties, assistant and comments");
+    const trigger = screen.getByRole("button", { name: "Properties, assistant, AI Generate and comments" });
+    expect(trigger.getAttribute("title")).toBe("Properties, assistant, AI Generate and comments");
   });
 
   it("scrolls the active Comments tab into view when the panel changes (pin selection), not only on focus", () => {
@@ -157,7 +157,7 @@ describe("the Comments tab", () => {
         addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
       } as MediaQueryList);
       rerender(<CanvasShell {...props} openRightPanelSignal={3} />);
-      const dialog = screen.getByRole("dialog", { name: "Properties, assistant and comments" });
+      const dialog = screen.getByRole("dialog", { name: "Properties, assistant, AI Generate and comments" });
       expect(within(dialog).getByRole("tab", { name: "Comments" }).getAttribute("aria-selected")).toBe("true");
     } finally {
       media.mockRestore();
@@ -212,6 +212,30 @@ describe("the Comments tab", () => {
 
   it("has no tab when there is nothing to show", () => {
     shell();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Properties", "Assistant"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Properties", "Assistant", "AI Generate"]);
+  });
+});
+
+describe("the AI Generate tab", () => {
+  it("opens on Properties, and its panel keeps what was typed when the tab is left and the narrow sheet opens", async () => {
+    shell();
+    expect(screen.getByRole("tab", { name: "Properties" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "AI Generate" }), { button: 0 });
+    const field = screen.getByLabelText("What should it say?") as HTMLTextAreaElement;
+    await userEvent.type(field, "Spring sale");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Properties" }), { button: 0 });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "AI Generate" }), { button: 0 });
+    expect((screen.getByLabelText("What should it say?") as HTMLTextAreaElement).value).toBe("Spring sale");
+    // the sheet renders the panel a second time from the same session
+    await userEvent.click(screen.getByRole("button", { name: "Properties, assistant and AI Generate" }));
+    const dialog = screen.getByRole("dialog", { name: "Properties, assistant and AI Generate" });
+    expect(within(dialog).getByRole("tab", { name: "AI Generate" })).toBeTruthy();
+    expect((within(dialog).getByLabelText("What should it say?") as HTMLTextAreaElement).value).toBe("Spring sale");
+  });
+
+  it("with no editor behind it, can write a prompt but has nothing to apply to", () => {
+    shell();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "AI Generate" }), { button: 0 });
+    expect((screen.getByRole("button", { name: /Generate text/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

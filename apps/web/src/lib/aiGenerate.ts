@@ -1,0 +1,203 @@
+import { apiFetch } from "@/lib/api";
+
+// AI Generate Text (Canvas Studio): the browser only talks to the Posthive API. The server adds the workspace's brand context
+// itself, so nothing about the brand, the role or the plan is sent from here.
+
+export const PROMPT_MAX = 300;
+/** At most this many other text layers of the slide, each cut to CONTEXT_TEXT_MAX characters. */
+export const OTHER_TEXTS_MAX = 20;
+export const CONTEXT_TEXT_MAX = 2000;
+
+export const AI_TYPES = [
+  { value: "headline", label: "Headline" },
+  { value: "caption", label: "Caption" },
+  { value: "cta", label: "CTA" },
+  { value: "hashtags", label: "Hashtags" },
+] as const;
+export const AI_TONES = [
+  { value: "professional", label: "Professional" },
+  { value: "friendly", label: "Friendly" },
+  { value: "casual", label: "Casual" },
+  { value: "persuasive", label: "Persuasive" },
+] as const;
+export const AI_LENGTHS = [
+  { value: "short", label: "Short" },
+  { value: "medium", label: "Medium" },
+  { value: "long", label: "Long" },
+] as const;
+
+export type AiType = (typeof AI_TYPES)[number]["value"];
+export type AiTone = (typeof AI_TONES)[number]["value"];
+export type AiLength = (typeof AI_LENGTHS)[number]["value"];
+
+export interface AiContext {
+  selectedLayer?: { id: string; type: string; text?: string };
+  slide?: { id: string; texts: string[] };
+  designTitle?: string;
+  post?: { platform?: string; caption?: string; campaign?: string };
+}
+
+export interface AiGenerateRequest {
+  prompt: string;
+  type: AiType;
+  tone: AiTone;
+  length: AiLength;
+  context?: AiContext;
+}
+
+export interface AiSuggestion {
+  id: string;
+  text: string;
+}
+
+/**
+ * Where the suggestions were meant to go, fixed the moment Generate was clicked. Later selection or slide changes never edit it:
+ * a "layer" suggestion belongs to that layer on that slide for good, and is only valid while it is still there.
+ */
+export interface AiTarget {
+  mode: "layer" | "new";
+  slideId: string;
+  layerId?: string;
+  layerType?: string;
+  layerName?: string;
+  layerText?: string;
+}
+
+export interface AiCapture {
+  target: AiTarget;
+  context: AiContext;
+}
+
+/** What an editor tells the panel after Apply / Add as text layer. */
+export type AiApplyResult = { ok: true; message?: string } | { ok: false; message: string };
+export interface AiTargetCheck {
+  valid: boolean;
+  reason?: string;
+}
+
+// ── Context ─────────────────────────────────────────────────────────────────
+
+/** The few fields of a layer the AI context needs (a Canvas node satisfies it). */
+export interface AiNodeLike {
+  id: string;
+  type: string;
+  name: string;
+  text?: string;
+  visible?: boolean;
+}
+
+/** Cuts to `max` UTF-16 units without leaving half an emoji at the end. */
+export function clip(raw: string, max: number): string {
+  const s = raw.trim();
+  if (s.length <= max) return s;
+  const last = s.charCodeAt(max - 1);
+  return s.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max).trim();
+}
+
+export interface AiCaptureInput {
+  slideId: string;
+  /** The layers of the active slide as the person sees them. */
+  nodes: readonly AiNodeLike[];
+  selectedId: string | null;
+  designTitle?: string;
+  post?: { platform?: string; caption?: string; campaign?: string };
+}
+
+/**
+ * The focused context of one Generate click: the selected layer (its text only when it is a text layer), the OTHER visible text of
+ * the same slide (bounded), the design title and the post's own words. A missing piece is left out; no document, image, fill, role
+ * or brand data is ever included.
+ */
+export function buildAiCapture({ slideId, nodes, selectedId, designTitle, post }: AiCaptureInput): AiCapture {
+  const selected = selectedId ? nodes.find((n) => n.id === selectedId) : undefined;
+  const isText = selected?.type === "text";
+  const context: AiContext = {};
+  if (selected) {
+    const text = isText && typeof selected.text === "string" ? clip(selected.text, CONTEXT_TEXT_MAX) : "";
+    context.selectedLayer = { id: clip(selected.id, 64), type: selected.type, ...(text ? { text } : {}) };
+  }
+  const texts: string[] = [];
+  for (const n of nodes) {
+    if (texts.length >= OTHER_TEXTS_MAX) break;
+    if (n.id === selected?.id || n.type !== "text" || n.visible === false || typeof n.text !== "string") continue;
+    const t = clip(n.text, CONTEXT_TEXT_MAX);
+    if (t) texts.push(t);
+  }
+  context.slide = { id: clip(slideId, 64), texts };
+  const title = designTitle ? clip(designTitle, 200) : "";
+  if (title) context.designTitle = title;
+  const p = {
+    platform: post?.platform ? clip(post.platform, 120) : "",
+    caption: post?.caption ? clip(post.caption, CONTEXT_TEXT_MAX) : "",
+    campaign: post?.campaign ? clip(post.campaign, 200) : "",
+  };
+  const kept = Object.entries(p).filter(([, v]) => v);
+  if (kept.length) context.post = Object.fromEntries(kept);
+
+  const target: AiTarget =
+    selected && isText
+      ? { mode: "layer", slideId, layerId: selected.id, layerType: "text", layerName: selected.name, layerText: typeof selected.text === "string" ? selected.text : "" }
+      : { mode: "new", slideId, ...(selected ? { layerId: selected.id, layerType: selected.type, layerName: selected.name } : {}) };
+  return { target, context };
+}
+
+/**
+ * Whether a "layer" target can still be applied to (a "new" target always can), with the reason when not. `node` is the layer with
+ * the target's id on the slide that is on screen now, `editable` whether this person may change it.
+ */
+export function aiTargetCheck(target: AiTarget, current: { slideId: string; node: AiNodeLike | undefined; editable: boolean }): AiTargetCheck {
+  if (target.mode !== "layer") return { valid: true };
+  const name = target.layerName ? `"${target.layerName}"` : "The layer";
+  const reason =
+    current.slideId !== target.slideId ? `${name} is on another slide. Go back to that slide to apply this suggestion to it.`
+    : !current.node ? `${name} was deleted, so there is nothing to replace.`
+    : current.node.type !== "text" ? `${name} is no longer a text layer.`
+    : !current.editable ? `You can't change ${name} any more.`
+    : null;
+  return reason ? { valid: false, reason } : { valid: true };
+}
+
+// ── API ─────────────────────────────────────────────────────────────────────
+
+const MESSAGES: Record<string, string> = {
+  AI_DISABLED: "AI text generation is switched off for now.",
+  AI_NOT_CONFIGURED: "AI text generation isn't set up yet. Ask an admin to finish the setup.",
+  AI_TIMEOUT: "The AI service didn't respond in time. Try again in a moment.",
+  AI_RATE_LIMITED: "You've sent a lot of requests. Wait a moment, then try again.",
+  AI_PROVIDER_UNAVAILABLE: "The AI service isn't available right now. Try again in a few minutes.",
+  AI_INVALID_RESPONSE: "The AI service sent back something we couldn't use. Try again.",
+  AI_EMPTY_RESULT: "The AI service didn't return any text. Try rewording your prompt.",
+  INVALID_REQUEST: "The request wasn't valid. Check your prompt and try again.",
+  WORKSPACE_FORBIDDEN: "You don't have access to AI generation in this workspace.",
+  AI_GENERATION_FAILED: "Something went wrong while generating text. Try again.",
+};
+const GENERIC = "Something went wrong while generating text. Try again.";
+
+/** A short sentence safe to show for any failure of the request: never a stack, a status line or a provider's words. */
+export function aiErrorMessage(err: unknown): string {
+  const e = err as { status?: unknown; data?: { code?: unknown; error?: unknown }; code?: unknown } | null;
+  const code = typeof e?.data?.code === "string" ? e.data.code : typeof e?.code === "string" ? e.code : null;
+  if (code && MESSAGES[code]) return MESSAGES[code];
+  const status = typeof e?.status === "number" ? e.status : null;
+  if (status === null) return "Couldn't reach the server. Check your connection and try again.";
+  if (status === 401) return "Your session has ended. Sign in again to use AI Generate.";
+  if (status === 403) return MESSAGES.WORKSPACE_FORBIDDEN;
+  if (status === 429) return MESSAGES.AI_RATE_LIMITED;
+  // An unknown code: the server's own sentence when it is a short one, else the generic line.
+  const safe = e?.data?.error;
+  return typeof safe === "string" && safe.trim() && safe.length <= 200 ? safe.trim() : GENERIC;
+}
+
+/** Calls the Posthive API; always resolves to exactly three non-empty suggestions or throws. */
+export async function generateText(request: AiGenerateRequest): Promise<AiSuggestion[]> {
+  const res = await apiFetch<{ suggestions?: unknown }>("/ai/generate-text", { method: "POST", body: JSON.stringify(request) });
+  const list = Array.isArray(res?.suggestions) ? res.suggestions : [];
+  const out = list
+    .map((s, i) => {
+      const x = s as { id?: unknown; text?: unknown } | null;
+      return typeof x?.text === "string" && x.text.trim() ? { id: typeof x.id === "string" && x.id ? x.id : `suggestion-${i + 1}`, text: x.text } : null;
+    })
+    .filter((s): s is AiSuggestion => s !== null);
+  if (out.length !== 3) throw Object.assign(new Error("Invalid AI response"), { code: "AI_INVALID_RESPONSE" });
+  return out;
+}

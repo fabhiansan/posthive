@@ -27,11 +27,13 @@ import {
 } from "@/lib/canvas";
 import { attachDesignExport, designExportOf, discardDesignFile, formatFromMime, notifyDesignExportSaved, previewPlan, slideHash, uploadDesignFile, type DesignExportFile } from "@/lib/designExport";
 import { fetchJob } from "@/lib/jobActions";
-import { SENT_FOR_APPROVAL } from "@/lib/post-editor";
+import { SENT_FOR_APPROVAL, parseContent } from "@/lib/post-editor";
+import { aiTargetCheck, buildAiCapture, type AiTarget } from "@/lib/aiGenerate";
 import { packExport, type ExportChoice } from "@/lib/exportFiles";
 import type { CanvasEngine, LoadedImages } from "./useCanvasBootstrap";
 import { download, isTyping, slugOf } from "./CanvasEditor";
 import { packSubmission, reviewPlatforms, submissionRender, submitContent, type SubmissionArtifact } from "@/lib/submissions";
+import type { AiEditorBridge } from "./AiGeneratePanel";
 import { CanvasShell } from "./CanvasShell";
 import { ExportDialog } from "./ExportDialog";
 import { ExportMenu } from "./ExportMenu";
@@ -64,7 +66,7 @@ type Deck = InstanceOverrides;
  * slide; the bottom navigator switches it. Mount it once per design (key it by id).
  */
 export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasEngine; instance: InstanceDetail & LoadedImages; backHref?: string }) {
-  const { CanvasStage, applyOverrides, setOverride, clearOverride, sameOverrides, nodeById, textRoom, cleanName, createHistory, commit, seal, undo, redo, canUndo, canRedo, ExportError, LIMITS, newNodeId, createText, createImage, canAdd, updateNode } = engine;
+  const { CanvasStage, applyOverrides, setOverride, clearOverride, sameOverrides, nodeById, textRoom, cleanName, cleanText, createHistory, commit, seal, undo, redo, canUndo, canRedo, ExportError, LIMITS, newNodeId, createText, createImage, canAdd, updateNode } = engine;
   const toast = useToast();
   const router = useRouter();
   // The compose draft that opened this design (Path A): Save exports and attaches there. Opened from /canvas, there is none.
@@ -93,6 +95,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   const [saveDone, setSaveDone] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [platforms, setPlatforms] = useState<string[]>([]);
+  const [postCaption, setPostCaption] = useState("");
   const [textSignal, setTextSignal] = useState(0);
   const [leaving, setLeaving] = useState<((leave: boolean) => void) | null>(null);
   const stage = useRef<CanvasStageHandle>(null);
@@ -125,7 +128,11 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
     if (!postId) return;
     let live = true;
     fetchJob(postId).then(
-      (job) => live && setPlatforms(job.targets.map((t) => t.account?.platform).filter((p): p is string => Boolean(p))),
+      (job) => {
+        if (!live) return;
+        setPlatforms(job.targets.map((t) => t.account?.platform).filter((p): p is string => Boolean(p)));
+        setPostCaption(parseContent(job.content).text ?? "");
+      },
       () => {},
     );
     return () => {
@@ -278,6 +285,36 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
     setAdded((cur) => [...cur, node]);
     setSelection(node.id);
     setTextSignal((n) => n + 1); // the new text is ready to type over
+  };
+
+  // ── AI Generate: what the tab reads and writes (always the live slide, never a copy) ──
+  const slideId = slideIds[at];
+  const aiCurrent = (t: AiTarget) => {
+    const node = nodeById(effective, t.layerId ?? null);
+    return { slideId, node, editable: !!node && (isAdded(node.id) || selectable.has(node.id) || movable.has(node.id)) };
+  };
+  const aiBridge: AiEditorBridge = {
+    capture: () => buildAiCapture({ slideId, nodes: effective.nodes, selectedId, designTitle: name, post: { platform: platforms.join(", "), caption: postCaption } }),
+    checkTarget: (t) => aiTargetCheck(t, aiCurrent(t)),
+    onApplyToLayer: (t, text) => {
+      const check = aiTargetCheck(t, aiCurrent(t));
+      if (!check.valid || !t.layerId) return { ok: false, message: check.reason ?? "This layer can't be changed." };
+      const clean = cleanText(text);
+      if (clean.length > textRoom(effective, t.layerId)) return { ok: false, message: "This design has reached its text limit." };
+      patchLayer(t.layerId, { text: clean }); // one undo step, wherever the layer lives; the selection is left as it is
+      return { ok: true };
+    },
+    onAddTextLayer: (_t, text) => {
+      const clean = cleanText(text);
+      const node = createText(effective);
+      const problem = canAdd(effective, { ...node, text: clean });
+      if (problem) return { ok: false, message: problem };
+      // Sized by the engine for this text (updateNode), then added as one undo step; Properties is not brought forward.
+      const sized = updateNode({ ...effective, nodes: [...effective.nodes, { ...node, text: "" }] }, node.id, { text: clean }).nodes.find((n) => n.id === node.id) ?? node;
+      setAdded((cur) => [...cur, sized]);
+      setSelection(node.id);
+      return { ok: true };
+    },
   };
 
   /** Adds an imported PNG or SVG as a layer of the person's own: uploaded and decoded first, so it never shows as a grey box. */
@@ -602,6 +639,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
         banner={needsBanner(autosave.info.state) ? <SaveBanner state={autosave.info.state} message={autosave.info.message} onReload={autosave.reload} onRetry={autosave.retry} /> : undefined}
         onBeforeLeave={beforeLeave}
         propertiesSignal={textSignal}
+        aiGenerate={aiBridge}
         panel={panel}
         onPanelChange={setPanel}
         openRightPanelSignal={openRightPanelSignal}
