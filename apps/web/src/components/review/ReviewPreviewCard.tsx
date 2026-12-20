@@ -3,13 +3,13 @@
 import { useState } from "react";
 import { PlatformIcon } from "@/components/PlatformIcon";
 import { PlatformPreview, PLATFORM_LIMIT, countGraphemes, type Account, type UploadedImage } from "@/components/PlatformPreview";
-import { SlideStage } from "@/components/review/SlideStage";
-import { SlideStrip } from "@/components/review/SlideStrip";
+import { SpatialReviewViewer } from "@/components/review/SpatialReviewViewer";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { assetUrl } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { previewMeta, slideCaption, type ReviewPage, type ReviewSlide } from "@/lib/review";
+import { previewMeta, slideCaption, type ReviewCommentItem, type ReviewPage, type ReviewSlide } from "@/lib/review";
 
 export type PreviewTab = "design" | "platform";
 
@@ -17,14 +17,24 @@ export type PreviewTab = "design" | "platform";
 export const platformMedia = (slides: readonly ReviewSlide[]): UploadedImage[] =>
   slides.filter((s) => s.kind !== "pdf_page").map((s) => ({ url: s.mediaUrl, previewUrl: assetUrl(s.mediaUrl), name: `media-${s.position}`, isVideo: s.kind === "video" }));
 
-/** The preview container: Design preview (the screenshot's view) and the preserved Platform preview, one selected slide for both. */
-export function ReviewPreviewCard({ page, slides, selectedId, onSelect, tab, onTab }: {
+/** The preview container: Design preview (the spatial review surface) and the preserved Platform preview, one selected slide for both. */
+export function ReviewPreviewCard({
+  page, slides, selectedId, onSelect, tab, onTab, comments, selectedCommentId, onSelectComment, placing, onTogglePlacing, onPlace, placementDisabled, onImageError,
+}: {
   page: ReviewPage;
   slides: ReviewSlide[];
   selectedId: string | null;
   onSelect: (targetId: string) => void;
   tab: PreviewTab;
   onTab: (tab: PreviewTab) => void;
+  comments: readonly ReviewCommentItem[];
+  selectedCommentId: string | null;
+  onSelectComment: (commentId: string) => void;
+  placing: boolean;
+  onTogglePlacing: () => void;
+  onPlace: (targetId: string, anchorX: number, anchorY: number) => void;
+  placementDisabled: boolean;
+  onImageError?: () => void;
 }) {
   const selected = slides.find((s) => s.targetId === selectedId) ?? null;
   const meta = previewMeta(page);
@@ -50,15 +60,50 @@ export function ReviewPreviewCard({ page, slides, selectedId, onSelect, tab, onT
         </div>
 
         <TabsContent value="design" className="flex flex-col gap-4">
-          <div className="flex h-[26rem] items-center justify-center lg:h-[34rem]">
-            {selected ? (
-              <SlideStage key={selected.targetId} slide={selected} total={slides.length} />
-            ) : (
+          {selected ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2 gap-x-3">
+                {selected.kind === "image" ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      aria-pressed={placing}
+                      disabled={placementDisabled}
+                      onClick={onTogglePlacing}
+                      className="focus-visible:ring-neutral-950 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+                    >
+                      {placing ? "Cancel pin placement" : "Add Design Comment"}
+                    </Button>
+                    <p role={placing ? "status" : undefined} aria-live={placing ? "polite" : undefined} className="type-body-r-xs text-muted">
+                      {placing ? "Click the image, or use arrow keys and Enter to place a pin. Esc cancels." : "Add a pinned comment at a point on the design image."}
+                    </p>
+                  </>
+                ) : (
+                  <p className="type-body-r-xs text-muted">Pins can be added to image designs only.</p>
+                )}
+              </div>
+              <div className="flex h-[26rem] items-center justify-center lg:h-[34rem]">
+                <SpatialReviewViewer
+                  slides={slides}
+                  selectedId={selected.targetId}
+                  onSelect={onSelect}
+                  comments={comments}
+                  selectedCommentId={selectedCommentId}
+                  onSelectComment={onSelectComment}
+                  placing={placing && selected.kind === "image"}
+                  onPlace={onPlace}
+                  onImageError={onImageError}
+                />
+              </div>
+              {caption && <p className="type-body-r-xs text-muted">{caption}</p>}
+            </>
+          ) : (
+            <div className="flex h-[26rem] items-center justify-center lg:h-[34rem]">
               <p className="type-body-r-s text-muted">No slide media was sent with this submission.</p>
-            )}
-          </div>
-          {selected && <SlideStrip slides={slides} selectedId={selected.targetId} onSelect={onSelect} />}
-          {caption && <p className="type-body-r-xs text-muted">{caption}</p>}
+            </div>
+          )}
         </TabsContent>
 
         <TabsContent value="platform" className="space-y-3">

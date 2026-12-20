@@ -2,9 +2,9 @@
 // Marketing's Revision page (docs/comments/reference): what it shows for Path A and Path B, where its buttons go, the one call each makes,
 // and that only Submit for Review sends the post back to the Admin.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReviewPage as ReviewPageData } from "@/lib/review";
+import type { ReviewComment, ReviewPage as ReviewPageData } from "@/lib/review";
 
 const h = vi.hoisted(() => ({
   apiFetch: vi.fn(),
@@ -81,6 +81,11 @@ beforeEach(() => {
   h.apiFetch.mockReset();
   h.push.mockReset();
   Object.values(h.toast).forEach((f) => f.mockReset());
+  const box = { left: 0, top: 0, width: 400, height: 400, right: 400, bottom: 400, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+  const zero = { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.hasAttribute("data-spatial-stage") || this.hasAttribute("data-spatial-overlay") ? box : zero;
+  });
   current = job();
   jobAnswer = () => current;
   reviewAnswer = () => review();
@@ -93,7 +98,10 @@ beforeEach(() => {
     throw new Error(`unexpected ${method} ${path}`);
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const open = async () => {
   render(<RevisionPage jobId="p1" />);
@@ -181,7 +189,8 @@ describe("Revision page: Path A (Studio)", () => {
     expect(within(card()).getByText("Slide 1")).toBeTruthy();
     expect(within(card()).getByRole("list", { name: "Revision category" }).textContent).toBe("Design");
     expect(within(card()).queryByRole("textbox")).toBeNull();
-    expect(within(card()).queryByRole("button")).toBeNull();
+    expect(within(card()).queryByRole("button", { name: /Remove|Reply|Resolve|Edit/i })).toBeNull();
+    expect(within(card()).getByRole("button", { name: /Comment/ })).toBeTruthy(); // read-only selection control
 
     await userEvent.click(screen.getByRole("button", { name: "Slide 2" }));
     expect(within(card()).getByText("“Fix the chart colours”")).toBeTruthy();
@@ -316,6 +325,153 @@ describe("Revision page: Path A (Studio)", () => {
       await open();
       expect(screen.getByText(/Legacy note/)).toBeTruthy();
     });
+  });
+});
+
+describe("Revision page: read-only spatial feedback", () => {
+  const anchored = (id: string, targetId: string, position: number, body: string, anchorX: number | null, anchorY: number | null, createdAt = "2026-03-05T02:20:00.000Z"): ReviewComment => ({
+    id, targetId, position, body, categories: ["design"], authorName: "Dirga", createdAt, anchorX, anchorY,
+  });
+  const comments = [
+    anchored("c1", "t1", 1, "Pin one", 0.25, 0.6, "2026-03-05T02:14:00.000Z"),
+    anchored("c2", "t1", 1, "Overlapping pin", 0.25, 0.6, "2026-03-05T02:15:00.000Z"),
+    anchored("plain", "t1", 1, "Plain feedback", null, null, "2026-03-05T02:16:00.000Z"),
+    anchored("c4", "t2", 2, "Other slide pin", 0.5, 0.5, "2026-03-05T02:17:00.000Z"),
+  ];
+
+  it("renders the same persisted pins read-only with position, pin numbers, non-spatial comments and no authoring controls", async () => {
+    reviewAnswer = () => review({ comments });
+    await open();
+    const latest = screen.getByRole("heading", { name: "Latest design" }).closest("[data-slot=card]") as HTMLElement;
+    const pins = within(latest).getAllByRole("button", { name: /^Pin / });
+    expect(pins.map((p) => p.getAttribute("aria-label"))).toEqual([
+      "Pin 1 of 2 on Image 1 of 2, Dirga: Pin one",
+      "Pin 2 of 2 on Image 1 of 2, Dirga: Overlapping pin",
+    ]);
+    expect((pins[0] as HTMLElement).style.getPropertyValue("--pin-x")).toBe("25%");
+    expect((pins[0] as HTMLElement).style.getPropertyValue("--pin-y")).toBe("60%");
+    expect(within(latest).getByText("Image 1 of 2")).toBeTruthy();
+    expect(screen.getByText("Reference only — comments apply to this rejected submission.")).toBeTruthy();
+    expect(pins.every((p) => p.className.includes("focus-visible:ring-neutral-950"))).toBe(true);
+
+    // no authoring anywhere on the Marketing revision page
+    expect(screen.queryByRole("button", { name: /Add Design Comment|Add comment without pin|Cancel pin placement/ })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByText(/Click the image, or use arrow keys/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Remove|Reply|Resolve|Edit/i })).toBeNull();
+
+    const commentsCard = screen.getByRole("heading", { name: "Design comments" }).closest("[data-slot=card]") as HTMLElement;
+    const items = within(commentsCard).getAllByRole("button");
+    expect(items).toHaveLength(3);
+    expect(items[0].textContent).toContain("Pin 1");
+    expect(items[0].textContent).toContain("Pin one");
+    expect(items[1].textContent).toContain("Pin 2");
+    expect(items[2].textContent).toContain("Comment");
+    expect(items[2].textContent).toContain("Plain feedback");
+    expect(items[2].textContent).not.toContain("Pin");
+  });
+
+  it("synchronizes pin and list selection both ways, keeping overlapping pins and non-spatial comments reachable", async () => {
+    reviewAnswer = () => review({ comments });
+    await open();
+    const latest = screen.getByRole("heading", { name: "Latest design" }).closest("[data-slot=card]") as HTMLElement;
+    const commentsCard = screen.getByRole("heading", { name: "Design comments" }).closest("[data-slot=card]") as HTMLElement;
+    const pins = () => within(latest).getAllByRole("button", { name: /^Pin / });
+    const items = () => within(commentsCard).getAllByRole("button");
+    const itemFor = (body: string) => items().find((el) => el.textContent?.includes(body)) as HTMLButtonElement;
+
+    await userEvent.click(pins()[1]);
+    expect(pins()[1].getAttribute("aria-pressed")).toBe("true");
+    expect(pins()[0].getAttribute("aria-pressed")).toBe("false");
+    expect(pins()[1].className).toContain("focus-visible:ring-neutral-950");
+    expect(itemFor("Overlapping pin").getAttribute("aria-pressed")).toBe("true");
+    expect(itemFor("Overlapping pin").className).toContain("focus-visible:ring-neutral-950");
+    expect(itemFor("Overlapping pin").closest("li")!.getAttribute("aria-current")).toBe("true");
+    expect(itemFor("Overlapping pin").closest("li")!.className).toContain("border-brand-700");
+    expect(itemFor("Overlapping pin").closest("li")!.className).toContain("ring-brand-700");
+    expect(document.activeElement).toBe(itemFor("Overlapping pin")); // pin click focuses its list entry
+
+    await userEvent.click(itemFor("Plain feedback"));
+    expect(itemFor("Plain feedback").getAttribute("aria-pressed")).toBe("true");
+    expect(itemFor("Overlapping pin").getAttribute("aria-pressed")).toBe("false");
+    expect(pins().every((p) => p.getAttribute("aria-pressed") === "false")).toBe(true); // non-spatial has no pin
+
+    await userEvent.click(itemFor("Pin one"));
+    expect(pins()[0].getAttribute("aria-pressed")).toBe("true");
+    expect(pins()[1].getAttribute("aria-pressed")).toBe("false");
+    expect(itemFor("Pin one").getAttribute("aria-pressed")).toBe("true");
+
+    // multi-image navigation shows the target's own pin and list; slide selection clears old selection
+    const slide2 = screen.getByRole("button", { name: "Slide 2" });
+    await userEvent.click(slide2);
+    expect(document.activeElement).toBe(slide2); // strip stays mounted and keeps keyboard focus
+    const position = screen.getByText("Image 2 of 2");
+    expect(position.getAttribute("aria-live")).toBe("polite");
+    expect(pins()).toHaveLength(1);
+    expect(pins()[0].getAttribute("aria-label")).toBe("Pin 1 of 1 on Image 2 of 2, Dirga: Other slide pin");
+    expect(pins()[0].getAttribute("aria-pressed")).toBe("false");
+    expect(items()).toHaveLength(1);
+    expect(items()[0].textContent).toContain("Other slide pin");
+  });
+
+  it("binds comments by exact targetId, never by position, and ignores unknown target ids", async () => {
+    reviewAnswer = () => review({
+      comments: [
+        anchored("c1", "t1", 1, "On target one", 0.2, 0.3),
+        anchored("foreign", "ghost", 1, "Unknown target", 0.5, 0.5),
+        anchored("c2", "t2", 1, "Target two wrong position", 0.7, 0.8), // position 1 but targetId is t2
+      ],
+    });
+    await open();
+    const latest = screen.getByRole("heading", { name: "Latest design" }).closest("[data-slot=card]") as HTMLElement;
+    expect(within(latest).getAllByRole("button", { name: /^Pin / })).toHaveLength(1);
+    expect(within(screen.getByRole("heading", { name: "Design comments" }).closest("[data-slot=card]") as HTMLElement).getAllByRole("button")).toHaveLength(1);
+    expect(screen.queryByText("Unknown target")).toBeNull();
+    expect(screen.queryByText("Target two wrong position")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Slide 2" }));
+    expect(within(latest).getAllByRole("button", { name: /^Pin / })).toHaveLength(1);
+    expect(within(screen.getByRole("heading", { name: "Design comments" }).closest("[data-slot=card]") as HTMLElement).getByText("“Target two wrong position”")).toBeTruthy();
+    expect(screen.queryByText("On target one")).toBeNull();
+  });
+
+  it("reads the exact newest changes-requested submission's comments only (historical submission isolation)", async () => {
+    const orig = h.apiFetch.getMockImplementation()!;
+    current = job({
+      submissions: [
+        { id: "s2", number: 2, status: "changes_requested", reviewedAt: "2026-03-06T02:14:00.000Z" },
+        { id: "s1", number: 1, status: "changes_requested", reviewedAt: "2026-03-05T02:14:00.000Z" },
+      ],
+    });
+    h.apiFetch.mockImplementation(async (path: string, init?: { method?: string; body?: string }) => {
+      if (path === "/jobs/p1/submissions/s2/review") {
+        return review({
+          submission: { ...review().submission, id: "s2", number: 2, isResubmission: true, revision: 1 },
+          comments: [anchored("from-s2", "t1", 1, "Latest rejection pin", 0.3, 0.4)],
+        });
+      }
+      if (path === "/jobs/p1/submissions/s1/review") throw new Error("must not read an older submission");
+      return orig(path, init);
+    });
+    await open();
+    expect(screen.getByText("“Latest rejection pin”")).toBeTruthy();
+    expect(calls("/jobs/p1/submissions/s2/review")).toHaveLength(1);
+    expect(calls("/jobs/p1/submissions/s1/review")).toHaveLength(0);
+    const latest = screen.getByRole("heading", { name: "Latest design" }).closest("[data-slot=card]") as HTMLElement;
+    expect(within(latest).getAllByRole("button", { name: /^Pin / })).toHaveLength(1);
+  });
+
+  it("clicking an image on the Revision page never creates or moves an anchor", async () => {
+    reviewAnswer = () => review({ comments: [anchored("c1", "t1", 1, "Existing", 0.25, 0.25)] });
+    await open();
+    const latest = screen.getByRole("heading", { name: "Latest design" }).closest("[data-slot=card]") as HTMLElement;
+    const overlay = latest.querySelector("[data-spatial-overlay]") as HTMLElement;
+    fireEvent.click(overlay, { clientX: 200, clientY: 200 });
+    fireEvent.click(within(latest).getByAltText("Slide 1 of 2"), { clientX: 200, clientY: 200 });
+    expect(writes()).toHaveLength(0);
+    const pins = within(latest).getAllByRole("button", { name: /^Pin / });
+    expect(pins).toHaveLength(1);
+    expect((pins[0] as HTMLElement).style.getPropertyValue("--pin-x")).toBe("25%");
   });
 });
 

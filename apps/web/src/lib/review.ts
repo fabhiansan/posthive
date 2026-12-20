@@ -6,6 +6,7 @@ import { formatDate, formatTime } from "./datetime";
 import { approveJob } from "./jobActions";
 import type { Job } from "./jobTypes";
 import { PLATFORM_META } from "./platform-connect";
+import { hasFiniteAnchor, isValidAnchor } from "./spatialReview";
 import type { SubmissionArtifact } from "./submissions";
 
 /** Most a comment (or the general note / legacy note) may hold: Unicode code points after trim, the same count as the server. */
@@ -74,6 +75,9 @@ export interface ReviewComment {
   categories?: ReviewCategory[];
   authorName: string;
   createdAt: string;
+  /** Normalized [0,1] position on the rendered image; both null/absent for a non-spatial comment. */
+  anchorX?: number | null;
+  anchorY?: number | null;
 }
 
 export interface ReviewPage {
@@ -116,6 +120,9 @@ export const fetchSubmissionReview = (jobId: string, submissionId: string) =>
 export interface RejectComment {
   targetId: string;
   body: string;
+  /** Present only on a spatial comment, normalized [0,1]; a plain comment omits both keys. */
+  anchorX?: number | null;
+  anchorY?: number | null;
 }
 
 export interface RejectBody {
@@ -255,21 +262,56 @@ export const countCodePoints = (text: string): number => Array.from(text).length
 /** The key the one note of a submission with no slide targets is kept under. */
 export const NOTE_DRAFT = "note";
 
+/** One unsent Design comment (or the legacy note under NOTE_DRAFT): a pin when both anchors are set. */
+export interface CommentDraft {
+  /** Client-only key while the comment has no server id. */
+  id: string;
+  targetId: string;
+  body: string;
+  anchorX: number | null;
+  anchorY: number | null;
+}
+
+/** A persisted comment or an unsent draft in the one shape the comment list and the spatial viewer share. */
+export interface ReviewCommentItem {
+  id: string;
+  targetId: string;
+  body: string;
+  anchorX: number | null;
+  anchorY: number | null;
+  draft: boolean;
+  authorName: string | null;
+  createdAt: string | null;
+}
+
+/** Persisted comments first (API order), then the unsent drafts in creation order: numbered pins match in list and viewer. */
+export function reviewCommentItems(persisted: readonly ReviewComment[], drafts: readonly CommentDraft[]): ReviewCommentItem[] {
+  return [
+    ...persisted.map((c) => ({
+      id: c.id, targetId: c.targetId, body: c.body, anchorX: c.anchorX ?? null, anchorY: c.anchorY ?? null, draft: false, authorName: c.authorName, createdAt: c.createdAt,
+    })),
+    ...drafts.map((d) => ({ id: d.id, targetId: d.targetId, body: d.body, anchorX: d.anchorX, anchorY: d.anchorY, draft: true, authorName: null, createdAt: null })),
+  ];
+}
+
 /** Picked categories in the server's canonical order (Text / data, then Design), each once. */
 export const canonicalCategories = (picked: readonly ReviewCategory[] | undefined): ReviewCategory[] =>
   REVIEW_CATEGORIES.filter((c) => picked?.includes(c));
 
+/** Both anchors set as finite numbers: the draft has a pin (even while its body is blank). */
+export const isSpatialDraft = (draft: Pick<CommentDraft, "anchorX" | "anchorY">): boolean => hasFiniteAnchor(draft.anchorX, draft.anchorY);
+
 /** Everything the Admin has written on the page and not sent: client state only. */
 export interface ReviewFeedback {
   categories: readonly ReviewCategory[];
-  /** targetId -> the slide's Design comment (the legacy note under NOTE_DRAFT). */
-  drafts: Readonly<Record<string, string>>;
+  /** All unsent comments (and the legacy note under NOTE_DRAFT), in creation order. */
+  drafts: readonly CommentDraft[];
   general: string;
   /** The Content title / Caption as the Admin edited them; a key is absent until the field is touched. */
   edits: Readonly<TextSuggestions>;
 }
 
-export const NO_FEEDBACK: ReviewFeedback = { categories: [], drafts: {}, general: "", edits: {} };
+export const NO_FEEDBACK: ReviewFeedback = { categories: [], drafts: [], general: "", edits: {} };
 
 /** The suggestions: a field counts only when its trimmed value differs from the actual (trimmed) content, so a restored field is left out. */
 export function changedSuggestions(content: Pick<ReviewContent, "title" | "text">, edits: Readonly<TextSuggestions>): TextSuggestions {
@@ -283,20 +325,20 @@ export function changedSuggestions(content: Pick<ReviewContent, "title" | "text"
   return out;
 }
 
-/** Every non-empty (trimmed) draft of a target, in the targets' order; whitespace-only drafts are ignored. */
-export function commentPayload(slides: readonly ReviewSlide[], drafts: Readonly<Record<string, string>>): RejectComment[] {
-  return slides.flatMap((s) => {
-    const body = (drafts[s.targetId] ?? "").trim();
-    return body ? [{ targetId: s.targetId, body }] : [];
-  });
+/** Every non-empty (trimmed) draft on a slide, in slide order then draft order; whitespace-only drafts are ignored. Spatial comments carry their anchors. */
+export function commentPayload(slides: readonly ReviewSlide[], drafts: readonly CommentDraft[]): RejectComment[] {
+  return slides.flatMap((s) =>
+    drafts.filter((d) => d.targetId === s.targetId).flatMap((d): RejectComment[] => {
+      const body = d.body.trim();
+      if (!body) return [];
+      const { anchorX, anchorY } = d;
+      if (typeof anchorX === "number" && typeof anchorY === "number" && isValidAnchor(anchorX, anchorY)) {
+        return [{ targetId: s.targetId, body, anchorX, anchorY }];
+      }
+      return [{ targetId: s.targetId, body }];
+    }),
+  );
 }
-
-/** Any unsent feedback anywhere (a category, any slide's comment even when Design is off, the general note, a changed suggestion): Approve is off then. */
-export const hasReviewDraft = (feedback: ReviewFeedback, content: Pick<ReviewContent, "title" | "text">): boolean =>
-  feedback.categories.length > 0 ||
-  feedback.general.trim() !== "" ||
-  Object.values(feedback.drafts).some((t) => t.trim() !== "") ||
-  Object.keys(changedSuggestions(content, feedback.edits)).length > 0;
 
 /** What Reject sends for a submission with slide targets: all of the feedback in one body. */
 export function rejectBody(submissionId: string, slides: readonly ReviewSlide[], content: Pick<ReviewContent, "title" | "text">, feedback: ReviewFeedback): RejectBody {
@@ -313,9 +355,10 @@ export function rejectBody(submissionId: string, slides: readonly ReviewSlide[],
 }
 
 /** The legacy note: the one textarea of a submission with no slide targets. */
-export const legacyNote = (drafts: Readonly<Record<string, string>>): string => (drafts[NOTE_DRAFT] ?? "").trim();
+export const legacyNote = (drafts: readonly CommentDraft[]): string => (drafts.find((d) => d.targetId === NOTE_DRAFT)?.body ?? "").trim();
 
 export const COMMENT_REQUIRED_TEXT = "Write a Design comment for at least one slide.";
+export const SPATIAL_COMMENT_REQUIRED_TEXT = "Write the comment for this pin, or remove the pin.";
 export const NOTE_REQUIRED_TEXT = "Write feedback to reject";
 export const CATEGORY_REQUIRED_TEXT = "Choose what needs revision: Text / data, Design, or both.";
 export const TEXT_DATA_REQUIRED_TEXT = "Suggest a change to the title or caption, or write a general note.";
@@ -350,10 +393,12 @@ export interface ReviewProblem {
   field: ReviewField;
   message: string;
   targetId: string | null;
+  /** The draft at fault, when the refusal names one (a blank pin or an over-long draft). */
+  draftId?: string | null;
 }
 
 /** The legacy rule: a submission with no slides needs only its note. */
-function legacyProblem(drafts: Readonly<Record<string, string>>): ReviewProblem | null {
+function legacyProblem(drafts: readonly CommentDraft[]): ReviewProblem | null {
   const note = legacyNote(drafts);
   if (!note) return { field: "comment", message: NOTE_REQUIRED_TEXT, targetId: null };
   const long = draftProblem(note);
@@ -363,7 +408,8 @@ function legacyProblem(drafts: Readonly<Record<string, string>>): ReviewProblem 
 /**
  * What stops Reject before any request, naming the first field at fault. A category is always needed; Text / data needs a changed
  * suggestion or a general note, Design needs a comment on at least one slide; suggestions with Text / data off, or comments with
- * Design off, are refused (never silently dropped). A submission with no slides needs only its note.
+ * Design off, are refused (never silently dropped). A spatial draft with a blank body is refused rather than dropped. A submission
+ * with no slides needs only its note.
  */
 export function rejectProblem(slides: readonly ReviewSlide[], content: Pick<ReviewContent, "title" | "text">, feedback: ReviewFeedback): ReviewProblem | null {
   if (slides.length === 0) return legacyProblem(feedback.drafts);
@@ -372,22 +418,29 @@ export function rejectProblem(slides: readonly ReviewSlide[], content: Pick<Revi
   const general = feedback.general.trim();
   const changed = changedSuggestions(content, feedback.edits);
   const comments = commentPayload(slides, feedback.drafts);
+  const ordered = slides.flatMap((s) => feedback.drafts.filter((d) => d.targetId === s.targetId));
+  const spatial = ordered.some(isSpatialDraft);
   const none = (field: ReviewField, message: string): ReviewProblem => ({ field, message, targetId: null });
 
   if (!text && !design) return none("categories", CATEGORY_REQUIRED_TEXT);
   if (!text && Object.keys(changed).length > 0) return none("categories", TEXT_OFF_TEXT);
-  if (!design && comments.length > 0) return none("categories", DESIGN_OFF_TEXT);
+  if (!design && (comments.length > 0 || spatial)) return none("categories", DESIGN_OFF_TEXT);
 
   if (changed.title === "") return none("title", suggestionEmptyText("title"));
   if (changed.title !== undefined && titleProblem(changed.title)) return none("title", titleProblem(changed.title)!);
   if (changed.text === "") return none("text", suggestionEmptyText("caption"));
   if (generalProblem(general)) return none("general", generalProblem(general)!);
-  for (const c of comments) {
-    const long = draftProblem(c.body);
-    if (long) return { field: "comment", message: long, targetId: c.targetId };
+  for (const d of ordered) {
+    const body = d.body.trim();
+    if (!body) continue;
+    const long = draftProblem(body);
+    if (long) return { field: "comment", message: long, targetId: d.targetId, draftId: d.id };
   }
 
   if (text && Object.keys(changed).length === 0 && !general) return none("title", TEXT_DATA_REQUIRED_TEXT);
+  for (const d of ordered) {
+    if (isSpatialDraft(d) && !d.body.trim()) return { field: "comment", message: SPATIAL_COMMENT_REQUIRED_TEXT, targetId: d.targetId, draftId: d.id };
+  }
   if (design && comments.length === 0) return none("comment", COMMENT_REQUIRED_TEXT);
   return null;
 }

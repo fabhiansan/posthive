@@ -29,6 +29,9 @@ export interface RevisionComment {
   /** "Slide 3" / "Page 2". */
   slide: string;
   authorName: string;
+  /** The Admin's normalized [0,1] pin on the target image; both null for a non-spatial comment. */
+  anchorX: number | null;
+  anchorY: number | null;
 }
 
 export interface RevisionData {
@@ -60,11 +63,14 @@ const slideLabel = (target: ReviewTarget | undefined, position: number) => `${ta
 export const sentBackSubmission = (job: Pick<Job, "submissions">) => job.submissions?.find((s) => s.status === "changes_requested") ?? null;
 
 /** Every Design comment of the rejected submission in slide order. */
-export function revisionComments(review: ReviewPage | null): RevisionComment[] {
+export function revisionComments(review: Pick<ReviewPage, "targets" | "comments"> | null): RevisionComment[] {
   const targets = new Map((review?.targets ?? []).map((t) => [t.id, t]));
   return [...(review?.comments ?? [])]
     .sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt))
-    .map((c) => ({ id: c.id, targetId: c.targetId, body: c.body, categories: c.categories ?? [], slide: slideLabel(targets.get(c.targetId), c.position), authorName: c.authorName }));
+    .map((c) => ({
+      id: c.id, targetId: c.targetId, body: c.body, categories: c.categories ?? [], slide: slideLabel(targets.get(c.targetId), c.position), authorName: c.authorName,
+      anchorX: c.anchorX ?? null, anchorY: c.anchorY ?? null,
+    }));
 }
 
 /** The Admin's suggested title / caption: only the fields that carry text. */

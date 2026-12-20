@@ -7,7 +7,8 @@ import { CheckCircle2Icon, FileQuestionIcon, LockIcon, RefreshCwIcon, SearchXIco
 import { EmptyState } from "@/components/EmptyState";
 import { InlineAlert } from "@/components/InlineAlert";
 import {
-  PreviousRejectionCard, ReviewCategoryCard, ReviewCommentCard, ReviewContentCard, ReviewDesignCommentCard, ReviewGeneralNoteCard,
+  PreviousRejectionCard, ReviewCategoryCard, ReviewCommentCard, ReviewContentCard, ReviewDesignCommentsCard, ReviewGeneralNoteCard,
+  type CommentFocusRequest,
 } from "@/components/review/ReviewSideCards";
 import { ReviewPreviewCard, type PreviewTab } from "@/components/review/ReviewPreviewCard";
 import { loadPreviousRejections, type PreviousRejectionRecord } from "@/lib/previousRejections";
@@ -17,10 +18,11 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  NOTE_DRAFT, REVIEW_CATEGORIES, approveReview, changedSuggestions, draftProblem, fetchReviewPage, generalProblem, hasReviewDraft, legacyNote, rejectBody,
-  rejectJobWithComments, rejectJobWithNote, rejectProblem, reviewErrorCode, reviewSubtitle, slidesOf, takeReviewReturn, titleProblem,
-  type ReviewCategory, type ReviewField, type ReviewPage as ReviewPageData, type ReviewProblem, type TextSuggestions,
+  NOTE_DRAFT, REVIEW_CATEGORIES, approveReview, canonicalCategories, changedSuggestions, draftProblem, fetchReviewPage, generalProblem, isSpatialDraft,
+  legacyNote, rejectBody, rejectJobWithComments, rejectJobWithNote, rejectProblem, reviewCommentItems, reviewErrorCode, reviewSubtitle, slidesOf, takeReviewReturn,
+  titleProblem, type CommentDraft, type ReviewCategory, type ReviewField, type ReviewPage as ReviewPageData, type ReviewProblem, type TextSuggestions,
 } from "@/lib/review";
+import { hasFiniteAnchor, isValidAnchor } from "@/lib/spatialReview";
 
 /** Server refusals shown on the field they are about (the drafts stay), not as a toast. */
 const FIELD_OF_CODE: Record<string, ReviewField> = {
@@ -36,6 +38,8 @@ const FIELD_OF_CODE: Record<string, ReviewField> = {
 /** Refusals about the submission itself (already decided, changed since, malformed): shown by the buttons, the drafts stay. */
 const DECISION_CODES = new Set(["NOT_PENDING", "STALE_SUBMISSION", "ALREADY_ANSWERED", "SUBMISSION_REQUIRED", "INVALID_REQUEST"]);
 
+const DESIGN_LOCKED_TEXT = "Design stays selected while pinned design comments are here. Remove the pins to change it.";
+
 type Load =
   | { kind: "loading" }
   | { kind: "ready"; page: ReviewPageData }
@@ -45,8 +49,9 @@ type Load =
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Try again.");
 
 /**
- * The Admin's full-page review (docs/comments, docs/comments/reference): the submission's design, its content, one comment per
- * slide (drafts live here only) and the decision. Reject sends every non-empty draft in one request; Approve sends none.
+ * The Admin's full-page review (docs/comments, docs/comments/reference): the submission's design, its content, unsent
+ * feedback drafts (drafts live here only) and the decision. Reject sends every non-empty draft in one request; Approve
+ * sends none and discards the local drafts on success.
  */
 export function ReviewPage({ jobId }: { jobId: string | null }) {
   const router = useRouter();
@@ -56,8 +61,10 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
   const [tab, setTab] = useState<PreviewTab>("design");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // All feedback is client state only (gone on leave or reload) and travels in one request on Reject.
-  // targetId -> the slide's unsent Design comment
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // Every unsent Design comment (and the legacy note under NOTE_DRAFT), in creation order: the single source for pins and list.
+  const [drafts, setDrafts] = useState<CommentDraft[]>([]);
+  const [selectedCommentId, setSelectedCommentId] = useState<string | null>(null);
+  const [placing, setPlacing] = useState(false);
   // the picked areas, for the whole submission
   const [categories, setCategories] = useState<ReviewCategory[]>([]);
   const [general, setGeneral] = useState("");
@@ -68,6 +75,8 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
   const [saving, setSaving] = useState<"approve" | "reject" | null>(null);
   const [done, setDone] = useState<"approved" | "rejected" | null>(null);
   const [focus, setFocus] = useState<{ field: ReviewField; tick: number }>({ field: "comment", tick: 0 });
+  const [commentFocus, setCommentFocus] = useState<CommentFocusRequest>({ commentId: null, tick: 0 });
+  const draftSeq = useRef(0);
   const categoryRef = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -101,44 +110,127 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
     return () => { live = false; };
   }, [page]);
   const slides = useMemo(() => (page ? slidesOf(page.targets) : []), [page]);
+  const persisted = useMemo(() => page?.comments ?? [], [page]);
+  const allComments = useMemo(() => reviewCommentItems(persisted, drafts), [persisted, drafts]);
   const current = slides.find((s) => s.targetId === selectedId) ?? slides[0] ?? null;
-  const draftKey = current?.targetId ?? NOTE_DRAFT;
-  const text = drafts[draftKey] ?? "";
   const canDecide = Boolean(page?.canDecide);
+  const locked = !canDecide || saving !== null;
   const content = page?.content ?? {};
   const feedback = { categories, drafts, general, edits };
-  // Approve sends no feedback, so it is off while anything unsent is written, picked or changed (on any slide, hidden or not)
-  const hasDraft = hasReviewDraft(feedback, content);
   const legacy = slides.length === 0;
   const textOn = categories.includes("text_data");
   const designOn = categories.includes("design");
+  const hasSpatial = drafts.some(isSpatialDraft) || persisted.some((c) => hasFiniteAnchor(c.anchorX, c.anchorY));
+
+  // Pinned design comments (persisted or newly placed) keep Design selected; a pending page normally has none.
+  useEffect(() => {
+    if (!hasSpatial) return;
+    setCategories((now) => (now.includes("design") ? now : canonicalCategories([...now, "design"])));
+  }, [hasSpatial]);
 
   const touch = () => { setProblem(null); setDecisionError(null); };
+
+  const newDraftId = () => `draft-${++draftSeq.current}`;
+
   const toggleCategory = (category: ReviewCategory) => {
+    if (category === "design" && hasSpatial) return; // pinned design comments keep Design selected
     setCategories((now) => REVIEW_CATEGORIES.filter((c) => (c === category ? !now.includes(c) : now.includes(c))));
     touch();
   };
 
-  const select = useCallback((targetId: string) => { setSelectedId(targetId); setProblem(null); }, []);
+  const select = useCallback((targetId: string) => {
+    setSelectedId(targetId);
+    setPlacing(false);
+    setSelectedCommentId(null);
+    setProblem(null);
+  }, []);
 
-  // ArrowLeft / ArrowRight walk the slides of the Design preview (never while typing)
+  const selectComment = useCallback((commentId: string) => {
+    setSelectedCommentId(commentId);
+    setCommentFocus((f) => ({ commentId, tick: f.tick + 1 }));
+  }, []);
+
+  // Escape cancels placement; switching to Platform Preview, non-image target or read-only also disarms it
   useEffect(() => {
-    if (tab !== "design" || slides.length < 2 || !current) return;
-    const at = slides.indexOf(current);
-    function onKey(e: KeyboardEvent) {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT") return;
-      if (e.key === "ArrowRight") select(slides[(at + 1) % slides.length].targetId);
-      if (e.key === "ArrowLeft") select(slides[(at - 1 + slides.length) % slides.length].targetId);
-    }
+    if (!placing) return;
+    function onKey(e: KeyboardEvent) { if (e.key === "Escape" && !e.defaultPrevented) setPlacing(false); }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [tab, slides, current, select]);
-
-  // jump to the first field at fault (the slide itself is already selected by then)
-  const fieldRefs = { categories: categoryRef, title: titleRef, text: textRef, general: generalRef, comment: commentRef };
+  }, [placing]);
   useEffect(() => {
-    if (focus.tick > 0) fieldRefs[focus.field].current?.focus();
+    if (placing && (locked || tab !== "design" || !current || current.kind !== "image")) setPlacing(false);
+  }, [placing, locked, tab, current]);
+
+  function togglePlacing() {
+    if (locked || tab !== "design" || !current || current.kind !== "image") return;
+    setPlacing((p) => !p);
+    setProblem(null);
+  }
+
+  function changeTab(next: PreviewTab) {
+    setTab(next);
+    if (next !== "design") setPlacing(false);
+  }
+
+  function addDraft(targetId: string, anchorX: number | null, anchorY: number | null) {
+    const id = newDraftId();
+    setDrafts((ds) => [...ds, { id, targetId, body: "", anchorX, anchorY }]);
+    if (hasFiniteAnchor(anchorX, anchorY)) setCategories((now) => canonicalCategories([...now, "design"]));
+    setSelectedCommentId(id);
+    setCommentFocus((f) => ({ commentId: id, tick: f.tick + 1 }));
+    touch();
+  }
+
+  function addPlainDraft() {
+    if (locked || !current) return;
+    addDraft(current.targetId, null, null);
+  }
+
+  function placeComment(targetId: string, anchorX: number, anchorY: number) {
+    if (locked || !current || current.targetId !== targetId || current.kind !== "image" || !isValidAnchor(anchorX, anchorY)) return;
+    addDraft(targetId, anchorX, anchorY);
+    setPlacing(false);
+  }
+
+  function changeDraftBody(draftId: string, body: string) {
+    setDrafts((ds) => ds.map((d) => (d.id === draftId ? { ...d, body } : d)));
+    touch();
+  }
+
+  function removeDraft(draftId: string) {
+    const targetIdOf = drafts.find((d) => d.id === draftId)?.targetId ?? null;
+    const onTarget = targetIdOf ? drafts.filter((d) => d.targetId === targetIdOf) : [];
+    const at = onTarget.findIndex((d) => d.id === draftId);
+    const nextDraft = at >= 0 ? onTarget.slice(at + 1)[0] ?? null : null;
+    setDrafts((ds) => ds.filter((d) => d.id !== draftId));
+    setSelectedCommentId((sel) => (sel === draftId ? null : sel));
+    setCommentFocus((f) => ({
+      commentId: nextDraft?.id ?? null,
+      tick: f.tick + 1,
+      ...(nextDraft ? {} : { fallback: "add" as const }),
+    }));
+    touch();
+  }
+
+  function changeLegacyNote(value: string) {
+    const id = newDraftId();
+    setDrafts((ds) => {
+      const found = ds.find((d) => d.targetId === NOTE_DRAFT);
+      if (found) return ds.map((d) => (d.id === found.id ? { ...d, body: value } : d));
+      return [...ds, { id, targetId: NOTE_DRAFT, body: value, anchorX: null, anchorY: null }];
+    });
+    touch();
+  }
+
+  // jump to the first field at fault (the slide itself is already selected by then); the Design comments card handles its own focus
+  const fieldRefs = { categories: categoryRef, title: titleRef, text: textRef, general: generalRef };
+  useEffect(() => {
+    if (focus.tick === 0) return;
+    if (focus.field === "comment") {
+      if (legacy) commentRef.current?.focus();
+      return;
+    }
+    fieldRefs[focus.field].current?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new request to focus should move the focus
   }, [focus.tick]);
 
@@ -146,10 +238,19 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
     if (next.targetId) setSelectedId(next.targetId);
     setProblem(next);
     setFocus((f) => ({ field: next.field, tick: f.tick + 1 }));
+    if (next.field === "comment" && !legacy) {
+      const onTarget = drafts.filter((d) => d.targetId === (next.targetId ?? current?.targetId ?? ""));
+      const selectedDraft = selectedCommentId && onTarget.some((d) => d.id === selectedCommentId) ? selectedCommentId : null;
+      setCommentFocus((f) => ({ commentId: next.draftId ?? selectedDraft ?? null, tick: f.tick + 1 }));
+    }
   };
 
   function finish(result: "approved" | "rejected") {
-    setDrafts({});
+    setDrafts([]);
+    setSelectedCommentId(null);
+    setSelectedId(null);
+    setPlacing(false);
+    setCommentFocus({ commentId: null, tick: 0 });
     setCategories([]);
     setGeneral("");
     setEdits({});
@@ -166,23 +267,23 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
       const changed = changedSuggestions(content, edits);
       return show({ field: changed.title !== undefined || changed.text === undefined ? "title" : "text", message: messageOf(e), targetId: null });
     }
-    if (code === "INVALID_TEXT") return show({ field: legacy || Object.values(drafts).some((d) => d.trim()) ? "comment" : "general", message: messageOf(e), targetId: null });
+    if (code === "INVALID_TEXT") return show({ field: legacy || drafts.some((d) => isSpatialDraft(d) || d.body.trim() !== "") ? "comment" : "general", message: messageOf(e), targetId: null });
     if (code && FIELD_OF_CODE[code]) return show({ field: FIELD_OF_CODE[code], message: messageOf(e), targetId: null });
     if (code && DECISION_CODES.has(code)) return setDecisionError(messageOf(e));
     toastError(messageOf(e));
   }
 
   async function approve() {
-    if (!page || !canDecide || saving || hasDraft) return;
+    if (!page || !canDecide || saving) return;
     setSaving("approve");
     setDecisionError(null);
     try {
       await approveReview(page);
       success("Approved: the post is scheduled.");
       window.dispatchEvent(new CustomEvent("ph:post-scheduled"));
-      finish("approved");
+      finish("approved"); // Approve discards all local, unsubmitted feedback drafts.
     } catch (e) {
-      refused(e);
+      refused(e); // unsent drafts stay on a failed approval, like a failed Reject
     } finally {
       setSaving(null);
     }
@@ -207,9 +308,18 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
   }
 
   const subtitle = page ? reviewSubtitle(page) : load.kind === "loading" && jobId ? "Loading the review…" : "";
-  const locked = !canDecide || saving !== null;
-  const commentError = problem?.field === "comment" ? problem.message : draftProblem(text);
-  const onComment = (value: string) => { setDrafts((d) => ({ ...d, [draftKey]: value })); touch(); };
+  const legacyDraft = drafts.find((d) => d.targetId === NOTE_DRAFT);
+  const legacyRaw = legacyDraft?.body ?? "";
+  const legacyError = problem?.field === "comment" ? problem.message : draftProblem(legacyRaw);
+  const targetId = current?.targetId ?? null;
+  const targetDrafts = targetId ? drafts.filter((d) => d.targetId === targetId) : [];
+  const liveLong = targetDrafts.map((d) => ({ d, message: draftProblem(d.body) })).find((x) => x.message) ?? null;
+  const commentError = problem?.field === "comment" ? problem.message : liveLong?.message ?? null;
+  const selectedOnTarget = selectedCommentId && targetDrafts.some((d) => d.id === selectedCommentId) ? selectedCommentId : null;
+  const errorCommentId =
+    problem?.field === "comment"
+      ? problem.draftId ?? selectedOnTarget ?? targetDrafts[0]?.id ?? null
+      : liveLong?.d.id ?? null;
 
   return (
     // The shell clips its content, so the page scrolls inside this box
@@ -249,20 +359,50 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
             )}
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)] lg:items-start">
               <div className="flex min-w-0 flex-col gap-4">
-                <ReviewPreviewCard page={page} slides={slides} selectedId={current?.targetId ?? null} onSelect={select} tab={tab} onTab={setTab} />
+                <ReviewPreviewCard
+                  page={page}
+                  slides={slides}
+                  selectedId={current?.targetId ?? null}
+                  onSelect={select}
+                  tab={tab}
+                  onTab={changeTab}
+                  comments={allComments}
+                  selectedCommentId={selectedCommentId}
+                  onSelectComment={selectComment}
+                  placing={placing}
+                  onTogglePlacing={togglePlacing}
+                  onPlace={placeComment}
+                  placementDisabled={locked}
+                  onImageError={() => setPlacing(false)}
+                />
                 {current && designOn && (
-                  <ReviewDesignCommentCard
-                    value={text}
+                  <ReviewDesignCommentsCard
+                    targetId={current.targetId}
+                    comments={allComments}
+                    selectedCommentId={selectedCommentId}
+                    onSelectComment={selectComment}
+                    onDraftChange={changeDraftBody}
+                    onRemoveDraft={removeDraft}
+                    onAddPlain={addPlainDraft}
                     error={commentError}
+                    errorCommentId={errorCommentId}
                     disabled={locked}
                     slideLabel={slides.length > 1 ? `${current.kind === "pdf_page" ? "Page" : "Slide"} ${slides.indexOf(current) + 1} of ${slides.length}` : undefined}
-                    textareaRef={commentRef}
-                    onChange={onComment}
+                    focusRequest={commentFocus}
                   />
                 )}
               </div>
               <div className="flex min-w-0 flex-col gap-4">
-                {!legacy && <ReviewCategoryCard picked={categories} onToggle={toggleCategory} error={problem?.field === "categories" ? problem.message : null} disabled={locked} firstRef={categoryRef} />}
+                {!legacy && (
+                  <ReviewCategoryCard
+                    picked={categories}
+                    onToggle={toggleCategory}
+                    error={problem?.field === "categories" ? problem.message : null}
+                    disabled={locked}
+                    firstRef={categoryRef}
+                    lockedReasons={hasSpatial ? { design: DESIGN_LOCKED_TEXT } : undefined}
+                  />
+                )}
                 <ReviewContentCard
                   page={page}
                   editable={textOn}
@@ -280,7 +420,7 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
                   <PreviousRejectionCard text={page.previousRejection?.text ?? null} records={history} />
                 ) : null}
                 {legacy ? (
-                  <ReviewCommentCard value={text} error={commentError} disabled={locked} textareaRef={commentRef} onChange={onComment} />
+                  <ReviewCommentCard value={legacyRaw} error={legacyError} disabled={locked} textareaRef={commentRef} onChange={changeLegacyNote} />
                 ) : (
                   <ReviewGeneralNoteCard
                     value={general}
@@ -301,7 +441,7 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
                 <Button type="button" variant="destructive-outline" disabled={!canDecide || saving !== null} onClick={reject}>
                   {saving === "reject" ? "Rejecting…" : "Reject"}
                 </Button>
-                <Button type="button" disabled={!canDecide || saving !== null || hasDraft} onClick={approve}>
+                <Button type="button" disabled={!canDecide || saving !== null} onClick={approve}>
                   {saving === "approve" ? "Approving…" : "Approve"}
                 </Button>
               </div>

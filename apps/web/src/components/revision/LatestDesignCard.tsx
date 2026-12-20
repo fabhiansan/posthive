@@ -1,16 +1,26 @@
 "use client";
 
-import { SlideStage } from "@/components/review/SlideStage";
-import { SlideStrip } from "@/components/review/SlideStrip";
+import { SpatialReviewViewer } from "@/components/review/SpatialReviewViewer";
 import { Card } from "@/components/ui/card";
-import { latestDesignMeta, pathBadge, type RevisionData } from "@/lib/revision";
+import { latestDesignMeta, pathBadge, type RevisionComment, type RevisionData } from "@/lib/revision";
 import { previewMeta, slideCaption, type ReviewSlide } from "@/lib/review";
 
 /**
  * "Latest design": what it is right under the heading, then the design the Admin rejected at the Admin's preview size,
- * with the slide strip under it. The selected slide is the page's (the Design comments below follow it). Read-only, never a made-up size.
+ * with the slide strip and read-only pins for the rejected submission's spatial comments. The selected slide is the
+ * page's (the Design comments below follow it). Read-only, never a made-up size.
  */
-export function LatestDesignCard({ data, slides, selectedId, onSelect }: { data: RevisionData; slides: ReviewSlide[]; selectedId: string | null; onSelect: (targetId: string) => void }) {
+export function LatestDesignCard({
+  data, slides, selectedId, onSelect, comments, selectedCommentId, onSelectComment,
+}: {
+  data: RevisionData;
+  slides: ReviewSlide[];
+  selectedId: string | null;
+  onSelect: (targetId: string) => void;
+  comments: readonly RevisionComment[];
+  selectedCommentId: string | null;
+  onSelectComment: (commentId: string) => void;
+}) {
   const { review, path } = data;
   const selected = slides.find((s) => s.targetId === selectedId) ?? slides[0] ?? null;
   const meta = latestDesignMeta(data);
@@ -32,13 +42,24 @@ export function LatestDesignCard({ data, slides, selectedId, onSelect }: { data:
             )}
           </div>
         )}
+        {review && selected && (
+          <p className="type-body-r-xs text-muted">
+            Reference only — comments apply to this rejected submission.
+          </p>
+        )}
       </div>
       {review && selected ? (
         <>
           <div className="flex h-[26rem] items-center justify-center lg:h-[34rem]">
-            <SlideStage key={selected.targetId} slide={selected} total={slides.length} />
+            <SpatialReviewViewer
+              slides={slides}
+              selectedId={selected.targetId}
+              onSelect={onSelect}
+              comments={comments}
+              selectedCommentId={selectedCommentId}
+              onSelectComment={onSelectComment}
+            />
           </div>
-          <SlideStrip slides={slides} selectedId={selected.targetId} onSelect={onSelect} />
           {caption && <p className="type-body-r-xs text-muted">{caption}</p>}
         </>
       ) : (

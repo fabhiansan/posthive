@@ -38,8 +38,22 @@ export function RevisionPage({ jobId }: { jobId: string }) {
   const data = load.kind === "ready" ? load.data : null;
   // the slide shown in Latest design; the Design comments below follow it
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedCommentId, setSelectedCommentId] = useState<string | null>(null);
+  const [commentFocus, setCommentFocus] = useState<{ commentId: string | null; tick: number }>({ commentId: null, tick: 0 });
   const slides = useMemo(() => (data?.review ? slidesOf(data.review.targets) : []), [data]);
   const current = slides.find((s) => s.targetId === selectedId) ?? slides[0] ?? null;
+
+  function selectSlide(targetId: string) {
+    setSelectedId(targetId);
+    setSelectedCommentId(null);
+  }
+
+  function selectComment(commentId: string) {
+    setSelectedCommentId(commentId);
+    const comment = data?.comments.find((c) => c.id === commentId);
+    if (comment && comment.targetId !== current?.targetId) setSelectedId(comment.targetId);
+    setCommentFocus((f) => ({ commentId, tick: f.tick + 1 }));
+  }
 
   function sent() {
     success(SENT_FOR_APPROVAL);
@@ -103,8 +117,25 @@ export function RevisionPage({ jobId }: { jobId: string }) {
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)] lg:items-start">
               <div className="flex min-w-0 flex-col gap-4">
                 <SuggestionsCard suggestions={data.suggestions} />
-                <LatestDesignCard data={data} slides={slides} selectedId={current?.targetId ?? null} onSelect={setSelectedId} />
-                {current && <DesignCommentsCard comments={data.comments} targetId={current.targetId} slideLabel={slides.length > 1 ? `${current.kind === "pdf_page" ? "Page" : "Slide"} ${slides.indexOf(current) + 1} of ${slides.length}` : ""} />}
+                <LatestDesignCard
+                  data={data}
+                  slides={slides}
+                  selectedId={current?.targetId ?? null}
+                  onSelect={selectSlide}
+                  comments={data.comments}
+                  selectedCommentId={selectedCommentId}
+                  onSelectComment={selectComment}
+                />
+                {current && (
+                  <DesignCommentsCard
+                    comments={data.comments}
+                    targetId={current.targetId}
+                    slideLabel={slides.length > 1 ? `${current.kind === "pdf_page" ? "Page" : "Slide"} ${slides.indexOf(current) + 1} of ${slides.length}` : ""}
+                    selectedCommentId={selectedCommentId}
+                    onSelectComment={selectComment}
+                    focusRequest={commentFocus}
+                  />
+                )}
               </div>
               <div className="flex min-w-0 flex-col gap-4">
                 <RevisionOptionsCard data={data} onAssigned={reload} />

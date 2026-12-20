@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
-  CATEGORY_REQUIRED_TEXT, COMMENT_REQUIRED_TEXT, DESIGN_OFF_TEXT, TEXT_DATA_REQUIRED_TEXT, TEXT_OFF_TEXT, suggestionEmptyText, titleTooLongText,
+  CATEGORY_REQUIRED_TEXT, COMMENT_REQUIRED_TEXT, DESIGN_OFF_TEXT, SPATIAL_COMMENT_REQUIRED_TEXT, TEXT_DATA_REQUIRED_TEXT, TEXT_OFF_TEXT, suggestionEmptyText, titleTooLongText,
   type ReviewPage as ReviewPageData, type ReviewTarget,
 } from "@/lib/review";
 
@@ -57,6 +57,10 @@ let answer: () => Promise<unknown>;
 const calls = (path: string) => h.apiFetch.mock.calls.filter((c) => c[0] === path);
 const bodyOf = (path: string) => JSON.parse(calls(path).at(-1)![1].body);
 const failure = (status: number, message: string, code?: string) => Object.assign(new Error(message), { status, data: { error: message, ...(code ? { code } : {}) } });
+const domRect = (left: number, top: number, width: number, height: number) =>
+  ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+let stageRect = domRect(0, 0, 400, 400);
+let overlayRect = domRect(0, 0, 400, 400);
 
 beforeEach(() => {
   h.apiFetch.mockReset();
@@ -66,12 +70,22 @@ beforeEach(() => {
   window.sessionStorage.clear();
   window.history.pushState({}, "", "/review?job=p1");
   answer = async () => payload();
+  stageRect = domRect(0, 0, 400, 400);
+  overlayRect = domRect(0, 0, 400, 400);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.hasAttribute("data-spatial-overlay")) return overlayRect;
+    if (this.hasAttribute("data-spatial-stage")) return stageRect;
+    return domRect(0, 0, 0, 0);
+  });
   h.apiFetch.mockImplementation(async (path: string) => {
     if (path === "/jobs/p1/review") return answer();
     return {};
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 async function open(page: Partial<ReviewPageData> = {}) {
   answer = async () => payload(page);
@@ -80,6 +94,8 @@ async function open(page: Partial<ReviewPageData> = {}) {
 }
 /** The selected slide's Design comment (Design must be selected), or the legacy Comment of a submission with no slides. */
 const comment = () => screen.getByRole("textbox", { name: /Comment for Marketing/ }) as HTMLTextAreaElement;
+/** Opens a plain (non-spatial) Design comment composer for the current slide. */
+const addPlain = () => userEvent.click(screen.getByRole("button", { name: "Add comment without pin" }));
 const general = () => screen.getByRole("textbox", { name: /General note for Marketing/ }) as HTMLTextAreaElement;
 const titleBox = () => screen.getByRole("textbox", { name: "Content title" }) as HTMLInputElement;
 const captionBox = () => screen.getByRole("textbox", { name: "Caption" }) as HTMLTextAreaElement;
@@ -109,7 +125,7 @@ describe("the page against the reference screenshots", () => {
     expect(screen.queryByText("Required")).toBeNull();
     expect(screen.getByRole("heading", { name: "Comment General / Note" })).toBeTruthy();
     expect(general().placeholder).toBe("Write a note about the whole post…");
-    expect(screen.queryByRole("heading", { name: "Design comment" })).toBeNull(); // only with Design selected
+    expect(screen.queryByRole("heading", { name: "Design comments" })).toBeNull(); // only with Design selected
     expect(screen.getByText("Only Admin can approve or reject")).toBeTruthy();
     expect(screen.queryByText("Previous rejection")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -280,6 +296,8 @@ describe("the design preview", () => {
     await userEvent.click(slide(2));
     expect(slide(2).getAttribute("aria-current")).toBe("true");
     expect(screen.getByAltText("Slide 2 of 3")).toBeTruthy();
+    expect(document.activeElement).toBe(slide(2)); // viewer stays mounted, focus stays on the slide button
+    expect(screen.getByText("Image 2 of 3", { exact: true }).getAttribute("aria-live")).toBe("polite");
     fireEvent.keyDown(window, { key: "ArrowRight" });
     expect(slide(3).getAttribute("aria-current")).toBe("true");
     fireEvent.keyDown(window, { key: "ArrowRight" });
@@ -291,6 +309,7 @@ describe("the design preview", () => {
   it("arrow keys are ignored while typing in the comment", async () => {
     await open();
     await pick("Design");
+    await addPlain();
     await userEvent.type(comment(), "a");
     fireEvent.keyDown(comment(), { key: "ArrowRight" });
     expect(slide(1).getAttribute("aria-current")).toBe("true");
@@ -301,6 +320,7 @@ describe("the design preview", () => {
     expect(screen.getByAltText("Design").getAttribute("src")).toBe("/u/1.png");
     expect(screen.queryByRole("group", { name: "Slides" })).toBeNull();
     await pick("Design");
+    await addPlain();
     expect(comment()).toBeTruthy();
   });
 
@@ -309,6 +329,7 @@ describe("the design preview", () => {
     fireEvent.error(screen.getByAltText("Design"));
     expect(screen.getByText("This image could not be loaded.")).toBeTruthy();
     await pick("Design");
+    await addPlain();
     await userEvent.type(comment(), "Re-export");
     expect(comment().value).toBe("Re-export");
   });
@@ -354,10 +375,12 @@ describe("the platform preview tab", () => {
     expect(screen.getByTestId("platform-preview").dataset.comment).toBe("IG first comment");
   });
 
-  it("the selected slide and every draft survive a tab switch; the Design comment card stays on both tabs", async () => {
+  it("the selected slide and every draft survive a tab switch; the Design comments card stays on both tabs", async () => {
     await open();
     await pick("Design");
+    await addPlain();
     await userEvent.click(slide(2));
+    await addPlain();
     await userEvent.type(comment(), "Second");
     await userEvent.click(screen.getByRole("tab", { name: "Platform preview" }));
     expect(comment().value).toBe("Second");
@@ -370,21 +393,23 @@ describe("the platform preview tab", () => {
 describe("per-slide Design comments", () => {
   it("the Design comment box appears below the preview only when Design is selected, and sits under the slide", async () => {
     await open();
-    expect(screen.queryByRole("heading", { name: "Design comment" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Design comments" })).toBeNull();
     expect(screen.queryByRole("textbox", { name: /Comment for Marketing/ })).toBeNull();
     await pick("Design");
-    const heading = screen.getByRole("heading", { name: "Design comment" });
+    const heading = screen.getByRole("heading", { name: "Design comments" });
     expect(screen.getByAltText("Slide 1 of 3").compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByText("Slide 1 of 3", { selector: "p" })).toBeTruthy();
     await pick("Design"); // off again: hidden, the draft is kept
-    expect(screen.queryByRole("heading", { name: "Design comment" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Design comments" })).toBeNull();
   });
 
   it("each slide has its own draft, restored when it is selected again, and nothing is sent while typing or switching", async () => {
     await open();
     await pick("Design");
+    await addPlain();
     await userEvent.type(comment(), "One");
     await userEvent.click(slide(3));
+    await addPlain();
     expect(comment().value).toBe("");
     await userEvent.type(comment(), "Three");
     await userEvent.click(slide(1));
@@ -397,6 +422,7 @@ describe("per-slide Design comments", () => {
   it("a draft survives turning Design off and on", async () => {
     await open();
     await pick("Design");
+    await addPlain();
     await userEvent.type(comment(), "Kept");
     await pick("Design", "Design");
     expect(comment().value).toBe("Kept");
@@ -438,7 +464,7 @@ describe("What needs revision?", () => {
     await userEvent.click(slide(1));
     expect([pressed("Text / data"), pressed("Design")]).toEqual(["true", "true"]);
     expect(screen.getAllByRole("button", { name: "Design" })).toHaveLength(1);
-    const card = screen.getByRole("heading", { name: "Design comment" }).closest("[data-slot=card]") as HTMLElement;
+    const card = screen.getByRole("heading", { name: "Design comments" }).closest("[data-slot=card]") as HTMLElement;
     expect(within(card).queryByRole("button", { name: /Design|Text/ })).toBeNull();
   });
 
@@ -495,7 +521,7 @@ describe("Content: read-only until Text / data is selected", () => {
     expect(screen.getByText("Read Only")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Comment" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Comment General / Note" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Design comment" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Design comments" })).toBeNull();
   });
 });
 
@@ -509,7 +535,7 @@ describe("Comment General / Note", () => {
     const note = screen.getByRole("heading", { name: "Comment General / Note" });
     expect(screen.getByRole("heading", { name: "Content" }).compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Previous rejection" }).compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Design comment" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Design comments" })).toBeTruthy();
     // it is the same note on every slide
     await userEvent.type(general(), "Overall");
     await userEvent.click(slide(3));
@@ -550,11 +576,13 @@ describe("Reject: validation before any request", () => {
     await open();
     await pick("Design");
     await userEvent.click(slide(2));
+    await addPlain();
     await userEvent.type(comment(), "   ");
     await userEvent.click(reject());
     nothingSent();
     expect(screen.getByRole("alert").textContent).toBe(COMMENT_REQUIRED_TEXT);
     expect(comment().getAttribute("aria-invalid")).toBe("true");
+    expect(comment().getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
     expect(document.activeElement).toBe(comment());
     expect(slide(2).getAttribute("aria-current")).toBe("true"); // the selected slide stays
     await userEvent.type(comment(), "x");
@@ -564,6 +592,7 @@ describe("Reject: validation before any request", () => {
   it("both selected need both: the text side is checked first, then the design side", async () => {
     await open();
     await pick("Text / data", "Design");
+    await addPlain();
     await userEvent.type(comment(), "Fix");
     await userEvent.click(reject());
     expect(screen.getByRole("alert").textContent).toBe(TEXT_DATA_REQUIRED_TEXT);
@@ -579,6 +608,7 @@ describe("Reject: validation before any request", () => {
     await pick("Text / data");
     await userEvent.type(titleBox(), " X");
     await pick("Text / data", "Design");
+    await addPlain();
     await userEvent.type(comment(), "Fix");
     await userEvent.click(reject());
     nothingSent();
@@ -610,26 +640,29 @@ describe("Reject: validation before any request", () => {
     expect(bodyOf("/jobs/p1/reject").textSuggestions).toEqual({ title: "a".repeat(200) });
   });
 
-  it("2,000 emoji pass for the general note and a comment; 2,001 do not (code points, after trim), and the comment's slide is shown", async () => {
+  it("2,000 emoji pass for the general note and a comment (code points, after trim)", async () => {
     await open();
     await pick("Text / data", "Design");
+    await addPlain();
     setText(general(), `  ${"😀".repeat(2000)}  `);
     setText(comment(), "😀".repeat(2000));
     await userEvent.click(reject());
     await waitFor(() => expect(calls("/jobs/p1/reject")).toHaveLength(1));
     expect(bodyOf("/jobs/p1/reject").generalNote).toBe("😀".repeat(2000));
     expect(bodyOf("/jobs/p1/reject").comments[0].body).toBe("😀".repeat(2000));
+  });
 
-    cleanup();
-    h.apiFetch.mockClear();
+  it("2,001 emoji are refused with the count and the offending field focused/shown, without sending", async () => {
     await open();
     await pick("Text / data", "Design");
+    await addPlain();
     setText(general(), "😀".repeat(2001));
     await userEvent.click(reject());
     expect(document.activeElement).toBe(general());
     expect(screen.getByRole("alert").textContent).toMatch(/2,000/);
     setText(general(), "ok");
     await userEvent.click(slide(2));
+    await addPlain();
     setText(comment(), "😀".repeat(2001));
     await userEvent.click(slide(1));
     setText(comment(), "fine");
@@ -637,7 +670,7 @@ describe("Reject: validation before any request", () => {
     expect(slide(2).getAttribute("aria-current")).toBe("true");
     expect(comment().getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByRole("alert").textContent).toMatch(/2,000/);
-    nothingSent();
+    expect(calls("/jobs/p1/reject")).toHaveLength(0);
   });
 });
 
@@ -646,15 +679,17 @@ describe("Reject", () => {
     window.sessionStorage.setItem("ph:review-opener", JSON.stringify({ jobId: "p1", path: "/jobs?filter=review" }));
     await open();
     await pick("Design", "Text / data"); // clicked in the other order: sent canonical
-    await userEvent.type(titleBox(), "{Backspace}"); // a changed title
-    await userEvent.clear(captionBox());
-    await userEvent.type(captionBox(), "Most regional monitoring fails."); // restored: omitted
-    await userEvent.type(general(), "  Overall: tighten it  ");
-    await userEvent.type(comment(), "  Fix the logo  ");
+    await addPlain();
+    setText(titleBox(), titleBox().value.slice(0, -1)); // a changed title
+    setText(captionBox(), "Most regional monitoring fails."); // restored: omitted
+    setText(general(), "  Overall: tighten it  ");
+    setText(comment(), "  Fix the logo  ");
     await userEvent.click(slide(2));
-    await userEvent.type(comment(), "   "); // whitespace only: ignored
+    await addPlain();
+    setText(comment(), "   "); // whitespace only: ignored
     await userEvent.click(slide(3));
-    await userEvent.type(comment(), "Text too small");
+    await addPlain();
+    setText(comment(), "Text too small");
     await userEvent.click(slide(1)); // the selected slide does not matter
     await userEvent.click(reject());
     await waitFor(() => expect(calls("/jobs/p1/reject")).toHaveLength(1));
@@ -676,6 +711,7 @@ describe("Reject", () => {
   it("a design-only rejection sends just the category and the comments; a text-only one just the category, the note and the suggestion", async () => {
     await open();
     await pick("Design");
+    await addPlain();
     await userEvent.type(comment(), "Logo");
     await userEvent.click(reject());
     await waitFor(() => expect(calls("/jobs/p1/reject")).toHaveLength(1));
@@ -702,8 +738,10 @@ describe("Reject", () => {
     await pick("Text / data", "Design");
     await userEvent.type(titleBox(), "?");
     await userEvent.type(general(), "Note");
+    await addPlain();
     await userEvent.type(comment(), "One");
     await userEvent.click(slide(2));
+    await addPlain();
     await userEvent.type(comment(), "Two");
     await userEvent.click(reject());
     await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("The server is down."));
@@ -715,7 +753,7 @@ describe("Reject", () => {
     await userEvent.click(slide(1));
     expect(comment().value).toBe("One");
     expect((reject() as HTMLButtonElement).disabled).toBe(false);
-    expect(approve().hasAttribute("disabled")).toBe(true);
+    expect(approve().hasAttribute("disabled")).toBe(false); // Approve is available even with drafts (it discards them)
   });
 
   it.each([
@@ -732,12 +770,13 @@ describe("Reject", () => {
     await screen.findByText("Design preview");
     await pick("Text / data", "Design");
     await userEvent.type(captionBox(), " more");
+    await addPlain();
     await userEvent.type(comment(), "One");
     await userEvent.click(reject());
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe(`Refused: ${code}`);
     expect(h.toast.error).not.toHaveBeenCalled();
-    const card: Record<string, string> = { categories: "What needs revision?", title: "Content", caption: "Content", general: "Comment General / Note", comment: "Design comment" };
+    const card: Record<string, string> = { categories: "What needs revision?", title: "Content", caption: "Content", general: "Comment General / Note", comment: "Design comments" };
     expect(alert.closest("[data-slot=card]")!.textContent).toContain(card[field]);
     expect(comment().value).toBe("One");
     expect(captionBox().value).toBe("Most regional monitoring fails. more");
@@ -754,6 +793,7 @@ describe("Reject", () => {
     render(<ReviewPage jobId="p1" />);
     await screen.findByText("Design preview");
     await pick("Design");
+    await addPlain();
     await userEvent.type(comment(), "One");
     await userEvent.click(reject());
     const alert = await screen.findByRole("alert");
@@ -795,38 +835,40 @@ describe("Reject", () => {
 describe("Approve", () => {
   const off = () => approve().hasAttribute("disabled");
 
-  it("is off while any feedback exists (a category, a comment on any slide even hidden, a suggestion, the general note), and on again when everything is cleared", async () => {
+  it("stays enabled while any feedback exists (a category, a comment on any slide even hidden, a suggestion, the general note), and still approves", async () => {
     await open();
     expect(off()).toBe(false);
     await pick("Design");
-    expect(off()).toBe(true); // a category alone is enough
-    await userEvent.type(comment(), "  ");
+    expect(off()).toBe(false); // a category alone does not gate Approve
+    await addPlain();
+    setText(comment(), "  ");
     await pick("Design");
     expect(off()).toBe(false); // whitespace is no draft
     await pick("Design");
     await userEvent.click(slide(2));
-    await userEvent.type(comment(), "Never saved");
-    await userEvent.click(slide(1)); // another slide: still off
-    await pick("Design"); // Design off: the hidden comment still counts
-    expect(screen.queryByRole("heading", { name: "Design comment" })).toBeNull();
-    expect(off()).toBe(true);
+    await addPlain();
+    setText(comment(), "Never saved");
+    await userEvent.click(slide(1)); // another slide with a draft: still enabled
+    await pick("Design"); // Design off: the hidden comment still does not gate Approve
+    expect(screen.queryByRole("heading", { name: "Design comments" })).toBeNull();
+    expect(off()).toBe(false);
     await pick("Design");
     await userEvent.click(slide(2));
     await userEvent.clear(comment());
     await pick("Design");
     expect(off()).toBe(false);
 
-    await userEvent.type(general(), "A note");
-    expect(off()).toBe(true);
+    setText(general(), "A note");
+    expect(off()).toBe(false);
     await userEvent.clear(general());
     expect(off()).toBe(false);
 
     await pick("Text / data");
-    await userEvent.type(titleBox(), "!");
-    await pick("Text / data"); // off: the changed suggestion still counts
-    expect(off()).toBe(true);
+    setText(titleBox(), `${titleBox().value}!`);
+    await pick("Text / data"); // off: the changed suggestion does not gate Approve
+    expect(off()).toBe(false);
     await pick("Text / data");
-    await userEvent.type(titleBox(), "{Backspace}"); // restored: no draft
+    setText(titleBox(), titleBox().value.slice(0, -1)); // restored: no draft
     await pick("Text / data");
     expect(off()).toBe(false);
     await userEvent.click(approve());
@@ -854,17 +896,462 @@ describe("Approve", () => {
     window.removeEventListener("ph:post-scheduled", scheduled);
   });
 
-  it("a failed Approve toasts and keeps the page, and Approve is usable again", async () => {
+  it("approves a legacy submission even with an unsent legacy note, sending only scheduledFor", async () => {
+    await open({ targets: [] });
+    expect(off()).toBe(false);
+    await userEvent.type(comment(), "Legacy unsent note");
+    expect(off()).toBe(false);
+    await userEvent.click(approve());
+    await waitFor(() => expect(calls("/jobs/p1/schedule")).toHaveLength(1));
+    expect(bodyOf("/jobs/p1/schedule")).toEqual({ scheduledFor: payload().post.scheduledFor });
+    expect(Object.keys(bodyOf("/jobs/p1/schedule"))).toEqual(["scheduledFor"]);
+    expect(calls("/jobs/p1/reject")).toHaveLength(0);
+  });
+
+  it("a failed Approve keeps every local draft and feedback on the page, toasts, and stays usable", async () => {
     h.apiFetch.mockImplementation(async (path: string) => {
       if (path === "/jobs/p1/review") return payload();
       throw failure(409, "The date has passed.", "DATE_PASSED");
     });
     render(<ReviewPage jobId="p1" />);
     await screen.findByText("Design preview");
-    await userEvent.click(approve());
+    fireEvent.click(screen.getByRole("button", { name: "Text / data" }));
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add comment without pin" }));
+    setText(comment(), "Plain draft");
+    fireEvent.click(screen.getByRole("button", { name: "Add Design Comment" }));
+    const layer = document.querySelector("[data-spatial-overlay]") as HTMLElement;
+    fireEvent.click(layer, { clientX: 200, clientY: 200 });
+    const boxes = screen.getAllByRole("textbox", { name: /Comment for Marketing/ }) as HTMLTextAreaElement[];
+    expect(boxes).toHaveLength(2);
+    setText(boxes[1], "Pinned draft");
+    setText(titleBox(), `${titleBox().value}?`);
+    setText(general(), "Keep me");
+    expect(screen.getAllByRole("button", { name: /^Pin \d+ of \d+ on / })).toHaveLength(1);
+
+    fireEvent.click(approve());
     await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("The date has passed."));
     expect(approve().hasAttribute("disabled")).toBe(false);
+    expect(calls("/jobs/p1/schedule")).toHaveLength(1);
+    expect(calls("/jobs/p1/reject")).toHaveLength(0);
     expect(h.push).not.toHaveBeenCalled();
+    expect([pressed("Text / data"), pressed("Design")]).toEqual(["true", "true"]);
+    expect(titleBox().value).toBe("When Environmental Data Leads to Enforcement?");
+    expect(general().value).toBe("Keep me");
+    const afterFailure = screen.getAllByRole("textbox", { name: /Comment for Marketing/ }) as HTMLTextAreaElement[];
+    expect(afterFailure).toHaveLength(2);
+    expect(afterFailure[0].value).toBe("Plain draft");
+    expect(afterFailure[1].value).toBe("Pinned draft");
+    expect(screen.getAllByRole("button", { name: /^Pin \d+ of \d+ on / })).toHaveLength(1);
+  });
+});
+
+describe("Phase 2B: spatial design comments", () => {
+  const overlay = () => document.querySelector("[data-spatial-overlay]") as HTMLElement;
+  const pinButtons = () => screen.queryAllByRole("button", { name: /^Pin \d+ of \d+ on / });
+  const designCard = () => screen.getByRole("heading", { name: "Design comments" }).closest("[data-slot=card]") as HTMLElement;
+  const boxes = () => screen.queryAllByRole("textbox", { name: /Comment for Marketing/ }) as HTMLTextAreaElement[];
+  const startPlacing = () => userEvent.click(screen.getByRole("button", { name: "Add Design Comment" }));
+
+  it("keeps placement off by default, arms/cancels explicitly, ignores ordinary clicks and disarms on Platform preview", async () => {
+    await open();
+    expect(screen.getByRole("button", { name: "Add Design Comment" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByText("Add a pinned comment at a point on the design image.")).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(overlay()).toBeNull();
+
+    fireEvent.click(screen.getByAltText("Slide 1 of 3"), { clientX: 200, clientY: 200 });
+    expect(pinButtons()).toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: "Design comments" })).toBeNull();
+    expect(approve().hasAttribute("disabled")).toBe(false);
+
+    await startPlacing();
+    const cancel = screen.getByRole("button", { name: "Cancel pin placement" });
+    expect(cancel.getAttribute("aria-pressed")).toBe("true");
+    const status = screen.getByText("Click the image, or use arrow keys and Enter to place a pin. Esc cancels.");
+    expect(status.getAttribute("role")).toBe("status");
+    expect(document.activeElement).toBe(overlay());
+    expect(overlay()).toBeTruthy();
+
+    await userEvent.click(cancel);
+    expect(screen.getByRole("button", { name: "Add Design Comment" }).getAttribute("aria-pressed")).toBe("false");
+    expect(overlay()).toBeNull();
+
+    await startPlacing();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Add Design Comment" }).getAttribute("aria-pressed")).toBe("false");
+    expect(overlay()).toBeNull();
+
+    await startPlacing();
+    await userEvent.click(screen.getByRole("tab", { name: "Platform preview" }));
+    fireEvent.click(screen.getByTestId("platform-preview"), { clientX: 200, clientY: 200 });
+    await userEvent.click(screen.getByRole("tab", { name: "Design preview" }));
+    expect(screen.getByRole("button", { name: "Add Design Comment" }).getAttribute("aria-pressed")).toBe("false");
+    expect(pinButtons()).toHaveLength(0);
+    expect(approve().hasAttribute("disabled")).toBe(false);
+  });
+
+  it("shows the limitation instead of a placement control for non-image targets, and the control on image targets", async () => {
+    await open({ targets: [target(1, { kind: "video", mediaUrl: "/u/v.mp4" }), target(2)] });
+    expect(screen.getByText("Pins can be added to image designs only.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Add Design Comment|Cancel pin placement/ })).toBeNull();
+    expect(document.querySelector("video")).toBeTruthy();
+    await userEvent.click(slide(2));
+    expect(screen.getByRole("button", { name: "Add Design Comment" })).toBeTruthy();
+    expect(screen.queryByText("Pins can be added to image designs only.")).toBeNull();
+  });
+
+  it("places one shared draft pin/list item, auto-enables Design, focuses its composer and turns placement off", async () => {
+    await open();
+    expect(approve().hasAttribute("disabled")).toBe(false);
+    await startPlacing();
+    fireEvent.click(overlay(), { clientX: 200, clientY: 200 });
+
+    expect(screen.getByRole("button", { name: "Add Design Comment" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Cancel pin placement" })).toBeNull();
+    expect([pressed("Text / data"), pressed("Design")]).toEqual(["false", "true"]);
+    expect(isActive("Design")).toBe(true);
+    expect(approve().hasAttribute("disabled")).toBe(false); // a blank pin does not gate Approve (it would be discarded)
+
+    const pins = pinButtons();
+    expect(pins).toHaveLength(1);
+    expect(pins[0].getAttribute("aria-label")).toBe("Pin 1 of 1 on Image 1 of 3: New comment");
+    expect((pins[0] as HTMLElement).style.getPropertyValue("--pin-x")).toBe("50%");
+    expect((pins[0] as HTMLElement).style.getPropertyValue("--pin-y")).toBe("50%");
+
+    const card = designCard();
+    expect(within(card).getByRole("button", { name: "Pin 1, draft" })).toBeTruthy();
+    const box = comment();
+    expect(box.getAttribute("aria-label")).toBe("Comment for Marketing — pin 1");
+    expect(document.activeElement).toBe(box);
+
+    // placement was one-shot: clicking the image content again does not create another pin
+    fireEvent.click(overlay(), { clientX: 100, clientY: 100 });
+    expect(pinButtons()).toHaveLength(1);
+    expect(boxes()).toHaveLength(1);
+  });
+
+  it("maps placement clicks against the letterboxed content rect and rejects outside/letterbox clicks", async () => {
+    stageRect = domRect(0, 0, 400, 400);
+    overlayRect = domRect(0, 100, 400, 200); // 1000x500 image inside a 400x400 stage: top 25%, height 50%
+    await open({ targets: [target(1, { width: 1000, height: 500 })] });
+    await startPlacing();
+    const layer = overlay();
+    expect(layer.style.getPropertyValue("--content-top")).toBe("25%");
+    expect(layer.style.getPropertyValue("--content-height")).toBe("50%");
+
+    fireEvent.click(layer, { clientX: 200, clientY: 200 }); // center of actual content
+    expect(pinButtons()).toHaveLength(1);
+    expect((pinButtons()[0] as HTMLElement).style.getPropertyValue("--pin-x")).toBe("50%");
+    expect((pinButtons()[0] as HTMLElement).style.getPropertyValue("--pin-y")).toBe("50%");
+
+    await startPlacing();
+    fireEvent.click(overlay(), { clientX: 200, clientY: 99 }); // letterbox just above content: rejected
+    fireEvent.click(overlay(), { clientX: 200, clientY: 301 }); // letterbox just below content: rejected
+    fireEvent.click(screen.getByAltText("Design"), { clientX: 200, clientY: 50 }); // top padding on the image
+    fireEvent.click(screen.getByAltText("Design"), { clientX: 200, clientY: 200 }); // image itself, not the overlay
+    expect(pinButtons()).toHaveLength(1);
+    expect(boxes()).toHaveLength(1);
+
+    fireEvent.click(overlay(), { clientX: 100, clientY: 150 }); // x 100/400=.25, y (150-100)/200=.25
+    expect(pinButtons()).toHaveLength(2);
+    expect((pinButtons()[1] as HTMLElement).style.getPropertyValue("--pin-x")).toBe("25%");
+    expect((pinButtons()[1] as HTMLElement).style.getPropertyValue("--pin-y")).toBe("25%");
+  });
+
+  it("supports multiple pins on one target, selects an existing pin while armed instead of adding, and syncs list/textarea selection", async () => {
+    await open();
+    await startPlacing();
+    fireEvent.click(overlay(), { clientX: 200, clientY: 200 });
+    await userEvent.type(comment(), "First pin");
+    expect(pinButtons()[0].getAttribute("aria-label")).toBe("Pin 1 of 1 on Image 1 of 3: First pin");
+
+    await startPlacing();
+    // clicking an existing pin while armed selects it and never creates another anchor
+    await userEvent.click(pinButtons()[0]);
+    expect(pinButtons()).toHaveLength(1);
+    expect(pinButtons()[0].getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Cancel pin placement" })).toBeTruthy();
+
+    fireEvent.click(overlay(), { clientX: 100, clientY: 100 }); // .25,.25
+    expect(screen.getByRole("button", { name: "Add Design Comment" })).toBeTruthy();
+    expect(pinButtons()).toHaveLength(2);
+    expect(document.activeElement).toBe(boxes()[1]);
+    await userEvent.type(boxes()[1], "Second pin");
+
+    const card = designCard();
+    const row1 = within(card).getByRole("button", { name: "Pin 1, draft" });
+    expect(row1.className).toContain("focus-visible:ring-neutral-950");
+    expect(boxes()[0].className).toContain("focus-visible:ring-neutral-950");
+    expect(boxes()[0].className).toContain("focus-visible:ring-offset-2");
+    expect(within(card).getByRole("button", { name: "Pin 1, draft" })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Pin 2, draft" })).toBeTruthy();
+
+    // pin click selects the list entry and focuses its composer; textarea focus selects the pin
+    await userEvent.click(pinButtons()[0]);
+    expect(pinButtons()[0].getAttribute("aria-pressed")).toBe("true");
+    expect(pinButtons()[1].getAttribute("aria-pressed")).toBe("false");
+    expect(document.activeElement).toBe(boxes()[0]);
+    expect(within(card).getByRole("button", { name: "Pin 1, draft" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(card).getByRole("button", { name: "Pin 1, draft" }).closest("li")!.className).toContain("border-brand-700");
+    expect(within(card).getByRole("button", { name: "Pin 1, draft" }).closest("li")!.className).toContain("ring-brand-700");
+
+    await userEvent.click(boxes()[1]);
+    expect(pinButtons()[1].getAttribute("aria-pressed")).toBe("true");
+    expect(pinButtons()[0].getAttribute("aria-pressed")).toBe("false");
+
+    await userEvent.click(within(card).getByRole("button", { name: "Pin 1, draft" }));
+    expect(pinButtons()[0].getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(boxes()[0]);
+  });
+
+  it("supports keyboard placement: focused overlay, clamped arrow cursor, Enter commit and Escape cancel", async () => {
+    await open();
+    await startPlacing();
+    const layer = overlay();
+    expect(document.activeElement).toBe(layer);
+    expect(layer.getAttribute("tabindex")).toBe("0");
+    fireEvent.keyDown(layer, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Add Design Comment" }).getAttribute("aria-pressed")).toBe("false");
+    expect(overlay()).toBeNull();
+
+    await startPlacing();
+    const again = overlay();
+    expect(document.activeElement).toBe(again);
+    fireEvent.keyDown(again, { key: "ArrowRight" });
+    fireEvent.keyDown(again, { key: "ArrowDown" });
+    const cursor = document.querySelector("[data-placement-cursor]") as HTMLElement;
+    expect(parseFloat(cursor.style.getPropertyValue("--cursor-x"))).toBeCloseTo(55, 5);
+    expect(parseFloat(cursor.style.getPropertyValue("--cursor-y"))).toBeCloseTo(55, 5);
+    expect(slide(1).getAttribute("aria-current")).toBe("true"); // placement arrows do not navigate slides
+
+    fireEvent.keyDown(again, { key: "Enter" });
+    expect(pinButtons()).toHaveLength(1);
+    expect(parseFloat((pinButtons()[0] as HTMLElement).style.getPropertyValue("--pin-x"))).toBeCloseTo(55, 5);
+    expect(parseFloat((pinButtons()[0] as HTMLElement).style.getPropertyValue("--pin-y"))).toBeCloseTo(55, 5);
+    expect(pressed("Design")).toBe("true");
+    expect(document.activeElement).toBe(comment()); // composer focus after placement remains
+  });
+
+  it("moves focus to the next draft textarea after removing a draft, else to Add comment without pin", async () => {
+    await open();
+    await startPlacing();
+    fireEvent.click(overlay(), { clientX: 200, clientY: 200 });
+    await userEvent.type(comment(), "First pin");
+    await startPlacing();
+    fireEvent.click(overlay(), { clientX: 100, clientY: 300 });
+    await userEvent.type(boxes()[1], "Second pin");
+    expect(pinButtons()).toHaveLength(2);
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove draft comment (pin 1)" }));
+    expect(pinButtons()).toHaveLength(1);
+    const remaining = boxes();
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].value).toBe("Second pin");
+    expect(document.activeElement).toBe(remaining[0]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove draft comment (pin 1)" }));
+    expect(pinButtons()).toHaveLength(0);
+    expect(boxes()).toHaveLength(0);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add comment without pin" }));
+  });
+
+  it("disarms placement when the image fails to load while armed", async () => {
+    await open({ targets: [target(1)] });
+    await startPlacing();
+    expect(screen.getByRole("button", { name: "Cancel pin placement" })).toBeTruthy();
+    fireEvent.error(screen.getByAltText("Design"));
+    expect(screen.getByText("This image could not be loaded.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancel pin placement" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add Design Comment" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("sends multiple anchored comments and a plain comment for one target in one atomic Reject body", async () => {
+    await open();
+    await startPlacing();
+    fireEvent.click(overlay(), { clientX: 200, clientY: 200 });
+    await userEvent.type(comment(), "First pin");
+    await startPlacing();
+    fireEvent.click(overlay(), { clientX: 100, clientY: 300 });
+    expect(document.activeElement).toBe(boxes()[1]);
+    await userEvent.type(boxes()[1], "Second pin");
+    await addPlain();
+    expect(document.activeElement).toBe(boxes()[2]);
+    await userEvent.type(boxes()[2], "Plain note");
+
+    expect(pinButtons()).toHaveLength(2); // the plain comment has no pin
+    await userEvent.click(reject());
+    await waitFor(() => expect(calls("/jobs/p1/reject")).toHaveLength(1));
+    const body = bodyOf("/jobs/p1/reject");
+    expect(body).toEqual({
+      submissionId: "s1",
+      revisionCategories: ["design"],
+      comments: [
+        { targetId: "t1", body: "First pin", anchorX: 0.5, anchorY: 0.5 },
+        { targetId: "t1", body: "Second pin", anchorX: 0.25, anchorY: 0.75 },
+        { targetId: "t1", body: "Plain note" },
+      ],
+    });
+    expect("anchorX" in body.comments[2]).toBe(false);
+    expect("anchorY" in body.comments[2]).toBe(false);
+    expect(h.apiFetch.mock.calls.filter((c) => c[1]?.method === "POST")).toHaveLength(1);
+  });
+
+  it("blocks a blank spatial pin with a clear comment error and keeps it until fixed; whitespace plain comments stay ignored", async () => {
+    await open();
+    await startPlacing();
+    fireEvent.click(overlay(), { clientX: 200, clientY: 200 });
+    const box = comment();
+    await userEvent.click(reject());
+    expect(calls("/jobs/p1/reject")).toHaveLength(0);
+    expect(screen.getByRole("alert").textContent).toBe(SPATIAL_COMMENT_REQUIRED_TEXT);
+    expect(box.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(box);
+    expect(pinButtons()).toHaveLength(1); // the pin is not silently dropped
+    expect(approve().hasAttribute("disabled")).toBe(false);
+
+    await userEvent.type(box, "  Fix the logo  ");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await userEvent.click(reject());
+    await waitFor(() => expect(calls("/jobs/p1/reject")).toHaveLength(1));
+    expect(bodyOf("/jobs/p1/reject").comments).toEqual([{ targetId: "t1", body: "Fix the logo", anchorX: 0.5, anchorY: 0.5 }]);
+
+    cleanup();
+    h.apiFetch.mockReset();
+    h.apiFetch.mockImplementation(async (path: string) => (path === "/jobs/p1/review" ? payload() : {}));
+    await open();
+    await pick("Design");
+    await addPlain();
+    await userEvent.type(comment(), "   ");
+    await addPlain();
+    await userEvent.type(boxes()[1], "   "); // second whitespace-only plain draft
+    await userEvent.click(reject());
+    expect(screen.getByRole("alert").textContent).toBe(COMMENT_REQUIRED_TEXT);
+    expect(calls("/jobs/p1/reject")).toHaveLength(0);
+  });
+
+  it("auto-enables Design with Text / data in canonical order and locks Design while any pin exists until all are removed", async () => {
+    await open();
+    await pick("Text / data");
+    await startPlacing();
+    fireEvent.click(overlay(), { clientX: 200, clientY: 200 });
+    expect([pressed("Text / data"), pressed("Design")]).toEqual(["true", "true"]);
+
+    const chipDesign = () => chip("Design");
+    expect(chipDesign().disabled).toBe(false);
+    expect(chipDesign().getAttribute("aria-disabled")).toBe("true");
+    expect(chipDesign().title).toMatch(/Design stays selected while pinned design comments are here/);
+    expect(screen.getByText(/Design stays selected while pinned design comments are here/)).toBeTruthy();
+    chipDesign().focus();
+    expect(document.activeElement).toBe(chipDesign()); // still keyboard reachable while locked
+    await userEvent.click(chipDesign());
+    expect(pressed("Design")).toBe("true"); // cannot be turned off while pinned
+    await userEvent.keyboard("{Enter}");
+    expect(pressed("Design")).toBe("true"); // keyboard activation is also prevented while locked
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove draft comment (pin 1)" }));
+    expect(pinButtons()).toHaveLength(0);
+    expect(chipDesign().disabled).toBe(false);
+    expect(chipDesign().getAttribute("aria-disabled")).toBeNull();
+    expect(pressed("Design")).toBe("true"); // not auto-deselected when the last pin goes
+    await userEvent.click(chipDesign());
+    expect(pressed("Design")).toBe("false");
+
+    // a plain non-spatial comment does not lock the category
+    await pick("Design");
+    await addPlain();
+    expect(chipDesign().disabled).toBe(false);
+    expect(chipDesign().getAttribute("aria-disabled")).toBeNull();
+    await pick("Design");
+    expect(pressed("Design")).toBe("false");
+  });
+
+  it("renders persisted comments read-only alongside drafts and keeps Design locked while persisted pins exist", async () => {
+    await open({
+      comments: [{
+        id: "pc1", targetId: "t1", position: 1, body: "Persisted pin", categories: ["design"], authorName: "Dirga",
+        createdAt: "2026-03-05T02:14:00.000Z", anchorX: 0.25, anchorY: 0.5,
+      }],
+    });
+    await waitFor(() => expect(pressed("Design")).toBe("true"));
+    expect(pinButtons()).toHaveLength(1);
+    expect(pinButtons()[0].getAttribute("aria-label")).toBe("Pin 1 of 1 on Image 1 of 3, Dirga: Persisted pin");
+    expect((pinButtons()[0] as HTMLElement).style.getPropertyValue("--pin-x")).toBe("25%");
+    expect((pinButtons()[0] as HTMLElement).style.getPropertyValue("--pin-y")).toBe("50%");
+    const card = designCard();
+    expect(within(card).getByText("Persisted pin")).toBeTruthy();
+    expect(within(card).queryByRole("button", { name: /Remove/ })).toBeNull();
+    expect(within(card).queryByRole("textbox")).toBeNull();
+    expect(chip("Design").disabled).toBe(false);
+    expect(chip("Design").getAttribute("aria-disabled")).toBe("true");
+
+    await addPlain();
+    expect(boxes()).toHaveLength(1);
+    expect(pinButtons()).toHaveLength(1); // plain draft has no pin
+    expect(within(card).getByRole("button", { name: "Remove draft comment" })).toBeTruthy();
+    expect(within(card).getByText("Persisted pin")).toBeTruthy();
+  });
+
+  it("keeps a spatial draft and its anchor after a failed Reject and sends it again", async () => {
+    h.apiFetch.mockImplementation(async (path: string) => {
+      if (path === "/jobs/p1/review") return payload();
+      throw failure(500, "The server is down.");
+    });
+    render(<ReviewPage jobId="p1" />);
+    await screen.findByText("Design preview");
+    await startPlacing();
+    fireEvent.click(overlay(), { clientX: 200, clientY: 200 });
+    await userEvent.type(comment(), "Keep me");
+    await userEvent.click(reject());
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("The server is down."));
+    expect(pinButtons()).toHaveLength(1);
+    expect((pinButtons()[0] as HTMLElement).style.getPropertyValue("--pin-y")).toBe("50%");
+    expect(comment().value).toBe("Keep me");
+    expect(pressed("Design")).toBe("true");
+    expect(approve().hasAttribute("disabled")).toBe(false);
+    expect((reject() as HTMLButtonElement).disabled).toBe(false);
+    expect(h.push).not.toHaveBeenCalled();
+  });
+
+  it("Approves with unsent spatial/plain drafts, categories, note and suggestion present: sends only scheduledFor, no reject/comments, leaves persisted comments untouched", async () => {
+    const persisted = {
+      id: "persisted-c1", targetId: "t1", position: 1, body: "Historical persisted comment", categories: ["design"] as ("design")[],
+      authorName: "Dirga", createdAt: "2026-03-05T02:14:00.000Z", anchorX: null, anchorY: null,
+    };
+    const persistedSnapshot = { ...persisted };
+    await open({ comments: [persisted] });
+    await pick("Text / data", "Design");
+    setText(titleBox(), `${titleBox().value}!`);
+    setText(general(), "General note draft");
+    await addPlain();
+    setText(comment(), "Plain draft");
+    await startPlacing();
+    fireEvent.click(overlay(), { clientX: 100, clientY: 100 });
+    expect(pinButtons()).toHaveLength(1);
+    setText(boxes()[1], "Anchored draft");
+
+    expect(screen.getByText("Historical persisted comment")).toBeTruthy();
+    expect(approve().hasAttribute("disabled")).toBe(false);
+    expect([pressed("Text / data"), pressed("Design")]).toEqual(["true", "true"]);
+    expect(boxes().map((b) => b.value)).toEqual(["Plain draft", "Anchored draft"]);
+    expect(titleBox().value).toBe("When Environmental Data Leads to Enforcement!");
+    expect(general().value).toBe("General note draft");
+
+    await userEvent.click(approve());
+    await waitFor(() => expect(calls("/jobs/p1/schedule")).toHaveLength(1));
+    const scheduleBody = bodyOf("/jobs/p1/schedule");
+    expect(scheduleBody).toEqual({ scheduledFor: payload().post.scheduledFor });
+    expect(Object.keys(scheduleBody)).toEqual(["scheduledFor"]);
+    const serialized = JSON.stringify(scheduleBody);
+    expect(serialized).not.toMatch(/comments|targetId|anchorX|anchorY|revisionCategories|categories|generalNote|textSuggestions|Plain draft|Anchored draft|General note draft|Historical persisted comment/);
+    expect(calls("/jobs/p1/reject")).toHaveLength(0);
+    expect(h.apiFetch.mock.calls.filter((c) => c[1]?.method === "POST")).toHaveLength(1);
+    expect(h.apiFetch.mock.calls.map((c) => c[0])).toEqual(["/jobs/p1/review", "/jobs/p1/schedule"]);
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/tasks"));
+    expect(screen.getByText("Approved")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull(); // local drafts cleared on success
+    expect(persisted).toEqual(persistedSnapshot); // persisted historical comment untouched
   });
 });
 

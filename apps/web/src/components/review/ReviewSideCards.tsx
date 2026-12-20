@@ -1,14 +1,15 @@
 "use client";
 
-import { useId, type Ref } from "react";
-import { CircleHelpIcon } from "lucide-react";
+import { useEffect, useId, useRef, type Ref } from "react";
+import { CircleHelpIcon, PlusIcon, XIcon } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/cn";
 import { recordTimes, type PreviousRejectionRecord } from "@/lib/previousRejections";
-import { publishingLine, type ReviewCategory, type ReviewPage } from "@/lib/review";
+import { publishingLine, type ReviewCategory, type ReviewCommentItem, type ReviewPage } from "@/lib/review";
 import { CATEGORY_LABEL } from "@/lib/revision";
+import { numberedPins } from "@/lib/spatialReview";
 
 const CATEGORY_OPTIONS: { id: ReviewCategory; label: string }[] = [
   { id: "text_data", label: "Text / data" },
@@ -26,7 +27,7 @@ function ReadOnlyField({ label, children }: { label: string; children: React.Rea
 
 /** An input box in the card's own look: the label inside, the border red on an error. */
 const boxClass = (error: string | null | undefined) =>
-  cn("rounded-lg border bg-bg px-3 pt-2 focus-within:ring-2 focus-within:ring-ring/30", error ? "border-red-400" : "border-border focus-within:border-primary");
+  cn("rounded-lg border bg-bg px-3 pt-2 focus-within:ring-2 focus-within:ring-neutral-950 focus-within:ring-offset-1 focus-within:ring-offset-surface", error ? "border-red-600" : "border-border focus-within:border-neutral-950");
 
 const bareClass = "resize-none border-0 bg-transparent px-0 py-1 type-body-r-m focus:border-0 focus:ring-0";
 
@@ -40,14 +41,17 @@ function Helper({ id, error, children }: { id: string; error?: string | null; ch
 }
 
 /** "What needs revision?": two independent options, both may be on. Picked ones are yellow, the others grey. */
-export function ReviewCategoryCard({ picked, onToggle, error, disabled, firstRef }: {
+export function ReviewCategoryCard({ picked, onToggle, error, disabled, firstRef, lockedReasons }: {
   picked: readonly ReviewCategory[];
   onToggle: (category: ReviewCategory) => void;
   error: string | null;
   disabled: boolean;
   firstRef: Ref<HTMLButtonElement>;
+  /** Categories that cannot be turned off right now, with the accessible reason (e.g. pinned design comments keep Design on). */
+  lockedReasons?: Partial<Record<ReviewCategory, string>>;
 }) {
   const id = useId();
+  const locks = CATEGORY_OPTIONS.filter(({ id: category }) => lockedReasons?.[category]);
   return (
     <Card className="gap-3 px-5">
       <h2 id={`${id}-title`} className="type-body-sb-m text-fg">What needs revision?</h2>
@@ -55,6 +59,8 @@ export function ReviewCategoryCard({ picked, onToggle, error, disabled, firstRef
       <div role="group" aria-labelledby={`${id}-title`} aria-describedby={error ? `${id}-error` : `${id}-desc`} className="flex flex-wrap gap-2">
         {CATEGORY_OPTIONS.map(({ id: category, label }, i) => {
           const selected = picked.includes(category);
+          const lockReason = lockedReasons?.[category];
+          const locked = Boolean(lockReason);
           return (
             <button
               key={category}
@@ -62,14 +68,20 @@ export function ReviewCategoryCard({ picked, onToggle, error, disabled, firstRef
               type="button"
               aria-pressed={selected}
               disabled={disabled}
-              onClick={() => onToggle(category)}
-              className={cn("chip", selected ? "chip-active" : "bg-neutral-50 text-muted")}
+              aria-disabled={locked ? "true" : undefined}
+              title={lockReason}
+              aria-describedby={lockReason ? `${id}-locked-${category}` : undefined}
+              onClick={() => { if (!locked) onToggle(category); }}
+              className={cn("chip", selected ? "chip-active" : "bg-neutral-50 text-muted", locked && "cursor-not-allowed")}
             >
               {label}
             </button>
           );
         })}
       </div>
+      {locks.map(({ id: category }) => (
+        <p key={category} id={`${id}-locked-${category}`} className="type-body-r-xs text-muted">{lockedReasons?.[category]}</p>
+      ))}
       {error && <p id={`${id}-error`} role="alert" className="type-body-r-xs text-red-600">{error}</p>}
     </Card>
   );
@@ -253,23 +265,156 @@ export function ReviewGeneralNoteCard({ value, onChange, error, disabled, textar
   );
 }
 
-/** "Design comment": the selected slide's comment, below the preview. Switching slides shows that slide's own unsent draft. */
-export function ReviewDesignCommentCard({ value, onChange, error, disabled, slideLabel, textareaRef }: {
-  value: string;
-  onChange: (text: string) => void;
+/** The focus request the page sends to the Design comments list (a new pin, selected pin or refusal). */
+export interface CommentFocusRequest {
+  commentId: string | null;
+  tick: number;
+  /** Explicit fallback target: the Add comment button (after removing the last/no-next draft). */
+  fallback?: "add";
+}
+
+/**
+ * "Design comments": every comment on the selected slide (the Admin's persisted ones read-only, plus unsent drafts),
+ * using the same records as the pins above. Pinned comments show their pin number; choosing a pin or a comment keeps
+ * both selected. Distinct from Canvas Studio.
+ */
+export function ReviewDesignCommentsCard({
+  targetId, comments, selectedCommentId, onSelectComment, onDraftChange, onRemoveDraft, onAddPlain, error, errorCommentId, disabled, slideLabel, focusRequest,
+}: {
+  targetId: string;
+  /** All unified comments (persisted + drafts) of the submission; only this target's are listed and numbered. */
+  comments: readonly ReviewCommentItem[];
+  selectedCommentId: string | null;
+  onSelectComment: (commentId: string) => void;
+  onDraftChange: (draftId: string, body: string) => void;
+  onRemoveDraft: (draftId: string) => void;
+  onAddPlain: () => void;
   error: string | null;
+  errorCommentId?: string | null;
   disabled: boolean;
-  /** "Slide 2 of 4" / "Page 1 of 5": which slide the text is for; absent for a lone image. */
+  /** "Slide 2 of 4" / "Page 1 of 5": which slide the list is for; absent for a lone image. */
   slideLabel?: string;
-  textareaRef: Ref<HTMLTextAreaElement>;
+  focusRequest?: CommentFocusRequest | null;
 }) {
+  const id = useId();
+  const here = comments.filter((c) => c.targetId === targetId);
+  const pinOf = new Map(numberedPins(comments, targetId).map(({ comment, pin }) => [comment.id, pin]));
+  const draftRefs = useRef(new Map<string, HTMLTextAreaElement>());
+  const itemRefs = useRef(new Map<string, HTMLButtonElement>());
+  const addRef = useRef<HTMLButtonElement>(null);
+
+  const focusTick = focusRequest?.tick ?? 0;
+  useEffect(() => {
+    if (!focusTick) return;
+    const wanted = focusRequest?.commentId ?? selectedCommentId;
+    const direct = wanted ? draftRefs.current.get(wanted) ?? itemRefs.current.get(wanted) ?? null : null;
+    const selected = selectedCommentId ? draftRefs.current.get(selectedCommentId) ?? itemRefs.current.get(selectedCommentId) ?? null : null;
+    const firstDraft = here.find((c) => c.draft);
+    const fallback = firstDraft ? draftRefs.current.get(firstDraft.id) ?? null : addRef.current;
+    const target = direct ?? (focusRequest?.fallback === "add" ? addRef.current : selected ?? fallback);
+    if (!target) return;
+    target.focus();
+    target.scrollIntoView?.({ block: "nearest" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new focus request moves focus
+  }, [focusTick]);
+
   return (
     <Card className="gap-4 px-5">
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="type-body-sb-m text-fg">Design comment</h2>
+        <h2 className="type-body-sb-m text-fg">Design comments</h2>
         {slideLabel && <p className="type-body-r-xs text-muted">{slideLabel}</p>}
       </div>
-      <NoteBox label="Comment for Marketing" value={value} onChange={onChange} error={error} disabled={disabled} textareaRef={textareaRef} placeholder="Write feedback on this slide…" helper="Required on at least one slide" />
+      {here.length === 0 ? (
+        <p className="type-body-r-s text-muted">No comments on this slide yet.</p>
+      ) : (
+        <ul className="flex flex-col gap-3">
+          {here.map((c) => {
+            const pin = pinOf.get(c.id);
+            const selected = c.id === selectedCommentId;
+            const invalid = Boolean(errorCommentId) && errorCommentId === c.id;
+            const who = c.draft ? "Draft" : c.authorName ?? "Admin";
+            const itemLabel = c.draft ? (pin ? `Pin ${pin}, draft` : "Draft comment") : pin ? `Pin ${pin}, comment by ${who}` : `Comment by ${who}`;
+            return (
+              <li
+                key={c.id}
+                aria-current={selected ? "true" : undefined}
+                className={cn(
+                  "rounded-lg border p-3",
+                  selected ? "border-brand-700 bg-brand-100 ring-2 ring-brand-700 ring-offset-1 ring-offset-surface" : "border-border bg-bg",
+                )}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    ref={(el) => {
+                      if (el) itemRefs.current.set(c.id, el);
+                      else itemRefs.current.delete(c.id);
+                    }}
+                    aria-label={itemLabel}
+                    aria-pressed={selected}
+                    onClick={() => onSelectComment(c.id)}
+                    className="flex items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-neutral-950 focus-visible:ring-offset-2 focus-visible:ring-offset-surface type-body-sb-xs text-fg"
+                  >
+                    {pin ? (
+                      <span aria-hidden="true" className={cn("inline-flex size-6 items-center justify-center rounded-full type-body-sb-xxs", selected ? "bg-brand-500 text-neutral-950" : "bg-neutral-900 text-white")}>
+                        {pin}
+                      </span>
+                    ) : null}
+                    <span>{pin ? `Pin ${pin}` : "Comment"}</span>
+                    <span className="type-body-r-xs text-muted">{who}</span>
+                  </button>
+                  {c.draft && (
+                    <button
+                      type="button"
+                      aria-label={`Remove draft comment${pin ? ` (pin ${pin})` : ""}`}
+                      disabled={disabled}
+                      onClick={() => onRemoveDraft(c.id)}
+                      className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 type-body-r-xs text-muted outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-neutral-950 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <XIcon aria-hidden="true" className="size-3.5" /> Remove
+                    </button>
+                  )}
+                </div>
+                {c.draft ? (
+                  <Textarea
+                    ref={(el) => {
+                      if (el) draftRefs.current.set(c.id, el);
+                      else draftRefs.current.delete(c.id);
+                    }}
+                    rows={3}
+                    value={c.body}
+                    disabled={disabled}
+                    placeholder="Write feedback on this slide…"
+                    aria-label={`Comment for Marketing${pin ? ` — pin ${pin}` : ""}`}
+                    aria-invalid={invalid ? true : undefined}
+                    aria-describedby={invalid && error ? `${id}-error` : undefined}
+                    onChange={(e) => onDraftChange(c.id, e.target.value)}
+                    onFocus={() => onSelectComment(c.id)}
+                    className={cn(
+                      "mt-2 min-h-0 resize-y type-body-r-m border-border focus:border-neutral-950 focus:ring-0 focus-visible:ring-2 focus-visible:ring-neutral-950 focus-visible:ring-offset-2 focus-visible:ring-offset-surface aria-invalid:border-red-600",
+                      invalid && "border-red-600",
+                    )}
+                  />
+                ) : (
+                  <p className="mt-2 whitespace-pre-wrap wrap-break-word type-body-r-m text-fg">{c.body}</p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          ref={addRef}
+          type="button"
+          disabled={disabled}
+          onClick={onAddPlain}
+          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1.5 type-body-sb-xs text-fg outline-none hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-neutral-950 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <PlusIcon aria-hidden="true" className="size-4" /> Add comment without pin
+        </button>
+      </div>
+      {error && <Helper id={`${id}-error`} error={error}>{null}</Helper>}
     </Card>
   );
 }

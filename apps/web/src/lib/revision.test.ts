@@ -5,7 +5,7 @@ const h = vi.hoisted(() => ({ fetchJob: vi.fn(), fetchReview: vi.fn() }));
 vi.mock("./jobActions", async (orig) => ({ ...(await orig<typeof import("./jobActions")>()), fetchJob: h.fetchJob }));
 vi.mock("./review", async (orig) => ({ ...(await orig<typeof import("./review")>()), fetchSubmissionReview: h.fetchReview }));
 
-import { isGeneratedLegacyRollup, isStructuredRejection, loadRevision, pathBadge, pathName, revisionGeneralNote } from "./revision";
+import { isGeneratedLegacyRollup, isStructuredRejection, loadRevision, pathBadge, pathName, revisionComments, revisionGeneralNote } from "./revision";
 
 const job = { reviewNote: "Post note", reviewedBy: { name: "Dirga Pratama" } } as Parameters<typeof revisionGeneralNote>[0];
 const none = { comments: 0, suggestions: 0, categories: 0 };
@@ -114,6 +114,59 @@ describe("a generated roll-up in a legacy rejection is not a General Note", () =
   it("no submission or no comments: the post's note is still the fallback", () => {
     expect(revisionGeneralNote(job, null, none)?.body).toBe("Post note");
     expect(noteOf(legacy(null, [], 0))?.body).toBe("Post note");
+  });
+});
+
+describe("revision comments", () => {
+  const reviewWith = (comments: unknown[], targets: unknown[]) =>
+    ({ submission: { id: "s1", note: null, revisionCategories: ["design"], generalNote: null, textSuggestions: null }, targets, comments }) as unknown as ReviewPage;
+
+  it("preserves normalized anchors, multiple comments on one target and their exact target ids, in slide/creation order", () => {
+    const r = reviewWith(
+      [
+        { id: "c3", targetId: "t1", position: 1, body: "Second pin", categories: ["design"], authorName: "Dirga", createdAt: "2026-03-05T02:15:00.000Z", anchorX: 0.8, anchorY: 0.2 },
+        { id: "c2", targetId: "t2", position: 2, body: "Other slide", categories: ["design"], authorName: "Dirga", createdAt: "2026-03-05T02:14:00.000Z", anchorX: 0.5, anchorY: 0.5 },
+        { id: "c1", targetId: "t1", position: 1, body: "Plain note", categories: ["design"], authorName: "Dirga", createdAt: "2026-03-05T02:13:00.000Z", anchorX: null, anchorY: null },
+      ],
+      [{ id: "t1", position: 1, kind: "image" }, { id: "t2", position: 2, kind: "image" }],
+    );
+    expect(revisionComments(r)).toEqual([
+      { id: "c1", targetId: "t1", body: "Plain note", categories: ["design"], slide: "Slide 1", authorName: "Dirga", anchorX: null, anchorY: null },
+      { id: "c3", targetId: "t1", body: "Second pin", categories: ["design"], slide: "Slide 1", authorName: "Dirga", anchorX: 0.8, anchorY: 0.2 },
+      { id: "c2", targetId: "t2", body: "Other slide", categories: ["design"], slide: "Slide 2", authorName: "Dirga", anchorX: 0.5, anchorY: 0.5 },
+    ]);
+  });
+
+  it("older comments without anchor fields map to null anchors (never a guessed pin)", () => {
+    const r = reviewWith(
+      [{ id: "old", targetId: "t1", position: 1, body: "Old", authorName: "Admin", createdAt: "2026-03-05T02:13:00.000Z" }],
+      [{ id: "t1", position: 1, kind: "pdf_page" }],
+    );
+    expect(revisionComments(r)).toEqual([
+      { id: "old", targetId: "t1", body: "Old", categories: [], slide: "Page 1", authorName: "Admin", anchorX: null, anchorY: null },
+    ]);
+  });
+
+  it("reads only the newest changes-requested submission's review, never an older one's comments", async () => {
+    h.fetchJob.mockResolvedValue({
+      id: "p1", approvalStatus: "rejected", content: "{}", designRequest: null, designSource: "direct_upload",
+      submissions: [
+        { id: "s2", number: 2, status: "changes_requested", reviewedAt: "2026-03-06T02:14:00.000Z" },
+        { id: "s1", number: 1, status: "changes_requested", reviewedAt: "2026-03-05T02:14:00.000Z" },
+      ],
+    });
+    h.fetchReview.mockResolvedValue({
+      submission: { id: "s2", number: 2, submittedAt: "2026-03-06T01:00:00.000Z", isResubmission: true, revision: 1 },
+      targets: [{ id: "t2", position: 1, kind: "image" }],
+      comments: [{ id: "only-s2", targetId: "t2", position: 1, body: "From the latest rejection", categories: ["design"], authorName: "Admin", createdAt: "2026-03-06T02:14:00.000Z", anchorX: 0.4, anchorY: 0.6 }],
+      path: null, designer: null, content: {},
+    });
+    const data = await loadRevision("p1");
+    expect(h.fetchReview).toHaveBeenCalledTimes(1);
+    expect(h.fetchReview).toHaveBeenCalledWith("p1", "s2");
+    expect(data.comments).toEqual([
+      { id: "only-s2", targetId: "t2", body: "From the latest rejection", categories: ["design"], slide: "Slide 1", authorName: "Admin", anchorX: 0.4, anchorY: 0.6 },
+    ]);
   });
 });
 

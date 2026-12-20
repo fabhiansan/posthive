@@ -6,15 +6,16 @@ const h = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock("./api", () => ({ apiFetch: h.apiFetch, assetUrl: (u: string) => u }));
 
 import {
-  CATEGORY_REQUIRED_TEXT, COMMENT_MAX, COMMENT_REQUIRED_TEXT, DESIGN_OFF_TEXT, NO_FEEDBACK, NOTE_DRAFT, NOTE_REQUIRED_TEXT, REVIEW_FALLBACK, REVIEW_OPENER_KEY, TEXT_DATA_REQUIRED_TEXT, TEXT_OFF_TEXT,
-  approveReview, changedSuggestions, commentPayload, countCodePoints, draftProblem, fetchReviewPage, fetchSubmissionReview, hasReviewDraft, legacyNote, previewMeta, publishingLine,
-  rejectBody, rejectJobWithComments, rejectJobWithNote, rejectProblem, rememberReviewOpener, reviewErrorCode, reviewHref, reviewSubtitle, slideCaption, slidesOf, suggestionEmptyText, takeReviewReturn,
-  type ReviewCategory, type ReviewFeedback, type ReviewSlide, type ReviewTarget,
+  CATEGORY_REQUIRED_TEXT, COMMENT_MAX, COMMENT_REQUIRED_TEXT, DESIGN_OFF_TEXT, NO_FEEDBACK, NOTE_DRAFT, NOTE_REQUIRED_TEXT, REVIEW_FALLBACK, REVIEW_OPENER_KEY, SPATIAL_COMMENT_REQUIRED_TEXT, TEXT_DATA_REQUIRED_TEXT, TEXT_OFF_TEXT,
+  approveReview, changedSuggestions, commentPayload, countCodePoints, draftProblem, fetchReviewPage, fetchSubmissionReview, legacyNote, previewMeta, publishingLine,
+  rejectBody, rejectJobWithComments, rejectJobWithNote, rejectProblem, rememberReviewOpener, reviewCommentItems, reviewErrorCode, reviewHref, reviewSubtitle, slideCaption, slidesOf, suggestionEmptyText, takeReviewReturn,
+  type CommentDraft, type ReviewCategory, type ReviewComment, type ReviewFeedback, type ReviewSlide, type ReviewTarget,
 } from "./review";
 
 const content = { title: "Original title", text: "Original caption" };
 const target = (n: number, patch: Partial<ReviewTarget> = {}): ReviewTarget => ({ id: `t${n}`, position: n, kind: "image", mediaUrl: `/u/${n}.png`, posterUrl: null, width: null, height: null, ...patch });
 const slides = (n: number): ReviewSlide[] => slidesOf(Array.from({ length: n }, (_, i) => target(i + 1)));
+const draft = (id: string, targetId: string, body = "", anchorX: number | null = null, anchorY: number | null = null): CommentDraft => ({ id, targetId, body, anchorX, anchorY });
 
 beforeEach(() => {
   h.apiFetch.mockReset();
@@ -38,11 +39,13 @@ describe("calls", () => {
     expect(h.apiFetch).toHaveBeenLastCalledWith("/jobs/p1/reject", { method: "POST", body: JSON.stringify({ note: "Fix it" }) });
   });
 
-  it("approves through the schedule route, with no comments", async () => {
+  it("approves with only the requested schedule, never comments or feedback fields", async () => {
     await approveReview({ post: { id: "p1", scheduledFor: "2099-01-01T00:00:00.000Z" } });
     const [path, init] = h.apiFetch.mock.calls.at(-1)!;
     expect(path).toBe("/jobs/p1/schedule");
-    expect(JSON.parse(init.body)).toEqual({ scheduledFor: "2099-01-01T00:00:00.000Z" });
+    const body = JSON.parse(init.body);
+    expect(body).toEqual({ scheduledFor: "2099-01-01T00:00:00.000Z" });
+    expect(Object.keys(body)).toEqual(["scheduledFor"]);
   });
 
   it("reads the refusal's code", () => {
@@ -118,11 +121,49 @@ describe("drafts and the limit", () => {
   });
 
   it("sends every non-empty trimmed slide comment in target order, by target id, and ignores blank ones", () => {
-    expect(commentPayload(slides(3), { t3: " Three ", t1: "One", t2: "   " })).toEqual([
+    expect(commentPayload(slides(3), [draft("d3", "t3", " Three "), draft("d1", "t1", "One"), draft("d2", "t2", "   ")])).toEqual([
       { targetId: "t1", body: "One" },
       { targetId: "t3", body: "Three" },
     ]);
-    expect(commentPayload(slides(2), { gone: "x" })).toEqual([]);
+    expect(commentPayload(slides(2), [draft("gone", "gone", "x")])).toEqual([]);
+  });
+
+  it("keeps draft creation order within a target, including several comments on the same target", () => {
+    expect(commentPayload(slides(2), [draft("b", "t1", "Second"), draft("a", "t1", "First"), draft("c", "t2", "Other")])).toEqual([
+      { targetId: "t1", body: "Second" },
+      { targetId: "t1", body: "First" },
+      { targetId: "t2", body: "Other" },
+    ]);
+  });
+
+  it("spatial comments include their normalized anchors; non-spatial comments omit the anchor keys", () => {
+    const result = commentPayload(slides(2), [
+      draft("d1", "t1", " First ", 0.25, 0.6),
+      draft("d2", "t1", "Second", 0, 1),
+      draft("d3", "t1", "Plain", null, null),
+      draft("d4", "t2", " Another ", 0.5, 0.5),
+    ]);
+    expect(result).toEqual([
+      { targetId: "t1", body: "First", anchorX: 0.25, anchorY: 0.6 },
+      { targetId: "t1", body: "Second", anchorX: 0, anchorY: 1 },
+      { targetId: "t1", body: "Plain" },
+      { targetId: "t2", body: "Another", anchorX: 0.5, anchorY: 0.5 },
+    ]);
+    expect("anchorX" in result[2]).toBe(false);
+    expect("anchorY" in result[2]).toBe(false);
+  });
+
+  it("unified comment items keep persisted comments first (with their anchors) and drafts after, both marked", () => {
+    const persisted: ReviewComment[] = [
+      { id: "c1", targetId: "t1", position: 1, body: "Pinned", categories: ["design"], authorName: "Dirga", createdAt: "2026-03-05T02:14:00.000Z", anchorX: 0.2, anchorY: 0.3 },
+      { id: "c2", targetId: "t1", position: 1, body: "Plain", categories: ["design"], authorName: "Dirga", createdAt: "2026-03-05T02:15:00.000Z", anchorX: null, anchorY: null },
+    ];
+    expect(reviewCommentItems(persisted, [draft("d1", "t1", "Draft pin", 0.5, 0.6), draft("d2", "t1", "", null, null)])).toEqual([
+      { id: "c1", targetId: "t1", body: "Pinned", anchorX: 0.2, anchorY: 0.3, draft: false, authorName: "Dirga", createdAt: "2026-03-05T02:14:00.000Z" },
+      { id: "c2", targetId: "t1", body: "Plain", anchorX: null, anchorY: null, draft: false, authorName: "Dirga", createdAt: "2026-03-05T02:15:00.000Z" },
+      { id: "d1", targetId: "t1", body: "Draft pin", anchorX: 0.5, anchorY: 0.6, draft: true, authorName: null, createdAt: null },
+      { id: "d2", targetId: "t1", body: "", anchorX: null, anchorY: null, draft: true, authorName: null, createdAt: null },
+    ]);
   });
 
   it("suggestions are only the fields whose trimmed value differs from the actual content; a restored field is left out", () => {
@@ -133,17 +174,13 @@ describe("drafts and the limit", () => {
     expect(changedSuggestions(content, { title: "" })).toEqual({ title: "" }); // cleared: a change, refused by rejectProblem
   });
 
-  it("any feedback on any slide counts as a draft: a category, a comment (even with Design off), the general note, a changed suggestion", () => {
-    expect(hasReviewDraft(NO_FEEDBACK, content)).toBe(false);
-    expect(hasReviewDraft({ ...NO_FEEDBACK, drafts: { t1: "  " }, general: "  ", edits: { title: " Original title", text: "Original caption" } }, content)).toBe(false);
-    expect(hasReviewDraft({ ...NO_FEEDBACK, categories: ["design"] }, content)).toBe(true);
-    expect(hasReviewDraft({ ...NO_FEEDBACK, drafts: { t2: "x" } }, content)).toBe(true);
-    expect(hasReviewDraft({ ...NO_FEEDBACK, general: "x" }, content)).toBe(true);
-    expect(hasReviewDraft({ ...NO_FEEDBACK, edits: { text: "other" } }, content)).toBe(true);
-  });
-
   it("the body carries categories in canonical order, the trimmed general note, only changed suggestions and every comment", () => {
-    const body = rejectBody("s1", slides(3), content, { categories: ["design", "text_data"], drafts: { t3: " Three ", t1: "One", t2: " " }, general: " Overall ", edits: { title: "Original title", text: " New " } });
+    const body = rejectBody("s1", slides(3), content, {
+      categories: ["design", "text_data"],
+      drafts: [draft("d3", "t3", " Three "), draft("d1", "t1", "One"), draft("d2", "t2", " ")],
+      general: " Overall ",
+      edits: { title: "Original title", text: " New " },
+    });
     expect(body).toEqual({
       submissionId: "s1",
       revisionCategories: ["text_data", "design"],
@@ -152,6 +189,20 @@ describe("drafts and the limit", () => {
       comments: [{ targetId: "t1", body: "One" }, { targetId: "t3", body: "Three" }],
     });
     expect(rejectBody("s1", slides(1), content, { ...NO_FEEDBACK, categories: ["text_data"], general: "Only a note" })).toEqual({ submissionId: "s1", revisionCategories: ["text_data"], generalNote: "Only a note" });
+  });
+
+  it("a Reject body sends several spatial comments on one target with their exact anchors, and plain comments without them", () => {
+    const body = rejectBody("s1", slides(1), content, {
+      ...NO_FEEDBACK,
+      categories: ["design"],
+      drafts: [draft("d1", "t1", " First pin ", 0.25, 0.6), draft("d2", "t1", "Plain", null, null), draft("d3", "t1", "Overlap", 0.25, 0.6)],
+    });
+    expect(body.comments).toEqual([
+      { targetId: "t1", body: "First pin", anchorX: 0.25, anchorY: 0.6 },
+      { targetId: "t1", body: "Plain" },
+      { targetId: "t1", body: "Overlap", anchorX: 0.25, anchorY: 0.6 },
+    ]);
+    expect("anchorX" in body.comments![1]).toBe(false);
   });
 
   it("Reject needs a category, then what each category asks for", () => {
@@ -164,40 +215,57 @@ describe("drafts and the limit", () => {
     expect(problem({ categories: ["text_data"], edits: { text: "New" } })).toBeNull();
     expect(problem({ categories: ["text_data"], edits: { text: "Original caption " } })?.message).toBe(TEXT_DATA_REQUIRED_TEXT); // restored = no change
     expect(problem({ categories: ["design"] })).toEqual({ field: "comment", message: COMMENT_REQUIRED_TEXT, targetId: null });
-    expect(problem({ categories: ["design"], drafts: { t2: "  " } })?.message).toBe(COMMENT_REQUIRED_TEXT);
-    expect(problem({ categories: ["design"], drafts: { t2: "ok" } })).toBeNull();
+    expect(problem({ categories: ["design"], drafts: [draft("d", "t2", "  ")] })?.message).toBe(COMMENT_REQUIRED_TEXT);
+    expect(problem({ categories: ["design"], drafts: [draft("d", "t2", "ok")] })).toBeNull();
     expect(problem({ categories: ["text_data", "design"], general: "note" })?.message).toBe(COMMENT_REQUIRED_TEXT); // both are needed
-    expect(problem({ categories: ["text_data", "design"], drafts: { t2: "ok" } })?.message).toBe(TEXT_DATA_REQUIRED_TEXT);
-    expect(problem({ categories: ["text_data", "design"], drafts: { t2: "ok" }, edits: { title: "Better" } })).toBeNull();
+    expect(problem({ categories: ["text_data", "design"], drafts: [draft("d", "t2", "ok")] })?.message).toBe(TEXT_DATA_REQUIRED_TEXT);
+    expect(problem({ categories: ["text_data", "design"], drafts: [draft("d", "t2", "ok")], edits: { title: "Better" } })).toBeNull();
   });
 
-  it("feedback of a category that is off is refused, not dropped", () => {
+  it("a spatial draft with a blank body is refused clearly instead of silently dropped; a non-spatial blank stays ignored", () => {
     const s = slides(2);
-    expect(rejectProblem(s, content, { ...NO_FEEDBACK, categories: ["design"], drafts: { t1: "ok" }, edits: { title: "Better" } })).toEqual({ field: "categories", message: TEXT_OFF_TEXT, targetId: null });
-    expect(rejectProblem(s, content, { ...NO_FEEDBACK, categories: ["text_data"], general: "n", drafts: { t1: "ok" } })).toEqual({ field: "categories", message: DESIGN_OFF_TEXT, targetId: null });
+    const problem = (f: Partial<ReviewFeedback>) => rejectProblem(s, content, { ...NO_FEEDBACK, ...f });
+    expect(problem({ categories: ["design"], drafts: [draft("pin", "t1", "   ", 0.5, 0.5)] })).toEqual({
+      field: "comment", message: SPATIAL_COMMENT_REQUIRED_TEXT, targetId: "t1", draftId: "pin",
+    });
+    expect(problem({ categories: ["design"], drafts: [draft("pin", "t1", "Fix the logo", 0.5, 0.5)] })).toBeNull();
+    expect(problem({ categories: ["design"], drafts: [draft("plain", "t1", "ok"), draft("pin", "t2", "", 0.2, 0.2)] })).toEqual({
+      field: "comment", message: SPATIAL_COMMENT_REQUIRED_TEXT, targetId: "t2", draftId: "pin",
+    });
+    expect(problem({ categories: ["design"], drafts: [draft("plain", "t1", "ok"), draft("blank", "t2", "   ")] })).toBeNull();
+    expect(problem({ categories: ["text_data", "design"], drafts: [draft("pin", "t1", "", 0.5, 0.5)], general: "Note" })).toEqual({
+      field: "comment", message: SPATIAL_COMMENT_REQUIRED_TEXT, targetId: "t1", draftId: "pin",
+    });
+  });
+
+  it("feedback of a category that is off is refused, not dropped (including a pin with a blank body)", () => {
+    const s = slides(2);
+    expect(rejectProblem(s, content, { ...NO_FEEDBACK, categories: ["design"], drafts: [draft("d", "t1", "ok")], edits: { title: "Better" } })).toEqual({ field: "categories", message: TEXT_OFF_TEXT, targetId: null });
+    expect(rejectProblem(s, content, { ...NO_FEEDBACK, categories: ["text_data"], general: "n", drafts: [draft("d", "t1", "ok")] })).toEqual({ field: "categories", message: DESIGN_OFF_TEXT, targetId: null });
+    expect(rejectProblem(s, content, { ...NO_FEEDBACK, categories: ["text_data"], general: "n", drafts: [draft("p", "t1", "", 0.5, 0.5)] })).toEqual({ field: "categories", message: DESIGN_OFF_TEXT, targetId: null });
   });
 
   it("limits: 2,000 code points for the note and each comment (emoji count as one, padding as none), 200 for a title, no empty suggestion", () => {
     const s = slides(2);
     const both = { ...NO_FEEDBACK, categories: ["text_data", "design"] as ReviewCategory[] };
-    expect(rejectProblem(s, content, { ...both, general: "😀".repeat(2000), drafts: { t1: "😀".repeat(2000) } })).toBeNull();
-    expect(rejectProblem(s, content, { ...both, general: `  ${"a".repeat(2000)}  `, drafts: { t1: "ok" } })).toBeNull();
-    expect(rejectProblem(s, content, { ...both, general: "😀".repeat(2001), drafts: { t1: "ok" } })).toMatchObject({ field: "general" });
-    expect(rejectProblem(s, content, { ...both, general: "n", drafts: { t1: "ok", t2: "😀".repeat(2001) } })).toMatchObject({ field: "comment", targetId: "t2" });
-    expect(rejectProblem(s, content, { ...both, drafts: { t1: "ok" }, edits: { title: "a".repeat(201) } })).toMatchObject({ field: "title" });
-    expect(rejectProblem(s, content, { ...both, drafts: { t1: "ok" }, edits: { title: "a".repeat(200) } })).toBeNull();
-    expect(rejectProblem(s, content, { ...both, drafts: { t1: "ok" }, edits: { text: "  " } })).toEqual({ field: "text", message: suggestionEmptyText("caption"), targetId: null });
+    expect(rejectProblem(s, content, { ...both, general: "😀".repeat(2000), drafts: [draft("d", "t1", "😀".repeat(2000))] })).toBeNull();
+    expect(rejectProblem(s, content, { ...both, general: `  ${"a".repeat(2000)}  `, drafts: [draft("d", "t1", "ok")] })).toBeNull();
+    expect(rejectProblem(s, content, { ...both, general: "😀".repeat(2001), drafts: [draft("d", "t1", "ok")] })).toMatchObject({ field: "general" });
+    expect(rejectProblem(s, content, { ...both, general: "n", drafts: [draft("ok", "t1", "ok"), draft("long", "t2", "😀".repeat(2001))] })).toMatchObject({ field: "comment", targetId: "t2", draftId: "long" });
+    expect(rejectProblem(s, content, { ...both, drafts: [draft("d", "t1", "ok")], edits: { title: "a".repeat(201) } })).toMatchObject({ field: "title" });
+    expect(rejectProblem(s, content, { ...both, drafts: [draft("d", "t1", "ok")], edits: { title: "a".repeat(200) } })).toBeNull();
+    expect(rejectProblem(s, content, { ...both, drafts: [draft("d", "t1", "ok")], edits: { text: "  " } })).toEqual({ field: "text", message: suggestionEmptyText("caption"), targetId: null });
   });
 
   it("legacy submissions (no slides) need only the note, never a category", () => {
-    expect(rejectProblem([], content, { ...NO_FEEDBACK, drafts: { [NOTE_DRAFT]: "Fix" } })).toBeNull();
+    expect(rejectProblem([], content, { ...NO_FEEDBACK, drafts: [draft("note", NOTE_DRAFT, "Fix")] })).toBeNull();
     expect(rejectProblem([], content, NO_FEEDBACK)).toEqual({ field: "comment", message: NOTE_REQUIRED_TEXT, targetId: null });
-    expect(rejectProblem([], content, { ...NO_FEEDBACK, drafts: { [NOTE_DRAFT]: "a".repeat(2001) } })).toMatchObject({ field: "comment", targetId: null });
+    expect(rejectProblem([], content, { ...NO_FEEDBACK, drafts: [draft("note", NOTE_DRAFT, "a".repeat(2001))] })).toMatchObject({ field: "comment", targetId: null });
   });
 
   it("legacy note: the trimmed note draft", () => {
-    expect(legacyNote({ [NOTE_DRAFT]: "  Fix  " })).toBe("Fix");
-    expect(legacyNote({})).toBe("");
+    expect(legacyNote([draft("note", NOTE_DRAFT, "  Fix  ")])).toBe("Fix");
+    expect(legacyNote([])).toBe("");
   });
 });
 
