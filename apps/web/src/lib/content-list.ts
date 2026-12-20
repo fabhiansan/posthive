@@ -269,7 +269,8 @@ export function listDate(iso: string): string {
 
 /** The line under the title: the quarter the list is about ("44 posts from your Q1 2026 plan · Jan – Mar 2026"), or the plan. */
 export function listSubtitle(counts: ListCounts, quarter: string | null, plan: PlanCardData | null | undefined): string {
-  if (quarter === null) return plan ? `${plural(counts.all, "post", "posts")} from ${plan.name}.` : `${plural(counts.all, "post", "posts")} from this plan.`;
+  // no quarter: one plan, or (no plan card) Revision Required across every quarter
+  if (quarter === null) return plan ? `${plural(counts.all, "post", "posts")} from ${plan.name}.` : `${plural(counts.all, "post", "posts")} across all your quarters.`;
   if (counts.all === 0) return `No posts are dated in ${quarterLabel(quarter)} yet · ${quarterSpan(quarter)}`;
   return `${plural(counts.all, "post", "posts")} from your ${quarterLabel(quarter)} plan · ${quarterSpan(quarter)}`;
 }

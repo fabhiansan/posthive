@@ -10,6 +10,7 @@ import { apiFetch } from "@/lib/api";
 import { filterOf } from "@/lib/content-list";
 import { DELETE_REASON_MAX, deleteJob, deleteMany, retryFailed, submitForReview, submitMany } from "@/lib/jobActions";
 import { rememberReviewOpener, reviewHref } from "@/lib/review";
+import { revisionHref } from "@/lib/revision";
 import { MISSING_LABEL, type MissingField } from "@/lib/submitReadiness";
 import type { DesignTemplate } from "@/lib/templates";
 import { usePermissions } from "@/lib/usePermissions";
@@ -164,6 +165,7 @@ export function useContentActions({ rows, reload, keepGone = true }: { rows: rea
         canSubmitOwn={canSubmitOwn}
         onClose={() => setOpenId(null)}
         onEdit={(id) => router.push(`/jobs/${id}/edit`)}
+        onRevise={(id) => router.push(revisionHref(id))}
         onReview={openReview}
         onSubmit={sendForReview}
         onRetry={retry}

@@ -552,17 +552,36 @@ describe("ContentDrawer", () => {
     });
 
     it("a post sent back for changes has no Submit, complete or not: nothing changed since the reviewer said no", async () => {
-      await open(detail({ approvalStatus: "rejected", missing: [] }), { canSubmitOwn: true });
-      expect(buttons()).toEqual(["Delete", "Close", "Edit Content"]);
+      await open(detail({ approvalStatus: "rejected", missing: [] }), { canSubmitOwn: true, onRevise: vi.fn() });
+      expect(buttons()).toEqual(["Close", "Revise Post"]);
       expect(screen.queryByRole("button", { name: "Send for Approval" })).toBeNull();
-      await open(detail({ approvalStatus: "rejected", missing: lacking }), { canSubmitOwn: true });
-      expect(buttons()).toEqual(["Close", "Edit Content"]);
+      cleanup();
+      await open(detail({ approvalStatus: "rejected", missing: lacking }), { canSubmitOwn: true, onRevise: vi.fn() });
+      expect(buttons()).toEqual(["Close", "Revise Post"]);
+    });
+
+    it("a revision-required post of Marketing has only Close and Revise Post: no Edit Content, no Delete, even for the owner's own post; both work", async () => {
+      const onRevise = vi.fn();
+      const handlers = await open(detail({ approvalStatus: "rejected", missing: [], mine: true }), { canSubmitOwn: true, canManage: true, onRevise });
+      expect(buttons()).toEqual(["Close", "Revise Post"]);
+      await userEvent.click(screen.getByRole("button", { name: "Revise Post" }));
+      expect(onRevise).toHaveBeenCalledWith("p1");
+      await userEvent.click(within(screen.getByRole("dialog").querySelector("footer")!).getByRole("button", { name: "Close" }));
+      expect(handlers.onClose).toHaveBeenCalled();
+      expect(handlers.onEdit).not.toHaveBeenCalled();
+      expect(handlers.onDelete).not.toHaveBeenCalled();
+      cleanup();
+      await open(detail({ approvalStatus: "rejected", missing: [], mine: true }), { canSubmitOwn: true, canManage: true }); // no onRevise passed: still no Edit Content
+      expect(buttons()).toEqual(["Close"]);
+      cleanup();
+      await open(detail({ missing: [] }), { canSubmitOwn: true, onRevise: vi.fn() }); // a plain draft keeps Edit Content and Delete
+      expect(buttons()).toEqual(["Delete", "Send for Approval", "Close", "Edit Content"]);
     });
 
     it("says why there is no Submit on a post sent back, to the person who submits; the reviewer's note is in the Overview", async () => {
       await open(detail({ approvalStatus: "rejected", missing: [], reviewNote: "Fix the hook" }), { canSubmitOwn: true });
       const dialog = within(screen.getByRole("dialog"));
-      expect(dialog.getByRole("status").textContent).toBe("Revision requested. Edit the content to send it for review again.");
+      expect(dialog.getByRole("status").textContent).toBe("Revision requested. Revise the post to send it for review again.");
       expect(dialog.getByText(/Fix the hook/)).toBeTruthy();
       await open(detail({ approvalStatus: "rejected", missing: [] }), { canSubmitOwn: false });
       expect(within(screen.getByRole("dialog")).queryByRole("status")).toBeNull();

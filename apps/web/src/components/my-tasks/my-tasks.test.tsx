@@ -131,12 +131,12 @@ describe("the page", () => {
 });
 
 describe("where a row goes", () => {
-  it("a post to fix or send opens the editor, not the drawer", async () => {
+  it("a post sent back opens its Revision page and a post to fix or send opens the editor, not the drawer", async () => {
     render(<MyTasksPage />);
     await screen.findByText("Post 1");
     await userEvent.click(screen.getByRole("row", { name: "Open Post 1" }));
     await userEvent.click(screen.getByRole("row", { name: "Open Post 2" }));
-    expect(h.push.mock.calls).toEqual([["/jobs/p1/edit"], ["/jobs/p2/edit"]]);
+    expect(h.push.mock.calls).toEqual([["/jobs/p1/revision"], ["/jobs/p2/edit"]]);
     expect(h.open).not.toHaveBeenCalled();
   });
 

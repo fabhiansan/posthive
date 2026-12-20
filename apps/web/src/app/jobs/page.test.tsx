@@ -396,7 +396,10 @@ describe("Content List page", () => {
       render(<ContentListPage />);
       await userEvent.click(await screen.findByRole("row", { name: "Open Post 1" }));
       await screen.findByRole("heading", { name: "Post 1" });
-      expect(footer()).toEqual(["Delete", "Close", "Edit Content"]);
+      expect(footer()).toEqual(["Close", "Revise Post"]); // no Edit Content and no Delete on a revision-required post
+      // the way into Marketing's Revision page
+      await userEvent.click(within(screen.getByRole("dialog").querySelector("footer")!).getByRole("button", { name: "Revise Post" }));
+      expect(h.push).toHaveBeenCalledWith("/jobs/p1/revision");
       await userEvent.click(within(screen.getByRole("dialog").querySelector("footer")!).getByRole("button", { name: "Close" }));
       state = { approvalStatus: null, reviewNote: null }; // the server cleared the rejection when the content changed
       await userEvent.click(await screen.findByRole("row", { name: "Open Post 1" }));
@@ -994,6 +997,54 @@ describe("Content List page: quarters and plans", () => {
     await screen.findByText("Post 1");
     await userEvent.click(screen.getByRole("radio", { name: "Calendar view" }));
     await waitFor(() => expect(h.apiFetch.mock.calls.map((c) => String(c[0])).some((p) => p.startsWith("/jobs/calendar") && p.endsWith("&quarter=2026-Q1"))).toBe(true));
+  });
+
+  describe("Revision Required across every quarter", () => {
+    const crossQuarter = (q: URLSearchParams) =>
+      q.get("filter") === "rejected" && !q.get("quarter") && !q.get("plan")
+        ? answer({ quarter: null, plan: null, counts: counts({ all: 3, draft: 0, rejected: 3 }), items: [row(7, { approvalStatus: "rejected" })] })
+        : answer({ quarter: q.get("quarter") ?? "2026-Q1" });
+
+    it("the Revision Required tab asks with no quarter and says it covers all of them; the pills stay", async () => {
+      h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
+      serve(crossQuarter);
+      render(<ContentListPage />);
+      await screen.findByText("Post 1");
+      await userEvent.click(screen.getByRole("button", { name: /Revision Required/ }));
+      expect(await screen.findByText("Post 7")).toBeTruthy();
+      expect(listCalls().at(-1)).toMatch(/^\/jobs\/list\?filter=rejected&page=1&limit=10(&meta=1)?$/); // no quarter, no plan
+      expect(screen.getByText("3 posts across all your quarters.")).toBeTruthy();
+      expect(screen.getByRole("radiogroup", { name: "Quarter" })).toBeTruthy();
+    });
+
+    it("an explicit quarter in the link stays scoped", async () => {
+      h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
+      open("?filter=rejected&quarter=2026-Q1");
+      serve(crossQuarter);
+      render(<ContentListPage />);
+      await screen.findByText("Post 1");
+      expect(listCalls()[0]).toBe("/jobs/list?filter=rejected&page=1&limit=10&quarter=2026-Q1&meta=1");
+    });
+
+    it("/jobs?filter=rejected works once the role is known: the tab is not lost to the first, role-less render", async () => {
+      open("?filter=rejected");
+      h.perms = { canEditContent: false, canManagePosts: false, canReview: false, canSubmitOwn: false };
+      serve(crossQuarter);
+      const { rerender } = render(<ContentListPage />);
+      h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
+      rerender(<ContentListPage />);
+      expect(await screen.findByText("Post 7")).toBeTruthy();
+      expect(listCalls().at(-1)).toMatch(/^\/jobs\/list\?filter=rejected&page=1&limit=10(&meta=1)?$/);
+    });
+
+    it("nothing sent back anywhere: the empty card does not claim a quarter or a plan", async () => {
+      h.perms = { canEditContent: true, canManagePosts: true, canReview: false, canSubmitOwn: true };
+      open("?filter=rejected");
+      serve(() => answer({ items: [], total: 0, pageCount: 1, counts: counts({ all: 0, draft: 0 }), quarter: null, plan: null }));
+      render(<ContentListPage />);
+      expect(await screen.findByText("No posts yet")).toBeTruthy();
+      expect(screen.queryByText("No posts in this plan")).toBeNull();
+    });
   });
 
   it("an empty quarter keeps the pills so another can be picked, and says so", async () => {

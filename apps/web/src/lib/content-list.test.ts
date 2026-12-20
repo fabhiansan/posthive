@@ -221,7 +221,7 @@ describe("listSubtitle", () => {
 
   it("a list about one plan names the plan, not a quarter", () => {
     expect(listSubtitle(counts({ all: 24, draft: 24 }), null, { ...plan, name: "Harbolnas 12.12 Campaign" })).toBe("24 posts from Harbolnas 12.12 Campaign.");
-    expect(listSubtitle(counts({ all: 24, draft: 24 }), null, null)).toBe("24 posts from this plan.");
+    expect(listSubtitle(counts({ all: 24, draft: 24 }), null, null)).toBe("24 posts across all your quarters.");
   });
 });
 

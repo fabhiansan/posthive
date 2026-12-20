@@ -45,14 +45,17 @@ export default function ContentListPage() {
 
   const role = { canEditContent, canReview, canSubmitOwn };
   const filters = visibleFilters(role);
-  // A link can open a tab (the designer's dashboard: View all -> /jobs?filter=review). It is read once, for the first request:
-  // useSearchParams already holds the address being opened, where window.location still shows the page the person came from.
+  // A link can open a tab (the designer's dashboard: View all -> /jobs?filter=review). The address is read once, but the tab it
+  // names is worked out with the CURRENT role: the role is not known yet on the first render, and a tab the role lacks would
+  // fall back to All for good. Once the person picks a tab, theirs wins.
   const query = useSearchParams();
-  const [filter, setFilter] = useState<ListFilter>(() => filterFromQuery(query.get("filter"), filters));
+  const [linked] = useState<string | null>(() => query.get("filter"));
+  const [picked, setPicked] = useState<ListFilter | null>(null);
+  const filter = picked ?? filterFromQuery(linked, filters);
   const [view, setView] = useState<ListView>("table");
   const [page, setPage] = useState(1);
   // What the list is about: the plan Plan Quartal opened (?plan=), a quarter pill, or (none) the quarter the server opens on
-  const [plan] = useState<string | null>(() => query.get("plan"));
+  const [plan, setPlan] = useState<string | null>(() => query.get("plan"));
   const [quarter, setQuarter] = useState<string | null>(() => query.get("quarter"));
   const scope = { plan: quarter ? null : plan, quarter };
   const { data, meta, loading, error, reload, version } = useContentList(filter, page, scope);
@@ -80,7 +83,12 @@ export default function ContentListPage() {
   }, [openId, openPost]);
 
   function pick(next: ListFilter) {
-    setFilter(next);
+    setPicked(next);
+    // Revision Required follows the work, not the quarter: with no plan on screen it asks for every quarter (the server's rule)
+    if (next === "rejected" && !scope.plan) {
+      setQuarter(null);
+      setPlan(null);
+    }
     setPage(1);
     actions.clear();
   }
@@ -92,7 +100,8 @@ export default function ContentListPage() {
   }
 
   // nothing in any quarter: the workspace has no content at all (an empty quarter or plan is not that: its pills stay)
-  const empty = !loading && !error && counts?.all === 0 && data?.quarter != null && Boolean(meta) && meta!.quarters.every((q) => q.count === 0);
+  // (the quarter is null for one plan, and for Revision Required across every quarter: no plan on screen then)
+  const empty = !loading && !error && counts?.all === 0 && (data?.quarter != null || !scope.plan) && Boolean(meta) && meta!.quarters.every((q) => q.count === 0);
   const subtitle = counts && data ? listSubtitle(counts, data.quarter, meta?.plan) : "Loading the content of your workspace…";
   const shown = filter === "all" || !counts ? counts?.all : counts[filter];
 
@@ -175,7 +184,7 @@ export default function ContentListPage() {
 
         {data && counts && counts.all === 0 && meta && !empty && (
           <Card>
-            <EmptyState icon={<ListIcon />} title={shownQuarter ? "No posts in this quarter" : "No posts in this plan"} description="Pick another quarter above, or import a plan to fill this list with drafts." />
+            <EmptyState icon={<ListIcon />} title={shownQuarter ? "No posts in this quarter" : scope.plan ? "No posts in this plan" : "No posts yet"} description="Pick another quarter above, or import a plan to fill this list with drafts." />
           </Card>
         )}
 

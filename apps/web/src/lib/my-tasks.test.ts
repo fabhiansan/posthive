@@ -48,8 +48,12 @@ describe("the tabs and the pills", () => {
 });
 
 describe("where a row goes", () => {
-  it.each(["sent_back", "design_ready", "draft"] as const)("%s opens the editor: that is where it is fixed and sent", (state) => {
+  it.each(["design_ready", "draft"] as const)("%s opens the editor: that is where it is fixed and sent", (state) => {
     expect(rowHref(item({ state }))).toBe("/jobs/p1/edit");
+  });
+
+  it("a post the Admin sent back opens its Revision page", () => {
+    expect(rowHref(item({ state: "sent_back" }))).toBe("/jobs/p1/revision");
   });
 
   it.each(["failed", "in_review", "with_designer", "scheduled", "published"] as const)("%s opens the drawer (no link)", (state) => {

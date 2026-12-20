@@ -56,6 +56,8 @@ type Props = {
   canSubmitOwn: boolean;
   onClose: () => void;
   onEdit: (id: string) => void;
+  /** Open the Revision page of a post the Admin sent back. */
+  onRevise?: (id: string) => void;
   onReview: (id: string) => void;
   onSubmit: (id: string) => void;
   onRetry: (id: string) => void;
@@ -65,7 +67,7 @@ type Props = {
 };
 
 /** The post of one row, read only: what it is, its caption, its design, what happened to it. Everything is edited in the full editor. */
-export function ContentDrawer({ id, templates, canEdit, canManage, canReview, canSubmitOwn, onClose, onEdit, onReview, onSubmit, onRetry, onDelete, onChanged }: Props) {
+export function ContentDrawer({ id, templates, canEdit, canManage, canReview, canSubmitOwn, onClose, onEdit, onRevise, onReview, onSubmit, onRetry, onDelete, onChanged }: Props) {
   const [post, setPost] = useState<PostDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
@@ -107,12 +109,15 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
   const openable = canEdit && (unsent || filter === "review" || (filter === "pending" && !canSubmitOwn));
   const canEditPost = openable && !locked;
   const canViewPost = openable && locked;
+  // Marketing's revision-required post: the footer is only Close and Revise Post (no Edit Content, no Delete), whatever the caller passes
+  const revising = canEditPost && canSubmitOwn && filter === "rejected";
+  const canRevise = Boolean(onRevise) && revising;
   // In review the post has been sent: nothing to submit until an edit pulls it back to a draft
   // Sent back by the reviewer is the same: nothing to send until an edit changes the content (the server clears the
   // rejection then and the post is a plain draft again, with Submit)
   const withDesigner = post?.designRequest?.status === "sent";
   const canSubmit = canEdit && canSubmitOwn && !locked && filter === "draft" && complete && !withDesigner;
-  const canDelete = ownerOrAdmin && (!unsent || complete);
+  const canDelete = ownerOrAdmin && (!unsent || complete) && !revising;
   const checks = post?.checks ?? [];
   // A send the platform did not confirm is answered in its check card, never by a blind retry (the server refuses it too)
   // The same people as Retry: "send again" is a write. Marking it published is wider: an approver may, even with approval on.
@@ -134,7 +139,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
       : post && canEdit && canSubmitOwn && withDesigner && post.designRequest
       ? `${designLine(post.designRequest)}. Cancel the request in the editor to send this post on.`
       : post && canEdit && canSubmitOwn && filter === "rejected"
-      ? "Revision requested. Edit the content to send it for review again."
+      ? "Revision requested. Revise the post to send it for review again."
       : post && canEdit && post.approvalRequired === false && filter === "rejected"
       ? "Revision requested. Edit the content to schedule it."
       : post && canEdit && canSubmitOwn && unsent && !complete
@@ -302,8 +307,11 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
             {post && canSubmit && <Button variant="secondary" className="border-neutral-500" onClick={() => (post.studio ? onEdit(post.id) : onSubmit(post.id))}>{SUBMIT_LABEL}</Button>}
             {post && canReview && filter === "review" && <Button variant="secondary" className="border-neutral-500" onClick={() => onReview(post.id)}>Review</Button>}
             <Button variant="secondary" className="border-neutral-500" onClick={onClose}>Close</Button>
-            {/* an approved post is locked for a person who goes through review: the server refuses their edit */}
-            {post && canEditPost && <Button onClick={() => onEdit(post.id)}>Edit Content</Button>}
+            {/* an approved post is locked for a person who goes through review: the server refuses their edit.
+                A revision-required post has Revise Post instead (the Revision page offers where to fix it). */}
+            {post && canEditPost && !revising && <Button onClick={() => onEdit(post.id)}>Edit Content</Button>}
+            {/* Marketing's post the Admin sent back: the Revision page says what to fix and offers where to fix it */}
+            {post && canRevise && <Button onClick={() => onRevise?.(post.id)}>Revise Post</Button>}
             {/* a quarter that is over: the same page, but it only shows the post (the editor is read-only there) */}
             {post && canViewPost && <Button onClick={() => onEdit(post.id)}>View Content</Button>}
           </div>

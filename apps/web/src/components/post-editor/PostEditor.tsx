@@ -27,15 +27,20 @@ import { TemplatePicker } from "./TemplatePicker";
 import { UploadDesignCard } from "./UploadDesignCard";
 import { usePostEditor } from "./usePostEditor";
 import { WorkflowCard } from "./WorkflowCard";
+import { GeneralNoteCard } from "@/components/revision/AdminCommentCard";
+import { useRevision } from "@/components/revision/useRevision";
 
 /**
  * The Edit Content page (docs/design/Edit Content · Path A, Path B), for a post that exists (`jobId`) and for a new one
  * (no `jobId`, the /compose address). One form: the basics, how the design is made (a template, or a designer), the
  * finished design, and on the right how it will look and where it stands.
  */
-export function PostEditor({ jobId = null, startedNew = false }: { jobId?: string | null; startedNew?: boolean }) {
-  const editor = usePostEditor(jobId);
+export function PostEditor({ jobId = null, startedNew = false, revision = false }: { jobId?: string | null; startedNew?: boolean; revision?: boolean }) {
+  const editor = usePostEditor(jobId, revision && jobId !== null);
   const { activeWorkspace } = useWorkspace();
+  // Revision mode only: the Admin's general note and suggested wording, from the same data as the Revision page (nothing while it loads)
+  const { load: revisionLoad } = useRevision(editor.revision ? jobId : null);
+  const feedback = revisionLoad.kind === "ready" && revisionLoad.data.active ? revisionLoad.data : null;
   const { form, set, job, stored, accounts, request, load, readOnlyReason, perms, pickedPath, setPickedPath, disabledA, disabledB, waitingForDesigner } = editor;
   // the post as the cards read it: a post that is not saved yet has none, and an answer with no approval is not in review
   const post = job ? { status: job.status, approvalStatus: editor.approvalStatus, commentText: job.commentText, updatedAt: job.updatedAt } : null;
@@ -100,9 +105,11 @@ export function PostEditor({ jobId = null, startedNew = false }: { jobId?: strin
 
             <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_26rem]">
               <div className="flex min-w-0 flex-col gap-4">
-                <BasicInfoCard form={form} set={set} stored={stored} post={post} accounts={accounts} canConnect={canConnect} locked={locked} approvalFlow={editor.approvalFlow} />
+                {feedback && <GeneralNoteCard note={feedback.generalNote} />}
 
-                <DesignPathCard
+                <BasicInfoCard form={form} set={set} stored={stored} post={post} accounts={accounts} canConnect={canConnect} locked={locked} approvalFlow={editor.approvalFlow} suggestions={feedback?.suggestions} />
+
+                {!editor.revision && <DesignPathCard
                   picked={pickedPath}
                   onPick={setPickedPath}
                   initial={pathOf(request, editor.template !== null, Boolean(stored.canvasInstanceId))}
@@ -141,9 +148,9 @@ export function PostEditor({ jobId = null, startedNew = false }: { jobId?: strin
                       adminNote={editor.approvalStatus === "rejected" ? (job?.reviewNote ?? null) : null}
                     />
                   }
-                />
+                />}
 
-                {!waitingForDesigner && (
+                {!editor.revision && !waitingForDesigner && (
                 <UploadDesignCard
                   format={form.format}
                   mediaUrls={form.mediaUrls}

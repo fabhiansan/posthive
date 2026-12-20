@@ -1836,3 +1836,161 @@ describe("Edit Content: Send for Approval needs exactly one Design Path", () => 
     expect(pathGroup().getAttribute("aria-invalid")).toBeNull();
   });
 });
+
+// Revision mode (/jobs/<id>/edit?revision=1, from Marketing's Revision page): the Admin's comments above the basics, no design cards,
+// one button that saves the text/data and goes back to the Revision page. Nothing is submitted.
+describe("Edit Content: revision mode", () => {
+  const sentBack = () => job({
+    approvalStatus: "rejected", reviewNote: "Fix the hook",
+    submissions: [{ id: "s1", number: 1, status: "changes_requested", note: "Fix the hook", reviewedAt: "2030-03-05T02:14:00.000Z" }],
+  });
+  const REVIEW = {
+    submission: {
+      id: "s1", number: 1, status: "changes_requested", submittedAt: "2030-03-04T03:12:00.000Z", submitter: null, isResubmission: false, revision: 0, note: null,
+      revisionCategories: ["text_data"], generalNote: "Fix the hook", textSuggestions: { title: "Data Leads", text: "Caption here." },
+    },
+    post: { id: "p1", scheduledFor: null }, content: {}, commentText: null, channels: [], artifacts: [], path: "A", designer: null, previousRejection: null, canDecide: false,
+    targets: [{ id: "t1", position: 1, kind: "image", mediaUrl: "/u/1.png", posterUrl: null, width: null, height: null }],
+    comments: [],
+  };
+  function serveRevision(patch?: (path: string, init?: { method?: string; body?: string }) => unknown) {
+    serve();
+    const base = h.apiFetch.getMockImplementation()!;
+    h.apiFetch.mockImplementation(async (path: string, init?: { method?: string; body?: string }) => {
+      const own = patch?.(path, init);
+      if (own !== undefined) return own;
+      if (path === "/jobs/p1/submissions/s1/review") return REVIEW;
+      return base(path, init);
+    });
+  }
+
+  beforeEach(() => { current = sentBack(); });
+
+  it("shows Comment General / Note above section A, hides the design cards and has one button", async () => {
+    serveRevision();
+    render(<PostEditor jobId="p1" revision />);
+    await ready();
+    const comment = await screen.findByText(/Fix the hook/);
+    expect(screen.getAllByRole("heading").map((x) => x.textContent)[1]).toBe("Comment General / Note");
+    expect(screen.queryByText("Admin comment")).toBeNull();
+    const basics = screen.getByLabelText(/Content title/);
+    expect(comment.compareDocumentPosition(basics) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(/Design Path/i)).toBeNull();
+    expect(screen.queryByText(/Upload design/i)).toBeNull();
+    for (const name of ["Save as Draft", "Send for Approval", "Schedule Post"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(button("Save & Return to Revision")).toBeTruthy();
+  });
+
+  it("an older rejection's note (no categories) is the General Note; with no feedback at all there is nothing to show but the heading's empty line", async () => {
+    serveRevision((path) => (path === "/jobs/p1/submissions/s1/review"
+      ? { ...REVIEW, submission: { ...REVIEW.submission, revisionCategories: [], generalNote: null, textSuggestions: null, note: "Old note" } } : undefined));
+    render(<PostEditor jobId="p1" revision />);
+    await ready();
+    expect(await screen.findByText(/Old note/)).toBeTruthy();
+    expect(screen.queryByText(/Admin suggested/)).toBeNull();
+  });
+
+  it("a structured rejection with no general note never shows its roll-up note as one", async () => {
+    serveRevision((path) => (path === "/jobs/p1/submissions/s1/review"
+      ? { ...REVIEW, submission: { ...REVIEW.submission, revisionCategories: ["design"], generalNote: null, textSuggestions: null, note: "Slide 1: Roll-up of a comment" } } : undefined));
+    render(<PostEditor jobId="p1" revision />);
+    await ready();
+    expect(await screen.findByText(/did not leave a general note/)).toBeTruthy();
+    expect(screen.queryByText(/Roll-up of a comment/)).toBeNull();
+  });
+
+  describe("an older rejection's note against a generated roll-up of its comments", () => {
+    const legacy = (note: string | null, comments = [{ id: "c1", targetId: "t1", position: 1, body: "Align the logo", authorName: "Dirga", createdAt: "2030-03-05T02:14:00.000Z" }]) =>
+      serveRevision((path) => (path === "/jobs/p1/submissions/s1/review"
+        ? { ...REVIEW, submission: { ...REVIEW.submission, revisionCategories: [], generalNote: null, textSuggestions: null, note }, comments } : undefined));
+
+    it("the generated roll-up (single target: [Design] body) is not the General Note, and the post's note does not replace it", async () => {
+      legacy("[Design] Align the logo");
+      render(<PostEditor jobId="p1" revision />);
+      await ready();
+      expect(await screen.findByText(/did not leave a general note/)).toBeTruthy();
+      expect(screen.queryByText(/Align the logo/)).toBeNull();
+      expect(screen.queryByText(/Fix the hook/)).toBeNull(); // the post's reviewNote
+    });
+
+    it("an explicit note that is not a roll-up is shown", async () => {
+      legacy("Please redo the cover");
+      render(<PostEditor jobId="p1" revision />);
+      await ready();
+      expect(await screen.findByText(/Please redo the cover/)).toBeTruthy();
+    });
+
+    it("no submission to read: the post's own note is the General Note", async () => {
+      current = job({ approvalStatus: "rejected", reviewNote: "Fix the hook", submissions: [] });
+      serveRevision();
+      render(<PostEditor jobId="p1" revision />);
+      await ready();
+      expect(await screen.findByText(/Fix the hook/)).toBeTruthy();
+    });
+  });
+
+  it("shows the Admin's suggested title and caption under the fields, flags the one that differs, and never overwrites", async () => {
+    serveRevision();
+    render(<PostEditor jobId="p1" revision />);
+    await ready();
+    const title = screen.getByLabelText(/Content title/) as HTMLInputElement;
+    const titleNote = (await screen.findByText("Admin suggested title")).closest("div")!;
+    expect(titleNote.textContent).toContain("Data Leads");
+    expect(titleNote.getAttribute("data-differs")).toBe("true");
+    expect(title.value).toBe("When Data Leads"); // never overwritten
+    // the caption equals the suggestion: shown, not flagged
+    const textNote = screen.getByText(/Admin suggested caption/).closest("div")!;
+    expect(textNote.getAttribute("data-differs")).toBe("false");
+    // typing the suggestion clears the flag and is sent as a plain changed field
+    await userEvent.clear(title);
+    await userEvent.type(title, "Data Leads");
+    expect(screen.getByText(/Admin suggested title/).closest("div")!.getAttribute("data-differs")).toBe("false");
+    await userEvent.click(button("Save & Return to Revision"));
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/jobs/p1/revision"));
+    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ title: "Data Leads", preserveRejection: true });
+  });
+
+  it("saves only what changed with preserveRejection, never submits, and returns to the Revision page", async () => {
+    serveRevision();
+    render(<PostEditor jobId="p1" revision />);
+    await ready();
+    await userEvent.clear(screen.getByLabelText(/Content title/));
+    await userEvent.type(screen.getByLabelText(/Content title/), "Short");
+    await userEvent.click(button("Save & Return to Revision"));
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/jobs/p1/revision"));
+    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ title: "Short", preserveRejection: true });
+    expect(calls("/jobs/p1/submit")).toHaveLength(0);
+    expect(calls("/jobs/p1/schedule")).toHaveLength(0);
+  });
+
+  it("with nothing changed it sends nothing and still returns", async () => {
+    serveRevision();
+    render(<PostEditor jobId="p1" revision />);
+    await ready();
+    await userEvent.click(button("Save & Return to Revision"));
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/jobs/p1/revision"));
+    expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+  });
+
+  it("a failed save says so and stays on the page", async () => {
+    serveRevision((path, init) => { if (path === "/jobs/p1" && init?.method === "PATCH") throw Object.assign(new Error("Could not save."), { status: 500 }); });
+    render(<PostEditor jobId="p1" revision />);
+    await ready();
+    await userEvent.type(screen.getByLabelText(/Content description/), "!");
+    await userEvent.click(button("Save & Return to Revision"));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("Could not save."));
+    expect(h.push).not.toHaveBeenCalled();
+    expect(button("Save & Return to Revision").disabled).toBe(false);
+  });
+
+  it("the normal editor (no ?revision) is unchanged: no comment card, the usual buttons", async () => {
+    serveRevision();
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(screen.queryByText("Comment General / Note")).toBeNull();
+    expect(screen.queryByText(/Admin suggested/)).toBeNull();
+    expect(calls("/jobs/p1/submissions/s1/review")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Save & Return to Revision" })).toBeNull();
+    expect(button("Save as Draft")).toBeTruthy();
+  });
+});

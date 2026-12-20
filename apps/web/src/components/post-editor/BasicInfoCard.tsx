@@ -27,6 +27,7 @@ import {
   type PostFormat,
   type StoredContent,
 } from "@/lib/post-editor";
+import type { TextSuggestions } from "@/lib/review";
 import { PlatformCards } from "./PlatformCards";
 
 type Props = {
@@ -40,7 +41,21 @@ type Props = {
   locked: boolean;
   /** The workspace sends posts for review; without it there is no approval status to show. */
   approvalFlow?: boolean;
+  /** Revision mode: the Admin's suggested title / caption, shown under the fields. */
+  suggestions?: TextSuggestions;
 };
+
+const SUGGESTED = "border-brand-400 ring-2 ring-brand-400/40";
+
+/** The Admin's proposed wording under its field: yellow while the field differs from it, green once it matches. */
+function SuggestionNote({ label, value, differs }: { label: string; value: string; differs: boolean }) {
+  return (
+    <div data-differs={differs} className={cn("mt-1.5 rounded-lg border px-3 py-2", differs ? "border-brand-400 bg-brand-100" : "border-green-200 bg-green-50")}>
+      <p className="type-body-sb-xs text-fg">{label}{differs ? "" : " · your text matches"}</p>
+      <p className="whitespace-pre-wrap wrap-break-word type-body-r-s text-fg">{value}</p>
+    </div>
+  );
+}
 
 /** Marks a required field: the asterisk of the design, hidden from a screen reader (the field says required). */
 const Req = () => <span className="text-red-600" aria-hidden="true"> *</span>;
@@ -60,7 +75,7 @@ function LinkField({ label, value, was, onChange, placeholder, id, marked }: { l
 }
 
 /** Card A of the Edit Content page: what the post says, what it is, when it goes out and where. */
-export function BasicInfoCard({ form, set, stored, post, accounts, canConnect, locked, approvalFlow = true }: Props) {
+export function BasicInfoCard({ form, set, stored, post, accounts, canConnect, locked, approvalFlow = true, suggestions }: Props) {
   const channels = accounts.filter((a) => form.accountIds.includes(a.id)).map((a) => a.platform);
   const limit = captionLimit(channels, PLATFORM_LIMIT);
   const length = countGraphemes(form.text);
@@ -68,6 +83,9 @@ export function BasicInfoCard({ form, set, stored, post, accounts, canConnect, l
   const notes = legacyNotes(form, accounts, post?.commentText);
   const today = wibDateKey(new Date());
   const { invalid, domId } = useEditorMarks();
+  // revision mode: the Admin's wording is shown beside the field and flagged while it differs; the form is never overwritten
+  const titleDiffers = suggestions?.title !== undefined && suggestions.title.trim() !== form.title.trim();
+  const textDiffers = suggestions?.text !== undefined && suggestions.text.trim() !== form.text.trim();
   const files = form.mediaUrls.length;
   const line = formatLine(form.format, files, files === 1 && isVideoUrl(form.mediaUrls[0]));
 
@@ -86,16 +104,20 @@ export function BasicInfoCard({ form, set, stored, post, accounts, canConnect, l
       )}
 
       <fieldset disabled={locked} className="m-0 flex min-w-0 flex-col gap-5 border-0 p-0">
-        <label className="block">
-          <span className={LABEL}>Content title<Req /></span>
-          <Input id={domId("title")} value={form.title} maxLength={200} onChange={(e) => set({ title: e.target.value })} className="mt-1.5" aria-required="true" aria-invalid={invalid("title")} />
-        </label>
+        <div>
+          <label className="block">
+            <span className={LABEL}>Content title<Req /></span>
+            <Input id={domId("title")} value={form.title} maxLength={200} onChange={(e) => set({ title: e.target.value })} className={cn("mt-1.5", titleDiffers && SUGGESTED)} aria-required="true" aria-invalid={invalid("title")} />
+          </label>
+          {suggestions?.title !== undefined && <SuggestionNote label="Admin suggested title" value={suggestions.title} differs={titleDiffers} />}
+        </div>
 
         <div>
           <label className="block">
             <span className={LABEL}>Content description / caption<Req /></span>
-            <Textarea id={domId("caption")} value={form.text} onChange={(e) => set({ text: e.target.value })} rows={6} className="mt-1.5 resize-y" aria-required="true" aria-invalid={over || invalid("caption")} />
+            <Textarea id={domId("caption")} value={form.text} onChange={(e) => set({ text: e.target.value })} rows={6} className={cn("mt-1.5 resize-y", textDiffers && SUGGESTED)} aria-required="true" aria-invalid={over || invalid("caption")} />
           </label>
+          {suggestions?.text !== undefined && <SuggestionNote label="Admin suggested caption" value={suggestions.text} differs={textDiffers} />}
           <p className={over ? "mt-1.5 flex items-center gap-1.5 type-body-r-xs text-red-600" : "mt-1.5 flex items-center gap-1.5 type-body-r-xs text-muted"} role={over ? "alert" : undefined}>
             <CircleHelpIcon aria-hidden="true" className="size-3.5" />
             {length.toLocaleString("en-US")}

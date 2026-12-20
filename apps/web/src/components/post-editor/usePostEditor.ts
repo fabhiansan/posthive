@@ -53,7 +53,7 @@ type Busy = "draft" | "primary" | null;
  *
  * A save sends only the keys that changed (lib/post-editor `changedFields`), so what the page does not show is never touched.
  */
-export function usePostEditor(jobId: string | null) {
+export function usePostEditor(jobId: string | null, revision = false) {
   const router = useRouter();
   const { success, error: toastError } = useToast();
   const perms = usePermissions();
@@ -313,12 +313,15 @@ export function usePostEditor(jobId: string | null) {
   }
 
   /** A save: creates the draft in Add mode, else sends the changed keys (nothing at all when none changed). */
-  async function persist(): Promise<string> {
+  const persist = () => persistWith({});
+
+  /** `extra`: top-level keys that are not content (the revision mode's `preserveRejection`), sent only when something changed. */
+  async function persistWith(extra: Record<string, unknown>): Promise<string> {
     if (!postId) return ensurePost();
     const marker = directUpload();
     const body: Record<string, unknown> = { ...changedFields(initial, form), ...marker };
     if (Object.keys(body).length > 0) {
-      const saved = await apiFetch<{ content: string }>(`/jobs/${postId}`, { method: "PATCH", body: JSON.stringify(body) });
+      const saved = await apiFetch<{ content: string }>(`/jobs/${postId}`, { method: "PATCH", body: JSON.stringify({ ...body, ...extra }) });
       if (marker.designSource) setDirectSaved(true);
       // adopt the designs the server stored (their measured sizes); every other field stays as the person has it
       const designs = saved?.content ? formFromJob({ content: saved.content, scheduledFor: null, targets: [] }).canvasDesigns : form.canvasDesigns;
@@ -378,6 +381,13 @@ export function usePostEditor(jobId: string | null) {
       const id = await persist();
       success("Post updated.");
       await reloadJob(id);
+    });
+
+  /** Revision mode: save the text/data changes and keep the Admin's rejection, then back to the Revision page. Nothing is submitted. */
+  const saveRevision = () =>
+    run("primary", async () => {
+      const id = await persistWith({ preserveRejection: true });
+      router.push(`/jobs/${id}/revision`);
     });
 
   // the Design Path was checked with the other reasons before this runs (press); persist() writes the picked path before /submit
@@ -472,14 +482,14 @@ export function usePostEditor(jobId: string | null) {
 
   return {
     // state
-    job, stored, load, loadError, accounts, templates, templatesLoading: templatesState.loading, form, initial, set, dirty, uploading, setUploading, opening, setOpening,
+    revision, job, stored, load, loadError, accounts, templates, templatesLoading: templatesState.loading, form, initial, set, dirty, uploading, setUploading, opening, setOpening,
     pickedPath, setPickedPath, disabledA, disabledB, waitingForDesigner,
     briefDirty, setBriefDirty, busy, request, setRequest: (r: DesignRequestView | null) => setJob((j) => (j ? { ...j, designRequest: r } : j)),
     designExport,
     // what the page may do
     isNew, postId, status, approvalStatus, readOnlyReason, lockedActionLabel, approvalFlow, dateOnly, missing, actions, template, perms,
     // why a button cannot go on: the lines of the box (only after a press), the marked fields, and the guarded buttons
-    problems, marked, problemsOpen: open, closeProblems, goToProblem, pressPrimary: () => press("primary", primaryProblems, () => void (actions.primary?.kind === "submit" ? submit() : actions.primary?.kind === "schedule" ? schedule() : savePrimary())), pressDraft: () => press("draft", draftProblems, () => void saveDraft()),
+    problems, marked, problemsOpen: open, closeProblems, goToProblem, pressPrimary: () => press("primary", primaryProblems, () => void (actions.primary?.kind === "submit" ? submit() : actions.primary?.kind === "schedule" ? schedule() : savePrimary())), pressDraft: () => press("draft", draftProblems, () => void saveDraft()), pressRevision: () => press("draft", draftProblems, () => void saveRevision()),
     // actions
     ensurePost, ensureSaved, persist, saveDraft, savePrimary, submit, schedule, noteCanvas, detachDesignExport,
     canvasSend, finishCanvasSend,

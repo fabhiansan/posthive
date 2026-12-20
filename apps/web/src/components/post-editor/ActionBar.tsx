@@ -22,7 +22,9 @@ export function ActionBar({ editor }: { editor: PostEditor }) {
   const note = readOnlyReason ?? (canvasSend ? (canvasSend.action === "schedule" ? "Preparing the design to schedule…" : "Sending the design for review…") : uploading ? "Uploading…" : opening ? "Opening the Studio…" : dirty ? "Unsaved changes" : "All changes saved");
   const reason = Boolean(readOnlyReason);
 
-  const leave = () => (dirty ? setDiscarding(true) : router.push("/jobs"));
+  // Revision mode (from the Revision page) leaves for that page, not the Content List
+  const home = editor.revision && editor.postId ? `/jobs/${editor.postId}/revision` : "/jobs";
+  const leave = () => (dirty ? setDiscarding(true) : router.push(home));
   const saveOnly = primary?.kind === "save";
 
   return (
@@ -34,7 +36,13 @@ export function ActionBar({ editor }: { editor: PostEditor }) {
           // Locked: one disabled button that names the state, so a person sees WHY there is nothing to press (Step 5).
           <Button disabled aria-describedby="action-reason">{lockedActionLabel}</Button>
         )}
-        {!readOnlyReason && (
+        {!readOnlyReason && editor.revision && (
+          // One button: it keeps the Admin's rejection and returns to the Revision page; sending the post again is that page's Submit for Review
+          <Button disabled={working} onClick={editor.pressRevision}>
+            {busy === "primary" ? "Saving…" : "Save & Return to Revision"}
+          </Button>
+        )}
+        {!readOnlyReason && !editor.revision && (
           <>
             {actions.secondary && (
               <Button variant="secondary" disabled={working} onClick={editor.pressDraft}>
@@ -57,7 +65,7 @@ export function ActionBar({ editor }: { editor: PostEditor }) {
         description="What you changed on this page is not saved. If you leave now it is lost."
         confirmLabel="Discard changes"
         cancelLabel="Keep editing"
-        onConfirm={() => router.push("/jobs")}
+        onConfirm={() => router.push(home)}
       />
       {/* Every reason a pressed button could not go on. However it is closed (Show me, X, Esc, a click outside) the page then goes to the
           first field that is still wrong, so the person is never left looking at the list instead of the form. */}

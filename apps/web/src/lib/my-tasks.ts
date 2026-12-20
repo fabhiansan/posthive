@@ -98,7 +98,8 @@ export const pathLabel = (path: MyTaskItem["path"]): string => (path === "A" ? "
  * of a quarter that is over: the editor would only say it is read-only.
  */
 export const rowHref = (item: Pick<MyTaskItem, "id" | "state" | "scheduledFor">, now: Date = new Date()): string | null =>
-  isTodo(item) && item.state !== "failed" && !isPastQuarter(item.scheduledFor, now) ? `/jobs/${encodeURIComponent(item.id)}/edit` : null;
+  // a post the Admin sent back opens its Revision page (what to fix, and where); the others open the editor
+  isTodo(item) && item.state !== "failed" && !isPastQuarter(item.scheduledFor, now) ? `/jobs/${encodeURIComponent(item.id)}/${item.state === "sent_back" ? "revision" : "edit"}` : null;
 
 /** A draft that goes live within a day, or whose time has passed: the date is red, like the approver's urgent rows. */
 export function isUrgent(item: Pick<MyTaskItem, "state" | "scheduledFor">, now: Date): boolean {
