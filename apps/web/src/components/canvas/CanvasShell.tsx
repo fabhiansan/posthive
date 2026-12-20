@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeftIcon, PanelLeftIcon, PanelRightIcon, SlidersHorizontalIcon, SparklesIcon } from "lucide-react";
+import { ArrowLeftIcon, MessageSquareIcon, PanelLeftIcon, PanelRightIcon, SlidersHorizontalIcon, SparklesIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -35,6 +35,8 @@ interface CanvasShellProps {
   actions: React.ReactNode;
   layers: React.ReactNode;
   properties: React.ReactNode;
+  /** The Comments tab beside Assistant (the Admin's feedback on a post); no tab when left out. */
+  comments?: React.ReactNode;
   /** Changes whenever the Properties tab should come forward (a double-click on text). */
   propertiesSignal?: number;
   /** A bar under the editor row (save status and the main actions). */
@@ -74,7 +76,7 @@ function NameField({ value, maxLength, onCommit, fill = false }: { value: string
  * The standalone Canvas layout: no dashboard sidebar. Layers and the right panel sit beside the
  * editor on large screens and open as sheets below that.
  */
-export function CanvasShell({ title, onRename, nameMaxLength, status, banner, onBeforeLeave, backHref = "/canvas", backLabel = "Back to canvas", toolbar, actions, layers, properties, propertiesSignal = 0, footer, children }: CanvasShellProps) {
+export function CanvasShell({ title, onRename, nameMaxLength, status, banner, onBeforeLeave, backHref = "/canvas", backLabel = "Back to canvas", toolbar, actions, layers, properties, comments, propertiesSignal = 0, footer, children }: CanvasShellProps) {
   const router = useRouter();
   const [tab, setTab] = useState("properties");
   useEffect(() => {
@@ -83,15 +85,36 @@ export function CanvasShell({ title, onRename, nameMaxLength, status, banner, on
 
   // The right panel is rendered twice (beside the editor, and inside the narrow-screen sheet), both from one tab state.
   const rightPanel = (
-    <Tabs value={tab} onValueChange={setTab} className="h-full min-h-0 gap-0">
-      <TabsList variant="line" className="shrink-0 px-2">
-        <TabsTrigger value="properties">
-          <SlidersHorizontalIcon /> Properties
-        </TabsTrigger>
-        <TabsTrigger value="assistant">
-          <SparklesIcon /> Assistant
-        </TabsTrigger>
-      </TabsList>
+    <Tabs value={tab === "comments" && !comments ? "properties" : tab} onValueChange={setTab} className="h-full min-h-0 w-full min-w-0 gap-0 overflow-hidden">
+      {/* Only the tab row scrolls sideways when the three tabs do not fit; the panel itself never does. */}
+      {/* The scrollbar is hidden, so a focused tab (arrow keys, click, script) scrolls this row just enough to show itself. */}
+      <div
+        data-testid="right-panel-tabs"
+        className="w-full min-w-0 shrink-0 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        onFocus={(e) => {
+          const tab = (e.target as HTMLElement).closest<HTMLElement>("[role=tab]");
+          if (!tab) return;
+          const row = e.currentTarget.getBoundingClientRect();
+          const box = tab.getBoundingClientRect();
+          const pad = 8;
+          if (box.left < row.left + pad) e.currentTarget.scrollLeft += box.left - row.left - pad;
+          else if (box.right > row.right - pad) e.currentTarget.scrollLeft += box.right - row.right + pad;
+        }}
+      >
+        <TabsList variant="line" className="w-max min-w-full px-2">
+          <TabsTrigger value="properties" className="shrink-0">
+            <SlidersHorizontalIcon /> Properties
+          </TabsTrigger>
+          <TabsTrigger value="assistant" className="shrink-0">
+            <SparklesIcon /> Assistant
+          </TabsTrigger>
+          {comments && (
+            <TabsTrigger value="comments" className="shrink-0">
+              <MessageSquareIcon /> Comments
+            </TabsTrigger>
+          )}
+        </TabsList>
+      </div>
       {/* Both tabs stay mounted, so switching tabs keeps a half-typed message. The narrow-screen sheet
           unmounts when it closes and loses it, which is fine while the placeholder cannot send. */}
       <TabsContent value="properties" forceMount className="flex min-h-0 flex-col overflow-y-auto data-[state=inactive]:hidden">
@@ -100,6 +123,11 @@ export function CanvasShell({ title, onRename, nameMaxLength, status, banner, on
       <TabsContent value="assistant" forceMount className="flex min-h-0 flex-col data-[state=inactive]:hidden">
         <AiChatPanel />
       </TabsContent>
+      {comments && (
+        <TabsContent value="comments" className="flex min-h-0 min-w-0 flex-col overflow-y-auto overflow-x-hidden">
+          {comments}
+        </TabsContent>
+      )}
     </Tabs>
   );
 
@@ -168,7 +196,7 @@ export function CanvasShell({ title, onRename, nameMaxLength, status, banner, on
       <div className="flex min-h-0 flex-1">
         <aside className="hidden w-60 shrink-0 border-r border-border rounded-b-lg bg-surface lg:block">{layers}</aside>
         <main className="relative min-w-0 flex-1 bg-background">{children}</main>
-        <aside className="hidden w-80 shrink-0 border-l border-border rounded-b-lg bg-surface lg:block">{rightPanel}</aside>
+        <aside className="hidden w-80 min-w-0 shrink-0 overflow-hidden border-l border-border rounded-b-lg bg-surface lg:block">{rightPanel}</aside>
       </div>
       {footer && <footer className="shrink-0 px-3 pb-3 md:px-4 md:pb-4">{footer}</footer>}
     </div>

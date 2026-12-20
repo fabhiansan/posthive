@@ -377,7 +377,7 @@ export const DESIGN_LIST_MAX = 200;
 
 /**
  * A back target read from a query string: only our own pages, never a protocol or a path that can leave the app.
- * `/canvas`, a Template Detail, or an Edit Content draft; anything else is the safe fallback.
+ * `/canvas`, a Template Detail, an Edit Content draft or a post's revision page; anything else is the safe fallback.
  */
 export function canvasReturnPath(value: string | null | undefined, fallback: string): string {
   if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return fallback;
@@ -385,7 +385,7 @@ export function canvasReturnPath(value: string | null | undefined, fallback: str
   if (/^\/jobs\/[A-Za-z0-9_-]+\/edit\?new=1$/.test(value)) return value; // a post started in Add Content (it keeps that title)
   if (/[?#]/.test(value)) return fallback;
   const path = value.replace(/\/+$/, "");
-  return /^\/(canvas|templates\/[A-Za-z0-9_-]+|jobs\/[A-Za-z0-9_-]+\/edit)$/.test(path) ? path : fallback;
+  return /^\/(canvas|templates\/[A-Za-z0-9_-]+|jobs\/[A-Za-z0-9_-]+\/(edit|revision))$/.test(path) ? path : fallback;
 }
 
 const designPath = (id: string) => `/canvas/designs/${encodeURIComponent(id)}`;

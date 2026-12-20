@@ -2,7 +2,8 @@
 // The Canvas shell's small-screen behavior (Phase 7). jsdom cannot evaluate a media query, so these prove the RIGHT ELEMENTS exist with
 // the classes that hide or show them; whether they really fit at 375px is for the QA checklist (a person on a real screen).
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("next/link", () => ({
@@ -95,5 +96,72 @@ describe("the back link", () => {
   it("defaults to the Canvas list for a direct visit", () => {
     shell({});
     expect(screen.getByRole("link", { name: "Back to canvas" }).getAttribute("href")).toBe("/canvas");
+  });
+});
+
+describe("the Comments tab", () => {
+  it("sits beside Assistant in the right panel and in the narrow-screen sheet, and Assistant is unchanged", async () => {
+    shell({ comments: <p>admin feedback</p> });
+    const desktop = screen.getAllByRole("tab").map((t) => t.textContent?.trim());
+    expect(desktop).toEqual(["Properties", "Assistant", "Comments"]);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Comments" }), { button: 0 });
+    expect(screen.getByText("admin feedback")).toBeTruthy();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Assistant" }), { button: 0 });
+    expect(screen.getByText("assistant")).toBeTruthy();
+    expect(screen.queryByText("admin feedback")).toBeNull();
+    // the sheet renders the same panel when it opens
+    await userEvent.click(screen.getByRole("button", { name: "Properties and assistant" }));
+    expect(within(screen.getByRole("dialog")).getByRole("tab", { name: "Comments" })).toBeTruthy();
+  });
+
+  it("only the tab row scrolls sideways: the sidebar clips, and the Comments panel scrolls vertically", () => {
+    const { container } = shell({ comments: <p>admin feedback</p> });
+    const row = screen.getByTestId("right-panel-tabs");
+    expect(row.className).toContain("overflow-x-auto");
+    expect(row.className).toContain("min-w-0");
+    expect(row.className).toContain("overflow-y-hidden");
+    expect(row.className).toContain("[scrollbar-width:none]"); // the scrollbar is hidden on the tab row only
+    expect(row.className).toContain("[&::-webkit-scrollbar]:hidden");
+    expect(container.querySelector("[role=tabpanel]")!.className).not.toContain("scrollbar");
+    expect(screen.getAllByRole("tablist")[0].className).toContain("w-max"); // wider than the sidebar when the tabs do not fit
+    for (const tab of screen.getAllByRole("tab")) expect(tab.className).toContain("shrink-0"); // none is squeezed or wrapped
+    const aside = container.querySelector("aside.w-80")!;
+    expect(aside.className).toContain("overflow-hidden"); // the sidebar itself never scrolls sideways
+    expect(aside.className).not.toMatch(/overflow-x-(auto|scroll)/);
+    expect(container.querySelector("[data-slot=tabs]")!.className).toContain("overflow-hidden");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Comments" }), { button: 0 });
+    const panel = screen.getByText("admin feedback").closest("[role=tabpanel]")!;
+    expect(panel.className).toContain("overflow-y-auto");
+    expect(panel.className).toContain("overflow-x-hidden");
+    expect(panel.className).toContain("min-h-0");
+  });
+
+  it("a focused tab scrolls the hidden-scrollbar tab row just enough to show itself, never clipped at the edge", () => {
+    shell({ comments: <p>admin feedback</p> });
+    const row = screen.getByTestId("right-panel-tabs");
+    let left = 0; // jsdom has no layout: the row's scroll position is a plain number here
+    Object.defineProperty(row, "scrollLeft", { configurable: true, get: () => left, set: (v: number) => (left = Math.max(0, v)) });
+    const rect = (l: number, r: number) => ({ left: l, right: r, top: 0, bottom: 0, width: r - l, height: 0, x: l, y: 0, toJSON: () => ({}) }) as DOMRect;
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(rect(0, 319)); // the strip is 319px wide
+    const comments = screen.getByRole("tab", { name: "Comments" });
+    const properties = screen.getByRole("tab", { name: "Properties" });
+    vi.spyOn(comments, "getBoundingClientRect").mockReturnValue(rect(242, 361)); // 42px past the edge
+    vi.spyOn(properties, "getBoundingClientRect").mockReturnValue(rect(-50, 70)); // scrolled out on the left
+
+    act(() => comments.focus());
+    expect(left).toBe(361 - 319 + 8); // revealed, with 8px of padding
+    act(() => properties.focus());
+    expect(left).toBe(0); // back to the start (clamped)
+    left = 20;
+    vi.spyOn(properties, "getBoundingClientRect").mockReturnValue(rect(20, 140)); // already visible: no jump
+    act(() => properties.blur());
+    act(() => properties.focus());
+    expect(left).toBe(20);
+    vi.restoreAllMocks();
+  });
+
+  it("has no tab when there is nothing to show", () => {
+    shell();
+    expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Properties", "Assistant"]);
   });
 });

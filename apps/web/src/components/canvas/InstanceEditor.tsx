@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { CanvasDocument, CanvasNode, CanvasStageHandle, ExportOptions, History, NodePatch, OverrideEntry } from "posthive-canvas";
-import { DownloadIcon, SaveIcon } from "lucide-react";
+import { CheckIcon, DownloadIcon, SaveIcon } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/Toast";
@@ -42,6 +42,7 @@ import { SaveDraftAction } from "./SaveDraftAction";
 import { needsBanner, SaveBanner, SaveStatus } from "./SaveStatus";
 import { SlideNavigator } from "./SlideNavigator";
 import { SlideRasterizer, type RasterHandle } from "./SlideRasterizer";
+import { hasDesignComments, StudioComments, useStudioFeedback } from "./StudioComments";
 import { slideBases, composeSlides } from "./composeSlides";
 import { Toolbar } from "./Toolbar";
 import { useAutosave } from "./useAutosave";
@@ -66,6 +67,9 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   const router = useRouter();
   // The compose draft that opened this design (Path A): Save exports and attaches there. Opened from /canvas, there is none.
   const postId = useSearchParams().get("post");
+  // Reopened from the post's revision page (the page validated the return path): Finish Editing saves, then goes back there.
+  const finishHref = postId && backHref === `/jobs/${postId}/revision` ? backHref : null;
+  const { feedback, retry: retryFeedback } = useStudioFeedback(postId);
 
   const [history, setHistory] = useState<History<Deck>>(() => createHistory<Deck>(instance.overrides));
   const [active, setActive] = useState(0);
@@ -352,14 +356,14 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
    * content hash changed, or whose preview is not attached, is drawn and uploaded again; every other file is reused.
    * It never downloads, exports for publication, or submits the post. The success dialog chooses Stay/Back.
    */
-  const saveToDraft = async () => {
-    if (!postId || savingExport || exporting || saveBlocked) return;
+  const saveToDraft = async (finishTo?: string): Promise<boolean> => {
+    if (!postId || savingExport || exporting || saveBlocked) return false;
     setSavingExport(true);
     const created: string[] = [];
     try {
       if (!(await autosave.flush())) {
         toast.error("Your latest changes could not be saved yet. Try again.");
-        return;
+        return false;
       }
       // The version the preview is drawn from. If an edit autosaves while the PNGs are being made, the attach
       // refuses with VERSION_CONFLICT instead of storing a preview that claims to be newer than it is.
@@ -367,7 +371,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
       const job = await fetchJob(postId);
       if (job.status !== "draft" || job.approvalStatus === "pending") {
         toast.error("This post is not a plain draft any more. Open it and send it back to Draft first.");
-        return;
+        return false;
       }
       const stored = (() => {
         try {
@@ -397,11 +401,15 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
       await attachDesignExport(postId, { instanceId: instance.id, version, format: deck.format, slides: deck.slides, files, expectedExportVersion });
       notifyDesignExportSaved(postId);
       toast.success("Design saved to your draft.");
-      setSaveDone(true);
+      // Finish Editing goes straight back to the revision page (it never submits); Save asks Stay / Back.
+      if (finishTo) router.push(finishTo);
+      else setSaveDone(true);
+      return true;
     } catch (err) {
       // The server rolled back, so nothing references these bytes: do not leave them behind.
       void Promise.all(created.map(discardDesignFile));
       toast.error(err instanceof ExportError ? err.message : canvasProblem(err, "The design could not be saved to the draft."));
+      return false;
     } finally {
       setSavingExport(false);
     }
@@ -555,6 +563,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
         banner={needsBanner(autosave.info.state) ? <SaveBanner state={autosave.info.state} message={autosave.info.message} onReload={autosave.reload} onRetry={autosave.retry} /> : undefined}
         onBeforeLeave={beforeLeave}
         propertiesSignal={textSignal}
+        comments={postId && hasDesignComments(feedback) ? <StudioComments feedback={feedback} slideIds={slideIdsOf(deck, slideBasesOf.map((b) => b.id))} activeSlide={at} onSelectSlide={selectSlide} onRetry={retryFeedback} /> : undefined}
         toolbar={
           <Toolbar
             canUndo={canUndo(history)}
@@ -577,9 +586,21 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
         actions={
           <>
             <span className="hidden type-body-r-xs text-muted xl:inline">Based on revision {instance.baseRevision.number}</span>
+            {finishHref && (
+              <Button
+                size="sm"
+                onClick={() => void saveToDraft(finishHref)}
+                disabled={savingExport || submitting || exporting || saveBlocked}
+                aria-busy={savingExport}
+                title="Save the design, attach it to the post and go back to the revision"
+              >
+                <CheckIcon /> <span className="max-sm:sr-only">Finish Editing</span>
+              </Button>
+            )}
             {postId ? (
               <Button
                 size="sm"
+                variant={finishHref ? "secondary" : undefined}
                 onClick={() => void saveToDraft()}
                 disabled={savingExport || submitting || exporting || saveBlocked}
                 aria-busy={savingExport}

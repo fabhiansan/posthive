@@ -22,7 +22,9 @@ export default function CanvasDesignPage() {
   const query = useSearchParams();
   const post = query.get("post");
   const fallback = post && /^[A-Za-z0-9_-]+$/.test(post) ? `/jobs/${post}/edit` : "/canvas";
-  const backHref = canvasReturnPath(query.get("returnTo"), fallback);
+  const returned = canvasReturnPath(query.get("returnTo"), fallback);
+  // A revision page is only a way back for ITS OWN post (the editor's Finish Editing attaches to `post` and returns there).
+  const backHref = returned.endsWith("/revision") && returned !== `/jobs/${post}/revision` ? fallback : returned;
   return <CanvasGate>{(isDesigner) => (isDesigner ? <DesignScreen key={designId} designId={designId} backHref={backHref} /> : <ForMarketing key={designId} designId={designId} backHref={backHref} />)}</CanvasGate>;
 }
 

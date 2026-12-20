@@ -800,6 +800,14 @@ describe("canvasReturnPath", () => {
     expect(canvasReturnPath("/templates/upload?design=abc_1&step=review", "/canvas")).toBe("/templates/upload?design=abc_1&step=review");
   });
 
+  it("keeps a post's revision page (the Marketing revision's return), and nothing looser", () => {
+    expect(canvasReturnPath("/jobs/p1/revision", "/fallback")).toBe("/jobs/p1/revision");
+    expect(canvasReturnPath("/jobs/p_1-x/revision/", "/fallback")).toBe("/jobs/p_1-x/revision");
+    for (const bad of ["/jobs/p1/revision?x=1", "/jobs/p1/revision#x", "/jobs//revision", "/jobs/../revision", "/jobs/p1/x/revision", "/jobs/p1/revisions", "//jobs/p1/revision", "/jobs/p1/revision\\x", "https://evil/jobs/p1/revision", "/jobs/p%2F1/revision"]) {
+      expect(canvasReturnPath(bad, "/fallback"), bad).toBe("/fallback");
+    }
+  });
+
   it("falls back for anything that is not one of them", () => {
     for (const bad of ["/templates/upload?step=review&design=abc", "/templates/upload?design=abc&step=review&x=1", "/templates/upload?design=abc&step=other", "/templates/upload?design=abc&step=review#x", "/templates/upload?design=abc&step=Review", "/templates/upload?design=abc%26step%3Dreview", "/templates/upload?design=a%2Fb&step=review", "//templates/upload?design=abc&step=review", "/templates/upload?design=abc&&step=review", "/templates/upload?design=abc&step=review/", "/templates/upload?design=abc&step=",
       "/templates/upload?design=abc&x=1", "/templates/upload?design=../x", "/templates/upload?design=", "/templates/upload?design=abc#x", "https://evil", "//evil", "\\evil", "/dashboard", "/templates/../x", "/jobs/p1/edit?x=1", "#", "", null, 42]) {
