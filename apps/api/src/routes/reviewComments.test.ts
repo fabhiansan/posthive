@@ -52,6 +52,7 @@ vi.mock("../adapters/index.js", () => ({ adapters: [] }));
 import { jobRoutes } from "./jobs.js";
 import { reviewPageRoutes } from "./reviewPage.js";
 import { toNotificationView } from "../lib/notifications.js";
+import { rejectWithComments } from "../lib/reviewReject.js";
 
 const storage = { upload: vi.fn(), delete: vi.fn(async () => {}), list: vi.fn(), isLocal: () => true };
 
@@ -105,7 +106,7 @@ beforeEach(() => {
 
 
 const reject = (body: object, id = "p1") => app.inject({ method: "POST", url: `/jobs/${id}/reject`, payload: body });
-type C = { targetId: string; body: string };
+type C = { targetId: string; body: string; anchorX?: number | null; anchorY?: number | null };
 /** The new reject body for the pending submission "s2". */
 const send = (body: object) => reject({ submissionId: "s2", ...body });
 const design = (comments: C[], extra: object = {}) => send({ revisionCategories: ["design"], comments, ...extra });
@@ -328,7 +329,6 @@ describe("POST /jobs/:id/reject with structured feedback", () => {
       ["an unknown id", [{ targetId: "nope", body: "x" }]],
       ["a target of another submission", [{ targetId: "other-sub", body: "x" }]],
       ["a target of another workspace", [{ targetId: "other-ws", body: "x" }]],
-      ["the same target twice", [{ targetId: "t1", body: "x" }, { targetId: "t1", body: "y" }]],
       ["a bad id next to a good one", [{ targetId: "t1", body: "x" }, { targetId: "nope", body: "y" }]],
       ["a bad id with an empty body", [{ targetId: "t1", body: "x" }, { targetId: "nope", body: "" }]],
     ])("%s: 400 INVALID_TARGET, nothing is written — even when Design is not selected", async (_n, comments) => {
@@ -371,6 +371,148 @@ describe("POST /jobs/:id/reject with structured feedback", () => {
       seed(3);
       expect((await design([{ targetId: "t2", body: "Crop" }], { generalNote: "   \n " })).statusCode).toBe(200);
       expect(sentBack()).toMatchObject({ generalNote: null, note: "Slide 2 [Design]: Crop" });
+    });
+  });
+
+  describe("anchors", () => {
+    const INVALID_ANCHOR_BODY = { error: "Anchor coordinates must both be present and between 0 and 1.", code: "INVALID_ANCHOR" };
+
+    it("accepts normalized coordinates, boundary values 0 and 1 included, and persists them exactly", async () => {
+      seed(3);
+      const res = await design([
+        { targetId: "t1", body: "top left", anchorX: 0, anchorY: 0 },
+        { targetId: "t2", body: "middle", anchorX: 0.25, anchorY: 0.75 },
+        { targetId: "t3", body: "bottom right", anchorX: 1, anchorY: 1 },
+      ]);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ id: "p1", approvalStatus: "rejected" });
+      expect(sentBack()).toMatchObject({ status: "changes_requested" });
+      expect(fakeReview.comments.map((c) => [c.targetId, c.body, c.anchorX, c.anchorY])).toEqual([
+        ["t1", "top left", 0, 0],
+        ["t2", "middle", 0.25, 0.75],
+        ["t3", "bottom right", 1, 1],
+      ]);
+      expect(fakeReview.writes).toEqual(["post.update", "contentSubmission.updateMany", "reviewComment.createMany"]);
+    });
+
+    it("omitted coordinates and explicit nulls are ordinary non-spatial comments stored as null/null", async () => {
+      seed(3);
+      expect((await design([
+        { targetId: "t1", body: "no anchors" },
+        { targetId: "t2", body: "null anchors", anchorX: null, anchorY: null },
+      ])).statusCode).toBe(200);
+      expect(fakeReview.comments).toEqual([
+        expect.objectContaining({ targetId: "t1", body: "no anchors", anchorX: null, anchorY: null }),
+        expect.objectContaining({ targetId: "t2", body: "null anchors", anchorX: null, anchorY: null }),
+      ]);
+    });
+
+    it.each([
+      ["x only", { anchorX: 0.5 }],
+      ["y only", { anchorY: 0.5 }],
+      ["x with null y", { anchorX: 0.5, anchorY: null }],
+      ["null x with y", { anchorX: null, anchorY: 0.5 }],
+    ])("a partial pair (%s): 400 INVALID_ANCHOR, nothing written", async (_n, pair) => {
+      seed(3);
+      const res = await design([{ targetId: "t1", body: "pin", ...pair }]);
+      expect([res.statusCode, res.json()]).toEqual([400, INVALID_ANCHOR_BODY]);
+      expect(fakeReview.writes).toEqual([]);
+      nothingChanged();
+    });
+
+    it("out-of-range coordinates over HTTP: 400 INVALID_ANCHOR, nothing written", async () => {
+      seed(3);
+      for (const [anchorX, anchorY] of [[-0.01, 0], [0, -0.01], [1.01, 0.5], [0.5, 1.01]]) {
+        const res = await design([{ targetId: "t1", body: "pin", anchorX, anchorY }]);
+        expect([res.statusCode, res.json()]).toEqual([400, INVALID_ANCHOR_BODY]);
+      }
+      expect(fakeReview.writes).toEqual([]);
+      nothingChanged();
+    });
+
+    it("a wrong type (string, boolean) maps through zod to 400 INVALID_ANCHOR, nothing written", async () => {
+      seed(3);
+      for (const pair of [{ anchorX: "0.5", anchorY: 0.5 }, { anchorX: 0.5, anchorY: "0.5" }, { anchorX: true, anchorY: 0 }]) {
+        const res = await design([{ targetId: "t1", body: "pin", ...(pair as unknown as C) }]);
+        expect([res.statusCode, res.json()]).toEqual([400, INVALID_ANCHOR_BODY]);
+      }
+      expect(fakeReview.writes).toEqual([]);
+      nothingChanged();
+    });
+
+    it("non-finite coordinates (NaN, Infinity, -Infinity) are 400 INVALID_ANCHOR in rejectWithComments itself (JSON cannot carry them)", async () => {
+      seed(3);
+      const input = (anchorX: number, anchorY: number) => ({
+        submissionId: "s2",
+        revisionCategories: ["design"],
+        comments: [{ targetId: "t1", body: "pin", anchorX, anchorY }],
+      });
+      for (const [anchorX, anchorY] of [[NaN, 0], [0, NaN], [Infinity, 0], [0, Infinity], [-Infinity, 0], [0, -Infinity]]) {
+        const res = await rejectWithComments("dian", "ws-1", "p1", input(anchorX, anchorY));
+        expect(res).toEqual({ status: 400, body: INVALID_ANCHOR_BODY });
+      }
+      expect(fakeReview.writes).toEqual([]);
+      nothingChanged();
+    });
+
+    it("many comments on one target are accepted (anchored and un-anchored) and persisted in request order", async () => {
+      seed(3);
+      const res = await design([
+        { targetId: "t1", body: "first pin", anchorX: 0.1, anchorY: 0.9 },
+        { targetId: "t1", body: "second pin", anchorX: 0.2, anchorY: 0.8 },
+        { targetId: "t1", body: "plain one" },
+        { targetId: "t1", body: "plain two" },
+        { targetId: "t2", body: "other slide" },
+      ]);
+      expect(res.statusCode).toBe(200);
+      expect(fakeReview.writes).toEqual(["post.update", "contentSubmission.updateMany", "reviewComment.createMany"]);
+      expect(fakeReview.comments.map((c) => [c.targetId, c.body, c.anchorX, c.anchorY])).toEqual([
+        ["t1", "first pin", 0.1, 0.9],
+        ["t1", "second pin", 0.2, 0.8],
+        ["t1", "plain one", null, null],
+        ["t1", "plain two", null, null],
+        ["t2", "other slide", null, null],
+      ]);
+      expect(fakeReview.comments).toHaveLength(5);
+    });
+
+    it("identical / overlapping pin coordinates on the same target are accepted", async () => {
+      seed(1);
+      const res = await design([
+        { targetId: "t1", body: "one", anchorX: 0.5, anchorY: 0.5 },
+        { targetId: "t1", body: "two", anchorX: 0.5, anchorY: 0.5 },
+        { targetId: "t1", body: "near", anchorX: 0.5001, anchorY: 0.4999 },
+      ]);
+      expect(res.statusCode).toBe(200);
+      expect(fakeReview.comments.map((c) => [c.anchorX, c.anchorY])).toEqual([[0.5, 0.5], [0.5, 0.5], [0.5001, 0.4999]]);
+    });
+
+    it("cross-submission and cross-workspace targets with anchors are still 400 INVALID_TARGET and nothing is persisted", async () => {
+      seed(3);
+      fakeReview.targets.push(target("other-sub", 1, { submissionId: "s-other" }), target("other-ws", 9, { workspaceId: "ws-2" }));
+      for (const comments of [
+        [{ targetId: "other-sub", body: "x", anchorX: 0.2, anchorY: 0.3 }],
+        [{ targetId: "other-ws", body: "x", anchorX: 0.2, anchorY: 0.3 }],
+        [{ targetId: "t1", body: "good", anchorX: 0.2, anchorY: 0.3 }, { targetId: "other-sub", body: "bad", anchorX: 0.1, anchorY: 0.1 }],
+      ]) {
+        const res = await design(comments);
+        expect([res.statusCode, res.json().code]).toEqual([400, "INVALID_TARGET"]);
+      }
+      expect(fakeReview.writes).toEqual([]);
+      nothingChanged();
+    });
+
+    it("one valid anchored comment plus one invalid anchor is 400 INVALID_ANCHOR and changes nothing", async () => {
+      seed(3);
+      for (const bad of [{ anchorX: 0.5 }, { anchorX: 2, anchorY: 0 }, { anchorX: 0, anchorY: -1 }, { anchorX: "x", anchorY: 0.5 }]) {
+        const res = await design([
+          { targetId: "t1", body: "good", anchorX: 0.1, anchorY: 0.2 },
+          { targetId: "t2", body: "bad", ...bad } as unknown as C,
+        ]);
+        expect([res.statusCode, res.json()]).toEqual([400, INVALID_ANCHOR_BODY]);
+      }
+      expect(fakeReview.writes).toEqual([]);
+      nothingChanged();
     });
   });
 
@@ -519,6 +661,15 @@ describe("who may reject", () => {
       const res = await reject(body);
       expect([res.statusCode, res.json().code]).toEqual([403, "FORBIDDEN"]);
     }
+    expect(fakeReview.writes).toEqual([]);
+    nothingChanged();
+  });
+
+  it.each(["member", "designer", null])("%s cannot create spatial comments either: 403, nothing written", async (role) => {
+    seed(3);
+    h.role = role;
+    const res = await design([{ targetId: "t1", body: "pin", anchorX: 0.25, anchorY: 0.75 }]);
+    expect([res.statusCode, res.json().code]).toEqual([403, "FORBIDDEN"]);
     expect(fakeReview.writes).toEqual([]);
     nothingChanged();
   });
@@ -848,8 +999,8 @@ describe("GET /jobs/:id/submissions/:submissionId/review", () => {
     expect(json.submission).toMatchObject({ id: "s1", number: 1, status: "changes_requested", note: "Slide 1: Logo\nSlide 3: Text", isResubmission: false });
     expect(json.targets.map((t: { id: string }) => t.id)).toEqual(["h1", "h2", "h3"]);
     expect(json.comments).toEqual([
-      { id: "c1", targetId: "h1", position: 1, body: "Logo", categories: ["design"], authorName: "Former member", createdAt: "2030-03-05T01:00:00.000Z" },
-      { id: "c3", targetId: "h3", position: 3, body: "Text", categories: ["text_data", "design"], authorName: "Dian P.", createdAt: "2030-03-05T02:00:00.000Z" },
+      { id: "c1", targetId: "h1", position: 1, body: "Logo", categories: ["design"], authorName: "Former member", createdAt: "2030-03-05T01:00:00.000Z", anchorX: null, anchorY: null },
+      { id: "c3", targetId: "h3", position: 3, body: "Text", categories: ["text_data", "design"], authorName: "Dian P.", createdAt: "2030-03-05T02:00:00.000Z", anchorX: null, anchorY: null },
     ]);
     expect(res.body).not.toContain("sourceKey");
   });
@@ -946,6 +1097,56 @@ describe("the review reads carry the structured feedback", () => {
     }
     h.role = "designer";
     expect((await app.inject({ method: "GET", url: "/jobs/p1/submissions/s2/review" })).statusCode).toBe(403);
+  });
+});
+
+describe("anchored comments on the review reads", () => {
+  const targetsShape = (ids: string[]) => ids.map((id, i) => ({
+    id, position: i + 1, kind: "image", mediaUrl: `/uploads/${i + 1}.png`, posterUrl: null, width: 1080, height: 1350, slideId: `canvas-slide-${i + 1}`,
+  }));
+  /** s2 is a decided submission: two targets, three comments on h1 (anchors + legacy null, two sharing createdAt) and one anchored on h2. */
+  function pinned() {
+    seed(0);
+    Object.assign(fakeReview.subs[0], { status: "changes_requested", note: "Slide 1: pins", revisionCategories: ["design"] });
+    fakeReview.targets.push(target("h1", 1, { submissionId: "s2" }), target("h2", 2, { submissionId: "s2" }));
+    fakeReview.comments.push(
+      { id: "c2", workspaceId: "ws-1", submissionId: "s2", targetId: "h1", authorId: "dian", body: "later pin", categories: ["design"], anchorX: 0.25, anchorY: 0.75, createdAt: new Date("2030-03-05T02:00:00Z") },
+      { id: "c1", workspaceId: "ws-1", submissionId: "s2", targetId: "h1", authorId: "dian", body: "early pin", categories: ["design"], anchorX: 0, anchorY: 1, createdAt: new Date("2030-03-05T01:00:00Z") },
+      { id: "c4", workspaceId: "ws-1", submissionId: "s2", targetId: "h2", authorId: "budi", body: "second slide", categories: ["design"], anchorX: 1, anchorY: 0, createdAt: new Date("2030-03-05T00:30:00Z") },
+      { id: "c3", workspaceId: "ws-1", submissionId: "s2", targetId: "h1", authorId: "dian", body: "legacy", categories: ["design"], createdAt: new Date("2030-03-05T01:00:00Z") },
+    );
+  }
+  const history = () => app.inject({ method: "GET", url: "/jobs/p1/submissions/s2/review" });
+
+  it("Admin and Marketing member read the same anchored comments, in slide then creation order, with stable shape", async () => {
+    pinned();
+    h.role = "admin";
+    const adminRes = await history();
+    expect(adminRes.statusCode).toBe(200);
+    h.role = "member";
+    const memberRes = await history();
+    expect(memberRes.statusCode).toBe(200);
+    const admin = adminRes.json();
+    const member = memberRes.json();
+    expect(member.comments).toEqual(admin.comments);
+    expect(admin.comments).toEqual([
+      { id: "c1", targetId: "h1", position: 1, body: "early pin", categories: ["design"], authorName: "Dian P.", createdAt: "2030-03-05T01:00:00.000Z", anchorX: 0, anchorY: 1 },
+      { id: "c3", targetId: "h1", position: 1, body: "legacy", categories: ["design"], authorName: "Dian P.", createdAt: "2030-03-05T01:00:00.000Z", anchorX: null, anchorY: null },
+      { id: "c2", targetId: "h1", position: 1, body: "later pin", categories: ["design"], authorName: "Dian P.", createdAt: "2030-03-05T02:00:00.000Z", anchorX: 0.25, anchorY: 0.75 },
+      { id: "c4", targetId: "h2", position: 2, body: "second slide", categories: ["design"], authorName: "Budi", createdAt: "2030-03-05T00:30:00.000Z", anchorX: 1, anchorY: 0 },
+    ]);
+    expect(admin.targets).toEqual(targetsShape(["h1", "h2"]));
+    expect(adminRes.body).not.toContain("sourceKey");
+    expect(memberRes.body).not.toContain("sourceKey");
+  });
+
+  it("GET /jobs/:id/review on a pending submission still returns the target shape and an empty comment list", async () => {
+    seed(2);
+    const res = await app.inject({ method: "GET", url: "/jobs/p1/review" });
+    expect(res.statusCode).toBe(200);
+    const json = res.json();
+    expect(json.comments).toEqual([]);
+    expect(json.targets).toEqual(targetsShape(["t1", "t2"]));
   });
 });
 

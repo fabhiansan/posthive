@@ -43,7 +43,12 @@ export const fakeReview = {
   },
   tables() {
     const f = fakeReview;
-    const withTarget = (t: Row) => ({ ...t, comment: f.comments.find((c) => c.targetId === t.id) ?? null });
+    const withTarget = (t: Row) => ({
+      ...t,
+      comments: f.comments
+        .filter((c) => c.targetId === t.id)
+        .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    });
     return {
       postJob: {
         findFirst: async ({ where }: any) => f.posts.find((p) => match(p, where)) ?? null,
@@ -84,8 +89,7 @@ export const fakeReview = {
           f.writes.push("reviewComment.createMany");
           if (f.failComments) throw new Error("insert failed");
           for (const d of data as Row[]) {
-            if (f.comments.some((c) => c.targetId === d.targetId)) throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
-            f.comments.push({ id: `cm-${++f.seq}`, createdAt: new Date("2030-01-01T00:00:00Z"), categories: ["text_data", "design"], ...d });
+            f.comments.push({ id: `cm-${++f.seq}`, createdAt: new Date("2030-01-01T00:00:00Z"), categories: ["text_data", "design"], anchorX: null, anchorY: null, ...d });
           }
           return { count: (data as Row[]).length };
         },

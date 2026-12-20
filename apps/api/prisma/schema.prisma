@@ -437,10 +437,10 @@ model ContentSubmission {
   @@index([postJobId])
 }
 
-// Review comments, Phase 1 data foundation (docs/comments/02). A slide target is one reviewable visual unit of ONE submission, built from
-// the immutable snapshot by lib/reviewTargets.ts and created in the transaction that creates the submission. Immutable (triggers refuse
-// UPDATE; a direct DELETE is refused, only the cascade from the submission/post/workspace deletes). `sourceKey` is server-internal and is
-// never sent to a client. workspaceId/postJobId carry no FK (the submission owns both; a trigger checks they match it on insert).
+// Review slide targets (docs/comments/02, Phase 1 data foundation). A slide target is one reviewable visual unit of ONE submission, built
+// from the immutable snapshot by lib/reviewTargets.ts and created in the transaction that creates the submission. Immutable (triggers
+// refuse UPDATE; a direct DELETE is refused, only the cascade from the submission/post/workspace deletes). `sourceKey` is server-internal
+// and is never sent to a client. workspaceId/postJobId carry no FK (the submission owns both; a trigger checks they match it on insert).
 model ReviewSlideTarget {
   id           String            @id @default(cuid())
   workspaceId  String
@@ -455,29 +455,32 @@ model ReviewSlideTarget {
   width        Int?
   height       Int?
   createdAt    DateTime          @default(now())
-  comment      ReviewComment?
+  comments     ReviewComment[]
 
   @@unique([submissionId, position])
   @@unique([id, submissionId]) // lets ReviewComment prove its target belongs to the same submission
   @@index([workspaceId, postJobId])
 }
 
-// One-way, immutable Admin feedback on one target (written only by Reject, a later phase). One per target in Phase 1: no status, reply,
-// edit or anchor columns. The author id has no FK, like the other immutable rows.
+// One-way, immutable Admin feedback on one target (Phase 2: written only by Reject; no status, reply or edit). Many comments may share a
+// target, anchored or not. anchorX/anchorY are normalized [0,1] relative to the target image and are either both null (non-spatial) or both
+// present and in range (CHECK in the migration). The author id has no FK, like the other immutable rows.
 model ReviewComment {
   id           String            @id @default(cuid())
   workspaceId  String
   submissionId String
   submission   ContentSubmission @relation("SubmissionReviewComments", fields: [submissionId], references: [id], onDelete: Cascade)
-  targetId     String            @unique // one comment per slide target per cycle (Phase 1)
+  targetId     String
   target       ReviewSlideTarget @relation(fields: [targetId, submissionId], references: [id, submissionId], onDelete: Cascade)
   authorId     String // the Admin; no FK
   body         String // trimmed, 1..2000 code points (CHECK in the migration)
   categories   String[]          @default(["text_data", "design"]) // 1..2 of text_data|design, canonical order (CHECK in the migration); legacy rows and raw inserts default to both
+  anchorX      Float? // normalized 0..1 relative to the target image; null = non-spatial (both null or both present, CHECK)
+  anchorY      Float? // normalized 0..1 relative to the target image; null = non-spatial (both null or both present, CHECK)
   createdAt    DateTime          @default(now())
 
-  @@unique([targetId, submissionId]) // Prisma needs the unique pair on the defining side of a one-to-one composite relation; implied by targetId @unique
-  @@index([submissionId])
+  @@index([targetId, submissionId, createdAt]) // queued by target in creation order + covers the composite FK
+  @@index([submissionId, createdAt]) // submission-level listing in creation order
   @@index([workspaceId, createdAt])
 }
 

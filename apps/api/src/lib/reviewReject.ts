@@ -7,7 +7,8 @@
  *   revisionCategories  what Marketing must revise: text_data, design or both (required, stored canonically on the submission)
  *   generalNote         free note, any category, never a replacement for Design comments
  *   textSuggestions     { title?, text? }: only fields that differ from the submitted snapshot are kept; need text_data
- *   comments            [{ targetId, body }]: per-slide Design feedback (one per target; stored with the legacy categories ["design"])
+ *   comments            [{ targetId, body, anchorX?, anchorY? }]: per-slide Design feedback (many per target all allowed; optional normalized
+ *                        anchor in [0,1], both present or both absent; stored with the legacy categories ["design"])
  */
 import { prisma } from "./prisma.js";
 import { ALREADY_ANSWERED, TARGET_SELECT, isNoRow } from "./approvePost.js";
@@ -36,7 +37,7 @@ export interface RejectInput {
   revisionCategories?: unknown;
   generalNote?: string | null;
   textSuggestions?: { title?: string; text?: string } | null;
-  comments?: { targetId: string; body: string }[];
+  comments?: { targetId: string; body: string; anchorX?: number | null; anchorY?: number | null }[];
 }
 
 const refuse = (status: number, code: string, error: string): Refusal => ({ status, body: { error, code } });
@@ -46,6 +47,7 @@ const DESIGN_COMMENTS_NEED_DESIGN = refuse(400, "INVALID_CATEGORY", "Design comm
 const TEXT_DATA_REQUIRED = refuse(400, "TEXT_DATA_REQUIRED", "Change the title or caption, or write a General Note.");
 const COMMENT_REQUIRED = refuse(400, "COMMENT_REQUIRED", "Write feedback for at least one slide to send this back.");
 const SUGGESTION_NEEDS_TEXT_DATA = refuse(400, "INVALID_SUGGESTION", "Title and caption suggestions require Text / Data to be selected.");
+export const INVALID_ANCHOR: Refusal = refuse(400, "INVALID_ANCHOR", "Anchor coordinates must both be present and between 0 and 1.");
 /** Unicode code points, not UTF-16 units: an emoji is one. */
 export const codePoints = (s: string): number => Array.from(s).length;
 
@@ -91,6 +93,16 @@ class Refused extends Error {
 const SUGGESTION_FIELDS = [["title", "Content title"], ["text", "Caption"]] as const;
 const asText = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
+/** Both absent -> non-spatial (null, null); otherwise both finite numbers in [0,1]; anything else is refused. */
+function anchorOf(c: { anchorX?: number | null; anchorY?: number | null }): { anchorX: number | null; anchorY: number | null } {
+  const x = c.anchorX ?? null;
+  const y = c.anchorY ?? null;
+  if (x === null && y === null) return { anchorX: null, anchorY: null };
+  const ok = typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 1 && y >= 0 && y <= 1;
+  if (!ok) throw new Refused(INVALID_ANCHOR);
+  return { anchorX: x, anchorY: y };
+}
+
 export async function rejectWithComments(userId: string, workspaceId: string, id: string, input: RejectInput): Promise<Refusal | { job: unknown }> {
   const job = await prisma.postJob.findFirst({ where: { id, workspaceId }, select: { status: true, approvalStatus: true } });
   if (!job) return { status: 404, body: { error: "Job not found" } };
@@ -112,13 +124,12 @@ export async function rejectWithComments(userId: string, workspaceId: string, id
         orderBy: { position: "asc" },
         select: { id: true, position: true },
       });
-      // Every id is checked first, empty bodies included: unknown, foreign (other submission or workspace) and duplicate ids look the same.
+      // Every id is checked first, empty bodies included: unknown or foreign (other submission or workspace) ids look the same.
+      // Many comments may name the same target: only membership matters.
       const positionOf = new Map(targets.map((t) => [t.id, t.position]));
-      const seen = new Set<string>();
       const sent = input.comments ?? [];
       for (const c of sent) {
-        if (!positionOf.has(c.targetId) || seen.has(c.targetId)) throw new Refused(refuse(400, "INVALID_TARGET", "One of the comments does not belong to this submission."));
-        seen.add(c.targetId);
+        if (!positionOf.has(c.targetId)) throw new Refused(refuse(400, "INVALID_TARGET", "One of the comments does not belong to this submission."));
       }
 
       // What to revise: required, then every text is checked (NUL, length), then what each category needs
@@ -146,18 +157,19 @@ export async function rejectWithComments(userId: string, workspaceId: string, id
       }
       const changedFields = SUGGESTION_FIELDS.filter(([key]) => suggestions[key] !== undefined);
 
-      const prepared = sent.map((c) => ({ targetId: c.targetId, position: positionOf.get(c.targetId)!, body: c.body.trim() }));
+      const prepared = sent.map((c) => ({ targetId: c.targetId, position: positionOf.get(c.targetId)!, body: c.body.trim(), anchorX: c.anchorX, anchorY: c.anchorY }));
       const kept = prepared.filter((c) => c.body !== "").sort((a, b) => a.position - b.position);
       if (kept.some((c) => hasNul(c.body))) throw new Refused(NUL_REFUSAL);
       if (kept.some((c) => codePoints(c.body) > COMMENT_MAX)) throw new Refused(refuse(400, "COMMENT_TOO_LONG", `A comment can be at most ${COMMENT_MAX} characters.`));
+      const anchored = kept.map((c) => ({ ...c, ...anchorOf(c) }));
 
       if (changedFields.length > 0 && !wantsText) throw new Refused(SUGGESTION_NEEDS_TEXT_DATA);
       if (wantsText && changedFields.length === 0 && generalNote === "") throw new Refused(TEXT_DATA_REQUIRED);
-      if (wantsDesign && kept.length === 0) throw new Refused(COMMENT_REQUIRED);
-      if (!wantsDesign && kept.length > 0) throw new Refused(DESIGN_COMMENTS_NEED_DESIGN);
+      if (wantsDesign && anchored.length === 0) throw new Refused(COMMENT_REQUIRED);
+      if (!wantsDesign && anchored.length > 0) throw new Refused(DESIGN_COMMENTS_NEED_DESIGN);
 
       // The legacy note (PostJob.reviewNote and ContentSubmission.note, never empty): the General Note, else the Design rollup, else a Text / Data summary
-      const effective = generalNote || (kept.length > 0 ? rollupNote(kept, targets.length) : `${CATEGORY_LABEL.text_data} suggestions: ${changedFields.map(([, label]) => label).join(", ")}.`);
+      const effective = generalNote || (anchored.length > 0 ? rollupNote(anchored, targets.length) : `${CATEGORY_LABEL.text_data} suggestions: ${changedFields.map(([, label]) => label).join(", ")}.`);
       const textSuggestions = changedFields.length > 0 ? (suggestions as Prisma.InputJsonObject) : undefined;
 
       const at = new Date();
@@ -178,15 +190,15 @@ export async function rejectWithComments(userId: string, workspaceId: string, id
         data: { status: "changes_requested", note: effective, revisionCategories: categories, generalNote: generalNote || null, textSuggestions, reviewedByUserId: userId, reviewedAt: at },
       });
       if (marked.count !== 1) throw new Refused(ALREADY_ANSWERED);
-      if (kept.length > 0) {
-        await tx.reviewComment.createMany({ data: kept.map((c) => ({ workspaceId, submissionId: sub.id, targetId: c.targetId, authorId: userId, body: c.body, categories: ["design"] })) });
+      if (anchored.length > 0) {
+        await tx.reviewComment.createMany({ data: anchored.map((c) => ({ workspaceId, submissionId: sub.id, targetId: c.targetId, authorId: userId, body: c.body, categories: ["design"], anchorX: c.anchorX, anchorY: c.anchorY })) });
       }
 
       // The history entry: what was asked (the values are cut to 500 characters by logActivity; the full text is in the submission row)
       const changes: Record<string, { from: unknown; to: unknown }> = { revisionCategories: { from: null, to: categoryLabels(categories) } };
       if (generalNote) changes.generalNote = { from: null, to: generalNote };
       if (changedFields.length > 0) changes.textSuggestions = { from: null, to: changedFields.map(([, label]) => label).join(", ") };
-      if (kept.length > 0) changes.slideComments = { from: null, to: `${kept.length} slide comment${kept.length === 1 ? "" : "s"} (slide${kept.length === 1 ? "" : "s"} ${kept.map((c) => c.position).join(", ")}): ${excerptOf(rollupNote(kept, targets.length).replace(/\s*\n\s*/g, " / "), 100)}` };
+      if (anchored.length > 0) changes.slideComments = { from: null, to: `${anchored.length} slide comment${anchored.length === 1 ? "" : "s"} (slide${anchored.length === 1 ? "" : "s"} ${anchored.map((c) => c.position).join(", ")}): ${excerptOf(rollupNote(anchored, targets.length).replace(/\s*\n\s*/g, " / "), 100)}` };
       // the exact person who sent this submission; an account that is gone is told nobody (never the post's sender or author: they may be someone else)
       const recipient = submitterOf(sub.submittedByUserId);
       return { updated, effective, recipient, entry: { fields: Object.keys(changes), changes } };

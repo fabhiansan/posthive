@@ -91,7 +91,7 @@ async function seed(opts: { submitter?: string; submission?: boolean } = {}) {
 const state = async () => ({
   post: await prisma.postJob.findUniqueOrThrow({ where: { id: POST }, select: { approvalStatus: true, reviewNote: true, reviewedByUserId: true } }),
   sub: await prisma.contentSubmission.findUniqueOrThrow({ where: { id: SUB }, select: { status: true, note: true, reviewedByUserId: true, reviewedAt: true, revisionCategories: true, generalNote: true, textSuggestions: true } }),
-  comments: await prisma.reviewComment.findMany({ where: { submissionId: SUB }, orderBy: { createdAt: "asc" }, select: { targetId: true, authorId: true, body: true, categories: true } }),
+  comments: await prisma.reviewComment.findMany({ where: { submissionId: SUB }, orderBy: { createdAt: "asc" }, select: { targetId: true, authorId: true, body: true, categories: true, anchorX: true, anchorY: true } }),
 });
 
 let app: FastifyInstance;
@@ -114,7 +114,7 @@ describe.skipIf(!URL)("POST /jobs/:id/reject with slide comments, on PostgreSQL"
     }
   }, 60_000);
   const send = (body: object) => app.inject({ method: "POST", url: `/jobs/${POST}/reject`, payload: { submissionId: SUB, ...body } });
-  const reject = (comments: Array<{ targetId: string; body: string }>, extra: object = {}) => send({ revisionCategories: ["design"], comments, ...extra });
+  const reject = (comments: Array<{ targetId: string; body: string; anchorX?: number | null; anchorY?: number | null }>, extra: object = {}) => send({ revisionCategories: ["design"], comments, ...extra });
   const pending = async () => {
     const s = await state();
     expect(s.post).toEqual({ approvalStatus: "pending", reviewNote: null, reviewedByUserId: null });
@@ -132,8 +132,8 @@ describe.skipIf(!URL)("POST /jobs/:id/reject with slide comments, on PostgreSQL"
     expect(s.sub).toMatchObject({ status: "changes_requested", note: rollup, reviewedByUserId: ADMIN, revisionCategories: ["design"], generalNote: null, textSuggestions: null });
     expect(s.sub.reviewedAt).toBeInstanceOf(Date);
     expect([...s.comments].sort((a, b) => a.targetId.localeCompare(b.targetId))).toEqual([
-      { targetId: T(1), authorId: ADMIN, body: "Logo is off", categories: ["design"] },
-      { targetId: T(3), authorId: ADMIN, body: "Text is too small", categories: ["design"] },
+      { targetId: T(1), authorId: ADMIN, body: "Logo is off", categories: ["design"], anchorX: null, anchorY: null },
+      { targetId: T(3), authorId: ADMIN, body: "Text is too small", categories: ["design"], anchorX: null, anchorY: null },
     ]);
     expect(h.notified).toEqual([expect.objectContaining({ userId: SENDER, kind: "post_sent_back", postJobId: POST, note: rollup })]);
   }, 60_000);
@@ -155,7 +155,7 @@ describe.skipIf(!URL)("POST /jobs/:id/reject with slide comments, on PostgreSQL"
     const s = await state();
     expect(s.sub).toMatchObject({ note: "Please redo", generalNote: "Please redo", revisionCategories: ["text_data", "design"], textSuggestions: { title: "New title" } });
     expect(s.post.reviewNote).toBe("Please redo");
-    expect(s.comments).toEqual([{ targetId: T(2), authorId: ADMIN, body: "Crop", categories: ["design"] }]);
+    expect(s.comments).toEqual([{ targetId: T(2), authorId: ADMIN, body: "Crop", categories: ["design"], anchorX: null, anchorY: null }]);
   }, 60_000);
 
   it("a General Note or a comment of 2000 emoji (4000 UTF-16 units) passes the code-point validation and the CHECKs; 2001 is refused before any write", async () => {
@@ -170,17 +170,84 @@ describe.skipIf(!URL)("POST /jobs/:id/reject with slide comments, on PostgreSQL"
     expect(row).toEqual({ n: 2000, g: 2000 });
   }, 60_000);
 
-  it("a comment insert the database refuses (a second comment on a slide that already has one) rolls back the statuses, every feedback field, the notes and the other comments", async () => {
-    // a valid row the reject does not know about (the trigger accepts it: same submission and workspace), so only the REAL unique constraint fails
-    await prisma.reviewComment.create({ data: { workspaceId: WS, submissionId: SUB, targetId: T(2), authorId: SENDER, body: "already here" } });
-    const res = await send({ revisionCategories: ["text_data", "design"], generalNote: "n", textSuggestions: { title: "X" }, comments: [{ targetId: T(1), body: "first" }, { targetId: T(2), body: "second" }] });
-    expect(res.statusCode).toBe(500);
+  it("a comment insert the database refuses rolls back the statuses, every feedback field, the notes and the other comments", async () => {
+    // Phase 2A allows many comments per target, so no unique index can fail; a temporary trigger makes the SECOND insert fail at the database.
+    const fn = "t_rr_fail_comment";
+    await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION "${fn}"() RETURNS trigger AS $$ BEGIN IF NEW."body" = 'db-fail' THEN RAISE EXCEPTION 'forced failure' USING ERRCODE = 'check_violation'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER "${fn}" BEFORE INSERT ON "ReviewComment" FOR EACH ROW EXECUTE FUNCTION "${fn}"()`);
+    try {
+      // a valid row the reject does not know about (the trigger accepts it: same submission and workspace), so only the forced failure trips
+      await prisma.reviewComment.create({ data: { workspaceId: WS, submissionId: SUB, targetId: T(2), authorId: SENDER, body: "already here" } });
+      const res = await send({ revisionCategories: ["text_data", "design"], generalNote: "n", textSuggestions: { title: "X" }, comments: [{ targetId: T(1), body: "first" }, { targetId: T(2), body: "db-fail" }] });
+      expect(res.statusCode).toBe(500);
+      const s = await state();
+      expect(s.post).toEqual({ approvalStatus: "pending", reviewNote: null, reviewedByUserId: null });
+      expect(s.sub).toEqual({ status: "pending", note: null, reviewedByUserId: null, reviewedAt: null, revisionCategories: [], generalNote: null, textSuggestions: null });
+      expect(s.comments).toEqual([{ targetId: T(2), authorId: SENDER, body: "already here", categories: ["text_data", "design"], anchorX: null, anchorY: null }]); // the legacy default
+      expect(h.notified).toEqual([]);
+      expect(await prisma.postActivity.count({ where: { postJobId: POST, action: "rejected" } })).toBe(0);
+    } finally {
+      await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS "${fn}" ON "ReviewComment"`);
+      await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS "${fn}"()`);
+    }
+  }, 60_000);
+
+  it("many comments on the SAME target persist with their anchors: distinct, identical and non-spatial together, in one transaction", async () => {
+    const res = await reject([
+      { targetId: T(1), body: "Logo is off", anchorX: 0.25, anchorY: 0.75 },
+      { targetId: T(1), body: "Text is too small", anchorX: 0.25, anchorY: 0.75 }, // identical coordinates
+      { targetId: T(1), body: "General on slide 1" }, // non-spatial (both absent)
+      { targetId: T(1), body: "Explicit nulls", anchorX: null, anchorY: null },
+      { targetId: T(3), body: "Corner", anchorX: 0, anchorY: 1 }, // boundaries
+    ]);
+    expect(res.statusCode).toBe(200);
     const s = await state();
-    expect(s.post).toEqual({ approvalStatus: "pending", reviewNote: null, reviewedByUserId: null });
-    expect(s.sub).toEqual({ status: "pending", note: null, reviewedByUserId: null, reviewedAt: null, revisionCategories: [], generalNote: null, textSuggestions: null });
-    expect(s.comments).toEqual([{ targetId: T(2), authorId: SENDER, body: "already here", categories: ["text_data", "design"] }]); // the legacy default
-    expect(h.notified).toEqual([]);
-    expect(await prisma.postActivity.count({ where: { postJobId: POST, action: "rejected" } })).toBe(0);
+    expect(s.post).toMatchObject({ approvalStatus: "rejected", reviewedByUserId: ADMIN });
+    expect(s.sub).toMatchObject({ status: "changes_requested", revisionCategories: ["design"] });
+    // createdAt is identical within one transaction, so compare without depending on the tie order
+    const key = (c: (typeof s.comments)[number]) => `${c.targetId}|${c.body}|${c.anchorX}|${c.anchorY}`;
+    expect(s.comments.map(key).sort()).toEqual([
+      `${T(1)}|Explicit nulls|null|null`,
+      `${T(1)}|General on slide 1|null|null`,
+      `${T(1)}|Logo is off|0.25|0.75`,
+      `${T(1)}|Text is too small|0.25|0.75`,
+      `${T(3)}|Corner|0|1`,
+    ].sort());
+    expect(s.comments.every((c) => c.authorId === ADMIN && c.categories.join(",") === "design")).toBe(true);
+    // the rollup keeps every comment (slide order, input order within a slide)
+    const rollup = "Slide 1 [Design]: Logo is off\nSlide 1 [Design]: Text is too small\nSlide 1 [Design]: General on slide 1\nSlide 1 [Design]: Explicit nulls\nSlide 3 [Design]: Corner";
+    expect(s.post.reviewNote).toBe(rollup);
+    expect(s.sub.note).toBe(rollup);
+  }, 60_000);
+
+  it.each([
+    ["x out of range", { anchorX: 1.5, anchorY: 0.5 }],
+    ["y negative", { anchorX: 0.5, anchorY: -0.1 }],
+    ["x only (one-sided)", { anchorX: 0.5 }],
+    ["y only (one-sided)", { anchorY: 0.5 }],
+    ["x null, y present", { anchorX: null, anchorY: 0.5 }],
+  ])("an invalid anchor (%s) in one comment is 400 INVALID_ANCHOR and writes nothing, not even the valid comments", async (_n, anchors) => {
+    const res = await reject([{ targetId: T(1), body: "valid first" }, { targetId: T(2), body: "bad anchor", ...anchors }]);
+    expect([res.statusCode, res.json().code]).toEqual([400, "INVALID_ANCHOR"]);
+    await pending();
+    expect(await prisma.postActivity.count({ where: { postJobId: POST } })).toBe(0);
+  }, 60_000);
+
+  it("a non-number anchor is 400 INVALID_ANCHOR at the schema boundary and writes nothing", async () => {
+    const res = await send({ submissionId: SUB, revisionCategories: ["design"], comments: [{ targetId: T(1), body: "x", anchorX: "0.5", anchorY: 0.5 }] });
+    expect([res.statusCode, res.json().code]).toEqual([400, "INVALID_ANCHOR"]);
+    await pending();
+  }, 60_000);
+
+  it("boundary anchors 0 and 1 pass validation and the DB CHECK; anchors are stored as sent", async () => {
+    const res = await reject([
+      { targetId: T(1), body: "a", anchorX: 0, anchorY: 0 },
+      { targetId: T(2), body: "b", anchorX: 1, anchorY: 1 },
+      { targetId: T(3), body: "c", anchorX: 0, anchorY: 1 },
+    ]);
+    expect(res.statusCode).toBe(200);
+    const { comments } = await state();
+    expect(comments.map((c) => [c.body, c.anchorX, c.anchorY])).toEqual([["a", 0, 0], ["b", 1, 1], ["c", 0, 1]]);
   }, 60_000);
 
   it("a second reject of the same submission is a 409 and leaves the first decision and its feedback untouched", async () => {

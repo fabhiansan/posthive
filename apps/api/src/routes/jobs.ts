@@ -44,7 +44,7 @@ import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js
 import { DELETE_REASON_MAX, deletionRows, notify, notifyAdmins } from "../lib/notifications.js";
 import { emailAdminsReviewSubmitted } from "../lib/reviewEmail.js";
 import { editEntry, logActivity, logActivityFor } from "../lib/postActivity.js";
-import { rejectWithComments, submitterOf, hasNul, NUL_REFUSAL, codePoints, NOTE_MAX } from "../lib/reviewReject.js";
+import { rejectWithComments, submitterOf, hasNul, NUL_REFUSAL, INVALID_ANCHOR, codePoints, NOTE_MAX } from "../lib/reviewReject.js";
 import { ALREADY_ANSWERED, SUBMISSION_MISSING, TARGET_SELECT, approvePost, contentFields, incompatible, isNoRow } from "../lib/approvePost.js";
 
 // The approved Canvas designs on a post (T7): only the id of the approved submission and the picture's address are read from the client.
@@ -912,12 +912,19 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
         revisionCategories: z.unknown().optional(),
         generalNote: z.string().nullish(),
         textSuggestions: z.object({ title: z.string().optional(), text: z.string().optional() }).strict().nullish(),
-        comments: z.array(z.object({ targetId: z.string(), body: z.string() }).strict()).max(200).optional(),
+        comments: z.array(z.object({
+          targetId: z.string(),
+          body: z.string(),
+          anchorX: z.number().finite().nullish(),
+          anchorY: z.number().finite().nullish(),
+        }).strict()).max(200).optional(),
       }).strict().safeParse(req.body);
       if (!withComments.success) {
         const badTarget = withComments.error.issues.some((i) => i.path[0] === "comments" && i.path[2] === "targetId");
-        return badTarget
-          ? reply.status(400).send({ error: "One of the comments does not belong to this submission.", code: "INVALID_TARGET" })
+        if (badTarget) return reply.status(400).send({ error: "One of the comments does not belong to this submission.", code: "INVALID_TARGET" });
+        const badAnchor = withComments.error.issues.some((i) => i.path[0] === "comments" && (i.path[2] === "anchorX" || i.path[2] === "anchorY"));
+        return badAnchor
+          ? reply.status(INVALID_ANCHOR.status).send(INVALID_ANCHOR.body)
           : reply.status(400).send({ error: "The review feedback could not be read.", code: "INVALID_REQUEST" });
       }
       const done = await rejectWithComments(userId, workspaceId, id, withComments.data);

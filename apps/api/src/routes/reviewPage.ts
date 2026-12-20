@@ -9,9 +9,9 @@
  *     // revisionCategories: [] | ["text_data"] | ["design"] | ["text_data","design"]; generalNote: string | null; textSuggestions: { title?, text? } | null (only fields that differ from the submission)
  *     // all three are [] / null / null for a pending page and for a decision made before they existed
  *   post: { id, scheduledFor }, content, commentText, channels, artifacts, path, designer,
- *   targets: [{ id, position, kind, mediaUrl, posterUrl, width, height }],
+ *   targets: [{ id, position, kind, mediaUrl, posterUrl, width, height, slideId }],
  *   previousRejection: { submissionId, number, text } | null,
- *   comments: [{ id, targetId, position, body, categories, authorName, createdAt }],   // categories: ["text_data"] | ["design"] | ["text_data","design"] (a comment from before categories existed has both)   // slide order; always [] for the pending page
+ *   comments: [{ id, targetId, position, body, categories, authorName, createdAt, anchorX, anchorY }],   // categories: ["text_data"] | ["design"] | ["text_data","design"] (a comment from before categories existed has both); anchorX/anchorY: 0..1 or null; many per target, slide order then creation order; always [] for the pending page
  *   canDecide
  * }
  */
@@ -67,10 +67,16 @@ async function pagePayload(post: Post, sub: { id: string; number: number; status
   const rows = await prisma.reviewSlideTarget.findMany({
     where: { submissionId: sub.id, workspaceId },
     orderBy: { position: "asc" },
-    select: { id: true, position: true, kind: true, mediaUrl: true, posterUrl: true, width: true, height: true, sourceKey: true, comment: { select: { id: true, body: true, categories: true, authorId: true, createdAt: true } } },
+    select: {
+      id: true, position: true, kind: true, mediaUrl: true, posterUrl: true, width: true, height: true, sourceKey: true,
+      comments: {
+        select: { id: true, body: true, categories: true, authorId: true, createdAt: true, anchorX: true, anchorY: true },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      },
+    },
   });
   // A pending page has no comments yet; a decided one shows its own cycle only (comments belong to the submission, never copied forward)
-  const commented = rows.flatMap((r) => (r.comment ? [{ row: r, comment: r.comment }] : []));
+  const commented = rows.flatMap((r) => r.comments.map((comment) => ({ row: r, comment })));
   const names = await namesOf([sub.submittedByUserId, ...commented.map((c) => c.comment.authorId)]);
   const content = contentOf(post.content);
   // publish_ready snapshots (a Canvas post scheduled with no review) share the numbering but are not review rounds: count real earlier rounds
@@ -95,6 +101,7 @@ async function pagePayload(post: Post, sub: { id: string; number: number; status
     comments: commented.map(({ row, comment }) => ({
       id: comment.id, targetId: row.id, position: row.position, body: comment.body, categories: canonicalCategories(comment.categories),
       authorName: names.get(comment.authorId) ?? FORMER_MEMBER, createdAt: comment.createdAt,
+      anchorX: comment.anchorX ?? null, anchorY: comment.anchorY ?? null,
     })),
     canDecide,
   };

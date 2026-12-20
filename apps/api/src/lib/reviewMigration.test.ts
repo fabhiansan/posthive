@@ -43,11 +43,22 @@ describe("20261218120000_review_data_foundation", () => {
     expect(fn).toContain("(to_jsonb(NEW) - 'authorId')::text = (to_jsonb(OLD) - 'authorId')::text");
   });
 
-  it("the Prisma models match: no status, reply, edit or anchor columns", () => {
+  it("the Prisma models match the Phase 2A shape: anchor columns allowed, no status, reply or edit columns", () => {
     const model = (n: string) => schema.slice(schema.indexOf(`model ${n} {`), schema.indexOf("\n}", schema.indexOf(`model ${n} {`)));
-    expect(model("ReviewComment")).not.toMatch(/\b(status|replyTo|parentId|editedAt|x|y|anchor)\s/);
-    expect(model("ReviewSlideTarget")).toContain("@@unique([submissionId, position])");
-    expect(model("ReviewSlideTarget")).toContain("@@unique([id, submissionId])");
+    const comment = model("ReviewComment");
+    expect(comment).not.toMatch(/\b(status|replyTo|parentId|editedAt)\s/);
+    expect(comment).toMatch(/\banchorX\s+Float\?/);
+    expect(comment).toMatch(/\banchorY\s+Float\?/);
+    expect(comment).not.toMatch(/\btargetId\s+String\s+@unique/);
+    expect(comment).not.toContain("@@unique([targetId");
+    expect(comment).toContain("@@index([targetId, submissionId, createdAt])");
+    expect(comment).toContain("@@index([submissionId, createdAt])");
+    expect(comment).toContain("@@index([workspaceId, createdAt])");
+    expect(comment).not.toContain("@@index([submissionId])");
+    const target = model("ReviewSlideTarget");
+    expect(target).toMatch(/comments\s+ReviewComment\[\]/);
+    expect(target).toContain("@@unique([submissionId, position])");
+    expect(target).toContain("@@unique([id, submissionId])");
   });
 });
 
@@ -131,5 +142,58 @@ describe("20261219140000_review_feedback_refinement", () => {
     expect(model).toMatch(/revisionCategories\s+String\[\]\s+@default\(\[\]\)/);
     expect(model).toMatch(/generalNote\s+String\?/);
     expect(model).toMatch(/textSuggestions\s+Json\?/);
+  });
+});
+
+const anchorSql = readFileSync(new URL("../../prisma/migrations/20261220120000_review_comment_anchors/migration.sql", import.meta.url), "utf8");
+const anchorCode = anchorSql.replace(/^--.*$/gm, "");
+
+describe("20261220120000_review_comment_anchors", () => {
+  it("adds both anchor columns with IF NOT EXISTS", () => {
+    expect(anchorCode).toContain('ALTER TABLE "ReviewComment" ADD COLUMN IF NOT EXISTS "anchorX" DOUBLE PRECISION;');
+    expect(anchorCode).toContain('ALTER TABLE "ReviewComment" ADD COLUMN IF NOT EXISTS "anchorY" DOUBLE PRECISION;');
+  });
+
+  it("guards the anchor CHECK through pg_constraint: NOT VALID then VALIDATE", () => {
+    expect(anchorCode).toMatch(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint WHERE conname = 'ReviewComment_anchor_check'\)/);
+    expect(anchorCode).toContain('ADD CONSTRAINT "ReviewComment_anchor_check" CHECK (');
+    expect(anchorCode).toContain(") NOT VALID;");
+    expect(anchorCode).toContain('ALTER TABLE "ReviewComment" VALIDATE CONSTRAINT "ReviewComment_anchor_check";');
+  });
+
+  it("the CHECK accepts only both null or both present in [0,1]", () => {
+    const check = anchorCode.slice(anchorCode.indexOf('ADD CONSTRAINT "ReviewComment_anchor_check" CHECK ('), anchorCode.indexOf(") NOT VALID;"));
+    expect(check).toContain('("anchorX" IS NULL AND "anchorY" IS NULL)');
+    expect(check).toMatch(/"anchorX" IS NOT NULL AND "anchorY" IS NOT NULL/);
+    for (const col of ["anchorX", "anchorY"]) expect(check).toContain(`"${col}" >= 0 AND "${col}" <= 1`);
+    // no branch accepts exactly one anchor
+    expect(check.match(/IS NULL/g)).toHaveLength(2);
+    expect(check.match(/IS NOT NULL/g)).toHaveLength(2);
+  });
+
+  it("drops the Phase 1 unique indexes and old submission index; creates two non-unique lookup indexes with IF NOT EXISTS", () => {
+    for (const idx of ["ReviewComment_targetId_key", "ReviewComment_targetId_submissionId_key", "ReviewComment_submissionId_idx"]) {
+      expect(anchorCode).toContain(`DROP INDEX IF EXISTS "${idx}";`);
+    }
+    expect(anchorCode).toContain('CREATE INDEX IF NOT EXISTS "ReviewComment_targetId_submissionId_createdAt_idx" ON "ReviewComment"("targetId", "submissionId", "createdAt");');
+    expect(anchorCode).toContain('CREATE INDEX IF NOT EXISTS "ReviewComment_submissionId_createdAt_idx" ON "ReviewComment"("submissionId", "createdAt");');
+    expect(anchorCode).not.toMatch(/CREATE UNIQUE INDEX/);
+  });
+
+  it("touches no row and no trigger, and documents its ROLLBACK", () => {
+    expect(anchorCode).not.toMatch(/UPDATE "|DELETE FROM|INSERT INTO|DROP TABLE|DROP COLUMN/i);
+    expect(anchorCode).not.toMatch(/CREATE TRIGGER|FUNCTION|ROW LEVEL SECURITY/i);
+    expect(anchorSql).toMatch(/ROLLBACK/);
+    expect(anchorCode.match(/ALTER TABLE/g)).toHaveLength(4);
+  });
+
+  it("the Prisma model matches: nullable anchor floats and the new non-unique indexes", () => {
+    const model = schema.slice(schema.indexOf("model ReviewComment {"), schema.indexOf("\n}", schema.indexOf("model ReviewComment {")));
+    expect(model).toMatch(/\banchorX\s+Float\?/);
+    expect(model).toMatch(/\banchorY\s+Float\?/);
+    expect(model).toMatch(/@@index\(\[targetId, submissionId, createdAt\]\)/);
+    expect(model).toMatch(/@@index\(\[submissionId, createdAt\]\)/);
+    expect(model).toMatch(/@@index\(\[workspaceId, createdAt\]\)/);
+    expect(model).not.toMatch(/@@unique/);
   });
 });
