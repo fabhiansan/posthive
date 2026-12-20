@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CANVAS_KEYS, CLEARED_REVIEW, canEditJob, hasStaleReview, sameContent, shouldResetReview, withoutCanvasKeys } from "./jobEditRules.js";
+import { CANVAS_KEYS, CLEARED_REVIEW, canEditJob, changedSince, hasStaleReview, sameContent, shouldResetReview, withoutCanvasKeys } from "./jobEditRules.js";
 
 describe("sameContent (what counts as a content change)", () => {
   it("ignores empty values the edit form always sends", () => {
@@ -189,5 +189,29 @@ describe("withoutCanvasKeys: what a copy of a post keeps", () => {
   it("content that is not an object is returned as it is", () => {
     expect(withoutCanvasKeys("not json")).toBe("not json");
     expect(withoutCanvasKeys("[1]")).toBe("[1]");
+  });
+});
+
+describe("changedSince (a rejected draft's proof of correction against the snapshot sent back)", () => {
+  const snap = (p: Record<string, unknown> = {}) => ({ status: "changes_requested", content: { title: "T", text: "A" }, commentText: null as string | null, targets: [{ accountId: "a1" }], ...p });
+  const job = (p: Record<string, unknown> = {}) => ({ content: '{"text":"A","title":"T","perAccount":{}}', commentText: null as string | null, targets: [{ accountId: "a1" }], ...p });
+
+  it("is false when nothing differs (empty values, key order and the Canvas link do not count)", () => {
+    expect(changedSince(snap(), job())).toBe(false);
+    expect(changedSince(snap({ content: { title: "T", text: "A", canvasInstanceId: "x" } }), job({ commentText: "" }))).toBe(false);
+  });
+
+  it("is true for a different content, first comment or set of accounts", () => {
+    expect(changedSince(snap(), job({ content: '{"title":"T","text":"B"}' }))).toBe(true);
+    expect(changedSince(snap(), job({ commentText: "New" }))).toBe(true);
+    expect(changedSince(snap(), job({ targets: [{ accountId: "a2" }] }))).toBe(true);
+    expect(changedSince(snap(), job({ targets: [{ accountId: "a1" }, { accountId: "a2" }] }))).toBe(true);
+    expect(changedSince(snap({ targets: null }), job())).toBe(true);
+  });
+
+  it("proves nothing without a sent-back snapshot with readable content", () => {
+    for (const s of [null, undefined, snap({ status: "pending" }), snap({ status: "superseded" }), snap({ content: null }), snap({ content: "x" }), snap({ content: [1] })]) {
+      expect(changedSince(s, job({ content: '{"text":"changed"}' }))).toBe(false);
+    }
   });
 });

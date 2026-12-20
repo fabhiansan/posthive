@@ -152,9 +152,12 @@ async function deleteAccountData(tx: Tx, userId: string): Promise<Deleted> {
   await tx.$executeRaw`UPDATE "DesignSubmission" SET "submittedByUserId" = ${DELETED_USER}, "note" = NULL WHERE "submittedByUserId" = ${userId}`;
   await tx.$executeRaw`UPDATE "DesignReviewRequest" SET "decidedByUserId" = ${DELETED_USER}, "comment" = NULL WHERE "decidedByUserId" = ${userId}`;
 
-  // 7. Post review history: reviewer first (erases the note with it), then the submitter.
-  await tx.$executeRaw`UPDATE "ContentSubmission" SET "reviewedByUserId" = ${DELETED_USER}, "note" = NULL WHERE "reviewedByUserId" = ${userId}`;
+  // 7. Post review history: reviewer first (erases the note and the General Note with it; the categories and the suggested title/caption
+  // are feedback addressed to Marketing and stay), then the submitter.
+  await tx.$executeRaw`UPDATE "ContentSubmission" SET "reviewedByUserId" = ${DELETED_USER}, "note" = NULL, "generalNote" = NULL WHERE "reviewedByUserId" = ${userId}`;
   await tx.$executeRaw`UPDATE "ContentSubmission" SET "submittedByUserId" = ${DELETED_USER} WHERE "submittedByUserId" = ${userId}`;
+  // Slide comments (no FK on the author): only the id is anonymized, the guard allows nothing else. The text stays: it is feedback for Marketing.
+  await tx.$executeRaw`UPDATE "ReviewComment" SET "authorId" = ${DELETED_USER} WHERE "authorId" = ${userId}`;
 
   // 8. Free text they wrote on rows that stay.
   await tx.$executeRaw`UPDATE "PostJob" SET "reviewNote" = NULL WHERE "reviewedByUserId" = ${userId} AND "reviewNote" IS NOT NULL`;

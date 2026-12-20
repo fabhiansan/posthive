@@ -90,7 +90,7 @@ describe.skipIf(!URL)("account deletion on PostgreSQL", () => {
     await db.designAsset.create({ data: { id: "t-asset", workspaceId: "t-shared", storageRef: "t-ref", width: 1, height: 1, bytes: 1, sourceFormat: "png", createdByUserId: "t-gone" } });
 
     // post review history in the shared workspace
-    await db.contentSubmission.create({ data: { id: "t-cs-sent-back", workspaceId: "t-shared", postJobId: "t-post-shared", number: 1, content: J({ c: 1 }), targets: J([]), artifacts: J([]), status: "changes_requested", note: "reviewer note", submittedByUserId: "t-gone", reviewedByUserId: "t-gone", reviewedAt: NOW } });
+    await db.contentSubmission.create({ data: { id: "t-cs-sent-back", workspaceId: "t-shared", postJobId: "t-post-shared", number: 1, content: J({ c: 1 }), targets: J([]), artifacts: J([]), status: "changes_requested", note: "reviewer note", revisionCategories: ["text_data", "design"], generalNote: "general note", textSuggestions: J({ title: "Suggested" }), submittedByUserId: "t-gone", reviewedByUserId: "t-gone", reviewedAt: NOW } });
     await db.contentSubmission.create({ data: { id: "t-cs-pending", workspaceId: "t-shared", postJobId: "t-post-shared", number: 2, content: J({ c: 2 }), commentText: "caption comment", targets: J([]), artifacts: J([]), status: "pending", submittedByUserId: "t-gone" } });
     await db.designRequest.create({ data: { id: "t-dr", workspaceId: "t-shared", postJobId: "t-post-shared", brief: "the brief", assigneeId: "t-gone", designerNote: "designer note", revisionNote: "rev note", createdById: "t-gone",
       history: J([{ kind: "submitted", at: NOW.toISOString(), by: "Gone Person", byUserId: "t-gone", figmaUrl: "https://figma.com/x", note: "n", extraKey: 7 }, { kind: "revision", at: NOW.toISOString(), by: "Heir", byUserId: "t-heir", note: "keep me", admin: { note: "a", by: "Gone Person", byUserId: "t-gone", at: NOW.toISOString() } },
@@ -177,6 +177,11 @@ describe.skipIf(!URL)("account deletion on PostgreSQL", () => {
       // the reviewer's note goes only with the reviewer
       expect(await refused(`UPDATE "ContentSubmission" SET "note" = NULL WHERE "id" = 't-cs-sent-back'`)).toBe(true);
       expect(await refused(`UPDATE "ContentSubmission" SET "reviewedByUserId" = 'someone' WHERE "id" = 't-cs-sent-back'`)).toBe(true);
+      // ...and so does the General Note; the categories and the suggestions never change, not even with the sentinel
+      expect(await refused(`UPDATE "ContentSubmission" SET "generalNote" = NULL WHERE "id" = 't-cs-sent-back'`)).toBe(true);
+      expect(await refused(`UPDATE "ContentSubmission" SET "generalNote" = 'other' WHERE "id" = 't-cs-sent-back'`)).toBe(true);
+      expect(await refused(`UPDATE "ContentSubmission" SET "reviewedByUserId" = 'deleted-user', "note" = NULL, "generalNote" = NULL, "revisionCategories" = ARRAY['design']::text[] WHERE "id" = 't-cs-sent-back'`)).toBe(true);
+      expect(await refused(`UPDATE "ContentSubmission" SET "reviewedByUserId" = 'deleted-user', "note" = NULL, "generalNote" = NULL, "textSuggestions" = NULL WHERE "id" = 't-cs-sent-back'`)).toBe(true);
       expect(await refused(`DELETE FROM "ContentSubmission" WHERE "id" = 't-cs-sent-back'`)).toBe(true);
       // a normal decision (pending -> approved) is the original path and still works; undo it by hand is impossible, so use a throwaway row
       await db.contentSubmission.create({ data: { id: "t-cs-throwaway", workspaceId: "t-shared", postJobId: "t-post-shared", number: 3, content: J({}), targets: J([]), artifacts: J([]), submittedByUserId: "t-heir" } });
@@ -251,6 +256,8 @@ describe.skipIf(!URL)("account deletion on PostgreSQL", () => {
       const sent = (await db.contentSubmission.findUnique({ where: { id: "t-cs-sent-back" } }))!;
       expect([sent.submittedByUserId, sent.reviewedByUserId, sent.note, sent.status]).toEqual(["deleted-user", "deleted-user", null, "changes_requested"]);
       expect(sent.content).toEqual({ c: 1 });
+      // the General Note goes with the reviewer; the categories and the suggested title/caption are feedback to Marketing and stay
+      expect([sent.generalNote, sent.revisionCategories, sent.textSuggestions]).toEqual([null, ["text_data", "design"], { title: "Suggested" }]);
       const pending = (await db.contentSubmission.findUnique({ where: { id: "t-cs-pending" } }))!;
       expect([pending.submittedByUserId, pending.commentText, pending.status]).toEqual(["deleted-user", "caption comment", "pending"]);
 

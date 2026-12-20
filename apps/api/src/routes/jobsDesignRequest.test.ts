@@ -43,10 +43,13 @@ vi.mock("../lib/prisma.js", () => {
             update: record("update", (args) => ({ id: "p1", ...(args as { data: object }).data })),
             // the PATCH's guarded write, and the re-read of the post that both it and the submit make in the same transaction
             updateMany: record("updateMany", () => ({ count: 1 })),
-            findUniqueOrThrow: async () => {
-              const wrote = h.calls.filter((c) => c.fn === "updateMany").at(-1)?.args as { data?: object } | undefined;
-              const job = h.job as { targets: Array<{ account: object }> };
-              return { ...h.job, ...(wrote?.data ?? {}), targets: job.targets.map((t) => ({ ...t, account: { displayName: "Acc", ...t.account } })) };
+            findUniqueOrThrow: async (args?: { where?: { id?: string } }) => {
+              // a bulk send holds several posts (h.jobs, by id); a single send holds h.job
+              const id = args?.where?.id;
+              const base = (id ? h.jobs.find((j) => j.id === id) : undefined) ?? h.job;
+              const wrote = h.calls.filter((c) => c.fn === "updateMany" && (!id || !h.jobs.length || (c.args as { where?: { id?: string } }).where?.id === id)).at(-1)?.args as { data?: object } | undefined;
+              const job = base as { targets: Array<{ account: object }> };
+              return { ...base, ...(wrote?.data ?? {}), targets: job.targets.map((t) => ({ ...t, account: { displayName: "Acc", ...t.account } })) };
             },
             findFirst: async () => (h.job ? { content: h.job.content } : null),
           },
@@ -172,6 +175,8 @@ describe("a design request that is with the designer blocks sending the post on"
     expect(json.submitted).toEqual([ids[1]]);
     expect(json.skipped).toEqual([expect.objectContaining({ id: ids[0], reason: "Design requested: waiting for the designer" })]);
     expect(call("updateMany")[0].args).toMatchObject({ where: { NOT: { designRequest: { is: { status: "sent" } } } } });
+    // the post that was sent gets its snapshot (and targets) in the same transaction; the one with the designer gets nothing
+    expect(call("contentSubmission.create").map((c) => (c.args as { data: { postJobId: string; status: string } }).data)).toEqual([expect.objectContaining({ postJobId: ids[1], status: "pending" })]);
   });
 
   it("schedule of a plain draft is refused for an admin (an admin only sees their own plain drafts)", async () => {

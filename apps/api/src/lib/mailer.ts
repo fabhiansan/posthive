@@ -502,7 +502,7 @@ export async function sendReviewSubmittedEmail(to: string, a: { senderName: stri
       ${p.excerpt ? `<p style="font-size:13px;line-height:1.6;color:#b5b5b5;margin:0;">${escapeHtml(p.excerpt)}</p>` : ""}
     `);
   };
-  const href = one ? `${APP_URL}/jobs?open=${encodeURIComponent(a.posts[0].id)}` : `${APP_URL}/tasks`;
+  const href = one ? `${APP_URL}/review?job=${encodeURIComponent(a.posts[0].id)}` : `${APP_URL}/tasks`;
   const body = `
     ${eyebrow("Waiting for approval")}
     ${heading(one ? `${sender} sent a post for approval.` : `${sender} sent ${a.posts.length} posts for approval.`)}

@@ -74,6 +74,18 @@ describe("GET /notifications", () => {
     ]);
     expect(res.body).not.toContain("secret");
   });
+
+  it("a post sent back shows the excerpt stored on the row (a later rejection cannot overwrite it); a row with no note still reads the live reviewNote", async () => {
+    const at = new Date("2026-11-13T03:24:00Z");
+    const postJob = { content: JSON.stringify({ title: "T" }), reviewNote: "Slide 1: the NEWER rejection" };
+    h.rows = [
+      { id: "n1", kind: "post_sent_back", postJobId: "p1", readAt: null, createdAt: at, actor: null, note: "Slide 2: the older rejection", postJob },
+      { id: "n2", kind: "post_sent_back", postJobId: "p1", readAt: null, createdAt: at, actor: null, note: null, postJob },
+      { id: "n3", kind: "post_sent_back", postJobId: "p1", readAt: null, createdAt: at, actor: null, note: "x".repeat(400), postJob },
+    ];
+    const items = (await app.inject({ method: "GET", url: "/notifications" })).json().items;
+    expect(items.map((i: { note: string }) => i.note)).toEqual(["Slide 2: the older rejection", "Slide 1: the NEWER rejection", "x".repeat(300)]);
+  });
 });
 
 describe("GET /notifications: the picture of the post", () => {

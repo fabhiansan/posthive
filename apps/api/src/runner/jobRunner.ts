@@ -21,6 +21,7 @@ import * as Sentry from "@sentry/node";
 import type { PostJob, PostJobTarget, Account, Prisma } from "@prisma/client";
 import { getAdapter } from "../adapters/index.js";
 import { prisma } from "../lib/prisma.js";
+import { canvasInstanceIdOf } from "../lib/canvasInstanceId.js";
 import { schedulePostJob } from "../lib/queue.js";
 import { firstSubmission } from "../lib/submitStamp.js";
 import { isSsrfBlocked } from "../lib/ssrf.js";
@@ -404,9 +405,10 @@ async function canvasRepeatProblem(content: string, workspaceId: string | null):
   if (!workspaceId) return stop("no workspace", "Create a new post from the template instead.");
   let instanceId: unknown = null;
   try { instanceId = (JSON.parse(content) as { canvasInstanceId?: unknown }).canvasInstanceId; } catch { /* unreadable: no design */ }
-  if (typeof instanceId !== "string" || !instanceId) return stop("no canvas design link", "Its Canvas design is no longer linked. Create a new post from the template.");
+  const linkedId = canvasInstanceIdOf(instanceId);
+  if (!linkedId) return stop("no canvas design link", "Its Canvas design is no longer linked. Create a new post from the template.");
   const design = await prisma.design.findFirst({
-    where: { id: instanceId, workspaceId, kind: "instance", archivedAt: null },
+    where: { id: linkedId, workspaceId, kind: "instance", archivedAt: null },
     select: { createdByUserId: true },
   });
   if (!design) return stop("design missing or archived", "Its Canvas design was removed or archived. Create a new post from the template.");

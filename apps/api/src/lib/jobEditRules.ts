@@ -113,6 +113,22 @@ export function sameContent(a: string, b: string, ignore: readonly string[] = []
   }
 }
 
+/**
+ * Proof that a post sent back for changes was really corrected: it differs from the snapshot of the latest `changes_requested`
+ * submission in its content (the Studio link aside, like `sameContent`), its comment or its set of channels. No such snapshot, or one whose
+ * content cannot be read, proves nothing.
+ */
+export function changedSince(
+  snapshot: { status: string; content: unknown; commentText: string | null; targets: unknown } | null | undefined,
+  job: { content: string; commentText: string | null; targets: readonly { accountId: string }[] },
+): boolean {
+  if (!snapshot || snapshot.status !== "changes_requested" || !snapshot.content || typeof snapshot.content !== "object" || Array.isArray(snapshot.content)) return false;
+  if (!sameContent(JSON.stringify(snapshot.content), job.content, CANVAS_KEYS)) return true;
+  if ((snapshot.commentText || null) !== (job.commentText || null)) return true;
+  const was = new Set(Array.isArray(snapshot.targets) ? snapshot.targets.map((t) => (t as { accountId?: unknown } | null)?.accountId) : []);
+  return was.size !== new Set(job.targets.map((t) => t.accountId)).size || job.targets.some((t) => !was.has(t.accountId));
+}
+
 /** What an edit clears so no earlier review decision or approved snapshot outlives the content it was about. */
 export const CLEARED_REVIEW = { approvalStatus: null, approvedSubmissionId: null, publishingSubmissionId: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null } as const;
 

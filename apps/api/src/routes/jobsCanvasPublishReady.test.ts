@@ -229,6 +229,8 @@ describe("approval OFF: a Canvas draft is scheduled from a fresh publish_ready s
       { accountId: "a2", platform: "instagram", displayName: "Lilt IG" },
     ]);
     expect([...h.submissions[0]!.mediaUrls].sort()).toEqual(["/uploads/li.pdf", "/uploads/manual.jpg", "/uploads/s1.png", "/uploads/s2.png"]);
+    // nobody reviews a publish_ready snapshot, so nobody comments on it: no review slide targets are written for it
+    expect("reviewTargets" in h.submissions[0]!).toBe(false);
 
     // Path A stays the discriminator; nothing is forged as an approval
     expect(h.posts.get("p1")).toMatchObject({ status: "pending", requiresApprovedSubmission: true, publishingSubmissionId: h.submissions[0]!.id, approvalStatus: null, approvedSubmissionId: null, reviewedByUserId: null, reviewedAt: null, submitCount: 0, submittedById: null });

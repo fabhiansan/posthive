@@ -3,6 +3,7 @@
 // routes/reviewTasks.ts runs the queries. Like the other list views, a post leaves the server only as these fields: the
 // content JSON never does, it can hold a whole design copy.
 import type { Prisma } from "@prisma/client";
+import { canvasInstanceIdOf } from "./canvasInstanceId.js";
 import { channelsOf } from "./contentList.js";
 import { addDays, contentOf, realDate, titleOf, wibKey, wibStart } from "./dashboardData.js";
 
@@ -133,15 +134,20 @@ export function attachmentsOf(artifacts: unknown): ReviewItem["attachments"] {
   });
 }
 
+/** A: a Studio design. B: a designer's request. null: Marketing uploaded its own image. Read from the post's live content. */
+export function reviewPathOf(content: Record<string, unknown>, hasDesignRequest: boolean): "A" | "B" | null {
+  const designed = Array.isArray(content.canvasDesigns) && content.canvasDesigns.length > 0;
+  return hasDesignRequest ? "B" : canvasInstanceIdOf(content.canvasInstanceId) || designed ? "A" : null;
+}
+
 export function toReviewItem(row: ReviewRow): ReviewItem {
   const content = contentOf(row.content);
-  const designed = Array.isArray(content.canvasDesigns) && content.canvasDesigns.length > 0;
   return {
     id: row.id,
     title: titleOf(content),
     scheduledFor: realDate(row.scheduledFor)?.toISOString() ?? null,
     channels: channelsOf(content, row.targets),
-    path: row.designRequest ? "B" : content.canvasInstanceId || designed ? "A" : null,
+    path: reviewPathOf(content, Boolean(row.designRequest)),
     review: row.approvalStatus === "approved" ? "approved" : row.approvalStatus === "rejected" ? "rejected" : "pending",
     postStatus: row.status,
     submittedBy: row.submittedBy?.name ?? row.user?.name ?? null,

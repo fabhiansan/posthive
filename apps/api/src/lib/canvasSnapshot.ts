@@ -15,6 +15,8 @@ import { mediaProblems } from "./platformMedia.js";
 import { missingForReview } from "./submitReadiness.js";
 import { POST_CHANGED } from "./jobEditRules.js";
 import { refuse, type Refusal } from "./canvasHttp.js";
+import { canvasInstanceIdOf } from "./canvasInstanceId.js";
+import { buildSlideTargets, reviewOriginOf, targetCreateInput, type ReviewOrigin } from "./reviewTargets.js";
 
 /** The post's content JSON as an object; empty when it is missing or broken. */
 export function contentFields(content: string): Record<string, unknown> {
@@ -48,7 +50,8 @@ export class SnapshotRefused extends Error {
   constructor(readonly status: number, readonly body: Record<string, unknown>) { super(String(body.error)); }
 }
 
-export type Deck = { format: "single" | "carousel"; slides: number; version: number };
+/** `slideIds` are the stored deck's stable slide ids at `version` (absent on a deck saved before they existed); only for the review targets' internal sourceKey. */
+export type Deck = { format: "single" | "carousel"; slides: number; version: number; slideIds?: readonly string[] };
 
 /**
  * The Canvas design a post opened from a template, at the version the Studio drew its files from. `instanceId` is null for a post with no
@@ -60,14 +63,14 @@ export async function resolveDeck(input: {
   requiresApprovedSubmission: boolean;
   instanceVersion: number | undefined;
 }): Promise<{ instanceId: string | null; deck: Deck | null } | Refusal> {
-  const instanceId = typeof input.content.canvasInstanceId === "string" ? input.content.canvasInstanceId : null;
+  const instanceId = canvasInstanceIdOf(input.content.canvasInstanceId);
   if (instanceId) {
     const instance = await prisma.design.findFirst({ where: { id: instanceId, workspaceId: input.workspaceId, kind: "instance" }, select: { version: true, overrides: true } });
     const overrides = instance ? readInstanceOverrides(instance.overrides) : null;
     if (!instance || !overrides) return refuse(409, "The design this post uses is gone. Open the Studio again.", "STALE_INSTANCE");
     if (input.instanceVersion === undefined) return refuse(422, "Open the Studio and send the design's final files with the post.", "ARTIFACTS_REQUIRED");
     if (input.instanceVersion !== instance.version) return refuse(409, "The design changed. Open the Studio and send it again.", "STALE_DESIGN");
-    return { instanceId, deck: { format: overrides.format, slides: overrides.slides, version: instance.version } };
+    return { instanceId, deck: { format: overrides.format, slides: overrides.slides, version: instance.version, ...(overrides.slideIds ? { slideIds: overrides.slideIds } : {}) } };
   }
   if (input.requiresApprovedSubmission) {
     // It was a Canvas post and its link is gone: sending it plain would leave nothing the worker may publish
@@ -109,12 +112,14 @@ export async function createSnapshot(
     platforms: ReadonlySet<string>;
     deck: Deck | null;
     artifacts: readonly SubmissionArtifact[];
+    /** Explicit workflow origin of the post (`reviewOriginOf`, from its persisted signals): decides which review slide targets a `pending` snapshot gets (re-checked against the fresh post). Ignored for `publish_ready`. */
+    reviewOrigin: ReviewOrigin;
   },
 ) {
   const { workspaceId, postJobId, instanceId, platforms, deck, artifacts } = input;
   const fresh = await tx.postJob.findUniqueOrThrow({
     where: { id: postJobId },
-    select: { scheduledFor: true, content: true, commentText: true, targets: { select: { accountId: true, account: { select: { platform: true, displayName: true } } } } },
+    select: { scheduledFor: true, content: true, commentText: true, requiresApprovedSubmission: true, designSource: true, designRequest: { select: { id: true } }, targets: { select: { accountId: true, account: { select: { platform: true, displayName: true } } } } },
   });
   const freshStored = contentFields(fresh.content);
   const freshPlatforms = [...new Set(readinessInput(fresh).targetPlatforms)];
@@ -125,11 +130,25 @@ export async function createSnapshot(
   const freshProblems = mediaProblems(fresh.content, freshPlatforms);
   if (freshProblems.length > 0) throw new SnapshotRefused(409, { error: freshProblems.join(" "), code: "DESIGN_IMAGE_INCOMPATIBLE", problems: freshProblems });
   // The Studio's files were checked for the design and the channels read earlier: they must still be the post's
-  const freshInstance = typeof freshStored.canvasInstanceId === "string" ? freshStored.canvasInstanceId : null;
+  const freshInstance = canvasInstanceIdOf(freshStored.canvasInstanceId);
   if (freshInstance !== instanceId || freshPlatforms.length !== platforms.size || freshPlatforms.some((p) => !platforms.has(p))) throw new SnapshotRefused(409, POST_CHANGED);
+  // The origin the review targets are built for must still be the post's (a DesignRequest or a marker that appeared since means the post moved)
+  if (input.status === "pending") {
+    const freshOrigin = reviewOriginOf({
+      canvasInstanceId: freshStored.canvasInstanceId, canvasTemplateId: freshStored.canvasTemplateId, canvasDesigns: freshStored.canvasDesigns,
+      designSource: fresh.designSource, hasDesignRequest: !!fresh.designRequest, requiresApprovedSubmission: fresh.requiresApprovedSubmission,
+    });
+    if (freshOrigin !== input.reviewOrigin) throw new SnapshotRefused(409, POST_CHANGED);
+  }
   // A snapshot still waiting is replaced by either kind (a post scheduled without review leaves no stale one waiting). One sent back keeps its "changes_requested" and its note.
   await tx.contentSubmission.updateMany({ where: { postJobId, status: "pending" }, data: { status: "superseded" } });
   const last = await tx.contentSubmission.findFirst({ where: { postJobId }, orderBy: { number: "desc" }, select: { number: true } });
+  // Only a snapshot waiting for review gets slide targets (a publish_ready one is never commented on). They come from the snapshot being written (the same content, artifacts and deck), never from the live design. A nested
+  // create: the rows are written by the same statement chain as the submission, so a failure rolls both back with the caller's transaction.
+  const reviewTargets = input.status !== "pending" ? [] : buildSlideTargets(
+    { content: freshStored, canvasInstanceId: instanceId, instanceVersion: deck?.version ?? null, artifacts },
+    { origin: input.reviewOrigin, canvasSlideIds: deck?.slideIds ? { version: deck.version, ids: deck.slideIds } : null },
+  );
   return tx.contentSubmission.create({
     data: {
       workspaceId,
@@ -145,6 +164,7 @@ export async function createSnapshot(
       // Painting a preview over one of these files must not let the detach or the cleanup delete it.
       mediaUrls: [...new Set([...artifactUrls(artifacts), ...contentMediaUrls(fresh.content)])],
       submittedByUserId: input.userId,
+      ...(reviewTargets.length > 0 ? { reviewTargets: { create: targetCreateInput(reviewTargets, { workspaceId, postJobId }) } } : {}),
     },
   });
 }

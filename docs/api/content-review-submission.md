@@ -233,6 +233,40 @@ Implemented, manage roles only.
   new send creates submission `number + 1`; the earlier snapshot keeps its status, note
   and media forever.
 
+#### 5.4.1 Per-slide comments, revision categories and the revision edit
+
+A body with any of `revisionCategories`, `generalNote`, `textSuggestions` or `comments` is the structured reject (`lib/reviewReject.ts`);
+otherwise the `{ note }` request (and review-bulk) is unchanged. Strict body:
+`{ submissionId, revisionCategories, generalNote?, textSuggestions?: { title?, text? }, comments?: [{ targetId, body }] }`
+(an unknown key, including the old `note` and a comment's `categories`: 400 `INVALID_REQUEST`; no `submissionId`: 400 `SUBMISSION_REQUIRED`).
+It is stored on the submission (migration `20261219140000_review_feedback_refinement`): `revisionCategories` (`[]`, `["text_data"]`,
+`["design"]` or `["text_data","design"]`, canonical order), `generalNote` (trimmed, 1..2000 code points, else null) and `textSuggestions`
+(only the fields that differ from the submitted snapshot; the live post is never edited). All three are written once, with the decision,
+and are immutable afterwards (CHECKs + guard trigger); pending, approved and legacy rows read `[]` / null / null.
+
+- Checked in this order: role, post, `NOT_PENDING` / `STALE_SUBMISSION`, `INVALID_TARGET` (unknown, foreign or repeated `targetId`, even with
+  a blank body), categories, text, then what each category needs.
+- `400 CATEGORY_REQUIRED` "Choose what needs revision: Text / Data, Design, or both." - none, null or `[]`.
+- `400 INVALID_CATEGORY` "Choose Text / Data, Design, or both." - unknown, repeated, more than two, or not a list;
+  "Design comments require Design to be selected." - a non-blank comment without `design`.
+- `400 INVALID_TEXT` (NUL), `400 NOTE_TOO_LONG` (General Note > 2000 code points), `400 COMMENT_TOO_LONG` (> 2000), `400 INVALID_SUGGESTION`
+  (title > 200, or a changed suggestion without `text_data`).
+- `text_data` needs a changed suggestion or a General Note (`400 TEXT_DATA_REQUIRED` "Change the title or caption, or write a General Note.");
+  `design` needs at least one non-blank slide comment (`400 COMMENT_REQUIRED` "Write feedback for at least one slide to send this back."); a
+  General Note never replaces it. Both categories need both.
+- The legacy note (submission `note`, post `reviewNote`, notification excerpt of 300 characters, never splitting a surrogate pair) is the General
+  Note, else the Design rollup (one line per comment in slide order, `Slide 2 [Design]: body`; with one target `[Design] body`), else
+  `Text / Data suggestions: Content title, Caption.` (only the changed fields). New comments store `categories: ["design"]`; old rows keep both.
+  One `rejected` activity entry (fields `revisionCategories`, `generalNote`, `textSuggestions`, `slideComments`, those present).
+- Account deletion erases the reviewer's `note` and `generalNote`; categories, suggestions and comments stay.
+- `GET /jobs/:id/review` and `GET /jobs/:id/submissions/:submissionId/review` return `submission.revisionCategories`, `.generalNote`,
+  `.textSuggestions`, `.note` and `comments[].categories`.
+- `PATCH /jobs/:id` takes an optional `preserveRejection: true`. It keeps the post sent back (status, note, reviewer) when Marketing edits a
+  rejected draft in a team-mode workspace, the content really changed, the Canvas link did not, and the latest submission is `changes_requested`;
+  the approved / publishing snapshot pointers are still cleared and no submission is created. Otherwise it is ignored (the decision is cleared as before).
+- `POST /jobs/:id/submit` on a rejected draft needs proof of a correction: a newer Canvas deck version, or content (Canvas link ignored),
+  first comment or target accounts that differ from the `changes_requested` snapshot; otherwise `409 NEEDS_CHANGES`.
+- `GET /jobs/list` and `/jobs/calendar` with `filter=rejected` and neither `quarter` nor `plan` span all quarters (`quarter: null`, no plan card).
 ### 5.5 The approver's list — `GET /review-tasks?tab=pending|approved|rejected|all&page=`
 
 Owner and admin only (`403` otherwise). Ten rows a page. The whole workspace, never a
@@ -257,7 +291,8 @@ person's own: `jobVisibilityWhere` lets an owner or an admin see a draft that wa
   go live within 24 hours or whose time has passed. The epoch is "no date" and is never urgent.
 - `path`: `B` when a designer was asked, `A` when the post has a Studio design, else `null` (an upload).
 - `attachments` come from the newest `pending` submission, so a post sent by a route that makes no
-  snapshot (bulk submit, the public API, MCP) has none. `submitCount` 2 or more means "resubmitted".
+  snapshot (the public API, MCP) has none; `POST /jobs/submit-bulk` does make one per post, in the same
+  transaction as the status change, with no artifacts (a Canvas post is skipped, never bulk-sent). `submitCount` 2 or more means "resubmitted".
 - Rows carry these fields only; the content JSON never leaves the server.
 
 ### 5.6 Many at once — `POST /jobs/review-bulk`

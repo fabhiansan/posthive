@@ -19,7 +19,7 @@ import { attachUploads, lockUploads, MediaUnavailable, mediaProblem, releaseMedi
 import { contentMediaUrls, mediaUrlList, toStoredUrl } from "../lib/mediaUrl.js";
 import { normalizeVideoPosters, videoPostersOf } from "../lib/videoPosters.js";
 import { bucketJobCounts, jobFilterWhere } from "../lib/jobFilters.js";
-import { CANVAS_KEYS, CLEARED_REVIEW, IN_REVIEW, POST_CHANGED, PostChanged, canEditJob, sameContent, shouldResetReview } from "../lib/jobEditRules.js";
+import { CANVAS_KEYS, CLEARED_REVIEW, IN_REVIEW, POST_CHANGED, PostChanged, canEditJob, changedSince, sameContent, shouldResetReview } from "../lib/jobEditRules.js";
 import { promoteRefusal } from "../lib/promoteGate.js";
 import { missingForReview, type MissingField } from "../lib/submitReadiness.js";
 import { nextSubmission } from "../lib/submitStamp.js";
@@ -31,6 +31,8 @@ import { IN_DESIGN, NOT_IN_DESIGN, designRequestSelect, toDesignRequestView } fr
 import { LIMITS } from "../lib/canvas.js";
 import { artifactUrls, submitBodySchema } from "../lib/contentSubmission.js";
 import { SnapshotRefused, artifactsRefusal, createSnapshot, readinessInput, resolveDeck } from "../lib/canvasSnapshot.js";
+import { canvasInstanceIdOf } from "../lib/canvasInstanceId.js";
+import { reviewOriginOf, type ReviewOrigin } from "../lib/reviewTargets.js";
 import { canvasInstanceOf, isCanvasJob } from "../runner/submissionMedia.js";
 import { APPROVAL_DISABLED, CANVAS_RESEND_UNAVAILABLE, hasValidPublishBinding } from "../lib/canvasApproval.js";
 import { reconcileExternalId } from "../lib/reconcileId.js";
@@ -42,6 +44,7 @@ import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js
 import { DELETE_REASON_MAX, deletionRows, notify, notifyAdmins } from "../lib/notifications.js";
 import { emailAdminsReviewSubmitted } from "../lib/reviewEmail.js";
 import { editEntry, logActivity, logActivityFor } from "../lib/postActivity.js";
+import { rejectWithComments, submitterOf, hasNul, NUL_REFUSAL, codePoints, NOTE_MAX } from "../lib/reviewReject.js";
 import { ALREADY_ANSWERED, SUBMISSION_MISSING, TARGET_SELECT, approvePost, contentFields, incompatible, isNoRow } from "../lib/approvePost.js";
 
 // The approved Canvas designs on a post (T7): only the id of the approved submission and the picture's address are read from the client.
@@ -129,14 +132,23 @@ const hasCanvasLink = (c: unknown): boolean => {
 
 const DESIGN_PATH_MISSING = "Select a Design Path before sending for approval.";
 const DESIGN_PATH_CONFLICT = "This post has conflicting Path A and Path B design data. Fix the Design Path before sending for approval.";
+/** The review origin of a stored post from ALL its persisted signals (content Canvas link / template / designs, Studio gate, designSource, DesignRequest row). */
+function jobReviewOrigin(job: { content: string; designSource?: string | null; requiresApprovedSubmission: boolean; designRequest: unknown }): ReviewOrigin {
+  const c = contentFields(job.content);
+  return reviewOriginOf({
+    canvasInstanceId: c.canvasInstanceId, canvasTemplateId: c.canvasTemplateId, canvasDesigns: c.canvasDesigns,
+    designSource: job.designSource, hasDesignRequest: Boolean(job.designRequest), requiresApprovedSubmission: job.requiresApprovedSubmission,
+  });
+}
 /**
  * The post's persisted Design Path, read only from stored signals: Path A = direct upload marker, a Canvas/template link or
- * a Studio-gated post; Path B = a DesignRequest row. Media, category and client labels never count.
+ * a Studio-gated post; Path B = a DesignRequest row; contradictory signals are a conflict. Media, category and client labels never count.
  */
 function designPathStatus(job: { content: string; designSource?: string | null; requiresApprovedSubmission: boolean; designRequest: unknown }): "A" | "B" | "missing" | "conflict" {
-  const pathA = job.designSource === "direct_upload" || job.requiresApprovedSubmission === true || hasCanvasLink(contentFields(job.content));
-  const pathB = Boolean(job.designRequest);
-  return pathA && pathB ? "conflict" : pathA ? "A" : pathB ? "B" : "missing";
+  const origin = jobReviewOrigin(job);
+  if (origin === "conflict") return "conflict";
+  if (origin === "path_b") return "B";
+  return origin === "other" ? "missing" : "A";
 }
 
 // Content keys PATCH /jobs/:id may change. A key that is not sent keeps its stored value; null or "" clears it.
@@ -198,7 +210,7 @@ async function rejectPost(userId: string, workspaceId: string, id: string, note:
     return { status: 409, body: { error: "Only posts awaiting review can be rejected" } };
   }
 
-  const updated = await prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const updated = await tx.postJob.update({
       where: { id, status: "draft", approvalStatus: "pending" },
       data: {
@@ -211,20 +223,25 @@ async function rejectPost(userId: string, workspaceId: string, id: string, note:
       },
       include: { targets: { select: TARGET_SELECT } },
     });
+    // The person who sent the snapshot that is waiting (read after the post's lock, before it is answered)
+    const waiting = await tx.contentSubmission.findFirst({ where: { postJobId: id, status: "pending" }, orderBy: { number: "desc" }, select: { submittedByUserId: true } });
     // Only the snapshot that was waiting is answered. An older one keeps the note it was sent back with.
     await tx.contentSubmission.updateMany({
       where: { postJobId: id, status: "pending" },
       data: { status: "changes_requested", note, reviewedByUserId: userId, reviewedAt: new Date() },
     });
-    return updated;
+    return { updated, waiting };
   }, { timeout: 30_000 }).catch((err) => {
     if (isNoRow(err)) return null;
     throw err;
   });
-  if (!updated) return ALREADY_ANSWERED;
+  if (!result) return ALREADY_ANSWERED;
   await logActivity({ workspaceId, postJobId: id, actorId: userId, entries: [{ action: "rejected", note }] });
-  await notify([{ workspaceId, userId: job.submittedById ?? job.userId, kind: "post_sent_back", postJobId: id, actorId: userId }]);
-  return { job: updated };
+  // Only the submitter of the rejected snapshot is told; one whose account is gone is told nobody. A post with NO snapshot row (sent before
+  // snapshots existed) has no other name to give, so the post's own sender is kept for it.
+  const recipient = result.waiting ? submitterOf(result.waiting.submittedByUserId) : (job.submittedById ?? job.userId);
+  if (recipient) await notify([{ workspaceId, userId: recipient, kind: "post_sent_back", postJobId: id, actorId: userId }]);
+  return { job: result.updated };
 }
 
 export async function jobRoutes(app: FastifyInstance, { storage }: { storage: StorageAdapter }): Promise<void> {
@@ -591,6 +608,8 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       canvasDesigns: canvasDesignsBody.optional(),
       videoPosters: videoPostersBody.optional(),
       designSource: designSourceBody,
+      // Top-level, never content: a revision edit of a post sent back keeps it rejected (see keepRejected below)
+      preserveRejection: z.boolean().optional(),
     }).safeParse(req.body);
     if (!body.success) return reply.status(400).send({ error: body.error.flatten() });
     if (body.data.mediaUrls) {
@@ -720,7 +739,15 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     if (!approvalRequired && job.status !== "draft" && (nextCanvas || isCanvasJob(job))) {
       if (contentChanged || canvasChanged || !(await hasValidPublishBinding({ ...job, id, workspaceId }))) return reply.status(APPROVAL_DISABLED.status).send(APPROVAL_DISABLED.body);
     }
-    if (shouldResetReview(role, job, contentChanged || canvasChanged)) Object.assign(updateData, CLEARED_REVIEW);
+    if (shouldResetReview(role, job, contentChanged || canvasChanged)) {
+      // A revision edit of a post the admin sent back (the editor sends `preserveRejection`) keeps it rejected, with its note and reviewer,
+      // until Marketing submits again. Only Marketing, approval on, a real content change that keeps the Canvas link, and a post whose latest
+      // submission really is a changes-requested one; anything else clears the decision as before. No snapshot is made here.
+      const keepRejected = body.data.preserveRejection === true && role === "member" && approvalRequired && job.status === "draft" && job.approvalStatus === "rejected" &&
+        contentChanged && !canvasChanged &&
+        (await prisma.contentSubmission.findFirst({ where: { postJobId: id, workspaceId }, orderBy: { number: "desc" }, select: { status: true } }))?.status === "changes_requested";
+      Object.assign(updateData, keepRejected ? { approvedSubmissionId: null, publishingSubmissionId: null } : CLEARED_REVIEW);
+    }
 
     // What this edit attaches. An edit resends every address the post already holds (those are only locked, not re-checked: an older post may
     // hold an address that predates these rules, and a draft is kept by the team, so a kept file may be a colleague's); a NEW one must be an
@@ -869,11 +896,39 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const { id: userId } = getUser(req);
     const workspaceId = getWorkspaceId(req);
     const { id } = req.params as { id: string };
-    const body = z.object({ note: z.string().min(1).max(2000).trim() }).safeParse(req.body);
-    if (!body.success) return reply.status(400).send({ error: "A review note is required" });
-
+    // The role first: nobody else may learn how the body is read
     const forbidden = await requireManageRole(userId, workspaceId);
     if (forbidden) return reply.status(403).send(forbidden);
+
+    // Any feedback key present = the review page's atomic reject (docs/comments/02 §7); none = the legacy single note, no feedback rows
+    const raw = req.body as Record<string, unknown> | null;
+    if (raw && typeof raw === "object" && ["revisionCategories", "generalNote", "textSuggestions", "comments"].some((k) => raw[k] !== undefined)) {
+      if (typeof raw.submissionId !== "string" || raw.submissionId === "") return reply.status(400).send({ error: "submissionId is required", code: "SUBMISSION_REQUIRED" });
+      // Strict: an unknown key is a client bug, not something to ignore. A targetId of any text is accepted here and looked up (an empty or
+      // too long one is simply no target of this submission: INVALID_TARGET); one that is missing or not text is the same answer.
+      const withComments = z.object({
+        submissionId: z.string(),
+        // the categories are checked in rejectWithComments, after the target ids (CATEGORY_REQUIRED / INVALID_CATEGORY)
+        revisionCategories: z.unknown().optional(),
+        generalNote: z.string().nullish(),
+        textSuggestions: z.object({ title: z.string().optional(), text: z.string().optional() }).strict().nullish(),
+        comments: z.array(z.object({ targetId: z.string(), body: z.string() }).strict()).max(200).optional(),
+      }).strict().safeParse(req.body);
+      if (!withComments.success) {
+        const badTarget = withComments.error.issues.some((i) => i.path[0] === "comments" && i.path[2] === "targetId");
+        return badTarget
+          ? reply.status(400).send({ error: "One of the comments does not belong to this submission.", code: "INVALID_TARGET" })
+          : reply.status(400).send({ error: "The review feedback could not be read.", code: "INVALID_REQUEST" });
+      }
+      const done = await rejectWithComments(userId, workspaceId, id, withComments.data);
+      if (isRefusal(done)) return reply.status(done.status).send(done.body);
+      return reply.send(done.job);
+    }
+
+    if (typeof (req.body as { note?: unknown } | null)?.note === "string" && hasNul((req.body as { note: string }).note)) return reply.status(400).send(NUL_REFUSAL.body);
+    // trim BEFORE min: a note of only spaces is no note (the limit counts characters, like a comment, not UTF-16 units)
+    const body = z.object({ note: z.string().trim().min(1).refine((s) => codePoints(s) <= NOTE_MAX) }).safeParse(req.body);
+    if (!body.success) return reply.status(400).send({ error: "A review note is required" });
 
     const result = await rejectPost(userId, workspaceId, id, body.data.note);
     if (isRefusal(result)) return reply.status(result.status).send(result.body);
@@ -969,6 +1024,8 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     if (path === "missing" || path === "conflict") {
       return reply.status(400).send({ error: path === "missing" ? DESIGN_PATH_MISSING : DESIGN_PATH_CONFLICT, code: "DESIGN_PATH_REQUIRED" });
     }
+    // Which slide targets the review gets: named from ALL the post's persisted signals (a DesignRequest row = Path B), never from its media
+    const reviewOrigin = jobReviewOrigin(job);
     const missing = missingForReview(readinessInput(job));
     if (missing.length > 0) {
       return reply.status(422).send({ error: `Complete the required fields first: ${missing.join(", ")}.`, code: "INCOMPLETE", missing });
@@ -989,9 +1046,10 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       const latest = await prisma.contentSubmission.findFirst({
         where: { postJobId: id },
         orderBy: { number: "desc" },
-        select: { instanceVersion: true },
+        select: { instanceVersion: true, status: true, content: true, commentText: true, targets: true },
       });
-      const corrected = deck !== null && (typeof latest?.instanceVersion !== "number" || latest.instanceVersion < deck.version);
+      // Or the post differs from the snapshot the admin sent back: its content (Studio link aside), its comment or its channels
+      const corrected = (deck !== null && (typeof latest?.instanceVersion !== "number" || latest.instanceVersion < deck.version)) || changedSince(latest, job);
       if (!corrected) {
         return reply.status(409).send({ error: "Sent back for changes. Change the post before sending it again.", code: "NEEDS_CHANGES" });
       }
@@ -1019,7 +1077,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
         });
         // The update above holds the row, so an edit that arrives now waits and then finds the post in review (POST_CHANGED). What the
         // reviewer sees is built from the post as it is now, never from the read made before the transaction (lib/canvasSnapshot.ts).
-        const submission = await createSnapshot(tx, { workspaceId, postJobId: id, userId, status: "pending", instanceId, platforms, deck, artifacts });
+        const submission = await createSnapshot(tx, { workspaceId, postJobId: id, userId, status: "pending", instanceId, platforms, deck, artifacts, reviewOrigin });
         return { updated, submission };
       }, { timeout: 30_000 });
       await logActivity({ workspaceId, postJobId: id, actorId: userId, entries: [{ action: "submitted" }] });
@@ -1069,7 +1127,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
         skipped.push({ id, title, reason: "From a quarter that is over: it can no longer be sent" });
       } else if (job.designRequest?.status === "sent") {
         skipped.push({ id, title, reason: "Design requested: waiting for the designer" });
-      } else if (job.requiresApprovedSubmission || typeof contentFields(job.content).canvasInstanceId === "string") {
+      } else if (job.requiresApprovedSubmission || canvasInstanceIdOf(contentFields(job.content).canvasInstanceId) !== null) {
         // Its final files are drawn in the Studio, which a bulk send cannot do.
         skipped.push({ id, title, reason: "Open the post: its design is sent from the Studio" });
       } else if (designPathStatus(job) === "missing") {
@@ -1090,12 +1148,26 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     const submitted: string[] = [];
     for (const id of submit) {
       const job = byId.get(id)!;
-      const sent = await prisma.postJob.updateMany({
-        where: { id, workspaceId, status: "draft", requiresApprovedSubmission: false, OR: SUBMITTABLE, content: job.content, scheduledFor: job.scheduledFor, ...NOT_IN_DESIGN },
-        data: { approvalStatus: "pending", approvedSubmissionId: null, publishingSubmissionId: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null, ...nextSubmission(userId) },
-      });
-      if (sent.count === 1) submitted.push(id);
-      else skipped.push({ id, title: readinessInput(job).title, reason: "It changed while it was being sent. Open it and try again." });
+      const changed = "It changed while it was being sent. Open it and try again.";
+      const platforms = new Set(job.targets.flatMap((t) => (t.account ? [t.account.platform] : [])));
+      const reviewOrigin = jobReviewOrigin(job);
+      try {
+        // The guarded write and the immutable snapshot (with its review slide targets) are ONE transaction: a refused snapshot rolls the write back.
+        const raced = await prisma.$transaction(async (tx) => {
+          const sent = await tx.postJob.updateMany({
+            where: { id, workspaceId, status: "draft", requiresApprovedSubmission: false, OR: SUBMITTABLE, content: job.content, scheduledFor: job.scheduledFor, ...NOT_IN_DESIGN },
+            data: { approvalStatus: "pending", approvedSubmissionId: null, publishingSubmissionId: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null, ...nextSubmission(userId) },
+          });
+          if (sent.count !== 1) return true;
+          await createSnapshot(tx, { workspaceId, postJobId: id, userId, status: "pending", instanceId: null, platforms, deck: null, artifacts: [], reviewOrigin });
+          return false;
+        }, { timeout: 30_000 });
+        if (raced) skipped.push({ id, title: readinessInput(job).title, reason: changed });
+        else submitted.push(id);
+      } catch (err) {
+        if (!(err instanceof SnapshotRefused)) throw err;
+        skipped.push({ id, title: readinessInput(job).title, reason: err.body.code === "POST_CHANGED" ? changed : String(err.body.error) });
+      }
     }
     // Only the posts whose guarded write really went through: never a candidate that was skipped
     if (submitted.length > 0) {

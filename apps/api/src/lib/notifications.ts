@@ -158,7 +158,8 @@ export function toNotificationView(row: NotificationRecord): NotificationView {
     title: row.postJob ? titleOf(content) : row.title?.trim() || titleOf(content),
     thumbnail: row.postJob ? thumbnailOf(content, row.postJob) : null,
     by: row.actor?.name ?? null,
-    note: row.kind === "post_sent_back" ? text(row.postJob?.reviewNote).slice(0, 300) || null : row.kind === "post_deleted" || row.kind === "repeat_stopped" ? row.note?.slice(0, 500) || null : null,
+    // A comment-cycle rejection stores its own excerpt at reject time (a later rejection overwrites reviewNote); older rows have no note and read the live one
+    note: row.kind === "post_sent_back" ? (row.note ? row.note.slice(0, 300) : text(row.postJob?.reviewNote).slice(0, 300) || null) : row.kind === "post_deleted" || row.kind === "repeat_stopped" ? row.note?.slice(0, 500) || null : null,
     read: row.readAt !== null,
     at: row.createdAt.toISOString(),
   };

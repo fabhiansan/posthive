@@ -41,6 +41,11 @@ vi.mock("../lib/prisma.js", () => {
         const w = (args as { where: { postJobId: string; status: string } }).where;
         return h.subs.filter((s) => s.postJobId === w.postJobId && s.status === w.status);
       }),
+      // the reject's read of the waiting snapshot's submitter (newest pending of the post)
+      findFirst: record("contentSubmission.findFirst", (args) => {
+        const w = (args as { where: { postJobId: string; status: string } }).where;
+        return h.subs.filter((s) => s.postJobId === w.postJobId && s.status === w.status).at(-1) ?? null;
+      }),
       updateMany: record("contentSubmission.updateMany", () => ({ count: h.marked })),
     },
   };
@@ -114,6 +119,9 @@ const post = (id: string, patch: Record<string, unknown> = {}) => ({
   designRequest: null,
   ...patch,
 });
+
+/** The pending snapshot of a post, as the reject reads it. */
+const pendingSub = (postJobId: string, submittedByUserId: string) => ({ id: `sub-${postJobId}`, workspaceId: "ws-1", postJobId, status: "pending", number: 1, submittedByUserId });
 
 beforeEach(() => {
   fakeActivity.reset();
@@ -401,6 +409,7 @@ describe("approve binds the exact submission to the post", () => {
 describe("reject", () => {
   it("sends every post back with the one note, and tells each sender", async () => {
     put(post("p1", { submittedById: "rina" }), post("p2", { submittedById: "budi" }));
+    h.subs = [pendingSub("p1", "rina"), pendingSub("p2", "budi")];
     const json = (await bulk({ ids: ["p1", "p2"], action: "reject", note: "  Fix the timeline  " })).json();
     expect(json).toEqual({ done: ["p1", "p2"], skipped: [] });
     expect(call("update").map((c) => (c.args as { data: object }).data)).toEqual([
@@ -408,6 +417,7 @@ describe("reject", () => {
       expect.objectContaining({ approvalStatus: "rejected", reviewNote: "Fix the timeline", reviewedByUserId: "dian" }),
     ]);
     expect(h.notified.map((n) => (n as { userId: string; kind: string }).kind)).toEqual(["post_sent_back", "post_sent_back"]);
+    expect(h.notified.map((n) => (n as { userId: string }).userId)).toEqual(["rina", "budi"]);
     expect(call("update").every((c) => (c.args as { data: { approvedSubmissionId: null } }).data.approvedSubmissionId === null)).toBe(true); // no stale reference
     expect(h.scheduled).toHaveLength(0); // sending back never queues a publish
   });
@@ -420,7 +430,30 @@ describe("reject", () => {
 
   it("a date that has passed is no reason to refuse a reject", async () => {
     put(post("p1", { scheduledFor: PAST }));
+    h.subs = [pendingSub("p1", "rina")];
     expect((await bulk({ ids: ["p1"], action: "reject", note: "No" })).json().done).toEqual(["p1"]);
+  });
+
+  it("tells only the submitter of the waiting snapshot, not the post's sender or author", async () => {
+    put(post("p1", { submittedById: "someone-else", userId: "author" }));
+    h.subs = [pendingSub("p1", "rina")];
+    await bulk({ ids: ["p1"], action: "reject", note: "No" });
+    expect(h.notified).toEqual([expect.objectContaining({ userId: "rina", kind: "post_sent_back", postJobId: "p1" })]);
+  });
+
+  it("a submitter whose account is gone is told nobody (not the post's sender or author); the reject and its history stand", async () => {
+    put(post("p1", { submittedById: "someone-else", userId: "author" }));
+    h.subs = [pendingSub("p1", "deleted-user")];
+    const json = (await bulk({ ids: ["p1"], action: "reject", note: "No" })).json();
+    expect(json).toEqual({ done: ["p1"], skipped: [] });
+    expect(h.notified).toEqual([]);
+    expect(fakeActivity.rows).toMatchObject([{ postJobId: "p1", action: "rejected" }]);
+  });
+
+  it("a post with no snapshot row (sent before snapshots existed) keeps the old fallback: its sender, else its author", async () => {
+    put(post("p1", { submittedById: "rina" }), post("p2", { submittedById: null, userId: "author" }));
+    await bulk({ ids: ["p1", "p2"], action: "reject", note: "No" });
+    expect(h.notified.map((n) => (n as { userId: string }).userId)).toEqual(["rina", "author"]);
   });
 
   it("a post that is not waiting is skipped, not rejected twice", async () => {

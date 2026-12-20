@@ -65,7 +65,7 @@ describe("the e-mail to the approvers about posts waiting for approval", () => {
     expect(mail.html).toContain("When Data Leads");
     expect(mail.html).toContain("Most regional monitoring fails.");
     expect(mail.html).toContain("LinkedIn");
-    expect(mail.html).toContain('href="https://marketing.example.com/jobs?open=p1"');
+    expect(mail.html).toContain('href="https://marketing.example.com/review?job=p1"');
   });
 
   it("text people typed reaches the page escaped", async () => {

@@ -89,7 +89,8 @@ export async function jobsListRoutes(app: FastifyInstance): Promise<void> {
   // count of every filter. The role decides which drafts are visible (the Posts page's rule), so a count here is
   // a count there. The list is about ONE QUARTER (`quarter=2026-Q1`, the one we are in, or the newest with posts, when it is
   // left out) or ONE PLAN (`plan=<id>`, from Plan Quartal): the rows and the counts follow it. `meta=1` also answers the quarter
-  // pills and the plan card: the page asks once per scope, not on every page turn.
+  // pills and the plan card: the page asks once per scope, not on every page turn. The one exception is `filter=rejected` with neither
+  // `quarter` nor `plan`: it spans ALL quarters (rows, counts), answers `quarter: null` and no plan card; the pills still list the quarters.
   app.get(
     "/jobs/list",
     { preHandler: [withAuth], config: { rateLimit: { max: 120, timeWindow: "1 minute" } } },
@@ -110,13 +111,16 @@ export async function jobsListRoutes(app: FastifyInstance): Promise<void> {
 
       // shortcut: the quarters come from the dates of the posts this person sees (at most QUARTER_LIMIT), counted here; fine for a
       // team's plans, move to a grouped query when a workspace holds more
-      const needQuarters = query.meta === "1" || (query.quarter === undefined && !query.plan);
+      const needQuarters = query.meta === "1" || (query.quarter === undefined && !query.plan && filter !== "rejected");
       const dates = needQuarters ? (await prisma.postJob.findMany({ where: visible, select: { scheduledFor: true }, orderBy: { scheduledFor: "desc" }, take: QUARTER_LIMIT })).map((d) => d.scheduledFor) : [];
       const all = quarterCounts(dates, now);
+      // "Sent back" is about work that needs a person, whatever quarter it was planned for: with no plan and no quarter asked for, that
+      // filter looks across all quarters (quarter null, no plan card). An explicit quarter or plan keeps its own scope.
+      const acrossQuarters = filter === "rejected" && !query.plan && query.quarter === undefined;
       let quarter: QuarterKey | null = null;
-      if (!query.plan) quarter = (query.quarter as QuarterKey | undefined) ?? (all.find((q) => q.count > 0 && q.key === quarterKey(now)) ?? all.find((q) => q.count > 0) ?? all[0]).key;
+      if (!query.plan && !acrossQuarters) quarter = (query.quarter as QuarterKey | undefined) ?? (all.find((q) => q.count > 0 && q.key === quarterKey(now)) ?? all.find((q) => q.count > 0) ?? all[0]).key;
 
-      const base: Prisma.PostJobWhereInput = { AND: [visible, query.plan ? { planId: query.plan } : quarterWhere(quarter as QuarterKey, now)] };
+      const base: Prisma.PostJobWhereInput = { AND: [visible, ...(acrossQuarters ? [] : [query.plan ? { planId: query.plan } : quarterWhere(quarter as QuarterKey, now)])] };
 
       const groups = await prisma.postJob.groupBy({ by: ["status", "approvalStatus"], where: base, _count: true });
       const counts = bucketJobCounts(groups);
@@ -136,7 +140,7 @@ export async function jobsListRoutes(app: FastifyInstance): Promise<void> {
       if (query.meta === "1") {
         // the plan of a quarter: the one most of its posts came in with
         let planId = query.plan ?? null;
-        if (!planId) {
+        if (!planId && !acrossQuarters) {
           const byPlan = await prisma.postJob.groupBy({ by: ["planId"], where: { AND: [base, { planId: { not: null } }] }, _count: true });
           planId = byPlan.sort((x, y) => y._count - x._count)[0]?.planId ?? null;
         }
@@ -173,7 +177,8 @@ export async function jobsListRoutes(app: FastifyInstance): Promise<void> {
       if (query.quarter !== undefined && !isQuarterKey(query.quarter)) return reply.status(400).send({ error: "The quarter must look like 2026-Q1.", code: "INVALID_QUARTER" });
 
       const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
-      // the same scope as the list: one plan, or one quarter, when the page asks for it
+      // the same scope as the list: one plan, or one quarter, when the page asks for it (none: every quarter, which is also what the
+      // list's rejected filter without a scope shows)
       const scope: Prisma.PostJobWhereInput = query.plan ? { planId: query.plan } : query.quarter ? quarterWhere(query.quarter as QuarterKey) : {};
       const base: Prisma.PostJobWhereInput = { AND: [{ workspaceId, AND: [jobVisibilityWhere(role, userId, approvalRequired)] }, filterWhere, scope] };
       const closest = (scheduledFor: Prisma.DateTimeNullableFilter, sort: "asc" | "desc") =>

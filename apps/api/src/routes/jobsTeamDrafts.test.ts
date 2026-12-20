@@ -22,8 +22,12 @@ const h = vi.hoisted(() => ({
   notAllowed: [] as string[],
   /** what the transaction reads back for the post (a PATCH that landed after the submit's first read), over the stored row */
   fresh: null as null | Record<string, unknown>,
+  /** the same, for one post of a bulk send (by id) */
+  freshById: {} as Record<string, Record<string, unknown>>,
   /** the targets as the transaction reads them (default: the post's own, all pending) */
   present: null as null | Array<{ id: string; accountId: string; status: string }>,
+  /** the post's newest submission as the PATCH / submit read it (status, content, commentText, targets, instanceVersion) */
+  latest: null as null | Record<string, unknown>,
 }));
 
 // who may post to which account is tested in lib/accountAccess.test.ts; here nobody is limited to a group
@@ -35,10 +39,12 @@ vi.mock("../lib/prisma.js", () => {
       return result(args);
     });
   /** the post as the database holds it after the last guarded write: the stored row with that write's data on top */
-  const reread = () => {
-    const wrote = h.calls.filter((c) => c.fn === "updateMany").at(-1)?.args as { data?: object } | undefined;
-    const job = h.job as { targets: Array<{ account: object }> };
-    return { ...h.job, ...(wrote?.data ?? {}), ...(h.fresh ?? {}), targets: ((h.fresh?.targets as typeof job.targets | undefined) ?? job.targets).map((t) => ({ ...t, account: { displayName: "Acc", ...t.account } })) };
+  const reread = (id?: string) => {
+    // a bulk send holds several posts (h.jobs, by id); a single send holds h.job
+    const base = (id ? h.jobs.find((j) => j.id === id) : undefined) ?? h.job;
+    const wrote = h.calls.filter((c) => c.fn === "updateMany" && (!id || !h.jobs.length || (c.args as { where?: { id?: string } }).where?.id === id)).at(-1)?.args as { data?: object } | undefined;
+    const job = base as { targets: Array<{ account: object }> };
+    return { ...base, ...(wrote?.data ?? {}), ...(h.fresh ?? {}), ...(id ? h.freshById[id] ?? {} : {}), targets: ((h.fresh?.targets as typeof job.targets | undefined) ?? job.targets).map((t) => ({ ...t, account: { displayName: "Acc", ...t.account } })) };
   };
   return {
     prisma: {
@@ -52,11 +58,11 @@ vi.mock("../lib/prisma.js", () => {
         }),
         updateMany: record("updateMany", () => ({ count: h.raced ? 0 : 1 })),
         create: record("create", (args) => ({ id: "new", ...(args as { data: object }).data })),
-        findUniqueOrThrow: async () => reread(),
+        findUniqueOrThrow: async (args?: { where?: { id?: string } }) => reread(args?.where?.id),
       },
       workspace: { findUnique: record("workspace.findUnique", () => ({ approvalRequired: true, plan: "pro" })) },
-      // The rejected branch reads the newest submission's instanceVersion (a Canvas correction can prove itself).
-      contentSubmission: { findFirst: record("contentSubmission.findFirst", () => null) },
+      // The rejected branch reads the newest submission (a Canvas correction or a changed snapshot can prove itself); PATCH reads its status.
+      contentSubmission: { findFirst: record("contentSubmission.findFirst", () => h.latest) },
       postJobTarget: { findMany: record("target.findMany", () => []), deleteMany: record("target.deleteMany", () => ({})), createMany: record("target.createMany", () => ({})) },
       account: { findMany: record("account.findMany", (args) => ((args as { where: { id: { in: string[] } } }).where.id.in.map((id) => ({ id })))) },
       $transaction: async (fn: (tx: unknown) => unknown) => fn(tx()),
@@ -79,7 +85,7 @@ vi.mock("../lib/prisma.js", () => {
         findFirst: async () => (h.job ? { content: h.job.content } : null),
         // the PATCH's guarded write, and the re-read of the post that it and the submit make in the same transaction
         updateMany: record("updateMany", () => ({ count: h.raced ? 0 : 1 })),
-        findUniqueOrThrow: async () => reread(),
+        findUniqueOrThrow: async (args?: { where?: { id?: string } }) => reread(args?.where?.id),
       },
       postJobTarget: {
         findMany: async () => h.present ?? ((h.job?.targets ?? []) as Array<{ id?: string; accountId: string }>).map((t, i) => ({ id: t.id ?? `t${i + 1}`, accountId: t.accountId, status: "pending" })),
@@ -163,7 +169,9 @@ beforeEach(() => {
   h.raced = false;
   h.notAllowed = [];
   h.fresh = null;
+  h.freshById = {};
   h.present = null;
+  h.latest = null;
   storage.delete.mockClear();
 });
 
@@ -516,6 +524,140 @@ describe("POST /jobs/:id/submit: a colleague sends the head's draft for review",
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: "NEEDS_CHANGES" });
     expect(call("update")).toHaveLength(0);
+  });
+
+  describe("a rejected draft whose content differs from the snapshot the admin sent back (revision edit, preserveRejection)", () => {
+    const SNAP = { title: "T", text: "Caption", category: "Blog Post", format: "single", mediaUrls: ["/uploads/a.jpg"] };
+    const sentBack = (patchSnap: Record<string, unknown> = {}) => (h.latest = { status: "changes_requested", instanceVersion: null, content: SNAP, commentText: null, targets: [{ accountId: "acc-1", platform: "instagram", displayName: "Acc" }], ...patchSnap });
+
+    it("unchanged since the snapshot (even with a re-ordered, empty-filled copy): NEEDS_CHANGES, nothing written", async () => {
+      h.job = sendable({ approvalStatus: "rejected", content: JSON.stringify({ mediaUrls: ["/uploads/a.jpg"], format: "single", category: "Blog Post", text: "Caption", title: "T", perAccount: {}, canvasInstanceId: null }) });
+      sentBack({ content: { ...SNAP, canvasTemplateId: "tpl" } }); // the Studio link is not a correction
+      const res = await submit();
+      expect([res.statusCode, res.json().code]).toEqual([409, "NEEDS_CHANGES"]);
+      expect(call("update")).toHaveLength(0);
+      expect(call("contentSubmission.create")).toHaveLength(0);
+    });
+
+    it.each([
+      ["the caption", { content: JSON.stringify({ ...SNAP, text: "Fixed caption" }) }, {}],
+      ["the pictures", { content: JSON.stringify({ ...SNAP, mediaUrls: ["/uploads/a.jpg", "/uploads/new.jpg"] }) }, {}],
+      ["the first comment", {}, { commentText: "Added comment" }],
+      ["the channels (another account)", { targets: [{ accountId: "acc-2", account: { platform: "instagram" } }] }, {}],
+      ["the channels (one more account)", { targets: [{ accountId: "acc-1", account: { platform: "instagram" } }, { accountId: "acc-2", account: { platform: "instagram" } }] }, {}],
+    ])("a different %s than the snapshot is the proof: one new submission, the post goes back to review", async (_n, jobPatch, snapPatch) => {
+      h.job = sendable({ approvalStatus: "rejected", ...jobPatch });
+      sentBack(snapPatch);
+      const res = await submit();
+      expect(res.statusCode).toBe(200);
+      expect(call("contentSubmission.create")).toHaveLength(1);
+      expect(call("update")[0].args).toMatchObject({ where: { id: "p1", status: "draft" }, data: { approvalStatus: "pending", reviewNote: null, reviewedByUserId: null } });
+      expect(fakeActivity.actions()).toContain("submitted");
+    });
+
+    it("an empty and a missing comment are the same; only the snapshot of a sent-back round counts (status), and one with no readable content proves nothing", async () => {
+      h.job = sendable({ approvalStatus: "rejected", commentText: "" });
+      sentBack({ commentText: null });
+      expect((await submit()).statusCode).toBe(409);
+      h.job = sendable({ approvalStatus: "rejected", content: JSON.stringify({ ...SNAP, text: "Changed" }) });
+      for (const odd of [{ status: "superseded" }, { status: "pending" }, { content: null }, { content: "not an object" }, { content: [1] }]) {
+        sentBack(odd);
+        expect((await submit()).statusCode, JSON.stringify(odd)).toBe(409);
+      }
+      h.latest = null; // no snapshot at all
+      expect((await submit()).statusCode).toBe(409);
+      expect(call("update")).toHaveLength(0);
+    });
+  });
+
+  describe("PATCH preserveRejection: a revision edit keeps the post sent back", () => {
+    const CUID = "ckaaaaaaaaaaaaaaaaaaaaaaa";
+    const rej = (extra: Record<string, unknown> = {}) => sendable({ approvalStatus: "rejected", reviewNote: "Fix", reviewedByUserId: "admin-1", reviewedAt: new Date("2030-01-01T00:00:00Z"), approvedSubmissionId: "old", publishingSubmissionId: "old", targets: [{ accountId: CUID, account: { platform: "instagram" } }], ...extra });
+    const data = () => (call("updateMany")[0].args as { data: Record<string, unknown> }).data;
+    beforeEach(() => {
+      h.approval = true;
+      h.latest = { status: "changes_requested" };
+    });
+
+    it("rejected + a real content change + the flag: content saved, rejection note and reviewer kept, snapshot pointers cleared, no submission, one edited entry", async () => {
+      h.job = rej();
+      const res = await patch({ text: "A fixed caption", preserveRejection: true });
+      expect(res.statusCode).toBe(200);
+      expect(JSON.parse(data().content as string).text).toBe("A fixed caption");
+      expect(data()).toMatchObject({ approvedSubmissionId: null, publishingSubmissionId: null });
+      for (const k of ["approvalStatus", "reviewNote", "reviewedByUserId", "reviewedAt"]) expect(data(), k).not.toHaveProperty(k);
+      expect(call("updateMany")[0].args).toMatchObject({ where: { status: "draft", approvalStatus: "rejected" } });
+      expect(call("contentSubmission.create")).toHaveLength(0);
+      expect(call("contentSubmission.updateMany")).toHaveLength(0);
+      expect(fakeActivity.actions()).toEqual(["edited"]);
+    });
+
+    it("the flag is not content: it is never stored, and the other kinds of change (comment, channels) count too", async () => {
+      h.job = rej();
+      await patch({ commentText: "New comment", preserveRejection: true });
+      expect(data()).not.toHaveProperty("approvalStatus");
+      expect(data()).not.toHaveProperty("preserveRejection");
+      h.calls = [];
+      h.job = rej();
+      await patch({ accountIds: ["ckbbbbbbbbbbbbbbbbbbbbbbb"], preserveRejection: true });
+      expect(data()).not.toHaveProperty("approvalStatus");
+    });
+
+    it("without the flag, with false, or with a non-boolean: the old behavior (the decision is cleared) or a 400", async () => {
+      for (const flag of [{}, { preserveRejection: false }]) {
+        h.calls = [];
+        h.job = rej();
+        expect((await patch({ text: "A fixed caption", ...flag })).statusCode).toBe(200);
+        expect(data()).toMatchObject({ approvalStatus: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null, approvedSubmissionId: null, publishingSubmissionId: null });
+      }
+      h.calls = [];
+      h.job = rej();
+      expect((await patch({ text: "x", preserveRejection: "yes" })).statusCode).toBe(400);
+      expect(call("updateMany")).toHaveLength(0);
+    });
+
+    it("an edit with no real change keeps everything as before (a date only)", async () => {
+      h.job = rej();
+      expect((await patch({ scheduledFor: "2030-03-09T01:00:00.000Z", preserveRejection: true })).statusCode).toBe(200);
+      for (const k of ["approvalStatus", "reviewNote", "approvedSubmissionId"]) expect(data(), k).not.toHaveProperty(k);
+    });
+
+    it.each([
+      ["the latest submission is not a sent-back one", () => { h.latest = { status: "superseded" }; }],
+      ["there is no submission at all", () => { h.latest = null; }],
+      ["approval is off", () => { h.approval = false; }],
+    ])("%s: the flag is ignored and the decision is cleared as before", async (_n, arrange) => {
+      h.job = rej();
+      arrange();
+      expect((await patch({ text: "A fixed caption", preserveRejection: true })).statusCode).toBe(200);
+      expect(data()).toMatchObject({ approvalStatus: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null, approvedSubmissionId: null, publishingSubmissionId: null });
+    });
+
+    it("a changed Canvas link voids the old decision even with the flag", async () => {
+      h.job = rej();
+      expect((await patch({ canvasInstanceId: CUID, preserveRejection: true })).statusCode).toBe(200);
+      expect(data()).toMatchObject({ approvalStatus: null, reviewNote: null });
+    });
+
+    it("an owner or an admin with approval on cannot edit at all (403), flag or not", async () => {
+      for (const role of ["owner", "admin"]) {
+        h.calls = [];
+        h.role = role;
+        h.job = rej();
+        expect((await patch({ text: "x", preserveRejection: true })).statusCode).toBe(403);
+        expect(call("updateMany")).toHaveLength(0);
+      }
+    });
+
+    it("a post that is not a rejected draft (plain draft, in review) is never given a rejection back", async () => {
+      h.job = rej({ approvalStatus: null, reviewNote: null });
+      expect((await patch({ text: "A fixed caption", preserveRejection: true })).statusCode).toBe(200);
+      expect(data().approvalStatus ?? null).toBeNull(); // never "rejected"
+      h.calls = [];
+      h.job = rej({ approvalStatus: "pending" });
+      expect((await patch({ text: "x", preserveRejection: true })).statusCode).toBe(403); // IN_REVIEW
+      expect(call("updateMany")).toHaveLength(0);
+    });
   });
 
   it("after a colleague's edit changed the content, the same draft is a plain draft again and goes to review", async () => {
@@ -918,6 +1060,134 @@ describe("POST /jobs/submit-bulk: a draft that changes while it is being sent", 
   });
 });
 
+describe("POST /jobs/submit-bulk: each sent post gets its immutable snapshot and review slide targets in the same transaction", () => {
+  beforeEach(() => { h.approval = true; });
+  const ids = ["ckaaaaaaaaaaaaaaaaaaaaaaa", "ckbbbbbbbbbbbbbbbbbbbbbbb", "ckccccccccccccccccccccccc"];
+  const bulk = (list: string[] = ids) => app.inject({ method: "POST", url: "/jobs/submit-bulk", payload: { ids: list } });
+  const snapshots = () => call("contentSubmission.create").map((c) => (c.args as { data: Record<string, any> }).data);
+  const media = (urls: string[]) => JSON.stringify({ title: "T", text: "Caption", category: "Blog Post", format: "single", mediaUrls: urls });
+
+  it("Direct Upload and Path B posts get a pending ContentSubmission with their targets (images only for Path B); the response shape is unchanged", async () => {
+    h.jobs = [
+      sendable({ id: ids[0], content: media(["/uploads/a.jpg", "/uploads/v.mp4"]) }),
+      draft({ id: ids[1], designRequest: { status: "done" }, content: media(["/uploads/b.jpg", "/uploads/v.mp4"]) }),
+    ];
+    const res = await bulk(ids.slice(0, 2));
+    expect(res.statusCode).toBe(200);
+    expect(Object.keys(res.json()).sort()).toEqual(["skipped", "submitted"]);
+    expect(res.json()).toEqual({ submitted: [ids[0], ids[1]], skipped: [] });
+    const [first, second] = snapshots();
+    expect(first).toMatchObject({ workspaceId: "ws-1", postJobId: ids[0], status: "pending", number: 1, canvasInstanceId: null, instanceVersion: null, artifacts: [], submittedByUserId: "colleague" });
+    expect(first.reviewTargets.create.map((t: any) => [t.position, t.kind, t.mediaUrl, t.workspaceId, t.postJobId, t.sourceKey])).toEqual([[1, "image", "/uploads/a.jpg", "ws-1", ids[0], null], [2, "video", "/uploads/v.mp4", "ws-1", ids[0], null]]);
+    expect(second).toMatchObject({ postJobId: ids[1], status: "pending" });
+    expect(second.reviewTargets.create.map((t: any) => [t.kind, t.mediaUrl])).toEqual([["image", "/uploads/b.jpg"]]);
+  });
+
+  it("the snapshot is written after the guarded write, in the same transaction, from the post as it is then", async () => {
+    h.jobs = [sendable({ id: ids[0] })];
+    await bulk([ids[0]]);
+    expect(h.calls.map((c) => c.fn).filter((f) => ["updateMany", "contentSubmission.create"].includes(f))).toEqual(["updateMany", "contentSubmission.create"]);
+    expect(snapshots()[0].targets).toEqual([{ accountId: "acc-1", platform: "instagram", displayName: "Acc" }]);
+  });
+
+  it("skipped posts (no path, conflict, incomplete, not a draft, designer has it) create no snapshot and no targets", async () => {
+    h.jobs = [
+      draft({ id: ids[0] }),
+      sendable({ id: ids[1], designRequest: { status: "draft" } }),
+      sendable({ id: ids[2], content: JSON.stringify({ title: "Only a title" }) }),
+    ];
+    const json = (await bulk()).json();
+    expect(json.submitted).toEqual([]);
+    expect(json.skipped).toHaveLength(3);
+    expect(call("updateMany")).toHaveLength(0);
+    expect(snapshots()).toHaveLength(0);
+  });
+
+  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    ["a template id + direct_upload", { designSource: "direct_upload" }, { canvasTemplateId: "tpl-1" }],
+    ["canvasDesigns + direct_upload", { designSource: "direct_upload" }, { canvasDesigns: [{ submissionId: "s1", mediaUrl: "/uploads/a.jpg" }] }],
+    ["a template id + a DesignRequest", { designRequest: { status: "done" } }, { canvasTemplateId: "tpl-1" }],
+    ["direct_upload + a DesignRequest", { designSource: "direct_upload", designRequest: { status: "done" } }, {}],
+  ])("%s is a conflict: skipped with the conflict reason, no write and no snapshot", async (_n, row, extra) => {
+    h.jobs = [draft({ id: ids[0], ...row, content: JSON.stringify({ title: "T", text: "Caption", category: "Blog Post", format: "single", mediaUrls: ["/uploads/a.jpg"], ...extra }) })];
+    const json = (await bulk([ids[0]])).json();
+    expect(json.submitted).toEqual([]);
+    expect(json.skipped).toEqual([expect.objectContaining({ id: ids[0], reason: expect.stringContaining("conflicting Path A and Path B") })]);
+    expect(call("updateMany")).toHaveLength(0);
+    expect(snapshots()).toHaveLength(0);
+  });
+
+  it("a Canvas post is still skipped (its files come from the Studio): no snapshot", async () => {
+    h.jobs = [sendable({ id: ids[0], designSource: null, requiresApprovedSubmission: true }), draft({ id: ids[1], content: JSON.stringify({ title: "T", canvasInstanceId: "ckdddddddddddddddddddddd" }) })];
+    const json = (await bulk(ids.slice(0, 2))).json();
+    expect(json.skipped.map((s: { reason: string }) => s.reason)).toEqual(["Open the post: its design is sent from the Studio", "Open the post: its design is sent from the Studio"]);
+    expect(snapshots()).toHaveLength(0);
+  });
+
+  it("a legacy whitespace-only canvasInstanceId is no Canvas link: a Direct Upload draft is sent with its snapshot and targets; one with no path is skipped as pathless", async () => {
+    const withLink = (link: string) => JSON.stringify({ title: "T", text: "Caption", category: "Blog Post", format: "single", mediaUrls: ["/uploads/a.jpg"], canvasInstanceId: link });
+    h.jobs = [sendable({ id: ids[0], content: withLink("   ") }), draft({ id: ids[1], content: withLink("  ") })];
+    const json = (await bulk(ids.slice(0, 2))).json();
+    expect(json.submitted).toEqual([ids[0]]);
+    expect(json.skipped).toEqual([expect.objectContaining({ id: ids[1], reason: "Select a Design Path before sending for approval." })]);
+    expect(snapshots()).toHaveLength(1);
+    expect(snapshots()[0]).toMatchObject({ postJobId: ids[0], canvasInstanceId: null, instanceVersion: null });
+    expect(snapshots()[0].reviewTargets.create.map((t: any) => [t.kind, t.mediaUrl])).toEqual([["image", "/uploads/a.jpg"]]);
+  });
+
+  it("a template-only Path A post (no Canvas link) is sent with a snapshot but no targets: it is neither direct_upload nor Path B", async () => {
+    h.jobs = [draft({ id: ids[0], content: JSON.stringify({ title: "T", text: "Caption", category: "Blog Post", format: "single", mediaUrls: ["/uploads/a.jpg"], canvasTemplateId: "tpl-1" }) })];
+    const json = (await bulk([ids[0]])).json();
+    expect(json.submitted).toEqual([ids[0]]);
+    expect(snapshots()).toHaveLength(1);
+    expect(snapshots()[0].reviewTargets).toBeUndefined();
+  });
+
+  it("a post that raced (the guarded write matched nothing) is skipped and writes no snapshot", async () => {
+    h.jobs = [sendable({ id: ids[0] }), sendable({ id: ids[1] })];
+    h.raced = true;
+    const json = (await bulk(ids.slice(0, 2))).json();
+    expect(json.submitted).toEqual([]);
+    expect(json.skipped.map((s: { reason: string }) => s.reason)).toEqual([expect.stringMatching(/changed while/i), expect.stringMatching(/changed while/i)]);
+    expect(snapshots()).toHaveLength(0);
+    expect(fakeActivity.rows).toHaveLength(0);
+    expect(emailed.calls).toHaveLength(0);
+  });
+
+  it("a repeated id is sent once: one guarded write, one snapshot", async () => {
+    h.jobs = [sendable({ id: ids[0] })];
+    const json = (await bulk([ids[0], ids[0], ids[0]])).json();
+    expect(json.submitted).toEqual([ids[0]]);
+    expect(call("updateMany")).toHaveLength(1);
+    expect(snapshots()).toHaveLength(1);
+  });
+
+  it("a post already in review (or sent back) creates no second snapshot", async () => {
+    h.jobs = [sendable({ id: ids[0], approvalStatus: "pending" }), sendable({ id: ids[1], approvalStatus: "rejected" })];
+    await bulk(ids.slice(0, 2));
+    expect(snapshots()).toHaveLength(0);
+  });
+
+  it("a snapshot the transaction refuses (the post became incomplete) skips just that post: not submitted, no history, no e-mail; the others go", async () => {
+    h.jobs = [sendable({ id: ids[0] }), sendable({ id: ids[1] })];
+    h.freshById = { [ids[0]]: { content: JSON.stringify({ title: "Only a title" }) } }; // only the first post is read back incomplete
+    const json = (await bulk(ids.slice(0, 2))).json();
+    expect(json.submitted).toEqual([ids[1]]);
+    expect(json.skipped).toEqual([expect.objectContaining({ id: ids[0], reason: expect.stringContaining("Complete the required fields first") })]);
+    expect(fakeActivity.rows.map((r) => r.postJobId)).toEqual([ids[1]]);
+    expect(emailed.calls).toEqual([["ws-1", [ids[1]], "colleague"]]);
+  });
+
+  it("a DesignRequest that appeared before the transaction's read (origin changed) skips the post as 'changed while sending'", async () => {
+    h.jobs = [sendable({ id: ids[0] })];
+    h.fresh = { designRequest: { id: "dr-1" } };
+    const json = (await bulk([ids[0]])).json();
+    expect(json.submitted).toEqual([]);
+    expect(json.skipped).toEqual([expect.objectContaining({ id: ids[0], reason: expect.stringMatching(/changed while/i) })]);
+    expect(snapshots()).toHaveLength(0);
+  });
+});
+
 const A1 = "ckaaaaaaaaaaaaaaaaaaaaaa1", A2 = "ckaaaaaaaaaaaaaaaaaaaaaa2", A3 = "ckaaaaaaaaaaaaaaaaaaaaaa3", A9 = "ckaaaaaaaaaaaaaaaaaaaaaa9";
 describe("PATCH /jobs/:id: a change of accounts", () => {
   const staleApproved = (patchRow: Record<string, unknown> = {}) =>
@@ -1156,6 +1426,14 @@ describe("PATCH /jobs/:id: designSource", () => {
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ code: "DESIGN_SOURCE_INVALID" });
     expect(call("updateMany")).toHaveLength(0);
+  });
+
+  it("direct_upload on a legacy whitespace-only canvasInstanceId is written, and it does not make the post Studio-gated", async () => {
+    h.job = stored({ canvasInstanceId: "   " });
+    const res = await patch({ designSource: "direct_upload" });
+    expect(res.statusCode).toBe(200);
+    expect(wrote()[0]).toMatchObject({ designSource: "direct_upload" });
+    expect(wrote()[0]).not.toHaveProperty("requiresApprovedSubmission");
   });
 
   it("an unrelated edit keeps a stored classification: no designSource key written", async () => {

@@ -271,8 +271,10 @@ describe("DELETE /user: other people's workspaces", () => {
     const sqls = h.raw.map((r) => r.sql).join("\n");
     expect(sqls).toContain('UPDATE "DesignSubmission" SET "submittedByUserId" = ?, "note" = NULL');
     expect(sqls).toContain('UPDATE "DesignReviewRequest" SET "decidedByUserId" = ?, "comment" = NULL');
-    expect(sqls).toContain('UPDATE "ContentSubmission" SET "reviewedByUserId" = ?, "note" = NULL');
+    expect(sqls).toContain('UPDATE "ContentSubmission" SET "reviewedByUserId" = ?, "note" = NULL, "generalNote" = NULL');
     expect(sqls).toContain('UPDATE "ContentSubmission" SET "submittedByUserId" = ?');
+    expect(sqls).toContain('UPDATE "ReviewComment" SET "authorId" = ? WHERE "authorId"');
+    expect(rawWith('UPDATE "ReviewComment"')!.values).toEqual(["deleted-user", "me"]);
     expect(sqls).toContain('UPDATE "Design" SET "createdByUserId" = NULL');
     expect(sqls).toContain('UPDATE "DesignRevision" SET "createdByUserId" = NULL');
     expect(sqls).toContain('UPDATE "PostJob" SET "reviewNote" = NULL WHERE "reviewedByUserId"');

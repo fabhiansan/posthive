@@ -268,6 +268,37 @@ describe("GET /jobs/list", () => {
       expect(whereOf("groupBy")).not.toContain("2026-09-30");
     });
 
+    it("the Rejected filter alone is across every quarter: no quarter, no date scan, no plan, no quarter bounds in any query", async () => {
+      h.dates = [new Date("2026-11-20T02:00:00Z"), new Date("2026-03-07T01:00:00Z")];
+      const json = (await app.inject({ method: "GET", url: "/jobs/list?filter=rejected" })).json();
+      expect(json.quarter).toBeNull();
+      expect(call("dates")).toHaveLength(0);
+      for (const fn of ["groupBy", "findMany"]) {
+        expect(whereOf(fn)).not.toContain("2026-09-30T17:00:00.000Z");
+        expect(whereOf(fn)).not.toContain('"scheduledFor":null');
+        expect(whereOf(fn)).not.toContain("planId");
+      }
+      expect(json.counts).toHaveProperty("rejected");
+    });
+
+    it("an explicit quarter or plan keeps the Rejected filter scoped; the other filters keep today's default quarter", async () => {
+      expect((await app.inject({ method: "GET", url: "/jobs/list?filter=rejected&quarter=2026-Q1" })).json().quarter).toBe("2026-Q1");
+      expect(whereOf("findMany")).toContain("2025-12-31T17:00:00.000Z");
+      await app.inject({ method: "GET", url: "/jobs/list?filter=rejected&plan=cp1" });
+      expect(whereOf("findMany", 1)).toContain('"planId":"cp1"');
+      h.dates = [new Date("2026-11-20T02:00:00Z")];
+      for (const filter of ["review", "draft", "all"]) {
+        expect((await app.inject({ method: "GET", url: `/jobs/list?filter=${filter}` })).json().quarter, filter).toBe("2026-Q4");
+      }
+    });
+
+    it("meta=1 on the Rejected filter still lists every quarter's pill", async () => {
+      h.dates = [new Date("2026-11-20T02:00:00Z"), new Date("2026-03-07T01:00:00Z")];
+      const json = (await app.inject({ method: "GET", url: "/jobs/list?filter=rejected&meta=1" })).json();
+      expect(json.quarter).toBeNull();
+      expect(json.quarters.map((q: { key: string }) => q.key)).toEqual(["2026-Q4", "2026-Q1"]);
+    });
+
     it("meta=1 answers the pills (newest first, with counts) and the plan most of the quarter's posts came in with", async () => {
       h.dates = [new Date("2026-11-20T02:00:00Z"), new Date("2026-03-07T01:00:00Z"), new Date("2026-03-09T01:00:00Z"), null];
       h.byPlan = [
@@ -329,6 +360,11 @@ describe("GET /jobs/calendar", () => {
     expect(json.items[0]).toMatchObject({ title: "Post a", channels: ["linkedin"], sourceRow: 1 });
     expect(json.next).toMatchObject({ id: "n" });
     expect(json.prev).toMatchObject({ id: "p" });
+  });
+
+  it("the Rejected filter has no quarter or plan scope on the calendar (it never had a default one)", async () => {
+    await app.inject({ method: "GET", url: `/jobs/calendar?filter=rejected&${RANGE}` });
+    expect(JSON.stringify((call("findMany")[0].args as { where: unknown }).where)).not.toContain("planId");
   });
 
   it("reads the range in WIB days; next starts the day after it and prev ends the day it starts", async () => {

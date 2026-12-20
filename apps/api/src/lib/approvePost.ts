@@ -136,7 +136,7 @@ export async function approvePost(userId: string, workspaceId: string, role: str
           if (!picked.ok) throw new Refused({ status: 409, body: { error: picked.error, code: "SUBMISSION_ARTIFACT_INVALID" } });
         }
       }
-      bound = sub?.id ?? null; // a bulk-submitted Path B draft has no snapshot: it is approved as before, with no reference
+      bound = sub?.id ?? null; // a post sent before snapshots existed has none: it is approved as before, with no reference
     }
     // The files were uploaded moments ago and belong to nobody yet; claiming them here means a refused schedule leaves nothing behind
     if (snap) await attachUploads(tx, artifactUrls(snap.artifacts), { userId });
@@ -164,7 +164,7 @@ export async function approvePost(userId: string, workspaceId: string, role: str
     if (snap) {
       // The update above holds the row (an edit that arrives now waits and finds a scheduled post): the snapshot is written from the post as
       // it is now, in this same transaction, and bound by its own pointer. Any refusal rolls back the promotion, the claim and the snapshot.
-      const snapshot = await createSnapshot(tx, { workspaceId, postJobId: id, userId, status: "publish_ready", instanceId: snap.instanceId, platforms: new Set(platforms), deck: snap.deck, artifacts: snap.artifacts });
+      const snapshot = await createSnapshot(tx, { workspaceId, postJobId: id, userId, status: "publish_ready", instanceId: snap.instanceId, platforms: new Set(platforms), deck: snap.deck, artifacts: snap.artifacts, reviewOrigin: "canvas" });
       updated = await tx.postJob.update({ where: { id }, data: { publishingSubmissionId: snapshot.id }, include: { targets: { select: TARGET_SELECT } } });
     }
     // A waiting submission nobody can answer any more is superseded (history kept); answered rows are never touched. Same transaction as the guarded update.
