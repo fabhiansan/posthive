@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ContentDrawer } from "@/components/content-list/ContentDrawer";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -8,18 +8,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/Toast";
 import { apiFetch } from "@/lib/api";
 import { filterOf } from "@/lib/content-list";
-import { DELETE_REASON_MAX, approveJob, deleteJob, deleteMany, fetchJob, rejectJob, retryFailed, submitForReview, submitMany } from "@/lib/jobActions";
-import type { Job } from "@/lib/jobTypes";
+import { DELETE_REASON_MAX, deleteJob, deleteMany, retryFailed, submitForReview, submitMany } from "@/lib/jobActions";
+import { rememberReviewOpener, reviewHref } from "@/lib/review";
 import { MISSING_LABEL, type MissingField } from "@/lib/submitReadiness";
 import type { DesignTemplate } from "@/lib/templates";
 import { usePermissions } from "@/lib/usePermissions";
 import { SENT_FOR_APPROVAL } from "@/lib/post-editor";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-// The review dialog opens only after a click: loaded then, so a page that only lists posts, the dashboard above all,
-// does not carry it
-const ReviewDialog = lazy(() => import("@/components/ReviewDialog").then((m) => ({ default: m.ReviewDialog })));
 
 /** What the actions need to know of a row: which post it is and where it stands. The list and the dashboard each have their own row. */
 export interface ActionRow {
@@ -48,12 +44,11 @@ export function useContentActions({ rows, reload, keepGone = true }: { rows: rea
   const selected = useMemo(() => new Set(picked.keys()), [picked]);
   const [busy, setBusy] = useState(false);
   const [templates, setTemplates] = useState<DesignTemplate[]>([]);
-  const [reviewing, setReviewing] = useState<Job | null>(null);
   const [deleting, setDeleting] = useState<string[] | null>(null);
   // An approver who deletes tells Marketing why (optional)
   const [reason, setReason] = useState("");
 
-  // The design references are for the drawer and the review dialog only: asked the first time one is wanted (a page that
+  // The design references are for the drawer only: asked the first time one is wanted (a page that
   // only lists posts does not ask), and once. A failed answer leaves the list empty, as it always did.
   const lookups = useRef<Promise<unknown> | null>(null);
   function loadLookups() {
@@ -99,15 +94,11 @@ export function useContentActions({ rows, reload, keepGone = true }: { rows: rea
   // The page's own row wins over the one kept when it was ticked: a post sent from the drawer since is in review now.
   const submittable = [...picked.values()].filter((p) => filterOf(rows.find((r) => r.id === p.id) ?? p) === "draft").map((p) => p.id);
 
-  /** Open the full post in the review dialog (it needs the whole content, not the list's light rows). */
-  async function openReview(id: string) {
-    try {
-      const [job] = await Promise.all([fetchJob(id), loadLookups()]);
-      setOpenId(null);
-      setReviewing(job);
-    } catch (e) {
-      toastError(errorText(e));
-    }
+  /** Open the post's full-page review; the page returns here after Reject or Approve. */
+  function openReview(id: string) {
+    setOpenId(null);
+    rememberReviewOpener(id);
+    router.push(reviewHref(id));
   }
 
   async function run(work: () => Promise<void>) {
@@ -183,40 +174,6 @@ export function useContentActions({ rows, reload, keepGone = true }: { rows: rea
         }}
       />
 
-      {/* nothing to show while a dialog loads: it opens a moment after the click, and the drawer is still on screen */}
-      <Suspense fallback={null}>
-        {reviewing && (
-          <ReviewDialog
-            job={reviewing}
-            templates={templates}
-            onClose={() => setReviewing(null)}
-            onApprove={async () => {
-              try {
-                await approveJob(reviewing);
-                success("Approved: the post is scheduled.");
-                window.dispatchEvent(new CustomEvent("ph:post-scheduled"));
-              } catch (e) {
-                toastError(errorText(e));
-                throw e;
-              }
-              setReviewing(null);
-              reload();
-            }}
-            onReject={async (note) => {
-              try {
-                await rejectJob(reviewing, note);
-                success("Rejected: sent back to the creator with your note.");
-              } catch (e) {
-                toastError(errorText(e));
-                throw e;
-              }
-              setReviewing(null);
-              reload();
-            }}
-          />
-        )}
-      </Suspense>
-
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => {
@@ -252,7 +209,7 @@ export function useContentActions({ rows, reload, keepGone = true }: { rows: rea
   return {
     openId,
     open: setOpenId,
-    /** Opens the review dialog of a post without going through the drawer. */
+    /** Opens the full-page review of a post without going through the drawer. */
     review: openReview,
     selected,
     count: picked.size,

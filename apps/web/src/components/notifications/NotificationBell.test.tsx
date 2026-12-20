@@ -135,12 +135,15 @@ describe("the drawer", () => {
     expect(calls("/notifications/n3/read")).toHaveLength(0);
   });
 
-  it("a post sent back opens Marketing's editor; a post to review opens the Content List on it", async () => {
+  it("a post sent back opens Marketing's editor; a post to review opens its full-page review", async () => {
     list.items = [n({ id: "a", kind: "post_sent_back", postId: "p2", title: "Sent back" }), n({ id: "b", kind: "review_submitted", postId: "p9", title: "To review" })];
     render(<NotificationBell />);
     const drawer = await openDrawer();
     await userEvent.click(await drawer.findByRole("button", { name: /Sent back/ }));
-    expect(h.push).toHaveBeenLastCalledWith("/jobs/p2/edit");
+    expect(h.push).toHaveBeenLastCalledWith("/jobs/p2/revision");
+    const again = await openDrawer();
+    await userEvent.click(await again.findByRole("button", { name: /To review/ }));
+    expect(h.push).toHaveBeenLastCalledWith("/review?job=p9");
   });
 
   it("Mark all as read clears the dots and the number, and tells the server once", async () => {

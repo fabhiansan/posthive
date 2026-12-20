@@ -104,6 +104,8 @@ const PAGE_ACCESS: Record<string, readonly AppRole[]> = {
   "/templates": ["owner", "admin", "designer", "member"],
   "/templates/upload": ["designer"],
   "/tasks": ["owner", "admin", "designer", "member"],
+  // The Admin's full-page review (the API refuses the others too)
+  "/review": ["owner", "admin"],
   "/compose": ["owner", "admin", "member"],
   "/jobs/import": ["owner", "admin", "member"],
   // Plan Quartal, the imported plans: Marketing's page, and the admins' when they write (approval off)
@@ -120,7 +122,7 @@ const PAGE_ACCESS: Record<string, readonly AppRole[]> = {
 
 // Where the approvers write nothing when the workspace needs approval: Marketing makes the posts, so they have no editor,
 // no new post and no import.
-const WRITING_PAGES = [/^\/compose\/?$/, /^\/jobs\/import\/?$/, /^\/jobs\/plans\/?$/, /^\/jobs\/[^/]+\/edit\/?$/];
+const WRITING_PAGES = [/^\/compose\/?$/, /^\/jobs\/import\/?$/, /^\/jobs\/plans\/?$/, /^\/jobs\/[^/]+\/(edit|revision)\/?$/];
 
 /** Pages a role can open; unmatched routes fall through to allowed (own-profile pages etc). */
 export function canAccessPage(address: string, role: string | null | undefined, { approvalRequired = false }: { approvalRequired?: boolean } = {}): boolean {
@@ -129,8 +131,8 @@ export function canAccessPage(address: string, role: string | null | undefined, 
   if (r === "owner" || r === "admin") return !(approvalRequired && WRITING_PAGES.some((p) => p.test(pathname)));
   // One design task is the design team's page; Marketing's /tasks is the list only (the approvers pass above)
   if (/^\/tasks\/[^/]+/.test(pathname)) return r === "designer";
-  // The edit page of a post is the editor, like /compose: the design team reads posts in the drawer and never edits
-  if (/^\/jobs\/[^/]+\/edit\/?$/.test(pathname)) return PAGE_ACCESS["/compose"].includes(r);
+  // The edit page of a post is the editor, like /compose (and its revision page, Marketing's): the design team reads posts in the drawer and never edits
+  if (/^\/jobs\/[^/]+\/(edit|revision)\/?$/.test(pathname)) return PAGE_ACCESS["/compose"].includes(r);
   // Longest matching prefix wins, so "/jobs/import" isn't swallowed by "/jobs"
   const match = Object.keys(PAGE_ACCESS)
     .filter(prefix => pathname === prefix || pathname.startsWith(prefix + "/"))

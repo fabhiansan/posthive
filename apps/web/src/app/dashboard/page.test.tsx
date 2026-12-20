@@ -24,8 +24,6 @@ vi.mock("@/context/WorkspaceContext", () => ({
   useWorkspace: () => ({ activeWorkspace: h.workspaceLoading ? null : { id: h.workspace, role: h.role, approvalRequired: h.approvalRequired }, loading: h.workspaceLoading }),
 }));
 vi.mock("@/components/Toast", () => ({ useToast: () => h.toast }));
-// The dialogs have their own tests; here only that the page hands them the right post
-vi.mock("@/components/ReviewDialog", () => ({ ReviewDialog: ({ job }: { job: { id: string } }) => <div role="dialog" aria-label="review dialog">{job.id}</div> }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
 }));

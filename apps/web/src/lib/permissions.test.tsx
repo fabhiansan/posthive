@@ -74,6 +74,12 @@ describe("canManageAccounts", () => {
 describe("page access", () => {
   const open = (path: string) => ROLES.filter((r) => canAccessPage(path, r));
 
+  it("the full-page review is for owner and admin only", () => {
+    expect(open("/review")).toEqual(["owner", "admin"]);
+    expect(open("/review?job=p1")).toEqual(["owner", "admin"]);
+    expect(canAccessPage("/review", "superuser")).toBe(false);
+  });
+
   it("integrations, billing and the old team address are for owner and admin", () => {
     for (const p of ["/team", "/integrations", "/billing"]) {
       expect(open(p), p).toEqual(["owner", "admin"]);
@@ -107,6 +113,15 @@ describe("page access", () => {
     expect(open("/jobs/ckabc123")).toEqual([...ROLES]);
     // only the edit page of one post: a longer path under it is not the editor
     expect(canAccessPage("/jobs/ckabc123/edit/more", "designer")).toBe(true);
+  });
+
+  it("the revision page of a post is Marketing's editor page: the design team is kept out, the approvers too with approval on", () => {
+    expect(open("/jobs/ckabc123/revision")).toEqual(["owner", "admin", "member"]);
+    expect(open("/jobs/ckabc123/revision/")).toEqual(["owner", "admin", "member"]);
+    expect(canAccessPage("/jobs/ckabc123/revision", "superuser")).toBe(false);
+    expect(canAccessPage("/jobs/ckabc123/revision?x=1", "member", { approvalRequired: true })).toBe(true);
+    expect(canAccessPage("/jobs/ckabc123/revision", "admin", { approvalRequired: true })).toBe(false);
+    expect(canAccessPage("/jobs/ckabc123/revision", "owner", { approvalRequired: true })).toBe(false);
   });
 
   it("with approval on the approvers have no Plan Quartal (it is where plans are imported), Marketing still does", () => {

@@ -62,8 +62,8 @@ export function notificationWords(n: Pick<NotificationItem, "kind" | "by" | "not
 }
 
 /**
- * Where a click goes. A task is the designer's page, a post sent back or a design that came back is Marketing's editor, the
- * rest open the post in the Content List. A post that is gone has nowhere to go: null (the row only marks itself read).
+ * Where a click goes. A task is the designer's page, a post sent back is Marketing's Revision page, a design that came back its editor, the
+ * post sent for approval opens the full-page review, the rest open the post in the Content List. A post that is gone has nowhere to go: null (the row only marks itself read).
  */
 export function notificationHref(n: Pick<NotificationItem, "kind" | "postId">): string | null {
   if (n.kind === "post_deleted") return null; // the post is gone: nothing to open
@@ -71,7 +71,9 @@ export function notificationHref(n: Pick<NotificationItem, "kind" | "postId">): 
   if (!n.postId) return null;
   const id = encodeURIComponent(n.postId);
   if (n.kind === "task_assigned" || n.kind === "design_revision") return `/tasks/${id}`;
-  if (n.kind === "design_done" || n.kind === "post_sent_back") return `/jobs/${id}/edit`;
+  if (n.kind === "post_sent_back") return `/jobs/${id}/revision`;
+  if (n.kind === "design_done") return `/jobs/${id}/edit`;
+  if (n.kind === "review_submitted") return `/review?job=${id}`;
   return `/jobs?open=${id}`;
 }
 

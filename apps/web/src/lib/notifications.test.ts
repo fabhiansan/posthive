@@ -52,11 +52,16 @@ describe("notificationHref", () => {
 
   it("a design that came back and a post sent back open Marketing's editor", () => {
     expect(notificationHref({ kind: "design_done", postId: "p1" })).toBe("/jobs/p1/edit");
-    expect(notificationHref({ kind: "post_sent_back", postId: "p1" })).toBe("/jobs/p1/edit");
+    expect(notificationHref({ kind: "post_sent_back", postId: "p1" })).toBe("/jobs/p1/revision");
   });
 
   it("a post to review, an approval and a failure open the post in the Content List", () => {
-    for (const kind of ["review_submitted", "post_approved", "post_failed", "something_new"]) expect(notificationHref({ kind, postId: "p1" }), kind).toBe("/jobs?open=p1");
+    for (const kind of ["post_approved", "post_failed", "something_new"]) expect(notificationHref({ kind, postId: "p1" }), kind).toBe("/jobs?open=p1");
+  });
+
+  it("a post sent for approval opens the full-page review", () => {
+    expect(notificationHref({ kind: "review_submitted", postId: "p1" })).toBe("/review?job=p1");
+    expect(notificationHref({ kind: "review_submitted", postId: "a/b?c" })).toBe("/review?job=a%2Fb%3Fc");
   });
 
   it("a post that is gone has nowhere to go, except a cancelled task which only needs the list", () => {

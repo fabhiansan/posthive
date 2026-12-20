@@ -21,8 +21,6 @@ vi.mock("@/context/AuthContext", () => ({ useAuth: () => ({ user: { name: "Putri
 vi.mock("@/lib/usePermissions", () => ({ usePermissions: () => h.perms }));
 vi.mock("@/components/Toast", () => ({ useToast: () => h.toast }));
 vi.mock("@/components/TrialUrgentBanner", () => ({ TrialUrgentBanner: () => null }));
-// The dialogs have their own tests; here only that the page hands them the right post
-vi.mock("@/components/ReviewDialog", () => ({ ReviewDialog: ({ job }: { job: { id: string } }) => <div role="dialog" aria-label="review dialog">{job.id}</div> }));
 vi.mock("@/lib/useNotifications", () => ({
   useNotifications: () => ({ unread: 0, items: null, loading: false, error: null, load: vi.fn(), markRead: vi.fn(), markAllRead: vi.fn() }),
 }));
@@ -319,7 +317,7 @@ describe("Content List page", () => {
       expect(h.apiFetch).not.toHaveBeenCalledWith("/jobs/p1");
     });
 
-    it("Review (for the people who approve) opens the review dialog on a post in review", async () => {
+    it("Review (for the people who approve) opens the full-page review of a post in review", async () => {
       h.perms = { canEditContent: false, canManagePosts: true, canReview: true, canSubmitOwn: false };
       serve(() => answer({ items: [row(1, { approvalStatus: "pending" })], counts: counts({ draft: 0, review: 60 }) }));
       h.apiFetch.mockImplementation(async (path: string) => {
@@ -331,7 +329,9 @@ describe("Content List page", () => {
       render(<ContentListPage />);
       await userEvent.click(await screen.findByRole("row", { name: "Open Post 1" }));
       await userEvent.click(await screen.findByRole("button", { name: "Review" }));
-      expect(await screen.findByRole("dialog", { name: "review dialog" })).toBeTruthy();
+      expect(h.push).toHaveBeenCalledWith("/review?job=p1");
+      expect(window.sessionStorage.getItem("ph:review-opener")).toContain('"jobId":"p1"');
+      expect(h.apiFetch).not.toHaveBeenCalledWith("/jobs/p1/review");
     });
 
     it("Delete asks first, and then deletes that one post and reloads", async () => {
