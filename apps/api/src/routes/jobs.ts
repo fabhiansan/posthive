@@ -599,7 +599,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       pillar: z.enum(PILLARS).nullable().optional(),
       category: z.enum(CATEGORIES).nullable().optional(),
       format: z.enum(["single", "carousel"]).nullable().optional(),
-      designFigmaUrl: designLink.optional(),
+      designFigmaUrl: designLink.nullable().optional(),
       designCopy: designLink.optional(),
       assetNotes: designLink.optional(),
       // The Canvas design the post opened from its template; saved when the Studio is opened

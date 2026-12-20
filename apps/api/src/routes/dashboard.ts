@@ -79,10 +79,11 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
           select: { sentAt: true, createdBy: { select: { name: true } }, postJob: { select: { content: true } } },
         }),
         prisma.designRequest.findMany({
-          where: { ...mine, status: "done", doneAt: { gte: since } },
-          orderBy: [{ doneAt: "desc" }, { id: "asc" }],
+          // a resubmitted revision has no doneAt (the request was reopened): its last change is the answer
+          where: { ...mine, OR: [{ status: "done", doneAt: { gte: since } }, { status: "revision_submitted", updatedAt: { gte: since } }] },
+          orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
           take: DESIGN_ACTIVITY_LIMIT,
-          select: { doneAt: true, postJob: { select: { content: true } } },
+          select: { doneAt: true, updatedAt: true, postJob: { select: { content: true } } },
         }),
         prisma.template.findMany({
           where: { workspaceId, category: { not: null } },
@@ -96,7 +97,7 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
         counts,
         // open tasks only: a done one is waiting for Marketing, not for this designer
         tasks: open.map(toTaskItem),
-        activities: taskActivities(userId, { assigned, answered, templates }, since, DESIGN_ACTIVITY_LIMIT),
+        activities: taskActivities(userId, { assigned, answered: answered.map((r) => ({ doneAt: r.doneAt ?? r.updatedAt, postJob: r.postJob })), templates }, since, DESIGN_ACTIVITY_LIMIT),
         templates: templates.map((t) => ({ pillar: t.pillar, published: t.published })),
       });
     },

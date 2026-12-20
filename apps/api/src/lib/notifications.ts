@@ -14,6 +14,7 @@ export const NOTIFICATION_KINDS = [
   "task_assigned", // to the designer: Marketing sent a design request
   "task_cancelled", // to the designer: Marketing took it back
   "design_done", // to Marketing: the designer marked the design done
+  "design_resubmitted", // to Marketing: the designer answered a revision request (the post stays in Revision Required)
   "review_submitted", // to owner/admin: a post is waiting for approval
   "post_approved", // to the person who sent it for review
   "post_sent_back", // to the same person, with the reviewer's note

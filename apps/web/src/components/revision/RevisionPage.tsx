@@ -18,7 +18,7 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { submitForReview } from "@/lib/jobActions";
 import { SENT_FOR_APPROVAL } from "@/lib/post-editor";
-import { bannerLine, pathName } from "@/lib/revision";
+import { bannerLine, pathName, replacementSlides } from "@/lib/revision";
 import { slidesOf } from "@/lib/review";
 
 const messageOf = (e: unknown) => (e instanceof Error && e.message ? e.message : "Something went wrong. Try again.");
@@ -40,7 +40,9 @@ export function RevisionPage({ jobId }: { jobId: string }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedCommentId, setSelectedCommentId] = useState<string | null>(null);
   const [commentFocus, setCommentFocus] = useState<{ commentId: string | null; tick: number }>({ commentId: null, tick: 0 });
-  const slides = useMemo(() => (data?.review ? slidesOf(data.review.targets) : []), [data]);
+  // after Change Design the uploaded file is the current design: it replaces the rejected one (and its pins) in Latest design
+  const replacement = useMemo(() => (data ? replacementSlides(data) : null), [data]);
+  const slides = useMemo(() => replacement ?? (data?.review ? slidesOf(data.review.targets) : []), [data, replacement]);
   const current = slides.find((s) => s.targetId === selectedId) ?? slides[0] ?? null;
 
   function selectSlide(targetId: string) {
@@ -122,11 +124,26 @@ export function RevisionPage({ jobId }: { jobId: string }) {
                   slides={slides}
                   selectedId={current?.targetId ?? null}
                   onSelect={selectSlide}
-                  comments={data.comments}
+                  comments={replacement ? [] : data.comments}
                   selectedCommentId={selectedCommentId}
                   onSelectComment={selectComment}
+                  replaced={Boolean(replacement)}
                 />
-                {current && (
+                {replacement && data.comments.length > 0 && (
+                  <Card className="gap-3 px-5">
+                    <h2 className="type-body-sb-m text-fg">Admin comments on the previous design</h2>
+                    <p className="type-body-r-xs text-muted">Reference only — they were written on the rejected design, not on your new one.</p>
+                    <ul className="flex flex-col gap-2">
+                      {data.comments.map((c) => (
+                        <li key={c.id} className="rounded-lg border border-border bg-bg p-3 type-body-r-s text-fg">
+                          <span className="type-body-r-xs text-muted">{c.slide} · {c.authorName} · Admin</span>
+                          <p className="whitespace-pre-wrap wrap-break-word">“{c.body}”</p>
+                        </li>
+                      ))}
+                    </ul>
+                  </Card>
+                )}
+                {!replacement && current && (
                   <DesignCommentsCard
                     comments={data.comments}
                     targetId={current.targetId}

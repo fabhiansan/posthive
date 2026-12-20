@@ -34,7 +34,7 @@ export async function analyticsPostsRoutes(app: FastifyInstance): Promise<void> 
         select: {
           id: true,
           content: true,
-          // the designer is the person who finished the design; only a done request has one, and only the name leaves the database
+          // the designer is the person who finished the design; only a done (or resubmitted) request has one, and only the name leaves the database
           designRequest: { select: { status: true, assignee: { select: { name: true } } } },
           targets: {
             where: { ...published, publishedAt: { not: null } },
@@ -52,7 +52,7 @@ export async function analyticsPostsRoutes(app: FastifyInstance): Promise<void> 
     const contents: PostContentRow[] = jobs.map((j) => ({
       id: j.id,
       content: contentOf(j.content),
-      designPic: j.designRequest?.status === "done" ? j.designRequest.assignee?.name ?? null : null,
+      designPic: j.designRequest?.status === "done" || j.designRequest?.status === "revision_submitted" ? j.designRequest.assignee?.name ?? null : null,
       targets: j.targets.flatMap((t) => (t.publishedAt ? [{ platform: t.account.platform as AnalyticsPlatform, publishedAt: t.publishedAt, stats: t.stats }] : [])),
     }));
 

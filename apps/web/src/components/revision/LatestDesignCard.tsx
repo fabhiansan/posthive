@@ -11,7 +11,7 @@ import { previewMeta, slideCaption, type ReviewSlide } from "@/lib/review";
  * page's (the Design comments below follow it). Read-only, never a made-up size.
  */
 export function LatestDesignCard({
-  data, slides, selectedId, onSelect, comments, selectedCommentId, onSelectComment,
+  data, slides, selectedId, onSelect, comments, selectedCommentId, onSelectComment, replaced = false,
 }: {
   data: RevisionData;
   slides: ReviewSlide[];
@@ -20,10 +20,12 @@ export function LatestDesignCard({
   comments: readonly RevisionComment[];
   selectedCommentId: string | null;
   onSelectComment: (commentId: string) => void;
+  /** Marketing uploaded a new design (Change Design): `slides` are its files, with no pins; the rejected design is no longer shown. */
+  replaced?: boolean;
 }) {
   const { review, path } = data;
   const selected = slides.find((s) => s.targetId === selectedId) ?? slides[0] ?? null;
-  const meta = latestDesignMeta(data);
+  const meta = replaced ? "Uploaded by you" : latestDesignMeta(data);
   const caption = selected ? slideCaption(selected, slides.length) : "";
   return (
     <Card className="gap-4 px-5">
@@ -34,7 +36,7 @@ export function LatestDesignCard({
         </div>
         {review && selected && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <p className="type-body-r-xs text-muted">{previewMeta(review)}</p>
+            {!replaced && <p className="type-body-r-xs text-muted">{previewMeta(review)}</p>}
             {path && (
               <span className="rounded-md border border-green-200 bg-green-50 px-2 py-0.5 type-body-m-xs text-green-700">
                 {pathBadge(path, data.directUpload)}
@@ -44,7 +46,7 @@ export function LatestDesignCard({
         )}
         {review && selected && (
           <p className="type-body-r-xs text-muted">
-            Reference only — comments apply to this rejected submission.
+            {replaced ? "Your new design replaces the rejected one. It is still Revision Required until you submit for review." : "Reference only — comments apply to this rejected submission."}
           </p>
         )}
       </div>

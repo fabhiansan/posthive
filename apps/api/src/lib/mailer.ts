@@ -475,6 +475,27 @@ export async function sendDesignDoneEmail(to: string, a: { postTitle: string; de
   await resend.emails.send({ from: FROM, to, subject: `${a.designerName} sent the design for “${a.postTitle}” — Lilt`, html });
 }
 
+/** Marketing hears that the designer answered a revision request. The post stays in Revision Required: this is not "Design done". */
+export async function sendDesignResubmittedEmail(to: string, a: { postTitle: string; designerName: string; postId: string; note: string | null }): Promise<void> {
+  const title = escapeHtml(a.postTitle);
+  const designer = escapeHtml(a.designerName);
+  const editUrl = `${APP_URL}/jobs/${encodeURIComponent(a.postId)}/edit`;
+  const body = `
+    ${eyebrow("Design update received", "#22c55e")}
+    ${heading(`${designer} resubmitted the design for “${title}”.`)}
+    ${bodyText("The post is still in Revision Required. Open it to review the updated Figma link, then send the post for review again.")}
+    ${a.note ? infoBox(`<p style="font-size:10px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:#7a7a7a;margin:0 0 5px;">Note from ${designer}</p><p style="font-size:14px;color:#ededed;margin:0;">${escapeHtml(a.note)}</p>`) : ""}
+    ${ctaButton(editUrl, "Open the post", "#22c55e", "#0a0a0a")}
+  `;
+  const html = emailShell("linear-gradient(90deg,#22c55e,#4ade80)", body, `You received this because you asked a designer to revise this design. <a href="${APP_URL}/jobs" style="color:#555;">Open the Content List</a>.`);
+
+  if (!resend) {
+    console.log(`[mailer] Design resubmitted email for ${to}: post ${a.postId} by ${a.designerName}`);
+    return;
+  }
+  await resend.emails.send({ from: FROM, to, subject: `${a.designerName} resubmitted the design for “${a.postTitle}” — Lilt`, html });
+}
+
 /** One post in the e-mail to the approvers. Every field is already plain text or an id; the template escapes it. */
 export interface ReviewEmailPost {
   id: string;

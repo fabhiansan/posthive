@@ -24,7 +24,8 @@ export const isTaskTab = (value: unknown): value is TaskTab => TASK_TABS.include
 export type TaskStatus = "assigned" | "progress" | "done";
 
 export function taskStatusOf(r: { status: string; figmaUrl: string | null; designerNote: string | null }): TaskStatus {
-  if (r.status === "done") return "done";
+  // revision_submitted: the designer answered a revision request (the post stays in Revision Required); still Done for the designer
+  if (r.status === "done" || r.status === "revision_submitted") return "done";
   return r.figmaUrl || r.designerNote ? "progress" : "assigned";
 }
 
@@ -41,16 +42,17 @@ export function taskTabWhere(tab: TaskTab): Prisma.DesignRequestWhereInput {
     case "progress":
       return { status: "sent", OR: [{ figmaUrl: { not: null } }, { designerNote: { not: null } }] };
     case "done":
-      return { status: "done" };
+      return { status: { in: ["done", "revision_submitted"] } };
     default:
-      return { status: { in: ["sent", "done"] } };
+      return { status: { in: ["sent", "done", "revision_submitted"] } };
   }
 }
 
 /** Open tasks soonest deadline first (none last); the Done tab newest first. */
 export function taskOrder(tab: TaskTab): Prisma.DesignRequestOrderByWithRelationInput[] {
-  if (tab === "done") return [{ doneAt: "desc" }, { id: "asc" }];
-  // "sent" sorts after "done", so descending puts the open tasks first in All
+  // a resubmitted revision has no doneAt (the request was reopened), so the Done tab orders by the last change
+  if (tab === "done") return [{ updatedAt: "desc" }, { id: "asc" }];
+  // "sent" sorts after "revision_submitted" and "done", so descending puts the open tasks first in All
   return [{ status: "desc" }, { deadline: { sort: "asc", nulls: "last" } }, { id: "asc" }];
 }
 
@@ -128,6 +130,9 @@ export interface TaskItem {
   revision: number;
 }
 
+/** When the designer answered: doneAt, or for a resubmitted revision (doneAt is cleared when it reopens) its last change. */
+const answeredAt = (row: Pick<TaskRow, "status" | "doneAt" | "updatedAt">): Date | null => row.doneAt ?? (row.status === "revision_submitted" ? row.updatedAt : null);
+
 export function toTaskItem(row: TaskRow): TaskItem {
   const content = contentOf(row.postJob.content);
   return {
@@ -140,7 +145,7 @@ export function toTaskItem(row: TaskRow): TaskItem {
     assignedBy: row.createdBy?.name ?? row.postJob.user?.name ?? null,
     deadline: row.deadline ? row.deadline.toISOString() : null,
     sentAt: row.sentAt ? row.sentAt.toISOString() : null,
-    doneAt: row.doneAt ? row.doneAt.toISOString() : null,
+    doneAt: answeredAt(row)?.toISOString() ?? null,
     // the MCP and the public API save a post with no date as the epoch: that is "no date", not 1 January 1970
     scheduledFor: realDate(row.postJob.scheduledFor)?.toISOString() ?? null,
     channels: channelsOf(content, row.postJob.targets),
@@ -178,6 +183,15 @@ export interface TaskDetail extends TaskItem {
   history: { kind: "sent" | "draft" | "done"; at: string }[];
 }
 
+/** The latest rejected submission as the designer may see it, read-only (GET /design-tasks/:postId, top-level `preview`): slide targets and pins, never the content, artifacts or channels. */
+export interface TaskPreview {
+  submissionId: string;
+  number: number;
+  submittedAt: string;
+  targets: { id: string; position: number; kind: string; mediaUrl: string; posterUrl: string | null; width: number | null; height: number | null; slideId: string | null }[];
+  comments: { id: string; targetId: string; position: number; body: string; categories: string[]; authorName: string; createdAt: string; anchorX: number | null; anchorY: number | null }[];
+}
+
 export function toTaskDetail(row: TaskRow): TaskDetail {
   const content = contentOf(row.postJob.content);
   const item = toTaskItem(row);
@@ -186,7 +200,8 @@ export function toTaskDetail(row: TaskRow): TaskDetail {
   if (row.sentAt) history.push({ kind: "sent", at: row.sentAt.toISOString() });
   // the request is the designer's alone while it is sent, so its last change is the last saved draft
   if (item.status === "progress") history.push({ kind: "draft", at: row.updatedAt.toISOString() });
-  if (row.doneAt) history.push({ kind: "done", at: row.doneAt.toISOString() });
+  const answered = answeredAt(row);
+  if (answered) history.push({ kind: "done", at: answered.toISOString() });
   return {
     ...item,
     brief: row.brief.slice(0, BRIEF_PREVIEW),

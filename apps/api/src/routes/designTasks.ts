@@ -15,16 +15,21 @@ import {
   taskTabWhere,
   toTaskDetail,
   toTaskItem,
+  type TaskPreview,
 } from "../lib/designTasks.js";
 import { checkFigmaLink } from "../lib/figmaCheck.js";
 import { isFigmaDesignUrl } from "../lib/figmaLink.js";
-import { sendDesignDoneEmail } from "../lib/mailer.js";
+import { sendDesignDoneEmail, sendDesignResubmittedEmail } from "../lib/mailer.js";
+import { REVIEW_CATEGORIES } from "../lib/reviewReject.js";
+import { publicReviewTarget } from "../lib/reviewTargets.js";
 import { notify } from "../lib/notifications.js";
 import { logActivity } from "../lib/postActivity.js";
 import { CLEARED_REVIEW, hasStaleReview } from "../lib/jobEditRules.js";
 
 const FORBIDDEN = { error: "My Task is for the design team.", code: "FORBIDDEN" } as const;
 const NOT_FOUND = { error: "Task not found", code: "NOT_FOUND" } as const;
+/** An author whose account is gone (same word as the review page). */
+const FORMER_MEMBER = "Former member";
 const TASK_DONE = { error: "This design was already sent to Marketing.", code: "TASK_DONE" } as const;
 
 /** "" and null clear the saved link; anything else is a Figma file, design, prototype or board link. */
@@ -79,11 +84,11 @@ export async function designTaskRoutes(app: FastifyInstance): Promise<void> {
     if (!who) return;
     const { postId } = req.params as { postId: string };
     const row = await prisma.designRequest.findFirst({
-      where: { ...taskBase(who.workspaceId, who.userId), postJobId: postId, status: { in: ["sent", "done"] } },
+      where: { ...taskBase(who.workspaceId, who.userId), postJobId: postId, status: { in: ["sent", "done", "revision_submitted"] } },
       select: TASK_SELECT,
     });
     if (!row) return reply.status(404).send(NOT_FOUND);
-    return reply.send({ task: toTaskDetail(row) });
+    return reply.send({ task: toTaskDetail(row), preview: await rejectedPreview(postId, who.workspaceId) });
   });
 
   // "Is this link something Marketing can open?" for the line under the field. Figma's own answer, never saved.
@@ -113,7 +118,7 @@ export async function designTaskRoutes(app: FastifyInstance): Promise<void> {
         data,
       });
       if (count === 0) {
-        const exists = await prisma.designRequest.findFirst({ where: { ...taskBase(who.workspaceId, who.userId), postJobId: postId, status: "done" }, select: { id: true } });
+        const exists = await prisma.designRequest.findFirst({ where: { ...taskBase(who.workspaceId, who.userId), postJobId: postId, status: { in: ["done", "revision_submitted"] } }, select: { id: true } });
         return exists ? reply.status(409).send(TASK_DONE) : reply.status(404).send(NOT_FOUND);
       }
       return reply.send({ ok: true });
@@ -139,52 +144,93 @@ export async function designTaskRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const task = await prisma.designRequest.findFirst({
-        where: { ...taskBase(who.workspaceId, who.userId), postJobId: postId, status: { in: ["sent", "done"] } },
+        where: { ...taskBase(who.workspaceId, who.userId), postJobId: postId, status: { in: ["sent", "done", "revision_submitted"] } },
         select: { status: true, createdById: true, postJob: { select: { id: true, content: true, userId: true } } },
       });
       if (!task) return reply.status(404).send(NOT_FOUND);
-      if (task.status === "done") return reply.status(409).send(TASK_DONE);
+      if (task.status !== "sent") return reply.status(409).send(TASK_DONE);
 
       const figmaUrl = parsed.data.figmaUrl;
-      const answered = await prisma.$transaction(async (tx) => {
+      // "initial": the first answer (task done). "revision": the answer to Marketing's revision request, so the post stays in
+      // Revision Required and the request is revision_submitted, not done. null: the task changed under us.
+      const answered = await prisma.$transaction(async (tx): Promise<"initial" | "revision" | null> => {
         await tx.$queryRaw`SELECT id FROM "PostJob" WHERE id = ${postId} AND "workspaceId" = ${who.workspaceId} FOR UPDATE`;
         const current = await tx.designRequest.findFirst({ where: { ...taskBase(who.workspaceId, who.userId), postJobId: postId, status: "sent" }, select: { history: true, revisionNote: true, postJob: { select: { content: true, approvalStatus: true, approvedSubmissionId: true } } } });
-        if (!current) return false;
+        if (!current) return null;
+        const revision = Boolean(current.revisionNote?.trim());
         const actor = await tx.user.findUnique({ where: { id: who.userId }, select: { name: true } });
         const history = designHistory(current.history, true);
         history.push({ kind: "submitted", at: new Date().toISOString(), by: actor?.name ?? null, byUserId: who.userId, figmaUrl, note: parsed.data.note || null });
         const { count } = await tx.designRequest.updateMany({
           where: { ...taskBase(who.workspaceId, who.userId), postJobId: postId, status: "sent" },
-          data: { status: "done", doneAt: new Date(), figmaUrl, designerNote: parsed.data.note || null, revisionNote: null, history: history.map((e) => ({ ...e })) },
+          // a revision keeps doneAt as it is (null: the request was reopened) and never says "done"
+          data: { status: revision ? "revision_submitted" : "done", ...(revision ? {} : { doneAt: new Date() }), figmaUrl, designerNote: parsed.data.note || null, revisionNote: null, history: history.map((e) => ({ ...e })) },
         });
-        if (count === 0) return false;
-        await tx.postJob.update({ where: { id: postId }, data: { content: JSON.stringify({ ...contentOf(current.postJob.content), designFigmaUrl: figmaUrl }), ...(current.revisionNote || hasStaleReview(current.postJob) ? CLEARED_REVIEW : {}) } });
-        return true;
+        if (count === 0) return null;
+        // a revision answer touches only the link: the post stays rejected, with its note, reviewer and submission pointers
+        await tx.postJob.update({ where: { id: postId }, data: { content: JSON.stringify({ ...contentOf(current.postJob.content), designFigmaUrl: figmaUrl }), ...(!revision && hasStaleReview(current.postJob) ? CLEARED_REVIEW : {}) } });
+        return revision ? "revision" : "initial";
       });
       if (!answered) return reply.status(409).send(TASK_DONE);
       // the designer filled the post's design link: the history says who
-      await logActivity({ workspaceId: who.workspaceId, postJobId: postId, actorId: who.userId, entries: [{ action: "design_saved" }] });
+      await logActivity({ workspaceId: who.workspaceId, postJobId: postId, actorId: who.userId, entries: [{ action: answered === "revision" ? "design_resubmitted" : "design_saved" }] });
 
       // Marketing: the person who sent the request, else the post's author
       const recipientId = task.createdById ?? task.postJob.userId;
       const title = titleOf(contentOf(task.postJob.content));
-      await notify([{ workspaceId: who.workspaceId, userId: recipientId, kind: "design_done", postJobId: postId, actorId: who.userId }]);
-      void sendDoneEmail(recipientId, who.userId, { postId, title, note: parsed.data.note || null });
+      await notify([{ workspaceId: who.workspaceId, userId: recipientId, kind: answered === "revision" ? "design_resubmitted" : "design_done", postJobId: postId, actorId: who.userId }]);
+      void sendDoneEmail(recipientId, who.userId, { postId, title, note: parsed.data.note || null }, answered === "revision");
 
       return reply.send({ ok: true, title: check.state === "valid" ? check.title : null, checked: check.state === "valid" });
     },
   );
 }
 
+/**
+ * The latest rejected submission of the post with its slide targets and pins, read-only, for the designer's task page. Same order,
+ * author names and fallback as the review page (routes/reviewPage.ts); never the content, artifacts, channels or any author id.
+ */
+async function rejectedPreview(postJobId: string, workspaceId: string): Promise<TaskPreview | null> {
+  const sub = await prisma.contentSubmission.findFirst({
+    where: { postJobId, workspaceId, status: "changes_requested" },
+    orderBy: [{ number: "desc" }, { submittedAt: "desc" }],
+    select: { id: true, number: true, submittedAt: true },
+  });
+  if (!sub) return null;
+  const rows = await prisma.reviewSlideTarget.findMany({
+    where: { submissionId: sub.id, workspaceId },
+    orderBy: { position: "asc" },
+    select: {
+      id: true, position: true, kind: true, mediaUrl: true, posterUrl: true, width: true, height: true, sourceKey: true,
+      comments: { select: { id: true, body: true, categories: true, authorId: true, createdAt: true, anchorX: true, anchorY: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+    },
+  });
+  const authorIds = [...new Set(rows.flatMap((r) => r.comments.map((c) => c.authorId)))];
+  const users = authorIds.length ? await prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, name: true } }) : [];
+  const names = new Map(users.map((u) => [u.id, u.name?.trim() || FORMER_MEMBER]));
+  return {
+    submissionId: sub.id,
+    number: sub.number,
+    submittedAt: sub.submittedAt.toISOString(),
+    targets: rows.map(publicReviewTarget),
+    comments: rows.flatMap((r) =>
+      r.comments.map((c) => ({
+        id: c.id, targetId: r.id, position: r.position, body: c.body, categories: REVIEW_CATEGORIES.filter((k) => c.categories.includes(k)),
+        authorName: names.get(c.authorId) ?? FORMER_MEMBER, createdAt: c.createdAt.toISOString(), anchorX: c.anchorX ?? null, anchorY: c.anchorY ?? null,
+      })),
+    ),
+  };
+}
+
 /** Fire and forget: an e-mail that cannot be sent never undoes the design. */
-async function sendDoneEmail(recipientId: string, designerId: string, a: { postId: string; title: string; note: string | null }): Promise<void> {
+async function sendDoneEmail(recipientId: string, designerId: string, a: { postId: string; title: string; note: string | null }, resubmitted = false): Promise<void> {
   try {
     const [to, designer] = await Promise.all([
       prisma.user.findUnique({ where: { id: recipientId }, select: { email: true } }),
       prisma.user.findUnique({ where: { id: designerId }, select: { name: true } }),
     ]);
     if (!to?.email) return;
-    await sendDesignDoneEmail(to.email, { postTitle: a.title, designerName: designer?.name ?? "A designer", postId: a.postId, note: a.note });
+    await (resubmitted ? sendDesignResubmittedEmail : sendDesignDoneEmail)(to.email, { postTitle: a.title, designerName: designer?.name ?? "A designer", postId: a.postId, note: a.note });
   } catch (err) {
     console.warn(`[design-tasks] could not send the done e-mail for ${a.postId}:`, (err as Error).message);
   }

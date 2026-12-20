@@ -263,7 +263,7 @@ export function toDetail(job: DetailRecord): PostDetail {
       referenceUrl: safeLink(job.designRequest.referenceUrl),
       sentAt: job.designRequest.sentAt?.toISOString() ?? null,
       revisionNote: job.designRequest.revisionNote ?? null,
-      designerNote: job.designRequest.status === "done" ? job.designRequest.designerNote ?? null : designHistory(job.designRequest.history).filter((e) => e.kind === "submitted").at(-1)?.note ?? null,
+      designerNote: job.designRequest.status === "done" || job.designRequest.status === "revision_submitted" ? job.designRequest.designerNote ?? null : designHistory(job.designRequest.history).filter((e) => e.kind === "submitted").at(-1)?.note ?? null,
       inProgress: job.designRequest.status === "sent" && Boolean(job.designRequest.figmaUrl || job.designRequest.designerNote),
       history: designHistory(job.designRequest.history),
     } : null,

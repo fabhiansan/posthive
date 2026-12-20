@@ -264,6 +264,10 @@ export function designLine(r: { status: string; assignee: { name: string } | str
     const name = typeof r.assignee === "string" ? r.assignee : r.assignee?.name;
     return `Design done · ${name ? shortName(name) : "Designer removed"}${r.doneAt ? ` · ${wibWhen(new Date(r.doneAt))}` : ""}`;
   }
+  if (r.status === "revision_submitted") {
+    const name = typeof r.assignee === "string" ? r.assignee : r.assignee?.name;
+    return `Revised design submitted · ${name ? shortName(name) : "Designer removed"}`;
+  }
   return `Design requested · ${requestLine(r)}`;
 }
 
@@ -273,7 +277,7 @@ export function designLine(r: { status: string; assignee: { name: string } | str
  * published template for the category means A.
  */
 export function pathOf(request: DesignRequestView | null | undefined, hasTemplate: boolean, hasStudio = false): "A" | "B" | null {
-  if (request && (request.status === "sent" || request.status === "done")) return "B";
+  if (request && (request.status === "sent" || request.status === "done" || request.status === "revision_submitted")) return "B";
   if (hasStudio) return "A";
   if (request) return "B";
   return hasTemplate ? "A" : null;

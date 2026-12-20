@@ -5,6 +5,7 @@ import { dayLabel } from "./content-list";
 import { formatTime, wibDateKey, APP_TZ_LABEL } from "./datetime";
 import { shortName } from "./dashboard-format";
 import { isFigmaDesignUrl } from "./figmaLink";
+import type { ReviewComment, ReviewTarget } from "./review";
 
 export type TaskStatus = "assigned" | "progress" | "done";
 export type TaskTab = "all" | TaskStatus;
@@ -76,6 +77,16 @@ export interface TaskDetail extends TaskItem {
   figmaUrl: string | null;
   designerNote: string | null;
   history: { kind: "sent" | "draft" | "done"; at: string }[];
+  /** The newest changes_requested submission as the Admin saw it (exact targets and pins), read-only; null when there is none. */
+  preview?: TaskPreview | null;
+}
+
+export interface TaskPreview {
+  submissionId: string;
+  number: number;
+  submittedAt: string;
+  targets: ReviewTarget[];
+  comments: ReviewComment[];
 }
 
 /** What Figma said about a link (POST /design-tasks/check-link). */
@@ -86,7 +97,11 @@ export type FigmaCheck =
   | { state: "unreachable" };
 
 export const fetchTasks = (tab: TaskTab, page: number) => apiFetch<TaskList>(`/design-tasks?tab=${tab}&page=${page}`);
-export const fetchTask = (postId: string) => apiFetch<{ task: TaskDetail }>(`/design-tasks/${encodeURIComponent(postId)}`).then((r) => r.task);
+export const fetchTask = (postId: string) =>
+  apiFetch<{ task: TaskDetail; preview?: TaskPreview | null }>(`/design-tasks/${encodeURIComponent(postId)}`).then((r) => ({
+    ...r.task,
+    preview: r.preview ?? null,
+  }));
 export const checkFigma = (url: string) => apiFetch<FigmaCheck>("/design-tasks/check-link", { method: "POST", body: JSON.stringify({ url }) });
 export const saveTaskDraft = (postId: string, body: { figmaUrl: string; note: string }) =>
   apiFetch<{ ok: true }>(`/design-tasks/${encodeURIComponent(postId)}/draft`, { method: "PUT", body: JSON.stringify(body) });

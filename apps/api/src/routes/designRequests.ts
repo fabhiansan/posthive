@@ -18,6 +18,8 @@ import { notify } from "../lib/notifications.js";
 import { designHistory } from "../lib/designHistory.js";
 
 const DESIGNERS_MAX = 100;
+/** Request states Marketing may reopen with a revision: the designer's first answer, or the answer to an earlier revision. */
+const REVISABLE: readonly string[] = ["done", "revision_submitted"];
 
 const requestBody = z.object({
   assigneeId: z.string().cuid(),
@@ -35,7 +37,8 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     const access = await getWorkspaceAccess(userId, workspaceId);
     if (!isContentEditorRole(access.role, access.approvalRequired)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
-    const body = z.object({ note: z.string().trim().min(1).max(2000) }).safeParse(req.body);
+    // assigneeId (the PIC) is optional: left out, the request goes back to the same designer
+    const body = z.object({ note: z.string().trim().min(1).max(2000), assigneeId: z.string().cuid().optional() }).safeParse(req.body);
     if (!body.success) return reply.status(400).send({ error: "Describe the design changes needed." });
     const result = await prisma.$transaction(async (tx) => {
       // Submission locks this same post row, preventing a submit from racing a reopened request.
@@ -44,8 +47,10 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
       if (!job || !isDraftVisibleTo(access.role, userId, job, access.approvalRequired)) return { code: 404, error: "Job not found" };
       if (isPastQuarter(job.scheduledFor)) return { code: 409, error: pastQuarterMessage(job.scheduledFor as Date) };
       const r = job.designRequest;
-      if (job.status !== "draft" || job.approvalStatus === "pending" || job.approvalStatus === "approved" || r?.status !== "done") return { code: 409, error: "Request changes on a returned or unsubmitted draft with a delivered design." };
-      const member = r.assigneeId && await tx.workspaceMember.findFirst({ where: { workspaceId, userId: r.assigneeId, role: "designer" }, select: { id: true } });
+      if (job.status !== "draft" || job.approvalStatus === "pending" || job.approvalStatus === "approved" || !r || !REVISABLE.includes(r.status)) return { code: 409, error: "Request changes on a returned or unsubmitted draft with a delivered design." };
+      // a new PIC must be a designer of this workspace; the previous one may have left the team when another is picked
+      const assigneeId = body.data.assigneeId ?? r.assigneeId;
+      const member = assigneeId && await tx.workspaceMember.findFirst({ where: { workspaceId, userId: assigneeId, role: "designer" }, select: { id: true } });
       if (!member) return { code: 409, error: "The assigned designer is no longer available." };
       const actor = await tx.user.findUnique({ where: { id: userId }, select: { name: true } });
       const history = designHistory(r.history, true);
@@ -53,9 +58,9 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
       // The Admin's words come from the post, never from the request: Marketing forwards them, it cannot rewrite them
       const admin = job.approvalStatus === "rejected" && job.reviewNote ? { note: job.reviewNote, by: job.reviewedBy?.name ?? null, byUserId: job.reviewedBy?.id ?? null, at: (job.reviewedAt ?? new Date()).toISOString() } : null;
       history.push({ kind: "revision", at: new Date().toISOString(), by: actor?.name ?? null, byUserId: userId, figmaUrl: null, note: body.data.note, admin });
-      const changed = await tx.designRequest.updateMany({ where: { id: r.id, status: "done" }, data: { status: "sent", revisionNote: body.data.note, figmaUrl: null, designerNote: null, doneAt: null, history: history.map((e) => ({ ...e })) } });
+      const changed = await tx.designRequest.updateMany({ where: { id: r.id, status: { in: [...REVISABLE] } }, data: { status: "sent", assigneeId, revisionNote: body.data.note, figmaUrl: null, designerNote: null, doneAt: null, history: history.map((e) => ({ ...e })) } });
       if (!changed.count) return { code: 409, error: "This design already changed. Reload the post." };
-      return { code: 200, assigneeId: r.assigneeId, request: await tx.designRequest.findUnique({ where: { id: r.id }, select: designRequestSelect(workspaceId) }) };
+      return { code: 200, assigneeId, request: await tx.designRequest.findUnique({ where: { id: r.id }, select: designRequestSelect(workspaceId) }) };
     });
     if (result.code !== 200) return reply.status(result.code).send({ error: result.error });
     await notify([{ workspaceId, userId: result.assigneeId, kind: "design_revision", postJobId: id, actorId: userId }]);
@@ -117,7 +122,7 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
       if (job.designRequest?.status === "sent") {
         return reply.status(409).send({ error: "The request is already with the designer. Cancel it to change it.", code: "REQUEST_SENT" });
       }
-      if (job.designRequest?.status === "done") {
+      if (job.designRequest?.status === "done" || job.designRequest?.status === "revision_submitted") {
         return reply.status(409).send({ error: "The designer already sent the design for this post.", code: "REQUEST_DONE" });
       }
 
@@ -192,7 +197,8 @@ export async function designRequestRoutes(app: FastifyInstance): Promise<void> {
       const was = await prisma.designRequest.findUnique({ where: { postJobId: id }, select: { assigneeId: true } });
       const { count } = await prisma.designRequest.updateMany({
         where: { postJobId: id, workspaceId, status: "sent" },
-        data: { status: "draft", sentAt: null, figmaUrl: null, designerNote: null },
+        // revisionNote goes too: a stale one would make the next answer look like a revision (history keeps the revision events)
+        data: { status: "draft", sentAt: null, figmaUrl: null, designerNote: null, revisionNote: null },
       });
       if (count === 0) return reply.status(409).send({ error: "There is no sent request to cancel.", code: "NOT_SENT" });
       await notify([{ workspaceId, userId: was?.assigneeId, kind: "task_cancelled", postJobId: id, actorId: userId }]);

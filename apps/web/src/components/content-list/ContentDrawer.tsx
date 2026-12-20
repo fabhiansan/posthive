@@ -371,7 +371,7 @@ function DesignSection({ post, pathA, directUpload = false }: { post: PostDetail
           </p>
         )}
         {!pathA && post.designRequest && (
-          <p className={post.designRequest.status === "done" ? "rounded-xl bg-green-50 px-4 py-3 type-body-r-s text-green-700" : "rounded-xl bg-brand-100 px-4 py-3 type-body-r-s text-brand-800"}>
+          <p className={post.designRequest.status === "done" || post.designRequest.status === "revision_submitted" ? "rounded-xl bg-green-50 px-4 py-3 type-body-r-s text-green-700" : "rounded-xl bg-brand-100 px-4 py-3 type-body-r-s text-brand-800"}>
             {designLine(post.designRequest)}
             {post.designRequest.status === "draft" ? " (brief saved, not sent yet)" : ""}
           </p>
@@ -393,7 +393,8 @@ function DesignStatus({ post, directUpload = false }: { post: PostDetail; direct
   </Card>;
   const r = post.designRequest;
   const info = post.designInfo;
-  const stage = post.approvalStatus === "approved" ? 4 : r?.status === "sent" && info?.revisionNote ? 3 : r?.status === "done" ? 2 : info?.inProgress ? 1 : 0;
+  const resubmitted = r?.status === "revision_submitted";
+  const stage = post.approvalStatus === "approved" ? 4 : r?.status === "sent" && info?.revisionNote ? 3 : r?.status === "done" || resubmitted ? 2 : info?.inProgress ? 1 : 0;
   const requested = r && r.status !== "draft";
   const revised = info?.history.some((e) => e.kind === "revision");
   return <Card className="gap-4 p-4 sm:p-5">
@@ -407,7 +408,7 @@ function DesignStatus({ post, directUpload = false }: { post: PostDetail; direct
           {i === 3 && stage === 4 && !revised && <span className="type-body-r-xxs text-muted">Not needed</span>}
         </li>)}
       </ol>
-      <p className="type-body-r-xs text-muted">{stage === 4 ? "Approved by Admin" : stage === 3 ? "Design revision requested by Marketing" : stage === 2 ? post.approvalStatus === "pending" ? "Waiting for Admin approval" : post.approvalStatus === "rejected" ? "Returned to Marketing by Admin" : "Waiting for Marketing to submit to Admin" : stage === 1 ? "Designer is working on the design" : "Request sent to designer"}</p>
+      <p className="type-body-r-xs text-muted">{stage === 4 ? "Approved by Admin" : stage === 3 ? "Design revision requested by Marketing" : stage === 2 ? post.approvalStatus === "pending" ? "Waiting for Admin approval" : resubmitted ? "Designer sent a revised design · Revision Required until Marketing submits it again" : post.approvalStatus === "rejected" ? "Returned to Marketing by Admin" : "Waiting for Marketing to submit to Admin" : stage === 1 ? "Designer is working on the design" : "Request sent to designer"}</p>
     </> : <p className="type-body-r-s text-muted">{r ? "Brief saved · request not sent" : "No designer assignment"}</p>}
   </Card>;
 }

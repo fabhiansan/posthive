@@ -4,7 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma.js";
 import { CANVAS_KEYS } from "./jobEditRules.js";
 
-export type ActivityAction = "created" | "edited" | "submitted" | "approved" | "scheduled" | "rejected" | "design_saved" | "deleted";
+export type ActivityAction = "created" | "edited" | "submitted" | "approved" | "scheduled" | "rejected" | "design_saved" | "design_resubmitted" | "deleted";
 
 /**
  * What the promotion of a draft to a scheduled post is called in the history: "approved" only when somebody had sent it for

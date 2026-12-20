@@ -12,6 +12,7 @@ import { cn } from "@/lib/cn";
 import { cleanLink, linkState, markTaskDone, saveTaskDraft, type TaskDetail } from "@/lib/design-tasks";
 import { isFigmaDesignUrl } from "@/lib/figmaLink";
 import { wibWhen } from "@/lib/post-editor";
+import { DesignPreviewSection } from "./DesignPreviewSection";
 import { RevisionBadge } from "./TaskParts";
 import { useFigmaCheck } from "@/lib/useFigmaCheck";
 
@@ -88,6 +89,7 @@ export function SendDesignCard({ task, onChanged }: Props) {
     return (
       <Card className="gap-4 border-0 p-5">
         <h2 className="type-body-sb-m text-fg">Design sent to Marketing</h2>
+        <DesignPreviewSection preview={task.preview} />
         <dl className="flex flex-col gap-3">
           <div>
             <dt className={LABEL}>Figma link</dt>
@@ -119,6 +121,7 @@ export function SendDesignCard({ task, onChanged }: Props) {
   return (
     <Card className="gap-4 border-0 p-5">
       <h2 className="type-body-sb-m text-fg">Send design to Marketing</h2>
+      <DesignPreviewSection preview={task.preview} />
       {task.revisionNote && (
         <div className="flex flex-col gap-2 rounded-xl bg-brand-100 p-3 text-brand-800">
           <div className="flex items-center gap-2">

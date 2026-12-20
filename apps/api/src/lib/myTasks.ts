@@ -31,7 +31,9 @@ export function mineWhere(me: string): Where {
 const withRequest = (status: string): Where => ({ designRequest: { is: { status } } });
 
 /** A plain draft the designer delivered: the next step is to send it. */
-export const designReadyWhere: Where = { AND: [plainDraft, withRequest("done")] };
+// (revision_submitted on a plain draft: the post was reopened after the designer answered a revision, so the design is here too;
+// while it is still rejected it is sent back, which plainDraft leaves out)
+export const designReadyWhere: Where = { AND: [plainDraft, { OR: [withRequest("done"), withRequest("revision_submitted")] }] };
 /** A plain draft with the designer: nothing to do until it comes back. */
 const withDesignerWhere: Where = { AND: [plainDraft, withRequest("sent")] };
 const failedWhere: Where = { status: { in: [...STATUS_GROUPS.failed] } };
@@ -47,7 +49,7 @@ export function dueDraftWhere(now: Date): Where {
   return {
     AND: [
       plainDraft,
-      { NOT: { designRequest: { is: { status: { in: ["sent", "done"] } } } } },
+      { NOT: { designRequest: { is: { status: { in: ["sent", "done", "revision_submitted"] } } } } },
       {
         OR: [
           { scheduledFor: { gte: now, lt: new Date(now.getTime() + DUE_DAYS * 86_400_000) } },
@@ -138,7 +140,7 @@ export function stateOf(row: Pick<MyTaskRow, "status" | "approvalStatus" | "desi
   if (row.status === "draft") {
     if (row.approvalStatus === "rejected") return "sent_back";
     if (row.approvalStatus === "pending") return "in_review";
-    if (row.designRequest?.status === "done") return "design_ready";
+    if (row.designRequest?.status === "done" || row.designRequest?.status === "revision_submitted") return "design_ready";
     if (row.designRequest?.status === "sent") return "with_designer";
     return "draft";
   }

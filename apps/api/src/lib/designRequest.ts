@@ -40,7 +40,7 @@ export interface DesignRequestView {
   referenceUrl: string | null;
   sentAt: string | null;
   updatedAt: string;
-  /** The designer's answer, only once the request is done: until then the link and note are the designer's own draft. */
+  /** The designer's answer, only once the request is done or a revision was resubmitted (doneAt stays null then): until then the link and note are the designer's own draft. */
   doneAt: string | null;
   figmaUrl: string | null;
   designerNote: string | null;
@@ -49,6 +49,8 @@ export interface DesignRequestView {
 export function toDesignRequestView(row: DesignRequestRow): DesignRequestView {
   const a = row.assignee;
   const done = row.status === "done";
+  // the designer's answer is visible once done, and once a revision request was answered (revision_submitted: the post stays in Revision Required)
+  const answered = done || row.status === "revision_submitted";
   return {
     id: row.id,
     status: row.status,
@@ -60,8 +62,8 @@ export function toDesignRequestView(row: DesignRequestRow): DesignRequestView {
     sentAt: row.sentAt ? row.sentAt.toISOString() : null,
     updatedAt: row.updatedAt.toISOString(),
     doneAt: done && row.doneAt ? row.doneAt.toISOString() : null,
-    figmaUrl: done ? row.figmaUrl : null,
-    designerNote: done ? row.designerNote : null,
+    figmaUrl: answered ? row.figmaUrl : null,
+    designerNote: answered ? row.designerNote : null,
   };
 }
 

@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { wibDateKey } from "@/lib/datetime";
+import { isFigmaDesignUrl } from "@/lib/figmaLink";
 import { cancelDesignRequest, listDesigners, saveDesignRequest, type Designer } from "@/lib/jobActions";
 import type { DesignRequestView } from "@/lib/jobTypes";
 import { shortName } from "@/lib/dashboard-format";
@@ -44,6 +45,8 @@ export function DesignRequestForm({ request, publishAt, ensurePost, onChange, on
   const toast = useToast();
   const sent = request?.status === "sent";
   const answered = request?.status === "done";
+  // the designer answered a Marketing revision request: the post stays Revision Required, so this is not "Design done"
+  const resubmitted = request?.status === "revision_submitted";
 
   const [designers, setDesigners] = useState<Designer[] | null>(null);
   const [designersFailed, setDesignersFailed] = useState(false);
@@ -72,17 +75,17 @@ export function DesignRequestForm({ request, publishAt, ensurePost, onChange, on
   }, [saved]);
 
   useEffect(() => {
-    if (sent || answered) return;
+    if (sent || answered || resubmitted) return;
     let live = true;
     listDesigners().then((d) => live && setDesigners(d)).catch(() => live && setDesignersFailed(true));
     return () => {
       live = false;
     };
-  }, [sent, answered]);
+  }, [sent, answered, resubmitted]);
 
   const due = deadlineDate ? scheduledOf({ date: deadlineDate, time: deadlineTime }) : null;
   const dueIso = due ? due.toISOString() : null;
-  const dirty = !sent && !answered && (assigneeId !== (request?.assignee?.id ?? "") || dueIso !== (request?.deadline ?? null) || brief !== (request?.brief ?? "") || referenceUrl !== (request?.referenceUrl ?? ""));
+  const dirty = !sent && !answered && !resubmitted && (assigneeId !== (request?.assignee?.id ?? "") || dueIso !== (request?.deadline ?? null) || brief !== (request?.brief ?? "") || referenceUrl !== (request?.referenceUrl ?? ""));
   useEffect(() => {
     onDirtyChange(dirty);
     return () => onDirtyChange(false);
@@ -119,6 +122,40 @@ export function DesignRequestForm({ request, publishAt, ensurePost, onChange, on
       throw e;
     }
     toast.danger("Design request cancelled. You can change it and send it again.");
+  }
+
+  if (resubmitted && request) {
+    // The designer's newest answer replaces the old Note / Figma / request details here; earlier rounds stay in the post's history.
+    return (
+      <div className="flex flex-col gap-3 rounded-xl bg-green-50 p-4">
+        <h3 className="flex items-center gap-2 type-body-sb-m text-fg">
+          <CircleCheckIcon aria-hidden="true" className="size-4 text-green-700" />
+          Path B · Revised design submitted
+        </h3>
+        <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[auto_1fr]">
+          <dt className={LABEL}>Designer</dt>
+          <dd className="type-body-r-s text-fg">
+            {request.assignee ? shortName(request.assignee.name) : "Designer removed"}
+            {request.updatedAt ? ` · submitted ${wibWhen(new Date(request.updatedAt))}` : ""}
+          </dd>
+          <dt className={LABEL}>New Figma link</dt>
+          <dd className="min-w-0 type-body-r-s">
+            {request.figmaUrl && isFigmaDesignUrl(request.figmaUrl) ? (
+              <a href={request.figmaUrl} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-1.5 text-brand-800 underline underline-offset-2">
+                <span className="truncate">{request.figmaUrl}</span>
+                <ExternalLinkIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                <span className="sr-only">(opens in a new tab)</span>
+              </a>
+            ) : (
+              "—"
+            )}
+          </dd>
+          <dt className={LABEL}>Designer note</dt>
+          <dd className="type-body-r-s whitespace-pre-wrap break-words text-fg">{request.designerNote || "No note"}</dd>
+        </dl>
+        <p className="type-body-r-xs text-muted">This post is still Revision Required. Open the Revision page to change the design, ask the designer again, then submit it for review.</p>
+      </div>
+    );
   }
 
   if (answered && request) {

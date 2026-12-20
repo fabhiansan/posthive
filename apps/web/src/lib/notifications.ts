@@ -4,7 +4,7 @@ import { apiFetch } from "./api";
 import { shortName } from "./dashboard-format";
 import { formatDate, formatTime, wibDateKey } from "./datetime";
 
-export const NOTIFICATION_KINDS = ["design_revision", "task_assigned", "task_cancelled", "design_done", "review_submitted", "post_approved", "post_sent_back", "post_failed", "post_deleted", "repeat_stopped"] as const;
+export const NOTIFICATION_KINDS = ["design_revision", "task_assigned", "task_cancelled", "design_done", "design_resubmitted", "review_submitted", "post_approved", "post_sent_back", "post_failed", "post_deleted", "repeat_stopped"] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 export interface NotificationItem {
@@ -44,6 +44,7 @@ const KIND: Record<NotificationKind, Words> = {
   task_assigned: { pill: "Assigned", tone: "neutral", line: (by) => `Assigned by ${by} · Marketing` },
   task_cancelled: { pill: "Cancelled", tone: "danger", line: (by) => `${by} took the request back` },
   design_done: { pill: "Design done", tone: "success", line: (by) => `${by} sent the Figma link` },
+  design_resubmitted: { pill: "Revised design", tone: "success", line: (by) => `${by} sent a revised design` },
   review_submitted: { pill: "In review", tone: "info", line: (by) => `${by} sent a post for your approval` },
   post_approved: { pill: "Approved", tone: "success", line: (by) => `${by} approved the post` },
   post_sent_back: { pill: "Revision required", tone: "danger", line: (by, note) => (note ? `${by}: ${note}` : `${by} sent the post back`) },
@@ -71,7 +72,7 @@ export function notificationHref(n: Pick<NotificationItem, "kind" | "postId">): 
   if (!n.postId) return null;
   const id = encodeURIComponent(n.postId);
   if (n.kind === "task_assigned" || n.kind === "design_revision") return `/tasks/${id}`;
-  if (n.kind === "post_sent_back") return `/jobs/${id}/revision`;
+  if (n.kind === "post_sent_back" || n.kind === "design_resubmitted") return `/jobs/${id}/revision`;
   if (n.kind === "design_done") return `/jobs/${id}/edit`;
   if (n.kind === "review_submitted") return `/review?job=${id}`;
   return `/jobs?open=${id}`;

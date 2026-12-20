@@ -16,7 +16,7 @@ export interface JobTarget {
 /** A request from Marketing to a designer for the design of one post (Path B). `deadline` is an ISO instant, or null: it is optional. */
 export interface DesignRequestView {
   id: string;
-  status: string; // draft = a saved brief | sent = with the designer, locked | done = the designer sent the design, locked
+  status: string; // draft = a saved brief | sent = with the designer, locked | done = the designer sent the design, locked | revision_submitted = the designer answered a Marketing revision request (the post stays Revision Required)
   /** `active` is false once they left the design team; null once their account is gone. */
   assignee: { id: string; name: string; avatarUrl: string | null; active: boolean } | null;
   deadline: string | null;

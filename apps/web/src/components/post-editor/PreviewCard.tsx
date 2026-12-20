@@ -42,7 +42,7 @@ export function PreviewCard({ form, accounts, workspaceName, templateName, reque
   const channels = tabs.map(platformLabel).join(" · ");
   const design = designExport
     ? designExport.format === "carousel" ? `${designExport.slides} slides · Studio` : "Single Image/Video · Studio"
-    : uploads.length > 0 ? `${uploads.length} ${uploads.length === 1 ? "file" : "files"}` : request ? (request.status === "done" ? designLine(request) : `Requested · ${requestLine(request)}`) : "—";
+    : uploads.length > 0 ? `${uploads.length} ${uploads.length === 1 ? "file" : "files"}` : request ? (request.status === "done" || request.status === "revision_submitted" ? designLine(request) : `Requested · ${requestLine(request)}`) : "—";
 
   return (
     <Card className="gap-4 border-0 p-5" role="region" aria-labelledby="preview-heading">

@@ -4,8 +4,8 @@ import { apiFetch } from "./api";
 import { shortName } from "./dashboard-format";
 import { fetchJob } from "./jobActions";
 import type { Job } from "./jobTypes";
-import { parseContent } from "./post-editor";
-import { REVIEW_CATEGORIES, fetchSubmissionReview, reviewMoment, type ReviewCategory, type ReviewPage, type ReviewTarget, type TextSuggestions } from "./review";
+import { isVideoUrl, parseContent } from "./post-editor";
+import { REVIEW_CATEGORIES, fetchSubmissionReview, reviewMoment, type ReviewCategory, type ReviewPage, type ReviewSlide, type ReviewTarget, type TextSuggestions } from "./review";
 
 const enc = encodeURIComponent;
 
@@ -193,6 +193,8 @@ export function bannerLine(rejectedAt: string | null): string {
 export function latestDesignMeta(data: Pick<RevisionData, "path" | "review" | "job" | "canvasInstanceId" | "designer">): string {
   const day = (iso: string | null | undefined) => (iso ? reviewMoment(iso).replace(/^\w+, /, "").replace(/ \d{4}/, "").replace(" · ", ", ") : "");
   if (data.path === "B") {
+    // the rejected design stays shown as a reference while the designer's newer answer waits: no "Figma by …" over it
+    if (data.job.designRequest?.status === "revision_submitted") return "";
     const done = data.job.designRequest?.doneAt ?? data.review?.submission.submittedAt;
     return [data.designer ? `Figma by ${shortName(data.designer)}` : "", day(done)].filter(Boolean).join(" · ");
   }
@@ -205,11 +207,35 @@ export function assignBlock(job: Pick<Job, "designRequest" | "status" | "approva
   const request = job.designRequest;
   if (!request) return "This post has no design request.";
   if (request.status === "sent") return "The design is with the designer. Submit becomes available when it comes back.";
-  if (request.status !== "done") return "The designer has not sent a design yet.";
-  if (!request.assignee || !request.assignee.active) return "The designer is no longer on the design team.";
+  if (request.status !== "done" && request.status !== "revision_submitted") return "The designer has not sent a design yet.";
   return null;
 }
 
-/** POST /jobs/:id/design-request/revision: the Admin comment travels with it, only the improvement notes are sent. */
-export const assignAgain = (jobId: string, note: string) =>
-  apiFetch<{ request: NonNullable<Job["designRequest"]> }>(`/jobs/${enc(jobId)}/design-request/revision`, { method: "POST", body: JSON.stringify({ note: note.trim() }) });
+/** POST /jobs/:id/design-request/revision: the Admin comment travels with it; the improvement notes and the designer (PIC) are sent. */
+export const assignAgain = (jobId: string, note: string, assigneeId: string) =>
+  apiFetch<{ request: NonNullable<Job["designRequest"]> }>(`/jobs/${enc(jobId)}/design-request/revision`, { method: "POST", body: JSON.stringify({ note: note.trim(), assigneeId }) });
+
+/**
+ * Change Design (Path B, after the designer resubmitted): uploads the new picture and makes it the post's only design. `preserveRejection`
+ * keeps the post Revision Required, and nothing is submitted or scheduled. The Figma link of the old design is cleared with it (an empty
+ * string is what the PATCH accepts for "none").
+ */
+export async function changeDesign(jobId: string, file: File): Promise<void> {
+  const body = new FormData();
+  body.append("file", file);
+  const { url } = await apiFetch<{ url: string }>("/upload?keep=1", { method: "POST", body });
+  await apiFetch(`/jobs/${enc(jobId)}`, { method: "PATCH", body: JSON.stringify({ mediaUrls: [url], format: "single", designFigmaUrl: "", preserveRejection: true }) });
+}
+
+/**
+ * Path B: the design Marketing swapped in with Change Design, as slides. The rejected submission's targets hold the post's own media
+ * addresses as they were when it was sent, so a post whose media now differs from them carries a newer design. null when it has not changed
+ * (the rejected design and its pins are shown as before), or when there is no rejected submission to compare with.
+ */
+export function replacementSlides(data: Pick<RevisionData, "job" | "review" | "path">): ReviewSlide[] | null {
+  if (data.path !== "B" || !data.review) return null;
+  const now = parseContent(data.job.content).mediaUrls?.filter((u): u is string => typeof u === "string") ?? [];
+  const was = [...data.review.targets].sort((a, b) => a.position - b.position).map((t) => t.mediaUrl);
+  if (now.length === 0 || (now.length === was.length && now.every((u, i) => u === was[i]))) return null;
+  return now.map((mediaUrl, i) => ({ targetId: `replacement-${i}`, slideId: null, position: i + 1, kind: isVideoUrl(mediaUrl) ? "video" : "image", mediaUrl, posterUrl: null, width: null, height: null }));
+}

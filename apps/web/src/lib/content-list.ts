@@ -559,6 +559,7 @@ const ACTION_WORDS: Record<string, string> = {
   scheduled: "Scheduled",
   rejected: "Sent back",
   design_saved: "Design saved from the Studio",
+  design_resubmitted: "Revised design sent",
   deleted: "Deleted",
 };
 
