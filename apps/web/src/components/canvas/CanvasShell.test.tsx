@@ -110,8 +110,58 @@ describe("the Comments tab", () => {
     expect(screen.getByText("assistant")).toBeTruthy();
     expect(screen.queryByText("admin feedback")).toBeNull();
     // the sheet renders the same panel when it opens
-    await userEvent.click(screen.getByRole("button", { name: "Properties and assistant" }));
-    expect(within(screen.getByRole("dialog")).getByRole("tab", { name: "Comments" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Properties, assistant and comments" }));
+    expect(within(screen.getByRole("dialog", { name: "Properties, assistant and comments" })).getByRole("tab", { name: "Comments" })).toBeTruthy();
+  });
+
+  it("keeps the trigger and sheet title unchanged when there are no comments, and includes comments when present", () => {
+    shell();
+    expect(screen.getByRole("button", { name: "Properties and assistant" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Properties, assistant and comments" })).toBeNull();
+    cleanup();
+    shell({ comments: <p>admin feedback</p> });
+    const trigger = screen.getByRole("button", { name: "Properties, assistant and comments" });
+    expect(trigger.getAttribute("title")).toBe("Properties, assistant and comments");
+  });
+
+  it("scrolls the active Comments tab into view when the panel changes (pin selection), not only on focus", () => {
+    const props = { title: "Spring sale", toolbar: <span>tools</span>, actions: <span>actions</span>, layers: <span>layers</span>, properties: <span>properties</span>, comments: <p>admin feedback</p>, children: <div>stage</div> };
+    const { rerender } = render(<CanvasShell {...props} panel="properties" />);
+    const row = screen.getByTestId("right-panel-tabs");
+    let left = 0;
+    Object.defineProperty(row, "scrollLeft", { configurable: true, get: () => left, set: (v: number) => (left = Math.max(0, v)) });
+    const rect = (l: number, r: number) => ({ left: l, right: r, top: 0, bottom: 0, width: r - l, height: 0, x: l, y: 0, toJSON: () => ({}) }) as DOMRect;
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(rect(0, 319));
+    const commentsTab = screen.getByRole("tab", { name: "Comments" });
+    const propertiesTab = screen.getByRole("tab", { name: "Properties" });
+    vi.spyOn(commentsTab, "getBoundingClientRect").mockReturnValue(rect(242, 361));
+    vi.spyOn(propertiesTab, "getBoundingClientRect").mockReturnValue(rect(0, 70));
+    rerender(<CanvasShell {...props} panel="comments" />);
+    expect(left).toBe(361 - 319 + 8);
+    vi.restoreAllMocks();
+  });
+
+  it("opens the narrow right sheet from a signal only when matchMedia reports a narrow viewport", () => {
+    const props = { title: "Spring sale", toolbar: <span>tools</span>, actions: <span>actions</span>, layers: <span>layers</span>, properties: <span>properties</span>, comments: <p>admin feedback</p>, panel: "comments", children: <div>stage</div> };
+    const media = vi.spyOn(window, "matchMedia").mockReturnValue({
+      matches: false, media: "(max-width: 1023px)", onchange: null,
+      addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+    } as MediaQueryList);
+    try {
+      const { rerender } = render(<CanvasShell {...props} openRightPanelSignal={1} />);
+      expect(screen.queryByRole("dialog")).toBeNull(); // desktop: no portal sheet
+      rerender(<CanvasShell {...props} openRightPanelSignal={2} />);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      media.mockReturnValue({
+        matches: true, media: "(max-width: 1023px)", onchange: null,
+        addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+      } as MediaQueryList);
+      rerender(<CanvasShell {...props} openRightPanelSignal={3} />);
+      const dialog = screen.getByRole("dialog", { name: "Properties, assistant and comments" });
+      expect(within(dialog).getByRole("tab", { name: "Comments" }).getAttribute("aria-selected")).toBe("true");
+    } finally {
+      media.mockRestore();
+    }
   });
 
   it("only the tab row scrolls sideways: the sidebar clips, and the Comments panel scrolls vertically", () => {

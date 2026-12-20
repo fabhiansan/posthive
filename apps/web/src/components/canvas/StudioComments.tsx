@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { fetchJob } from "@/lib/jobActions";
 import { revisionCategories, revisionGeneralNote, revisionSuggestions } from "@/lib/revision";
-import { canonicalCategories, fetchSubmissionReview, type ReviewCategory, type ReviewComment } from "@/lib/review";
+import { canonicalCategories, fetchSubmissionReview, type ReviewCategory, type ReviewComment, type ReviewTargetKind } from "@/lib/review";
+import type { SpatialSize } from "@/lib/spatialReview";
+import { pinUnavailableLabel, slidePins } from "./studioSpatial";
 
 /** What the Studio shows of the Admin's last "changes requested" answer on a post. Read only. */
 export type StudioFeedback =
@@ -13,8 +15,13 @@ export type StudioFeedback =
   | { state: "none" }
   | { state: "ready"; note: string | null; comments: StudioComment[] };
 
-/** A comment with the verified Canvas slide of its review target (null: legacy, backfilled or not yet verified). */
-export type StudioComment = ReviewComment & { slideId: string | null };
+/** A comment with the verified Canvas slide and image metadata of its review target (slideId null: legacy or unverified). */
+export type StudioComment = ReviewComment & {
+  slideId: string | null;
+  targetKind?: ReviewTargetKind | null;
+  targetWidth?: number | null;
+  targetHeight?: number | null;
+};
 
 export interface CommentGroup {
   key: string;
@@ -79,11 +86,18 @@ export function useStudioFeedback(postId: string | null): { feedback: StudioFeed
         return job.approvalStatus === "rejected" && job.reviewNote?.trim() ? { state: "ready", note: job.reviewNote, comments: [] } : { state: "none" };
       }
       const page = await fetchSubmissionReview(postId, sent.id);
-      // The slide identity lives on the target, not the comment: look it up (a missing or unknown target is "unverified").
-      const slideOf = new Map((page.targets ?? []).map((t) => [t.id, t.slideId ?? null]));
+      // The slide identity and image metadata live on the target, not the comment (a missing or unknown target is "unverified").
+      const targetOf = new Map((page.targets ?? []).map((t) => [t.id, t]));
       // The same note rule as the Revision page: a structured rejection shows only its general note, a legacy generated roll-up none.
       const note = revisionGeneralNote(job, page, { comments: page.comments.length, suggestions: Object.keys(revisionSuggestions(page)).length, categories: revisionCategories(page).length });
-      return { state: "ready", note: note?.body ?? null, comments: page.comments.map((c) => ({ ...c, slideId: slideOf.get(c.targetId) ?? null })) };
+      return {
+        state: "ready",
+        note: note?.body ?? null,
+        comments: page.comments.map((c) => {
+          const target = targetOf.get(c.targetId);
+          return { ...c, slideId: target?.slideId ?? null, targetKind: target?.kind ?? null, targetWidth: target?.width ?? null, targetHeight: target?.height ?? null };
+        }),
+      };
     })().then(
       (next) => live && setFeedback(next as StudioFeedback),
       (err: unknown) => live && setFeedback(missing(err) ? { state: "none" } : { state: "error" }),
@@ -98,9 +112,60 @@ export function useStudioFeedback(postId: string | null): { feedback: StudioFeed
 /**
  * The Studio's Comments tab: ALL of the Admin's comments, grouped under `Slide N` (see `groupComments` for how a comment finds its
  * slide); the group of the slide on screen is marked, and a click on a group opens that slide. `slideIds` are the deck's slide
- * ids as they are now. Read only: no reply, edit, delete or pin.
+ * ids as they are now, `slideSizes` the current composed slide documents (for the pin/dimension check). Read only: no reply,
+ * edit, delete or pin authoring; each comment is a button that selects it (and its pin when mapped).
  */
-export function StudioComments({ feedback, slideIds, activeSlide, onSelectSlide, onRetry }: { feedback: StudioFeedback; slideIds: readonly string[]; activeSlide: number; onSelectSlide(index: number): void; onRetry(): void }) {
+export function StudioComments({
+  feedback,
+  slideIds,
+  slideSizes,
+  activeSlide,
+  onSelectSlide,
+  onRetry,
+  selectedCommentId = null,
+  onSelectComment,
+  focusCommentSignal = 0,
+  handledFocusSignal = 0,
+  onFocusHandled,
+}: {
+  feedback: StudioFeedback;
+  slideIds: readonly string[];
+  slideSizes?: readonly SpatialSize[];
+  activeSlide: number;
+  onSelectSlide(index: number): void;
+  onRetry(): void;
+  selectedCommentId?: string | null;
+  onSelectComment?(commentId: string): void;
+  focusCommentSignal?: number;
+  /** The last pin-focus signal already handled by the host; avoids stealing focus when Comments is reopened manually. */
+  handledFocusSignal?: number;
+  onFocusHandled?(signal: number): void;
+}) {
+  const itemRefs = useRef(new Map<string, HTMLButtonElement>());
+
+  // Pin selection advances the signal: bring its comment into view and focus it (including after the narrow sheet mounts).
+  useEffect(() => {
+    if (!selectedCommentId || focusCommentSignal === handledFocusSignal) return;
+    const el = itemRefs.current.get(selectedCommentId);
+    if (!el) return;
+    const focus = () => {
+      el.scrollIntoView?.({ block: "nearest" });
+      el.focus({ preventScroll: true });
+    };
+    focus();
+    // A newly mounted dialog focuses its first control after child effects; re-assert focus once those settle.
+    let live = true;
+    const timer = setTimeout(() => {
+      if (!live) return;
+      focus();
+      onFocusHandled?.(focusCommentSignal);
+    }, 0);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [selectedCommentId, focusCommentSignal, handledFocusSignal, onFocusHandled]);
+
   if (feedback.state === "loading") return <p className="p-4 type-body-r-s text-muted">Loading comments…</p>;
   if (feedback.state === "error") {
     return (
@@ -129,6 +194,7 @@ export function StudioComments({ feedback, slideIds, activeSlide, onSelectSlide,
         groups.map((group) => {
           const { index } = group;
           const active = index !== null && index === activeSlide;
+          const pinsById = index === null ? null : new Map(slidePins(group.comments, slideIds[index] ?? "", slideSizes?.[index]).map((p) => [p.comment.id, p.pin]));
           return (
             // A slide still in the design: the heading button is the keyboard way in, and a click anywhere in the group bubbles up
             // to here. A removed slide has nothing to open: it is plain text and never moves the Studio.
@@ -142,26 +208,68 @@ export function StudioComments({ feedback, slideIds, activeSlide, onSelectSlide,
               {index === null ? (
                 <p className="type-body-sb-s text-muted">{group.label}</p>
               ) : (
-                <button type="button" className="type-body-sb-s text-fg outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectSlide(index);
+                  }}
+                  className="cursor-pointer type-body-sb-s text-fg outline-none hover:text-brand-800 focus-visible:ring-2 focus-visible:ring-brand-800 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+                >
                   {group.label}
                 </button>
               )}
               <ul className="mt-2 flex flex-col gap-2">
-                {group.comments.map((c) => (
-                    <li key={c.id} className="min-w-0 rounded-lg border border-border bg-surface p-2.5">
-                      <p className="type-body-sb-xs text-fg">{c.authorName}</p>
-                      <p className="mt-1 whitespace-pre-wrap break-words type-body-r-s text-fg">{c.body}</p>
-                      {canonicalCategories(c.categories).length > 0 && (
-                        <ul aria-label="Categories" className="mt-2 flex flex-wrap gap-1.5">
-                          {canonicalCategories(c.categories).map((cat) => (
-                            <li key={cat} className="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 type-body-sb-xxs text-red-600">
-                              {LABEL[cat]}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
+                {group.comments.map((c) => {
+                  const pin = pinsById?.get(c.id) ?? null;
+                  const unavailable = index === null ? null : pinUnavailableLabel(c, slideSizes?.[index]);
+                  const selected = c.id === selectedCommentId;
+                  const categoryNames = canonicalCategories(c.categories).map((cat) => LABEL[cat]);
+                  const label = [
+                    pin !== null ? `Pin ${pin}, comment by ${c.authorName}: ${c.body}` : `Comment by ${c.authorName}: ${c.body}`,
+                    unavailable,
+                    categoryNames.length > 0 ? `Categories: ${categoryNames.join(", ")}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join("; ");
+                  return (
+                    <li key={c.id} className={cn("min-w-0 rounded-lg border bg-surface p-2.5 transition-colors", selected ? "border-brand-700 ring-1 ring-brand-700" : "border-border hover:border-neutral-300")}>
+                      <button
+                        type="button"
+                        aria-pressed={selected}
+                        aria-label={label}
+                        ref={(el) => {
+                          if (el) itemRefs.current.set(c.id, el);
+                          else itemRefs.current.delete(c.id);
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (onSelectComment) onSelectComment(c.id);
+                          else if (index !== null) onSelectSlide(index);
+                        }}
+                        className="block w-full min-w-0 cursor-pointer rounded-md text-left outline-none transition-colors hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-neutral-950 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+                      >
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          {pin !== null && (
+                            <span className="rounded-full border border-neutral-900 bg-neutral-900 px-1.5 py-0.5 type-body-sb-xxs text-white">Pin {pin}</span>
+                          )}
+                          <span className="type-body-sb-xs text-fg">{c.authorName}</span>
+                        </span>
+                        <span className="mt-1 block whitespace-pre-wrap break-words type-body-r-s text-fg">{c.body}</span>
+                        {unavailable && <span className="mt-1.5 block type-body-r-xs text-muted">{unavailable}</span>}
+                        {categoryNames.length > 0 && (
+                          <span role="list" aria-label="Categories" className="mt-2 flex flex-wrap gap-1.5">
+                            {canonicalCategories(c.categories).map((cat) => (
+                              <span key={cat} role="listitem" className="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 type-body-sb-xxs text-red-600">
+                                {LABEL[cat]}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                      </button>
                     </li>
-                  ))}
+                  );
+                })}
               </ul>
             </section>
           );

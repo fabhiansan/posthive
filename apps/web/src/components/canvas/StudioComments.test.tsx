@@ -1,8 +1,15 @@
-import { describe, expect, it } from "vitest";
-import { groupComments, type StudioComment } from "./StudioComments";
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { groupComments, hasDesignComments, StudioComments, type StudioComment, type StudioFeedback } from "./StudioComments";
 
-const c = (id: string, position: number, slideId: string | null): StudioComment => ({ id, targetId: `t${id}`, position, slideId, body: id, categories: ["design"], authorName: "A", createdAt: "" });
+const c = (id: string, position: number, slideId: string | null, patch: Partial<StudioComment> = {}): StudioComment => ({
+  id, targetId: `t${id}`, position, slideId, body: id, categories: ["design"], authorName: "A", createdAt: "", targetKind: "image", targetWidth: 100, targetHeight: 100, ...patch,
+});
 const shape = (g: ReturnType<typeof groupComments>) => g.map((x) => [x.label, x.index, x.comments.map((m) => m.id)]);
+
+afterEach(cleanup);
 
 describe("groupComments", () => {
   it("places a verified comment by its slide id, ignoring its old position", () => {
@@ -35,5 +42,135 @@ describe("groupComments", () => {
       ["Slide 1 (legacy mapping unavailable)", null, ["l"]],
       ["Slide 9 (removed)", null, ["g"]],
     ]);
+  });
+});
+
+describe("hasDesignComments", () => {
+  it("requires actual comments: a general note or suggestions alone do not show the tab", () => {
+    expect(hasDesignComments({ state: "ready", note: "Only a note", comments: [] })).toBe(false);
+    expect(hasDesignComments({ state: "ready", note: null, comments: [] })).toBe(false);
+    expect(hasDesignComments({ state: "loading" })).toBe(false);
+    expect(hasDesignComments({ state: "error" })).toBe(false);
+    expect(hasDesignComments({ state: "none" })).toBe(false);
+    expect(hasDesignComments({ state: "ready", note: "Also a note", comments: [c("a", 1, "sa")] })).toBe(true);
+  });
+});
+
+describe("StudioComments list", () => {
+  const comments: StudioComment[] = [
+    c("c1", 1, "sa", { anchorX: 0.25, anchorY: 0.6, body: "Spatial one", authorName: "Admin Ana", categories: ["design"] }),
+    c("c2", 1, "sa", { anchorX: null, anchorY: null, body: "Plain note", categories: ["text_data"] }),
+    c("c3", 1, "sa", { anchorX: 0.5, anchorY: 0.5, body: "Size changed", targetWidth: 200, targetHeight: 100 }),
+    c("c4", 2, "sb", { anchorX: 0.4, anchorY: 0.5, body: "Second slide pin" }),
+    c("c5", 2, "gone", { anchorX: 0.5, anchorY: 0.5, body: "Removed one" }),
+    c("c6", 3, null, { anchorX: 0.2, anchorY: 0.2, body: "Legacy one" }),
+  ];
+  const feedback: StudioFeedback = { state: "ready", note: "Please fix", comments };
+  const sizes = [{ width: 100, height: 100 }, { width: 100, height: 100 }];
+
+  function renderList(props: Partial<React.ComponentProps<typeof StudioComments>> = {}) {
+    const onSelectSlide = vi.fn();
+    const onSelectComment = vi.fn();
+    const result = render(
+      <StudioComments feedback={feedback} slideIds={["sa", "sb"]} slideSizes={sizes} activeSlide={0} onSelectSlide={onSelectSlide} onRetry={() => {}} onSelectComment={onSelectComment} {...props} />,
+    );
+    return { ...result, onSelectSlide, onSelectComment };
+  }
+
+  it("shows spatial and non-spatial comments together, numbered via the shared pins, with mapping-unavailable labels", () => {
+    renderList();
+    const spatial = screen.getByRole("button", { name: "Pin 1, comment by Admin Ana: Spatial one; Categories: Design" });
+    expect(within(spatial).getByText("Pin 1")).toBeTruthy();
+    expect(spatial.getAttribute("aria-pressed")).toBe("false");
+    expect(spatial.className).toContain("focus-visible:ring-neutral-950");
+    expect(spatial.className).toContain("cursor-pointer");
+    expect(within(spatial).getByText("Admin Ana")).toBeTruthy();
+    expect(within(spatial).getByText("Design")).toBeTruthy();
+
+    const plain = screen.getByRole("button", { name: "Comment by A: Plain note; Categories: Text / data" });
+    expect(within(plain).queryByText(/Pin /)).toBeNull();
+    expect(within(plain).getByText("Text / data")).toBeTruthy();
+
+    const mismatch = screen.getByRole("button", { name: "Comment by A: Size changed; Mapping unavailable: slide size changed; Categories: Design" });
+    expect(within(mismatch).queryByText(/Pin /)).toBeNull();
+    expect(within(mismatch).getByText("Mapping unavailable: slide size changed")).toBeTruthy();
+
+    const removed = screen.getByRole("region", { name: "Slide 2 (removed)" });
+    expect(within(removed).getByText("Removed one")).toBeTruthy();
+    expect(within(removed).queryByRole("button", { name: /^Slide 2/ })).toBeNull(); // no heading/navigation button
+    expect(within(removed).queryByText(/Pin /)).toBeNull();
+
+    const legacy = screen.getByRole("region", { name: "Slide 3 (legacy mapping unavailable)" });
+    expect(within(legacy).getByText("Legacy one")).toBeTruthy();
+    expect(within(legacy).queryByRole("button", { name: /^Slide/ })).toBeNull();
+    expect(within(legacy).queryByText(/Pin /)).toBeNull();
+
+    // Slide 2's own pin is numbered from its verified slide; removed/legacy comments never leak onto it.
+    const second = screen.getByRole("region", { name: "Slide 2" });
+    expect(within(second).getByRole("button", { name: "Pin 1, comment by A: Second slide pin; Categories: Design" })).toBeTruthy();
+    expect(within(second).queryByText("Removed one")).toBeNull();
+  });
+
+  it("maps by verified slide id through a reordered deck, never by position", () => {
+    renderList({ slideIds: ["sb", "sa"] });
+    expect(within(screen.getByRole("region", { name: "Slide 1" })).getByText("Second slide pin")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Slide 2" })).getByText("Spatial one")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Slide 2 (removed)" })).getByText("Removed one")).toBeTruthy();
+  });
+
+  it("makes every item a read-only selection button and reports callbacks without navigating removed/legacy comments", async () => {
+    const { onSelectComment, onSelectSlide } = renderList();
+    await userEvent.click(screen.getByRole("button", { name: "Pin 1, comment by Admin Ana: Spatial one; Categories: Design" }));
+    expect(onSelectComment).toHaveBeenLastCalledWith("c1");
+    expect(onSelectSlide).not.toHaveBeenCalled(); // click does not bubble to the group's navigation
+
+    await userEvent.click(screen.getByRole("button", { name: "Comment by A: Removed one; Categories: Design" }));
+    expect(onSelectComment).toHaveBeenLastCalledWith("c5");
+    expect(onSelectSlide).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Comment by A: Legacy one; Categories: Design" }));
+    expect(onSelectComment).toHaveBeenLastCalledWith("c6");
+    expect(onSelectSlide).not.toHaveBeenCalled();
+
+    const heading = within(screen.getByRole("region", { name: "Slide 1" })).getByRole("button", { name: "Slide 1" });
+    expect(heading.className).toContain("focus-visible:ring-brand-800");
+    expect(heading.className).toContain("cursor-pointer");
+    await userEvent.click(heading);
+    expect(onSelectSlide).toHaveBeenLastCalledWith(0);
+    // Read only: only slide headings and comment selection buttons exist.
+    const panel = screen.getByRole("button", { name: "Pin 1, comment by Admin Ana: Spatial one; Categories: Design" }).closest<HTMLElement>("div")!;
+    expect(within(panel).queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /\b(Reply|Resolve|Delete|Edit|Remove)\b/i })).toBeNull();
+  });
+
+  it("highlights the selected comment item without a redundant li aria-current, and focuses only on a new focus signal", async () => {
+    renderList({ selectedCommentId: "c4" });
+    const selected = screen.getByRole("button", { name: "Pin 1, comment by A: Second slide pin; Categories: Design" });
+    expect(selected.getAttribute("aria-pressed")).toBe("true");
+    const li = selected.closest("li")!;
+    expect(li.getAttribute("aria-current")).toBeNull();
+    expect(li.className).toContain("border-brand-700");
+    expect(li.className).toContain("ring-brand-700");
+    expect(document.activeElement).not.toBe(selected); // manual reopen of Comments must not steal focus
+
+    cleanup();
+    const onFocusHandled = vi.fn();
+    renderList({ selectedCommentId: "c4", focusCommentSignal: 1, handledFocusSignal: 0, onFocusHandled });
+    const focused = screen.getByRole("button", { name: "Pin 1, comment by A: Second slide pin; Categories: Design" });
+    expect(document.activeElement).toBe(focused);
+    await waitFor(() => expect(onFocusHandled).toHaveBeenCalledWith(1));
+
+    cleanup();
+    renderList({ selectedCommentId: "c4", focusCommentSignal: 1, handledFocusSignal: 1 });
+    expect(document.activeElement).not.toBe(screen.getByRole("button", { name: "Pin 1, comment by A: Second slide pin; Categories: Design" }));
+  });
+
+  it("keeps removed and legacy comments selectable even when no slide navigation callback is supplied", async () => {
+    const onSelectSlide = vi.fn();
+    render(<StudioComments feedback={feedback} slideIds={["sa", "sb"]} slideSizes={sizes} activeSlide={0} onSelectSlide={onSelectSlide} onRetry={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "Comment by A: Plain note; Categories: Text / data" }));
+    expect(onSelectSlide).toHaveBeenLastCalledWith(0);
+    await userEvent.click(screen.getByRole("button", { name: "Comment by A: Removed one; Categories: Design" }));
+    expect(onSelectSlide).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Reopen in Studio from the revision page: the Comments tab (the Admin's feedback, read only, per slide) and Finish Editing
 // (save + attach, then back to the revision page; never a submit). The engine, the stage and the panels are stand-ins.
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -64,9 +65,16 @@ import { InstanceEditor } from "./InstanceEditor";
 import type { CanvasEngine } from "./useCanvasBootstrap";
 
 class ExportError extends Error {}
+const STAGE_VIEW = { scale: 1, x: 10, y: 20 };
+function FakeStage({ onViewChange }: { onViewChange?: (view: typeof STAGE_VIEW) => void }) {
+  useEffect(() => {
+    onViewChange?.(STAGE_VIEW);
+  }, [onViewChange]);
+  return <span data-testid="stage" />;
+}
 const doc: CanvasDocument = { schemaVersion: 1, width: 100, height: 100, background: { color: "#fff" }, nodes: [] };
 const engine = {
-  CanvasStage: () => <span data-testid="stage" />,
+  CanvasStage: FakeStage,
   applyOverrides: (d: CanvasDocument) => d,
   nodeById: () => undefined,
   sameOverrides: () => true,
@@ -97,12 +105,36 @@ const instance = {
 } as unknown as React.ComponentProps<typeof InstanceEditor>["instance"];
 
 const REVISION = "/jobs/p1/revision";
-const comment = (id: string, position: number, body: string, categories: string[]) => ({ id, targetId: `t${position}`, position, body, categories, authorName: "Admin Ana", createdAt: "" });
+const comment = (id: string, position: number, body: string, categories: string[], patch: Record<string, unknown> = {}) => ({
+  id, targetId: `t${position}`, position, body, categories, authorName: "Admin Ana", createdAt: "", ...patch,
+});
 // The API's public targets: the verified Canvas slide of each position when the submission was made (slide 1 was `sa`, slide 2 `sb`).
-const targets = [
-  { id: "t1", position: 1, slideId: "sa" },
-  { id: "t2", position: 2, slideId: "sb" },
-];
+const target = (id: string, position: number, slideId: string | null, patch: Record<string, unknown> = {}) => ({
+  id, position, kind: "image", mediaUrl: `/u/${position}.png`, posterUrl: null, width: 100, height: 100, slideId, ...patch,
+});
+const targets = [target("t1", 1, "sa"), target("t2", 2, "sb")];
+const pin = (id: string, position: number, body: string, anchorX: number | null, anchorY: number | null, patch: Record<string, unknown> = {}) =>
+  comment(id, position, body, ["design"], { anchorX, anchorY, ...patch });
+const spatialReview = () => ({
+  submission: { note: null },
+  targets: [
+    target("t1", 1, "sa"),
+    target("t2", 2, "sb"),
+    target("t3", 2, "gone"),
+    target("t4", 1, "sa", { width: 200, height: 100 }),
+  ],
+  comments: [
+    pin("p1", 1, "Pin one", 0.25, 0.6),
+    pin("p2", 1, "Pin two", 0.75, 0.3),
+    pin("ovA", 1, "Overlap A", 0.5, 0.5),
+    pin("ovB", 1, "Overlap B", 0.5, 0.5),
+    pin("plain", 1, "Plain one", null, null),
+    pin("pB", 2, "Slide two pin", 0.4, 0.5),
+    pin("removed", 2, "Removed pin", 0.5, 0.5, { targetId: "t3" }),
+    pin("mismatch", 1, "Mismatch pin", 0.5, 0.5, { targetId: "t4" }),
+    pin("legacy", 3, "Legacy pin", 0.5, 0.5, { targetId: "missing" }),
+  ],
+});
 const job = (extra: Record<string, unknown> = {}) => ({ id: "p1", status: "draft", approvalStatus: "rejected", content: "{}", targets: [], submissions: [{ id: "s2", status: "changes_requested" }, { id: "s1", status: "changes_requested" }], ...extra });
 
 function open(search: string, backHref?: string, slideIds = ["sa", "sb"]) {
@@ -118,6 +150,7 @@ const expectNoCommentsTab = async () => {
   await new Promise((r) => setTimeout(r, 50)); // let the feedback settle
   expect(screen.queryByRole("tab", { name: "Comments" })).toBeNull();
   expect(screen.getAllByRole("tab")).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: /Hide Comments|Show Comments/ })).toBeNull();
 };
 
 beforeEach(() => {
@@ -205,7 +238,7 @@ describe("Comments tab", () => {
     const removed = screen.getByRole("region", { name: "Slide 2 (removed)" });
     expect(within(removed).getByText("Both wrong")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Slide 2" })).toBeNull(); // the new slide 2 got none of it
-    expect(within(removed).queryByRole("button")).toBeNull();
+    expect(within(removed).queryByRole("button", { name: /^Slide/ })).toBeNull(); // no navigation heading; the comment item itself is a selection button
 
     await userEvent.click(screen.getByRole("button", { name: "go 2" }));
     expect(group(1).getAttribute("aria-current")).toBeNull();
@@ -226,7 +259,7 @@ describe("Comments tab", () => {
     async function expectReadOnlyLegacy() {
       for (const n of [1, 2, 5]) {
         const g = legacy(n);
-        expect(within(g).queryByRole("button")).toBeNull();
+        expect(within(g).queryByRole("button", { name: /^Slide/ })).toBeNull(); // no navigation heading
         expect(g.getAttribute("aria-current")).toBeNull();
       }
       expect(screen.queryByRole("region", { name: /\(removed\)/ })).toBeNull(); // not called removed
@@ -302,8 +335,15 @@ describe("Comments tab", () => {
     expect(h.review).toHaveBeenCalledWith("p1", "s2");
     const panel = group(1).closest<HTMLElement>("[role=tabpanel]")!;
     expect(within(panel).queryByRole("textbox")).toBeNull();
-    // the only buttons are the slide headings: no reply, send, edit or delete
-    expect(within(panel).getAllByRole("button").map((b) => b.textContent)).toEqual(["Slide 1", "Slide 2"]);
+    // Only slide headings and read-only comment selection buttons: no reply, send, edit or delete.
+    expect(within(panel).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
+      "Slide 1",
+      "Comment by Admin Ana: Title typo; Categories: Text / data",
+      "Comment by Admin Ana: Logo too small; Categories: Design",
+      "Slide 2",
+      "Comment by Admin Ana: Both wrong; Categories: Text / data, Design",
+    ]);
+    expect(within(panel).queryByRole("button", { name: /Reply|Resolve|Delete|Edit|Remove/i })).toBeNull();
   });
 
   it("is hidden when there is only a general note, only suggestions, or no comments at all", async () => {
@@ -397,6 +437,287 @@ describe("Comments tab", () => {
     expect(h.fetchJob).not.toHaveBeenCalled();
     expect(h.review).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /Finish Editing/ })).toBeNull();
+  });
+
+  describe("spatial pin overlays and Hide / Show Comments", () => {
+    const overlayPin = (label: string) => screen.getByRole("button", { name: label });
+    const waitOverlay = () => screen.findByRole("button", { name: /Pin 1 of 4 on Slide 1/ });
+    const suffix = "; Categories: Design";
+    const sidebarName = (name: string) => `${name}${suffix}`;
+    const openComments = async () => {
+      await userEvent.click(await commentsTab());
+      await screen.findByRole("button", { name: sidebarName("Pin 1, comment by Admin Ana: Pin one") });
+    };
+
+    it("renders mapped pins on the active slide with host-pixel coordinates, and keeps every comment readable", async () => {
+      h.review.mockResolvedValue(spatialReview());
+      openRevision();
+      const p1 = await waitOverlay();
+      const pins = screen.getAllByRole("button", { name: /^Pin \d+ of 4 on Slide 1/ });
+      expect(pins).toHaveLength(4);
+      expect(pins.map((p) => p.getAttribute("aria-label"))).toEqual([
+        "Pin 1 of 4 on Slide 1, Admin Ana: Pin one",
+        "Pin 2 of 4 on Slide 1, Admin Ana: Pin two",
+        "Pin 3 of 4 on Slide 1, Admin Ana: Overlap A",
+        "Pin 4 of 4 on Slide 1, Admin Ana: Overlap B",
+      ]);
+      expect(p1.tagName).toBe("BUTTON");
+      expect(p1.className).toContain("size-10");
+      expect(p1.className).toContain("focus-visible:ring-neutral-950");
+      expect(p1.getAttribute("aria-pressed")).toBe("false");
+      expect((p1 as HTMLElement).style.getPropertyValue("--pin-x")).toBe("35px");
+      expect((p1 as HTMLElement).style.getPropertyValue("--pin-y")).toBe("80px");
+      const p2 = screen.getByRole("button", { name: "Pin 2 of 4 on Slide 1, Admin Ana: Pin two" });
+      expect((p2 as HTMLElement).style.getPropertyValue("--pin-x")).toBe("85px");
+      expect((p2 as HTMLElement).style.getPropertyValue("--pin-y")).toBe("50px");
+
+      await openComments();
+      expect(screen.getByRole("button", { name: sidebarName("Comment by Admin Ana: Plain one") })).toBeTruthy();
+      const mismatch = screen.getByRole("button", { name: "Comment by Admin Ana: Mismatch pin; Mapping unavailable: slide size changed; Categories: Design" });
+      expect(within(mismatch).queryByText(/Pin /)).toBeNull();
+      expect(within(mismatch).getByText("Mapping unavailable: slide size changed")).toBeTruthy();
+      await waitFor(() => expect(screen.getByRole("region", { name: "Slide 2 (removed)" })).toBeTruthy());
+      expect(within(screen.getByRole("region", { name: "Slide 2 (removed)" })).getByText("Removed pin")).toBeTruthy();
+      expect(within(screen.getByRole("region", { name: "Slide 3 (legacy mapping unavailable)" })).getByText("Legacy pin")).toBeTruthy();
+    });
+
+    it("selects synchronously both ways: pin click opens/focuses the Comments panel, list click navigates and highlights its pin", async () => {
+      h.review.mockResolvedValue(spatialReview());
+      openRevision();
+      await waitOverlay();
+      expect(screen.getByRole("tab", { name: "Comments" }).getAttribute("aria-selected")).toBe("false");
+
+      await userEvent.click(screen.getByRole("button", { name: "Pin 2 of 4 on Slide 1, Admin Ana: Pin two" }));
+      const sidebarP2 = await screen.findByRole("button", { name: sidebarName("Pin 2, comment by Admin Ana: Pin two") });
+      expect(screen.getByRole("tab", { name: "Comments" }).getAttribute("aria-selected")).toBe("true");
+      await waitFor(() => expect(document.activeElement).toBe(sidebarP2));
+      expect(sidebarP2.getAttribute("aria-pressed")).toBe("true");
+      expect(sidebarP2.closest("li")!.getAttribute("aria-current")).toBeNull();
+      expect(sidebarP2.closest("li")!.className).toContain("border-brand-700");
+      expect(screen.queryByRole("dialog")).toBeNull(); // desktop default (matchMedia false) never opens the narrow sheet
+      expect(overlayPin("Pin 2 of 4 on Slide 1, Admin Ana: Pin two").getAttribute("aria-pressed")).toBe("true");
+      expect(overlayPin("Pin 1 of 4 on Slide 1, Admin Ana: Pin one").getAttribute("aria-pressed")).toBe("false");
+
+      // Reopening Comments manually later must not steal focus back to the previously selected comment.
+      await userEvent.click(screen.getByRole("tab", { name: "Properties" }));
+      await userEvent.click(screen.getByRole("tab", { name: "Comments" }));
+      expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Comments" }));
+
+      const sidebarB = screen.getByRole("button", { name: sidebarName("Pin 1, comment by Admin Ana: Slide two pin") });
+      await userEvent.click(sidebarB);
+      expect(screen.getByRole("region", { name: "Slide 2" }).getAttribute("aria-current")).toBe("true");
+      const slide2Pin = await screen.findByRole("button", { name: "Pin 1 of 1 on Slide 2, Admin Ana: Slide two pin" });
+      expect(slide2Pin.getAttribute("aria-pressed")).toBe("true");
+      expect((slide2Pin as HTMLElement).style.getPropertyValue("--pin-x")).toBe("50px");
+      expect((slide2Pin as HTMLElement).style.getPropertyValue("--pin-y")).toBe("70px");
+      expect(screen.queryByRole("button", { name: /on Slide 1,/ })).toBeNull();
+
+      await userEvent.click(screen.getByRole("button", { name: sidebarName("Pin 1, comment by Admin Ana: Pin one") }));
+      expect(screen.getByRole("region", { name: "Slide 1" }).getAttribute("aria-current")).toBe("true");
+      expect((await screen.findByRole("button", { name: "Pin 1 of 4 on Slide 1, Admin Ana: Pin one" })).getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("overlapping pins stay distinct and selectable from the list, and selection persists across slide switches", async () => {
+      h.review.mockResolvedValue(spatialReview());
+      openRevision();
+      await waitOverlay();
+      await openComments();
+      const overlayA = screen.getByRole("button", { name: "Pin 3 of 4 on Slide 1, Admin Ana: Overlap A" });
+      const overlayB = screen.getByRole("button", { name: "Pin 4 of 4 on Slide 1, Admin Ana: Overlap B" });
+      expect((overlayA as HTMLElement).style.getPropertyValue("--pin-x")).toBe((overlayB as HTMLElement).style.getPropertyValue("--pin-x"));
+      expect((overlayA as HTMLElement).style.getPropertyValue("--pin-y")).toBe((overlayB as HTMLElement).style.getPropertyValue("--pin-y"));
+      overlayA.focus();
+      expect(document.activeElement).toBe(overlayA);
+      overlayB.focus();
+      expect(document.activeElement).toBe(overlayB);
+
+      await userEvent.click(screen.getByRole("button", { name: sidebarName("Pin 3, comment by Admin Ana: Overlap A") }));
+      expect(overlayA.getAttribute("aria-pressed")).toBe("true");
+      expect(overlayA.className).toContain("z-30");
+      expect(overlayB.getAttribute("aria-pressed")).toBe("false");
+      await userEvent.click(screen.getByRole("button", { name: sidebarName("Pin 4, comment by Admin Ana: Overlap B") }));
+      expect(overlayB.getAttribute("aria-pressed")).toBe("true");
+      expect(overlayB.className).toContain("z-30");
+      expect(overlayA.getAttribute("aria-pressed")).toBe("false");
+
+      // Selection context survives changing slides without picking another comment, and returns with the pin selected.
+      await userEvent.click(screen.getByRole("button", { name: sidebarName("Pin 1, comment by Admin Ana: Pin one") }));
+      await userEvent.click(screen.getByRole("button", { name: "go 2" }));
+      const slide2Pin = await screen.findByRole("button", { name: "Pin 1 of 1 on Slide 2, Admin Ana: Slide two pin" });
+      expect(slide2Pin.getAttribute("aria-pressed")).toBe("false");
+      expect(screen.getByRole("button", { name: sidebarName("Pin 1, comment by Admin Ana: Pin one") }).getAttribute("aria-pressed")).toBe("true");
+      await userEvent.click(screen.getByRole("button", { name: "go 1" }));
+      expect((await screen.findByRole("button", { name: "Pin 1 of 4 on Slide 1, Admin Ana: Pin one" })).getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("removed and legacy comments select without navigating or placing a pin; mismatch comments do not place pins", async () => {
+      h.review.mockResolvedValue(spatialReview());
+      openRevision();
+      await waitOverlay();
+      await openComments();
+
+      await userEvent.click(screen.getByRole("button", { name: sidebarName("Comment by Admin Ana: Removed pin") }));
+      expect(screen.getByRole("button", { name: sidebarName("Comment by Admin Ana: Removed pin") }).getAttribute("aria-pressed")).toBe("true");
+      expect(screen.getByRole("region", { name: "Slide 1" }).getAttribute("aria-current")).toBe("true");
+      expect(screen.queryByRole("button", { name: /Removed pin/ })?.getAttribute("aria-pressed")).toBe("true");
+      expect(screen.getByRole("button", { name: "Pin 1 of 4 on Slide 1, Admin Ana: Pin one" }).getAttribute("aria-pressed")).toBe("false");
+
+      await userEvent.click(screen.getByRole("button", { name: sidebarName("Comment by Admin Ana: Legacy pin") }));
+      expect(screen.getByRole("button", { name: sidebarName("Comment by Admin Ana: Legacy pin") }).getAttribute("aria-pressed")).toBe("true");
+      expect(screen.getByRole("region", { name: "Slide 1" }).getAttribute("aria-current")).toBe("true");
+
+      await userEvent.click(screen.getByRole("button", { name: "go 2" }));
+      expect(screen.getByRole("region", { name: "Slide 2" }).getAttribute("aria-current")).toBe("true");
+      await userEvent.click(screen.getByRole("button", { name: "Comment by Admin Ana: Mismatch pin; Mapping unavailable: slide size changed; Categories: Design" }));
+      expect(screen.getByRole("region", { name: "Slide 1" }).getAttribute("aria-current")).toBe("true");
+      const overlayButtons = [...document.querySelectorAll("[data-studio-spatial-overlay] button")];
+      expect(overlayButtons.some((b) => b.getAttribute("aria-label")?.includes("Mismatch pin"))).toBe(false);
+      expect(overlayButtons).toHaveLength(4);
+    });
+
+    it("Hide / Show Comments removes only the overlay and keeps the sidebar and navigation working while hidden", async () => {
+      h.review.mockResolvedValue(spatialReview());
+      openRevision();
+      await waitOverlay();
+      await openComments();
+
+      const hide = screen.getByRole("button", { name: "Hide Comments" });
+      expect(hide.getAttribute("aria-pressed")).toBeNull();
+      expect(hide.className).toContain("focus-visible:ring-neutral-950");
+      expect(within(hide).getByText("Hide Comments").className).toContain("max-sm:sr-only");
+      await userEvent.click(hide);
+      const show = screen.getByRole("button", { name: "Show Comments" });
+      expect(show.getAttribute("aria-pressed")).toBeNull();
+      expect(document.querySelector("[data-studio-spatial-overlay]")).toBeNull();
+      expect(screen.getByRole("tab", { name: "Comments" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: sidebarName("Pin 1, comment by Admin Ana: Pin one") })).toBeTruthy();
+
+      // Selecting a comment while hidden still navigates/selects, and the overlay stays hidden.
+      const sidebarB = screen.getByRole("button", { name: sidebarName("Pin 1, comment by Admin Ana: Slide two pin") });
+      await userEvent.click(sidebarB);
+      expect(screen.getByRole("region", { name: "Slide 2" }).getAttribute("aria-current")).toBe("true");
+      expect(sidebarB.getAttribute("aria-pressed")).toBe("true");
+      expect(document.querySelector("[data-studio-spatial-overlay]")).toBeNull();
+
+      await userEvent.click(show);
+      expect(screen.getByRole("button", { name: "Hide Comments" })).toBeTruthy();
+      const slide2Pin = await screen.findByRole("button", { name: "Pin 1 of 1 on Slide 2, Admin Ana: Slide two pin" });
+      expect(slide2Pin.getAttribute("aria-pressed")).toBe("true");
+
+      // Hidden state survives slide switches; Show restores the pins for the active slide.
+      await userEvent.click(screen.getByRole("button", { name: "Hide Comments" }));
+      await userEvent.click(screen.getByRole("button", { name: "go 1" }));
+      expect(document.querySelector("[data-studio-spatial-overlay]")).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Show Comments" }));
+      expect(screen.getAllByRole("button", { name: /^Pin \d+ of 4 on Slide 1/ })).toHaveLength(4);
+    });
+
+    it("keeps the Hide/Show control, pins and Comments tab away when there are only suggestions or a note", async () => {
+      h.review.mockResolvedValue({ submission: { note: null, generalNote: "A note", textSuggestions: { title: "New title" } }, targets, comments: [] });
+      openRevision();
+      await expectNoCommentsTab();
+      expect(screen.queryByRole("button", { name: /Hide Comments|Show Comments/ })).toBeNull();
+      expect(document.querySelector("[data-studio-spatial-overlay]")).toBeNull();
+    });
+
+    it("keeps the Comments tab/list but hides Hide/Show when only non-spatial comments exist", async () => {
+      h.review.mockResolvedValue({ submission: { note: null }, targets, comments: [comment("c1", 1, "Plain only", ["design"])] });
+      openRevision();
+      await userEvent.click(await commentsTab());
+      await screen.findByRole("button", { name: "Comment by Admin Ana: Plain only; Categories: Design" });
+      expect(screen.queryByRole("button", { name: /Hide Comments|Show Comments/ })).toBeNull();
+      expect(document.querySelector("[data-studio-spatial-overlay]")).toBeNull();
+    });
+
+    it("hides Hide/Show when spatial comments exist but none can be placed on a current slide", async () => {
+      h.review.mockResolvedValue({
+        submission: { note: null },
+        targets: [target("t4", 1, "sa", { width: 200, height: 100 }), target("t3", 2, "gone")],
+        comments: [
+          pin("mismatch", 1, "Mismatch only", 0.5, 0.5, { targetId: "t4" }),
+          pin("removed", 2, "Removed only", 0.5, 0.5, { targetId: "t3" }),
+          pin("legacy", 3, "Legacy only", 0.5, 0.5, { targetId: "missing" }),
+        ],
+      });
+      openRevision();
+      await userEvent.click(await commentsTab());
+      await screen.findByRole("button", { name: "Comment by Admin Ana: Mismatch only; Mapping unavailable: slide size changed; Categories: Design" });
+      expect(screen.queryByRole("button", { name: /Hide Comments|Show Comments/ })).toBeNull();
+      expect(document.querySelector("[data-studio-spatial-overlay]")).toBeNull();
+    });
+
+    it("keeps Hide/Show across slides when only a non-active slide has a mappable pin", async () => {
+      h.review.mockResolvedValue({
+        submission: { note: null },
+        targets: [target("t1", 1, "sa"), target("t2", 2, "sb")],
+        comments: [pin("plain", 1, "Plain one", null, null), pin("pB", 2, "Slide two pin", 0.4, 0.5)],
+      });
+      openRevision();
+      const hide = await screen.findByRole("button", { name: "Hide Comments" });
+      expect(hide).toBeTruthy();
+      expect(document.querySelector("[data-studio-spatial-overlay]")).toBeNull(); // active slide 1 has no eligible pin
+      await userEvent.click(await commentsTab());
+      expect(await screen.findByRole("button", { name: sidebarName("Comment by Admin Ana: Plain one") })).toBeTruthy();
+
+      await userEvent.click(screen.getByRole("button", { name: "go 2" }));
+      const slide2Pin = await screen.findByRole("button", { name: "Pin 1 of 1 on Slide 2, Admin Ana: Slide two pin" });
+      expect(slide2Pin.getAttribute("aria-pressed")).toBe("false");
+      expect(screen.getByRole("button", { name: "Hide Comments" })).toBeTruthy();
+
+      await userEvent.click(screen.getByRole("button", { name: "Hide Comments" }));
+      expect(screen.getByRole("button", { name: "Show Comments" })).toBeTruthy();
+      expect(document.querySelector("[data-studio-spatial-overlay]")).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "go 1" }));
+      expect(screen.getByRole("button", { name: "Show Comments" })).toBeTruthy();
+      expect(document.querySelector("[data-studio-spatial-overlay]")).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "go 2" }));
+      expect(screen.getByRole("button", { name: "Show Comments" })).toBeTruthy();
+      expect(document.querySelector("[data-studio-spatial-overlay]")).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Show Comments" }));
+      expect((await screen.findByRole("button", { name: "Pin 1 of 1 on Slide 2, Admin Ana: Slide two pin" })).getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("opens the narrow right sheet on pin click and focuses the selected comment inside it", async () => {
+      const media = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+        matches: query.includes("max-width"), media: query, onchange: null,
+        addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+      }) as MediaQueryList);
+      try {
+        h.review.mockResolvedValue(spatialReview());
+        openRevision();
+        await waitOverlay();
+        expect(screen.getByRole("button", { name: "Properties, assistant and comments" })).toBeTruthy();
+        expect(screen.queryByRole("dialog")).toBeNull();
+        await userEvent.click(screen.getByRole("button", { name: "Pin 2 of 4 on Slide 1, Admin Ana: Pin two" }));
+        const dialog = await screen.findByRole("dialog", { name: "Properties, assistant and comments" });
+        expect(within(dialog).getByRole("tab", { name: "Comments" }).getAttribute("aria-selected")).toBe("true");
+        const item = within(dialog).getByRole("button", { name: sidebarName("Pin 2, comment by Admin Ana: Pin two") });
+        expect(item.getAttribute("aria-pressed")).toBe("true");
+        await waitFor(() => expect(document.activeElement).toBe(item));
+      } finally {
+        media.mockRestore();
+      }
+    });
+
+    it("pin, list and toggle interactions send no network writes or extra comment fetches", async () => {
+      h.review.mockResolvedValue(spatialReview());
+      openRevision();
+      await waitOverlay();
+      await openComments();
+      const jobs = h.fetchJob.mock.calls.length;
+      const reviews = h.review.mock.calls.length;
+      await userEvent.click(screen.getByRole("button", { name: "Pin 2 of 4 on Slide 1, Admin Ana: Pin two" }));
+      await userEvent.click(screen.getByRole("button", { name: sidebarName("Pin 3, comment by Admin Ana: Overlap A") }));
+      await userEvent.click(screen.getByRole("button", { name: "Hide Comments" }));
+      await userEvent.click(screen.getByRole("button", { name: "Show Comments" }));
+      expect(h.fetchJob.mock.calls.length).toBe(jobs);
+      expect(h.review.mock.calls.length).toBe(reviews);
+      expect(h.attach).not.toHaveBeenCalled();
+      expect(h.upload).not.toHaveBeenCalled();
+      expect(h.submit).not.toHaveBeenCalled();
+      expect(h.push).not.toHaveBeenCalled();
+      expect(h.toast.error).not.toHaveBeenCalled();
+    });
   });
 });
 

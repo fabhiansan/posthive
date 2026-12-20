@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import type { CanvasDocument, CanvasNode, CanvasStageHandle, ExportOptions, History, NodePatch, OverrideEntry } from "posthive-canvas";
-import { CheckIcon, DownloadIcon, SaveIcon } from "lucide-react";
+import type { CanvasDocument, CanvasNode, CanvasStageHandle, CanvasStageView, ExportOptions, History, NodePatch, OverrideEntry } from "posthive-canvas";
+import { CheckIcon, DownloadIcon, EyeIcon, EyeOffIcon, SaveIcon } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/Toast";
@@ -43,6 +43,8 @@ import { needsBanner, SaveBanner, SaveStatus } from "./SaveStatus";
 import { SlideNavigator } from "./SlideNavigator";
 import { SlideRasterizer, type RasterHandle } from "./SlideRasterizer";
 import { hasDesignComments, StudioComments, useStudioFeedback } from "./StudioComments";
+import { StudioCommentPins } from "./StudioCommentPins";
+import { hasMappablePins } from "./studioSpatial";
 import { slideBases, composeSlides } from "./composeSlides";
 import { Toolbar } from "./Toolbar";
 import { useAutosave } from "./useAutosave";
@@ -77,6 +79,13 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   const [selection, setSelection] = useState<string | null>(null);
   const [images, setImages] = useState<ReadonlyMap<string, HTMLImageElement>>(() => instance.images);
   const [zoom, setZoom] = useState(1);
+  const [stageView, setStageView] = useState<CanvasStageView | null>(null);
+  const [panel, setPanel] = useState("properties");
+  const [selectedCommentId, setSelectedCommentId] = useState<string | null>(null);
+  const [commentFocusSignal, setCommentFocusSignal] = useState(0);
+  const [handledCommentFocusSignal, setHandledCommentFocusSignal] = useState(0);
+  const [openRightPanelSignal, setOpenRightPanelSignal] = useState(0);
+  const [commentsHidden, setCommentsHidden] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [savingExport, setSavingExport] = useState(false);
@@ -104,6 +113,8 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   // The composed document of every slide: the stage, the thumbnails and the export all read these.
   const slideDocs = useMemo(() => composeSlides(instance, deck, applyOverrides), [instance, deck, applyOverrides]);
   const effective = slideDocs[at] ?? base;
+  const slideIds = useMemo(() => slideIdsOf(deck, slideBasesOf.map((b) => b.id)), [deck, slideBasesOf]);
+  const slideSizes = useMemo(() => slideDocs.map((d) => ({ width: d.width, height: d.height })), [slideDocs]);
   const selectable = useMemo(() => new Set(manifest.fields.map((f) => f.nodeId)), [manifest]);
   /** Everything the person may move on the stage: the layers of its own and the revision's open ones. A protected layer is in neither set. */
   const movable = useMemo(() => new Set([...added.map((n) => n.id), ...manifest.fields.map((f) => f.nodeId)]), [added, manifest]);
@@ -326,6 +337,34 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   const selectSlide = (index: number) => {
     setActive(index);
     setSelection(null);
+  };
+
+  // Stable: CanvasStage reports its live view from a layout effect; identical values keep the previous state object.
+  const onViewChange = useCallback((next: CanvasStageView) => {
+    setStageView((prev) => (prev && prev.scale === next.scale && prev.x === next.x && prev.y === next.y ? prev : next));
+  }, []);
+
+  const hasComments = Boolean(postId) && hasDesignComments(feedback);
+  const feedbackComments = feedback.state === "ready" ? feedback.comments : [];
+  const pinsAvailable = hasComments && hasMappablePins(feedbackComments, slideIds, slideSizes);
+
+  /** A pin click selects its comment, opens the Comments panel (or narrow sheet) and brings the comment into view. */
+  const selectCommentFromPin = (commentId: string) => {
+    setSelectedCommentId(commentId);
+    setPanel("comments");
+    setCommentFocusSignal((n) => n + 1);
+    setOpenRightPanelSignal((n) => n + 1);
+  };
+
+  /** A list click selects the comment and, when its slide still exists, navigates to it by verified slide id. */
+  const selectCommentFromList = (commentId: string) => {
+    setSelectedCommentId(commentId);
+    const comment = feedback.state === "ready" ? feedback.comments.find((c) => c.id === commentId) : undefined;
+    const index = comment && comment.slideId !== null ? slideIds.indexOf(comment.slideId) : -1;
+    if (index >= 0 && index !== at) {
+      setActive(index);
+      setSelection(null);
+    }
   };
 
   // ── Drawing the slides for Save and Export ────────────────────────────────
@@ -563,7 +602,26 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
         banner={needsBanner(autosave.info.state) ? <SaveBanner state={autosave.info.state} message={autosave.info.message} onReload={autosave.reload} onRetry={autosave.retry} /> : undefined}
         onBeforeLeave={beforeLeave}
         propertiesSignal={textSignal}
-        comments={postId && hasDesignComments(feedback) ? <StudioComments feedback={feedback} slideIds={slideIdsOf(deck, slideBasesOf.map((b) => b.id))} activeSlide={at} onSelectSlide={selectSlide} onRetry={retryFeedback} /> : undefined}
+        panel={panel}
+        onPanelChange={setPanel}
+        openRightPanelSignal={openRightPanelSignal}
+        comments={
+          hasComments ? (
+            <StudioComments
+              feedback={feedback}
+              slideIds={slideIds}
+              slideSizes={slideSizes}
+              activeSlide={at}
+              onSelectSlide={selectSlide}
+              onRetry={retryFeedback}
+              selectedCommentId={selectedCommentId}
+              onSelectComment={selectCommentFromList}
+              focusCommentSignal={commentFocusSignal}
+              handledFocusSignal={handledCommentFocusSignal}
+              onFocusHandled={setHandledCommentFocusSignal}
+            />
+          ) : undefined
+        }
         toolbar={
           <Toolbar
             canUndo={canUndo(history)}
@@ -586,6 +644,18 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
         actions={
           <>
             <span className="hidden type-body-r-xs text-muted xl:inline">Based on revision {instance.baseRevision.number}</span>
+            {pinsAvailable && (
+              <Button
+                variant="secondary"
+                size="sm"
+                title={commentsHidden ? "Show comment pins on the slide" : "Hide comment pins on the slide"}
+                onClick={() => setCommentsHidden((hidden) => !hidden)}
+                className="focus-visible:ring-2 focus-visible:ring-neutral-950 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+              >
+                {commentsHidden ? <EyeIcon /> : <EyeOffIcon />}
+                <span className="max-sm:sr-only">{commentsHidden ? "Show Comments" : "Hide Comments"}</span>
+              </Button>
+            )}
             {finishHref && (
               <Button
                 size="sm"
@@ -659,8 +729,20 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
                 setTextSignal((n) => n + 1);
               }}
               onZoomChange={setZoom}
+              onViewChange={onViewChange}
               className="absolute inset-0 touch-none overflow-hidden outline-none data-[panning]:cursor-grab"
             />
+            {hasComments && !commentsHidden && (
+              <StudioCommentPins
+                comments={feedbackComments}
+                slideId={slideIds[at] ?? null}
+                doc={effective}
+                slideNumber={at + 1}
+                view={stageView}
+                selectedCommentId={selectedCommentId}
+                onSelect={selectCommentFromPin}
+              />
+            )}
           </div>
           {deck.format === "carousel" && (
             <SlideNavigator engine={engine} slides={slideDocs} active={at} images={images} max={MAX_SLIDES} onSelect={selectSlide} onAdd={addSlide} />

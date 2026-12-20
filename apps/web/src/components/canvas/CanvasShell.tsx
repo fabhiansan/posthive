@@ -37,6 +37,11 @@ interface CanvasShellProps {
   properties: React.ReactNode;
   /** The Comments tab beside Assistant (the Admin's feedback on a post); no tab when left out. */
   comments?: React.ReactNode;
+  /** Controlled right-panel tab (optional: the shell owns the state when omitted). */
+  panel?: string;
+  onPanelChange?(value: string): void;
+  /** Increment to open the narrow-screen right sheet (ignored on desktop and where matchMedia is unavailable). */
+  openRightPanelSignal?: number;
   /** Changes whenever the Properties tab should come forward (a double-click on text). */
   propertiesSignal?: number;
   /** A bar under the editor row (save status and the main actions). */
@@ -72,33 +77,42 @@ function NameField({ value, maxLength, onCommit, fill = false }: { value: string
   );
 }
 
-/**
- * The standalone Canvas layout: no dashboard sidebar. Layers and the right panel sit beside the
- * editor on large screens and open as sheets below that.
- */
-export function CanvasShell({ title, onRename, nameMaxLength, status, banner, onBeforeLeave, backHref = "/canvas", backLabel = "Back to canvas", toolbar, actions, layers, properties, comments, propertiesSignal = 0, footer, children }: CanvasShellProps) {
-  const router = useRouter();
-  const [tab, setTab] = useState("properties");
-  useEffect(() => {
-    if (propertiesSignal > 0) setTab("properties");
-  }, [propertiesSignal]);
+/** Scroll the hidden-scrollbar tab row just enough to show `tabEl`, with 8px of padding. */
+function revealTab(row: HTMLElement, tabEl: HTMLElement) {
+  const rowBox = row.getBoundingClientRect();
+  const box = tabEl.getBoundingClientRect();
+  const pad = 8;
+  if (box.left < rowBox.left + pad) row.scrollLeft += box.left - rowBox.left - pad;
+  else if (box.right > rowBox.right - pad) row.scrollLeft += box.right - rowBox.right + pad;
+}
 
-  // The right panel is rendered twice (beside the editor, and inside the narrow-screen sheet), both from one tab state.
-  const rightPanel = (
-    <Tabs value={tab === "comments" && !comments ? "properties" : tab} onValueChange={setTab} className="h-full min-h-0 w-full min-w-0 gap-0 overflow-hidden">
+function RightPanelContent({ tab, onTabChange, comments, properties }: { tab: string; onTabChange(value: string): void; comments?: React.ReactNode; properties: React.ReactNode }) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  // Focus already reveals its tab; remember it so the active-tab effect below does not scroll twice for automatic activation.
+  const focusRevealed = useRef<HTMLElement | null>(null);
+  const shown = tab === "comments" && !comments ? "properties" : tab;
+  // Programmatic selection (a pin opening Comments) must reveal the active tab too, not only keyboard focus.
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!row) return;
+    const active = row.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
+    const alreadyRevealedByFocus = active !== null && focusRevealed.current === active;
+    focusRevealed.current = null;
+    if (active && !alreadyRevealedByFocus) revealTab(row, active);
+  }, [shown, Boolean(comments)]);
+  return (
+    <Tabs value={shown} onValueChange={onTabChange} className="h-full min-h-0 w-full min-w-0 gap-0 overflow-hidden">
       {/* Only the tab row scrolls sideways when the three tabs do not fit; the panel itself never does. */}
-      {/* The scrollbar is hidden, so a focused tab (arrow keys, click, script) scrolls this row just enough to show itself. */}
+      {/* The scrollbar is hidden, so a focused or active tab scrolls this row just enough to show itself. */}
       <div
+        ref={rowRef}
         data-testid="right-panel-tabs"
         className="w-full min-w-0 shrink-0 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         onFocus={(e) => {
-          const tab = (e.target as HTMLElement).closest<HTMLElement>("[role=tab]");
-          if (!tab) return;
-          const row = e.currentTarget.getBoundingClientRect();
-          const box = tab.getBoundingClientRect();
-          const pad = 8;
-          if (box.left < row.left + pad) e.currentTarget.scrollLeft += box.left - row.left - pad;
-          else if (box.right > row.right - pad) e.currentTarget.scrollLeft += box.right - row.right + pad;
+          const tabEl = (e.target as HTMLElement).closest<HTMLElement>("[role=tab]");
+          if (!tabEl) return;
+          revealTab(e.currentTarget, tabEl);
+          focusRevealed.current = tabEl;
         }}
       >
         <TabsList variant="line" className="w-max min-w-full px-2">
@@ -130,6 +144,36 @@ export function CanvasShell({ title, onRename, nameMaxLength, status, banner, on
       )}
     </Tabs>
   );
+}
+
+/**
+ * The standalone Canvas layout: no dashboard sidebar. Layers and the right panel sit beside the
+ * editor on large screens and open as sheets below that.
+ */
+export function CanvasShell({ title, onRename, nameMaxLength, status, banner, onBeforeLeave, backHref = "/canvas", backLabel = "Back to canvas", toolbar, actions, layers, properties, comments, panel, onPanelChange, openRightPanelSignal = 0, propertiesSignal = 0, footer, children }: CanvasShellProps) {
+  const router = useRouter();
+  const [innerTab, setInnerTab] = useState("properties");
+  const [rightOpen, setRightOpen] = useState(false);
+  const tab = panel ?? innerTab;
+  const setTab = (next: string) => {
+    if (panel === undefined) setInnerTab(next);
+    onPanelChange?.(next);
+  };
+  useEffect(() => {
+    if (propertiesSignal <= 0) return;
+    if (panel === undefined) setInnerTab("properties");
+    onPanelChange?.("properties");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new signal brings Properties forward
+  }, [propertiesSignal]);
+  useEffect(() => {
+    if (openRightPanelSignal <= 0) return;
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    if (window.matchMedia("(max-width: 1023px)").matches) setRightOpen(true);
+  }, [openRightPanelSignal]);
+
+  // The right panel is rendered twice (beside the editor, and inside the narrow-screen sheet), both from one tab state.
+  const rightPanel = <RightPanelContent tab={tab} onTabChange={setTab} comments={comments} properties={properties} />;
+  const rightPanelTitle = comments ? "Properties, assistant and comments" : "Properties and assistant";
 
   return (
     <div className="theme-dashboard flex h-dvh flex-col bg-background">
@@ -171,14 +215,14 @@ export function CanvasShell({ title, onRename, nameMaxLength, status, banner, on
               {layers}
             </SheetContent>
           </Sheet>
-          <Sheet>
+          <Sheet open={rightOpen} onOpenChange={setRightOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Properties and assistant" className="lg:hidden">
+              <Button variant="ghost" size="icon-sm" aria-label={rightPanelTitle} title={rightPanelTitle} className="lg:hidden">
                 <PanelRightIcon />
               </Button>
             </SheetTrigger>
             <SheetContent side="right" className="gap-0 p-0">
-              <SheetTitle className="sr-only">Properties and assistant</SheetTitle>
+              <SheetTitle className="sr-only">{rightPanelTitle}</SheetTitle>
               {rightPanel}
             </SheetContent>
           </Sheet>

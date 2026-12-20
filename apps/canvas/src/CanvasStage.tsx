@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type Konva from "konva";
 import type { KonvaEventObject } from "konva/lib/Node";
 import { Ellipse, Group as KonvaGroup, Image as KonvaImage, Layer, Path, Rect, Stage, Text, Transformer } from "react-konva";
@@ -42,6 +42,13 @@ export interface CanvasStageHandle {
   exportImage(options: ExportOptions): Promise<Blob>;
 }
 
+/** The Stage transform: the artboard origin at (x, y) and its scale, all in the host's CSS pixels. */
+export interface CanvasStageView {
+  scale: number;
+  x: number;
+  y: number;
+}
+
 export interface CanvasStageProps {
   doc: CanvasDocument;
   /**
@@ -73,6 +80,8 @@ export interface CanvasStageProps {
   onDocumentChange?(next: CanvasDocument): void;
   onEditText?(id: string): void;
   onZoomChange?(scale: number): void;
+  /** The full live view (fit, resize, zoom, pan): overlays map normalized artboard coordinates through it. */
+  onViewChange?(view: CanvasStageView): void;
   /** Styles the host element, which fills the space the editor may use. It shows data-panning while Space is held. */
   className?: string;
   /** Space + drag pans (default). A decorative preview sets false so it never swallows the page's Space key. */
@@ -123,7 +132,7 @@ function clipPath2D(c: ClipShape): [Path2D, CanvasFillRule] {
 
 const isTextField = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-export function CanvasStage({ doc, mode = "designer", selectable, movable, selectedId, images, fonts, loadFonts, onSelect, onChange, onDocumentChange, onEditText, onZoomChange, className, panWithSpace = true, ref }: CanvasStageProps) {
+export function CanvasStage({ doc, mode = "designer", selectable, movable, selectedId, images, fonts, loadFonts, onSelect, onChange, onDocumentChange, onEditText, onZoomChange, onViewChange, className, panWithSpace = true, ref }: CanvasStageProps) {
   const host = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const shadowLayer = useRef<Konva.Layer>(null);
@@ -214,6 +223,12 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
 
   useEffect(() => onZoomChange?.(view.scale), [view.scale, onZoomChange]);
 
+  // Layout effect so a host overlay is placed before paint; `size` is a dependency because the fit view moves with it.
+  useLayoutEffect(() => {
+    if (size.width === 0 || size.height === 0) return;
+    onViewChange?.({ scale: view.scale, x: view.x, y: view.y });
+  }, [onViewChange, view.scale, view.x, view.y, size.width, size.height]);
+
   const byId = new Map(doc.nodes.map((n) => [n.id, n]));
   const invisible = new Set(doc.nodes.filter((n) => !n.visible).map((n) => n.id));
   // A node under ANY invisible ancestor group is not drawn (the SVG preview already cascades); a broken or cyclic
@@ -279,10 +294,19 @@ export function CanvasStage({ doc, mode = "designer", selectable, movable, selec
   // hook is refreshed the moment the Stage mounts (it renders only once the host has a size).
   useEffect(() => {
     if (process.env.NODE_ENV === "production" || typeof window === "undefined") return;
-    if (stageRef.current && transformer.current) window.__liltCanvas = { stage: stageRef.current, transformer: transformer.current };
-    else delete window.__liltCanvas;
+    const current = stageRef.current;
+    const tr = transformer.current;
+    const area = (stage: Konva.Stage | null | undefined) => {
+      const rect = stage?.container?.()?.parentElement?.getBoundingClientRect?.();
+      return (rect?.width ?? 0) * (rect?.height ?? 0);
+    };
+    const hook = window.__liltCanvas;
+    if (current && tr && (!hook?.stage || area(current) >= area(hook.stage))) window.__liltCanvas = { stage: current, transformer: tr };
+    else if (!current || !tr) {
+      if (hook?.stage === current) delete window.__liltCanvas;
+    }
     return () => {
-      delete window.__liltCanvas;
+      if (window.__liltCanvas?.stage === current) delete window.__liltCanvas;
     };
   }, [selected, groupSel, doc, images, size]);
 
