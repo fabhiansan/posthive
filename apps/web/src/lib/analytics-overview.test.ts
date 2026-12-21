@@ -80,6 +80,11 @@ describe("the banner", () => {
     expect(items[0]).toEqual({ platform: "instagram", tone: "bad", text: "Instagram · reconnect needed", action: "reconnect" });
     expect(items[1]).toEqual({ platform: "linkedin", tone: "off", text: "LinkedIn not connected", action: "connect" });
   });
+
+  it("a personal LinkedIn profile is connected but has no statistics: a warning that asks for a Company Page, not 'not connected'", () => {
+    const items = bannerItems([ok, { platform: "linkedin", status: "personal", daysLeft: null, accounts: 0 }]);
+    expect(items[1]).toEqual({ platform: "linkedin", tone: "warn", text: "LinkedIn · personal profile, stats need a Company Page", action: "page" });
+  });
 });
 
 describe("the chart rows", () => {

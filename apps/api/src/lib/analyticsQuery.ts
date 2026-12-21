@@ -34,14 +34,16 @@ export function parseQuestion(query: { month?: string; platform?: string }, now:
 
 /**
  * What the adapter says about an account: can its statistics be read (a LinkedIn Company Page can, a personal profile cannot), and when
- * must the person reconnect it. An account whose credentials do not open is not readable and is never a crash.
+ * must the person reconnect it. `personal` is the adapter's own "no" (a personal profile: connected, but it has no statistics), so the banner
+ * can say so; an account whose credentials do not open is not readable, not `personal`, and never a crash.
  */
-export function inspectAccount(account: Pick<Account, "platform" | "credentials">): { canRead: boolean; reconnectBy: Date | null } {
+export function inspectAccount(account: Pick<Account, "platform" | "credentials">): { canRead: boolean; personal: boolean; reconnectBy: Date | null } {
   const adapter = adapters.find((a) => a.name === account.platform);
   try {
-    return { canRead: adapter?.canReadAnalytics?.(account as Account) ?? true, reconnectBy: adapter?.reconnectBy?.(account as Account) ?? null };
+    const canRead = adapter?.canReadAnalytics?.(account as Account) ?? true;
+    return { canRead, personal: !canRead, reconnectBy: adapter?.reconnectBy?.(account as Account) ?? null };
   } catch {
-    return { canRead: false, reconnectBy: null };
+    return { canRead: false, personal: false, reconnectBy: null };
   }
 }
 

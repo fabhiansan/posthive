@@ -297,6 +297,16 @@ describe("the sync banner", () => {
     expect(within(banner).getByRole("link", { name: "Connect LinkedIn" }).getAttribute("href")).toBe("/settings?tab=platform");
   });
 
+  it("a personal LinkedIn profile is named as such, with Connect a Company Page to the Platform tab of Settings", async () => {
+    ok(overview({ sync: { lastSyncedAt: null, platforms: [{ platform: "instagram", status: "connected", daysLeft: null, accounts: 1 }, { platform: "linkedin", status: "personal", daysLeft: null, accounts: 0 }] } }));
+    render(<AnalyticsPage />);
+    const banner = await screen.findByRole("region", { name: "Data sync" });
+    expect(banner.textContent).toContain("LinkedIn · personal profile, stats need a Company Page");
+    expect(banner.textContent).not.toContain("not connected");
+    expect(within(banner).getAllByRole("link")).toHaveLength(1);
+    expect(within(banner).getByRole("link", { name: "Connect a Company Page" }).getAttribute("href")).toBe("/settings?tab=platform");
+  });
+
   it("when every platform is connected and healthy there is no banner at all: it only appears when an account needs the person", async () => {
     ok(overview({ sync: { lastSyncedAt: "2026-12-15T19:00:00Z", platforms: [{ platform: "instagram", status: "connected", daysLeft: null, accounts: 1 }, { platform: "linkedin", status: "connected", daysLeft: null, accounts: 1 }] } }));
     render(<AnalyticsPage />);
@@ -309,8 +319,9 @@ describe("the sync banner", () => {
     ["not_connected", "LinkedIn not connected"],
     ["reconnect", "LinkedIn · reconnect needed"],
     ["expiring", "LinkedIn · access expires in 3 days"],
+    ["personal", "LinkedIn · personal profile, stats need a Company Page"],
   ] as const)("one platform that is %s brings the banner back, with the connected one beside it", async (status, text) => {
-    ok(overview({ sync: { lastSyncedAt: "2026-12-15T19:00:00Z", platforms: [{ platform: "instagram", status: "connected", daysLeft: null, accounts: 1 }, { platform: "linkedin", status, daysLeft: 3, accounts: status === "not_connected" ? 0 : 1 }] } }));
+    ok(overview({ sync: { lastSyncedAt: "2026-12-15T19:00:00Z", platforms: [{ platform: "instagram", status: "connected", daysLeft: null, accounts: 1 }, { platform: "linkedin", status, daysLeft: 3, accounts: status === "not_connected" || status === "personal" ? 0 : 1 }] } }));
     render(<AnalyticsPage />);
     const banner = await screen.findByRole("region", { name: "Data sync" });
     expect(banner.textContent).toContain(text);

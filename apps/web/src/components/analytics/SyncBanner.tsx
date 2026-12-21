@@ -21,8 +21,8 @@ type Props = {
 
 /**
  * "Last synced …  ● Instagram connected  ● LinkedIn · access expires in 6 days   [Reconnect LinkedIn]": where the numbers come from and whether
- * they still flow. Shown only while an account needs the person (not connected, expiring, reconnect); when every platform is healthy there is
- * nothing to say, so nothing is drawn.
+ * they still flow. Shown only while an account needs the person (not connected, a personal LinkedIn profile, expiring, reconnect); when every
+ * platform is healthy there is nothing to say, so nothing is drawn.
  */
 export function SyncBanner({ lastSyncedAt, platforms, canManage }: Props) {
   const items = bannerItems(platforms);
@@ -50,7 +50,7 @@ export function SyncBanner({ lastSyncedAt, platforms, canManage }: Props) {
               </Button>
             ) : (
               <Button key={item.platform} asChild variant="secondary" size="sm">
-                <Link href="/settings?tab=platform">Connect {PLATFORM_NAME[item.platform]}</Link>
+                <Link href="/settings?tab=platform">{item.action === "page" ? "Connect a Company Page" : `Connect ${PLATFORM_NAME[item.platform]}`}</Link>
               </Button>
             ),
           )}

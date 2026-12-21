@@ -53,6 +53,8 @@ export interface BannerAccount {
   expiresAt: Date | null;
   /** false for a personal LinkedIn profile: it has no statistics to read. */
   canRead: boolean;
+  /** A personal LinkedIn profile (connected, no statistics), told apart from an account whose credentials do not open. */
+  personal: boolean;
 }
 
 export interface OverviewInput {
@@ -236,7 +238,8 @@ export function splitTopBottom(ranked: RankedContent[]): { top: RankedContent[];
 
 // ── The banner ──────────────────────────────────────────────────────────────
 
-export type ConnectionStatus = "connected" | "expiring" | "reconnect" | "not_connected";
+/** `personal`: no account of the platform can be read, but a personal LinkedIn profile is connected (it needs a Company Page). */
+export type ConnectionStatus = "connected" | "expiring" | "reconnect" | "not_connected" | "personal";
 export interface BannerPlatform {
   platform: AnalyticsPlatform;
   status: ConnectionStatus;
@@ -244,7 +247,7 @@ export interface BannerPlatform {
   accounts: number;
 }
 const EXPIRY_WARN_MS = 7 * 86_400_000;
-const RANK: Record<ConnectionStatus, number> = { not_connected: 0, connected: 1, expiring: 2, reconnect: 3 };
+const RANK: Record<Exclude<ConnectionStatus, "personal">, number> = { not_connected: 0, connected: 1, expiring: 2, reconnect: 3 };
 
 /**
  * Where each platform stands. The worst account decides. Instagram's token is renewed by the refresh cron, so it is only a problem once it
@@ -253,11 +256,12 @@ const RANK: Record<ConnectionStatus, number> = { not_connected: 0, connected: 1,
 export function accountBanner(accounts: BannerAccount[], now: Date): BannerPlatform[] {
   return PLATFORM_ORDER.map((platform) => {
     const own = accounts.filter((a) => a.platform === platform && a.canRead);
-    let status: ConnectionStatus = own.length ? "connected" : "not_connected";
+    if (!own.length && accounts.some((a) => a.platform === platform && a.personal)) return { platform, status: "personal" as const, daysLeft: null, accounts: 0 };
+    let status: Exclude<ConnectionStatus, "personal"> = own.length ? "connected" : "not_connected";
     let daysLeft: number | null = null;
     for (const a of own) {
       const left = a.expiresAt ? a.expiresAt.getTime() - now.getTime() : null;
-      const next: ConnectionStatus = left !== null && left <= 0 ? "reconnect" : platform === "linkedin" && left !== null && left < EXPIRY_WARN_MS ? "expiring" : "connected";
+      const next: Exclude<ConnectionStatus, "personal"> = left !== null && left <= 0 ? "reconnect" : platform === "linkedin" && left !== null && left < EXPIRY_WARN_MS ? "expiring" : "connected";
       if (RANK[next] > RANK[status]) status = next;
       if (next === "expiring") daysLeft = Math.min(daysLeft ?? Infinity, Math.ceil((left as number) / 86_400_000));
     }

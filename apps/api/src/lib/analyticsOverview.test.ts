@@ -304,7 +304,7 @@ describe("the chart", () => {
 
 describe("the sync banner", () => {
   const day = 86_400_000;
-  const acct = (platform: "instagram" | "linkedin", expiresAt: Date | null, canRead = true) => ({ platform, expiresAt, canRead });
+  const acct = (platform: "instagram" | "linkedin", expiresAt: Date | null, canRead = true, personal = false) => ({ platform, expiresAt, canRead, personal });
 
   it("connected, expiring within a week (with the days left), needing a reconnect, or not connected at all", () => {
     expect(accountBanner([acct("instagram", new Date(NOW.getTime() + 40 * day))], NOW).find((p) => p.platform === "instagram")).toMatchObject({ status: "connected", daysLeft: null });
@@ -316,8 +316,16 @@ describe("the sync banner", () => {
   it("the worst account decides, and a personal LinkedIn profile does not count as a Page", () => {
     const rows = accountBanner([acct("linkedin", new Date(NOW.getTime() + 90 * day)), acct("linkedin", new Date(NOW.getTime() - 1))], NOW);
     expect(rows.find((p) => p.platform === "linkedin")).toMatchObject({ status: "reconnect", accounts: 2 });
-    const profileOnly = accountBanner([acct("linkedin", null, false)], NOW);
-    expect(profileOnly.find((p) => p.platform === "linkedin")).toMatchObject({ status: "not_connected", accounts: 0 });
+    const broken = accountBanner([acct("linkedin", null, false)], NOW);
+    expect(broken.find((p) => p.platform === "linkedin")).toMatchObject({ status: "not_connected", accounts: 0 });
+  });
+
+  it("a workspace whose only LinkedIn is a personal profile is told so, not 'not connected'; a Page next to it wins", () => {
+    const profileOnly = accountBanner([acct("linkedin", null, false, true)], NOW);
+    expect(profileOnly.find((p) => p.platform === "linkedin")).toMatchObject({ status: "personal", daysLeft: null, accounts: 0 });
+    const withPage = accountBanner([acct("linkedin", null, false, true), acct("linkedin", null)], NOW);
+    expect(withPage.find((p) => p.platform === "linkedin")).toMatchObject({ status: "connected", accounts: 1 });
+    expect(accountBanner([acct("linkedin", null, false, true)], NOW).find((p) => p.platform === "instagram")?.status).toBe("not_connected");
   });
 
   it("a token that runs out exactly now needs a reconnect; Instagram is only a problem once it ran out (its cron renews it), LinkedIn a week before", () => {
