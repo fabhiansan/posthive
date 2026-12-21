@@ -13,8 +13,14 @@ describe("nav config", () => {
   it("has the groups and rows of the design, in order", () => {
     expect(NAV_GROUPS.map((g) => g.label)).toEqual(["Overview", "Content workspace", "Assets"]);
     expect(NAV_GROUPS.flatMap((g) => g.items.map((i) => i.label))).toEqual([
-      "Dashboard", "Import Plan Quartal", "Content list", "My task", "Analytics", "Templates", "Media library",
+      "Dashboard", "Import Plan Quartal", "Content list", "My task", "Analytics", "AI Assistant", "Templates", "Media library",
     ]);
+  });
+
+  it("AI Assistant sits directly below Analytics, in the Content workspace group", () => {
+    const items = NAV_GROUPS.find((g) => g.label === "Content workspace")!.items;
+    const at = items.findIndex((i) => i.label === "Analytics");
+    expect(items[at + 1]).toMatchObject({ label: "AI Assistant", href: "/assistant" });
   });
 
   it("every row has a label and an icon, and no two rows share a label", () => {
@@ -37,6 +43,29 @@ describe("nav config", () => {
   it("billing is the workspace group: the accounts, groups and team are tabs of Workspace Settings", () => {
     expect(MANAGE_GROUP.label).toBe("Workspace");
     expect(MANAGE_GROUP.items.map((i) => i.label)).toEqual(["Billing"]);
+  });
+});
+
+describe("AI Assistant access", () => {
+  const hrefs = (role: string, approvalRequired?: boolean) => navGroupsFor(role, { approvalRequired }).flatMap((g) => g.items).map((i) => i.href);
+
+  it("owner, admin and Marketing see it, with approval on or off (the approvers view only in Team Mode)", () => {
+    for (const r of ["owner", "admin", "member"]) {
+      expect(hrefs(r, true), r).toContain("/assistant");
+      expect(hrefs(r, false), r).toContain("/assistant");
+    }
+  });
+
+  it("a designer, and an unknown role, never see it and the guard refuses the page", () => {
+    for (const r of ["designer", "nobody"]) {
+      expect(hrefs(r), r).not.toContain("/assistant");
+      expect(canAccessPage("/assistant", r), r).toBe(false);
+    }
+  });
+
+  it("lights up on its own page only", () => {
+    expect(isActiveHref("/assistant", "/assistant")).toBe(true);
+    expect(isActiveHref("/assistant", "/analytics")).toBe(false);
   });
 });
 
@@ -135,7 +164,7 @@ describe("navGroupsFor / footerItemsFor", () => {
   });
 
   it("a member also gets import, analytics and the settings, but not the admin pages", () => {
-    expect(hrefsOf("member")).toEqual(["/dashboard", "/jobs/plans", "/jobs", "/tasks", "/analytics", "/templates", "/settings"]);
+    expect(hrefsOf("member")).toEqual(["/dashboard", "/jobs/plans", "/jobs", "/tasks", "/analytics", "/assistant", "/templates", "/settings"]);
     for (const p of ["/library", "/integrations", "/groups", "/team", "/billing"]) expect(hrefsOf("member"), p).not.toContain(p);
   });
 

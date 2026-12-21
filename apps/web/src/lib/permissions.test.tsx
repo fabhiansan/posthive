@@ -98,6 +98,8 @@ describe("page access", () => {
     // Plan Quartal, the imported plans, is the same people's page
     expect(open("/jobs/plans")).toEqual(["owner", "admin", "member"]);
     expect(open("/analytics")).toEqual(["owner", "admin", "member"]);
+    // AI Assistant: designers are turned away; the owner/admin view-only rule is the API's canManage, not a page rule
+    expect(open("/assistant")).toEqual(["owner", "admin", "member"]);
   });
 
   it("the dashboard, the calendar and the template library open for everyone", () => {

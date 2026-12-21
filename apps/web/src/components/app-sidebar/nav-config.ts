@@ -1,4 +1,5 @@
 import {
+  Bot,
   ChartColumn,
   CircleHelp,
   CreditCard,
@@ -41,6 +42,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: "Content list", href: "/jobs", icon: List },
       { label: "My task", href: "/tasks", icon: ListChecks },
       { label: "Analytics", href: "/analytics", icon: ChartColumn },
+      { label: "AI Assistant", href: "/assistant", icon: Bot },
     ],
   },
   {

@@ -111,6 +111,8 @@ const PAGE_ACCESS: Record<string, readonly AppRole[]> = {
   // Plan Quartal, the imported plans: Marketing's page, and the admins' when they write (approval off)
   "/jobs/plans": ["owner", "admin", "member"],
   "/analytics": ["owner", "admin", "member"],
+  // Plan the Quarter with AI. Owner/admin always open it (view-only in Team Mode: the API's context says canManage, and WRITING_PAGES does not list it); designer never
+  "/assistant": ["owner", "admin", "member"],
   // Marketing opens Workspace Settings for the Platform and Account groups tabs; its Team tab is the admins' only (the page hides it)
   "/accounts": ["owner", "admin", "member"],
   "/groups": ["owner", "admin", "member"],

@@ -73,6 +73,10 @@ describe("AppSidebar: links by role", () => {
     for (const label of ["Dashboard", "Import Plan Quartal", "Content list", "Analytics", "Templates", "Add account", "Billing", "Setting & integration"]) {
       expect(labels().some((l) => l.startsWith(label)), label).toBe(true);
     }
+    // AI Assistant is the row directly below Analytics
+    const all = labels();
+    const analytics = all.findIndex((l) => l.startsWith("Analytics"));
+    expect(all[analytics + 1]).toMatch(/^AI Assistant/);
   });
 
   it("a member gets no billing; Add account only with access to all groups", () => {
