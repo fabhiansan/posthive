@@ -6,13 +6,13 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { PLATFORMS, PLATFORM_NAME, type PlatformFilter } from "@/lib/analytics-overview";
 import { PlatformDot } from "./PlatformDot";
 
-// The tabs the design draws. Overview and Posts exist; the others are shown so the page looks like the design, but cannot be opened.
-export type AnalyticsTab = "overview" | "posts";
-const OPEN: readonly string[] = ["overview", "posts"];
+// The tabs the design draws. Overview, Posts and Pillar & format exist; the others are shown so the page looks like the design, but cannot be opened.
+export type AnalyticsTab = "overview" | "posts" | "pillars";
+const OPEN: readonly string[] = ["overview", "posts", "pillars"];
 const TABS = [
   { value: "overview", label: "Overview" },
   { value: "posts", label: "Posts" },
-  { value: "pillar", label: "Pillar & format" },
+  { value: "pillars", label: "Pillar & format" },
   { value: "mirroring", label: "Mirroring" },
   { value: "audience", label: "Audience" },
 ] as const;
