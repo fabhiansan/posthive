@@ -70,7 +70,7 @@ export interface OverviewInput {
 
 // ── Months ──────────────────────────────────────────────────────────────────
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MAX_MONTHS = 36;
 
 /** "2026-12", or null when it is not a month the calendar covers. */
@@ -80,7 +80,7 @@ export function parseMonth(value: unknown): string | null {
   return year >= FIRST_YEAR && year <= LAST_YEAR ? value : null;
 }
 
-const labelOf = (key: string): string => `${MONTHS[Number(key.slice(5)) - 1]} ${key.slice(0, 4)}`;
+export const labelOf = (key: string): string => `${MONTHS[Number(key.slice(5)) - 1]} ${key.slice(0, 4)}`;
 const previousMonth = (key: string): string => {
   const [y, m] = key.split("-").map(Number) as [number, number];
   return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
@@ -161,8 +161,8 @@ export const text = (v: unknown): string => (typeof v === "string" ? v.trim() : 
 
 export const firstOut = (c: ContentRow): number => Math.min(...c.targets.map((t) => t.publishedAt.getTime()));
 
-/** The contents whose FIRST channel went out inside the window, narrowed to the platforms asked for. */
-export function contentsIn<T extends ContentRow>(rows: T[], win: Window, platforms: readonly AnalyticsPlatform[]): T[] {
+/** The contents whose FIRST channel went out inside the window (a month, or a longer period of the Pillar tab), narrowed to the platforms asked for. */
+export function contentsIn<T extends ContentRow>(rows: T[], win: Pick<Window, "from" | "to">, platforms: readonly AnalyticsPlatform[]): T[] {
   return rows
     .filter((c) => c.targets.length > 0 && firstOut(c) >= win.from.getTime() && firstOut(c) < win.to.getTime())
     .filter((c) => c.targets.some((t) => platforms.includes(t.platform)));

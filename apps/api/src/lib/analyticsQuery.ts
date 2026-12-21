@@ -9,6 +9,7 @@ export const PLATFORMS = ["instagram", "linkedin"] satisfies AnalyticsPlatform[]
 
 /**
  * A safety cap, not a page: a month holds tens of contents, and the page shows totals, so a workspace past this would show a cut month.
+ * The Pillar & format tab reads a whole year with it: it asks for one more than this to know the year was cut and answers `cap` (this number).
  * shortcut: contents of other months that have a channel in this one also count against it (they are dropped afterwards); a real month
  * never gets near it. Past a few thousand contents a month this needs the first channel's date in the query.
  */

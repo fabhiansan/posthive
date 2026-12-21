@@ -85,6 +85,7 @@ model Workspace {
   approvalRequired Boolean   @default(false) // NOT READ any more: approval follows the team (a member with role "member" = approval on, lib/auth/teamMode.ts). Kept for rollback.
 
   webhookUrl String? // outbound webhook fired on post publish
+  pillarTargets Json? // Analytics > Pillar & format: the share of posts wanted per pillar, {"Educational":35,...} adding up to 100; null = no target (lib/analyticsPillars.ts)
 
   // Per-workspace overrides — set by admin to give a specific workspace higher limits than their plan
 
