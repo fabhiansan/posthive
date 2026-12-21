@@ -154,6 +154,13 @@ describe("what is read", () => {
     expect((await get()).json().sync.platforms.find((p: { platform: string }) => p.platform === "instagram")).toMatchObject({ status: "reconnect" });
   });
 
+  it("a personal LinkedIn profile alone is 'personal' in the banner; an account that does not open stays 'not connected'", async () => {
+    h.accounts = [{ id: "li-me", platform: "linkedin", expiresAt: null, credentials: "profile" }];
+    expect((await get()).json().sync.platforms.find((p: { platform: string }) => p.platform === "linkedin")).toMatchObject({ status: "personal", accounts: 0 });
+    h.accounts = [{ id: "li-broken", platform: "linkedin", expiresAt: null, credentials: "broken" }];
+    expect((await get()).json().sync.platforms.find((p: { platform: string }) => p.platform === "linkedin")).toMatchObject({ status: "not_connected", accounts: 0 });
+  });
+
   it("only accounts whose numbers can be read are counted: a personal LinkedIn profile, an unreadable account and other platforms are left out of every query", async () => {
     h.accounts = [
       { id: "ig-1", platform: "instagram", expiresAt: null, credentials: "any" },

@@ -9,6 +9,8 @@ export const PLATFORMS = ["instagram", "linkedin"] satisfies AnalyticsPlatform[]
 
 /**
  * A safety cap, not a page: a month holds tens of contents, and the page shows totals, so a workspace past this would show a cut month.
+ * The Pillar & format and Mirroring tabs read up to a whole year with it: they ask for one more than this to know the period was cut and
+ * answer `cap` (this number).
  * shortcut: contents of other months that have a channel in this one also count against it (they are dropped afterwards); a real month
  * never gets near it. Past a few thousand contents a month this needs the first channel's date in the query.
  */
@@ -33,14 +35,16 @@ export function parseQuestion(query: { month?: string; platform?: string }, now:
 
 /**
  * What the adapter says about an account: can its statistics be read (a LinkedIn Company Page can, a personal profile cannot), and when
- * must the person reconnect it. An account whose credentials do not open is not readable and is never a crash.
+ * must the person reconnect it. `personal` is the adapter's own "no" (a personal profile: connected, but it has no statistics), so the banner
+ * can say so; an account whose credentials do not open is not readable, not `personal`, and never a crash.
  */
-export function inspectAccount(account: Pick<Account, "platform" | "credentials">): { canRead: boolean; reconnectBy: Date | null } {
+export function inspectAccount(account: Pick<Account, "platform" | "credentials">): { canRead: boolean; personal: boolean; reconnectBy: Date | null } {
   const adapter = adapters.find((a) => a.name === account.platform);
   try {
-    return { canRead: adapter?.canReadAnalytics?.(account as Account) ?? true, reconnectBy: adapter?.reconnectBy?.(account as Account) ?? null };
+    const canRead = adapter?.canReadAnalytics?.(account as Account) ?? true;
+    return { canRead, personal: !canRead, reconnectBy: adapter?.reconnectBy?.(account as Account) ?? null };
   } catch {
-    return { canRead: false, reconnectBy: null };
+    return { canRead: false, personal: false, reconnectBy: null };
   }
 }
 

@@ -47,12 +47,19 @@ describe("an account", () => {
     expect(inspectAccount({ platform: "linkedin", credentials: "me" }).canRead).toBe(false);
   });
 
+  it("a personal profile is told apart from an account that does not open: only the adapter's own no is 'personal'", () => {
+    expect(inspectAccount({ platform: "linkedin", credentials: "me" }).personal).toBe(true);
+    expect(inspectAccount({ platform: "linkedin", credentials: "page" }).personal).toBe(false);
+    expect(inspectAccount({ platform: "linkedin", credentials: "broken" }).personal).toBe(false);
+    expect(inspectAccount({ platform: "instagram", credentials: "any" }).personal).toBe(false);
+  });
+
   it("an account whose credentials do not open is not readable, and is not a crash", () => {
-    expect(inspectAccount({ platform: "linkedin", credentials: "broken" })).toEqual({ canRead: false, reconnectBy: null });
+    expect(inspectAccount({ platform: "linkedin", credentials: "broken" })).toEqual({ canRead: false, personal: false, reconnectBy: null });
   });
 
   it("a platform whose adapter says nothing about it is readable; the date to reconnect by is passed on", () => {
-    expect(inspectAccount({ platform: "instagram", credentials: "any" })).toEqual({ canRead: true, reconnectBy: null });
+    expect(inspectAccount({ platform: "instagram", credentials: "any" })).toEqual({ canRead: true, personal: false, reconnectBy: null });
     const by = new Date("2027-03-01T00:00:00Z");
     expect(inspectAccount({ platform: "linkedin", credentials: "page", refreshBy: by } as never).reconnectBy).toBe(by);
   });

@@ -53,6 +53,8 @@ export interface BannerAccount {
   expiresAt: Date | null;
   /** false for a personal LinkedIn profile: it has no statistics to read. */
   canRead: boolean;
+  /** A personal LinkedIn profile (connected, no statistics), told apart from an account whose credentials do not open. */
+  personal: boolean;
 }
 
 export interface OverviewInput {
@@ -70,7 +72,7 @@ export interface OverviewInput {
 
 // ── Months ──────────────────────────────────────────────────────────────────
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MAX_MONTHS = 36;
 
 /** "2026-12", or null when it is not a month the calendar covers. */
@@ -80,7 +82,7 @@ export function parseMonth(value: unknown): string | null {
   return year >= FIRST_YEAR && year <= LAST_YEAR ? value : null;
 }
 
-const labelOf = (key: string): string => `${MONTHS[Number(key.slice(5)) - 1]} ${key.slice(0, 4)}`;
+export const labelOf = (key: string): string => `${MONTHS[Number(key.slice(5)) - 1]} ${key.slice(0, 4)}`;
 const previousMonth = (key: string): string => {
   const [y, m] = key.split("-").map(Number) as [number, number];
   return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
@@ -161,8 +163,8 @@ export const text = (v: unknown): string => (typeof v === "string" ? v.trim() : 
 
 export const firstOut = (c: ContentRow): number => Math.min(...c.targets.map((t) => t.publishedAt.getTime()));
 
-/** The contents whose FIRST channel went out inside the window, narrowed to the platforms asked for. */
-export function contentsIn<T extends ContentRow>(rows: T[], win: Window, platforms: readonly AnalyticsPlatform[]): T[] {
+/** The contents whose FIRST channel went out inside the window (a month, or a longer period of the Pillar tab), narrowed to the platforms asked for. */
+export function contentsIn<T extends ContentRow>(rows: T[], win: Pick<Window, "from" | "to">, platforms: readonly AnalyticsPlatform[]): T[] {
   return rows
     .filter((c) => c.targets.length > 0 && firstOut(c) >= win.from.getTime() && firstOut(c) < win.to.getTime())
     .filter((c) => c.targets.some((t) => platforms.includes(t.platform)));
@@ -170,14 +172,15 @@ export function contentsIn<T extends ContentRow>(rows: T[], win: Window, platfor
 
 const targetsOf = (rows: ContentRow[], platform: AnalyticsPlatform): TargetRow[] => rows.flatMap((c) => c.targets.filter((t) => t.platform === platform));
 
-interface PlatformTotals {
+export interface PlatformTotals {
   views: number | null;
   engagement: number | null;
   rate: number | null;
   posts: number;
 }
 
-function totalsOf(rows: ContentRow[], platform: AnalyticsPlatform): PlatformTotals {
+/** One platform's numbers over some contents (the Mirroring tab asks it for one content at a time). */
+export function totalsOf(rows: ContentRow[], platform: AnalyticsPlatform): PlatformTotals {
   const withStats = targetsOf(rows, platform).filter((t): t is TargetRow & { stats: Stat } => t.stats !== null);
   const withReach = withStats.filter((t) => t.stats.reach !== null);
   const reach = sum(withStats.map((t) => t.stats.reach)); // a null reach adds nothing
@@ -236,7 +239,8 @@ export function splitTopBottom(ranked: RankedContent[]): { top: RankedContent[];
 
 // ── The banner ──────────────────────────────────────────────────────────────
 
-export type ConnectionStatus = "connected" | "expiring" | "reconnect" | "not_connected";
+/** `personal`: no account of the platform can be read, but a personal LinkedIn profile is connected (it needs a Company Page). */
+export type ConnectionStatus = "connected" | "expiring" | "reconnect" | "not_connected" | "personal";
 export interface BannerPlatform {
   platform: AnalyticsPlatform;
   status: ConnectionStatus;
@@ -244,7 +248,7 @@ export interface BannerPlatform {
   accounts: number;
 }
 const EXPIRY_WARN_MS = 7 * 86_400_000;
-const RANK: Record<ConnectionStatus, number> = { not_connected: 0, connected: 1, expiring: 2, reconnect: 3 };
+const RANK: Record<Exclude<ConnectionStatus, "personal">, number> = { not_connected: 0, connected: 1, expiring: 2, reconnect: 3 };
 
 /**
  * Where each platform stands. The worst account decides. Instagram's token is renewed by the refresh cron, so it is only a problem once it
@@ -253,11 +257,12 @@ const RANK: Record<ConnectionStatus, number> = { not_connected: 0, connected: 1,
 export function accountBanner(accounts: BannerAccount[], now: Date): BannerPlatform[] {
   return PLATFORM_ORDER.map((platform) => {
     const own = accounts.filter((a) => a.platform === platform && a.canRead);
-    let status: ConnectionStatus = own.length ? "connected" : "not_connected";
+    if (!own.length && accounts.some((a) => a.platform === platform && a.personal)) return { platform, status: "personal" as const, daysLeft: null, accounts: 0 };
+    let status: Exclude<ConnectionStatus, "personal"> = own.length ? "connected" : "not_connected";
     let daysLeft: number | null = null;
     for (const a of own) {
       const left = a.expiresAt ? a.expiresAt.getTime() - now.getTime() : null;
-      const next: ConnectionStatus = left !== null && left <= 0 ? "reconnect" : platform === "linkedin" && left !== null && left < EXPIRY_WARN_MS ? "expiring" : "connected";
+      const next: Exclude<ConnectionStatus, "personal"> = left !== null && left <= 0 ? "reconnect" : platform === "linkedin" && left !== null && left < EXPIRY_WARN_MS ? "expiring" : "connected";
       if (RANK[next] > RANK[status]) status = next;
       if (next === "expiring") daysLeft = Math.min(daysLeft ?? Infinity, Math.ceil((left as number) / 86_400_000));
     }

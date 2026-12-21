@@ -19,9 +19,14 @@ type Props = {
   canManage: boolean;
 };
 
-/** "Last synced …  ● Instagram connected  ● LinkedIn · access expires in 6 days   [Reconnect LinkedIn]": where the numbers come from and whether they still flow. */
+/**
+ * "Last synced …  ● Instagram connected  ● LinkedIn · access expires in 6 days   [Reconnect LinkedIn]": where the numbers come from and whether
+ * they still flow. Shown only while an account needs the person (not connected, a personal LinkedIn profile, expiring, reconnect); when every
+ * platform is healthy there is nothing to say, so nothing is drawn.
+ */
 export function SyncBanner({ lastSyncedAt, platforms, canManage }: Props) {
   const items = bannerItems(platforms);
+  if (items.every((item) => item.tone === "ok")) return null;
   return (
     <section aria-label="Data sync" className="flex flex-col gap-3 rounded-2xl border border-brand-200 bg-brand-50 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
       <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
@@ -45,7 +50,7 @@ export function SyncBanner({ lastSyncedAt, platforms, canManage }: Props) {
               </Button>
             ) : (
               <Button key={item.platform} asChild variant="secondary" size="sm">
-                <Link href="/settings?tab=platform">Connect {PLATFORM_NAME[item.platform]}</Link>
+                <Link href="/settings?tab=platform">{item.action === "page" ? "Connect a Company Page" : `Connect ${PLATFORM_NAME[item.platform]}`}</Link>
               </Button>
             ),
           )}

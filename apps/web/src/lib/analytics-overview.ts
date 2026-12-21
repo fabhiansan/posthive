@@ -28,7 +28,8 @@ export interface OverviewContent {
   engagement: number;
   views: number;
 }
-export type ConnectionStatus = "connected" | "expiring" | "reconnect" | "not_connected";
+/** `personal`: only a personal LinkedIn profile is connected; it has no statistics, so the numbers need a Company Page. */
+export type ConnectionStatus = "connected" | "expiring" | "reconnect" | "not_connected" | "personal";
 export interface BannerPlatform {
   platform: AnalyticsPlatform;
   status: ConnectionStatus;
@@ -116,8 +117,8 @@ export interface BannerItem {
   platform: AnalyticsPlatform;
   tone: "ok" | "warn" | "bad" | "off";
   text: string;
-  /** What the person can do about it: the OAuth trip again, or the first connection. */
-  action: "reconnect" | "connect" | null;
+  /** What the person can do about it: the OAuth trip again, the first connection, or a Company Page next to a personal profile. */
+  action: "reconnect" | "connect" | "page" | null;
 }
 
 export function bannerItems(platforms: BannerPlatform[]): BannerItem[] {
@@ -131,6 +132,7 @@ export function bannerItems(platforms: BannerPlatform[]): BannerItem[] {
       const n = p.daysLeft ?? 0;
       items.push({ platform, tone: "warn", text: `${name} · access expires in ${n} ${n === 1 ? "day" : "days"}`, action: "reconnect" });
     } else if (p.status === "reconnect") items.push({ platform, tone: "bad", text: `${name} · reconnect needed`, action: "reconnect" });
+    else if (p.status === "personal") items.push({ platform, tone: "warn", text: `${name} · personal profile, stats need a Company Page`, action: "page" });
     else items.push({ platform, tone: "off", text: `${name} not connected`, action: "connect" });
   }
   return items;

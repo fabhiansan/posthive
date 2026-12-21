@@ -20,7 +20,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : "Something wen
  * a new answer is on its way the last one stays (the page dims it), so it does not flash empty on every click; if the new question
  * fails, it goes.
  */
-export function useAnalytics<T>(tab: "overview" | "posts", month: string | null, platform: PlatformFilter): AnalyticsState<T> {
+export function useAnalytics<T>(tab: "overview" | "posts" | "pillars", month: string | null, platform: PlatformFilter): AnalyticsState<T> {
   // the tab each answer belongs to: an answer of another tab is never handed to this one (the two have different shapes)
   const [answer, setAnswer] = useState<{ tab: string; data: T } | null>(null);
   const [loading, setLoading] = useState(true);

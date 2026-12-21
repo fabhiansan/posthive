@@ -32,7 +32,7 @@ export async function analyticsOverviewRoutes(app: FastifyInstance): Promise<voi
     // Credentials are read only to ask the adapter "can this account be read, and when must it be reconnected"; they never go in the answer.
     const accounts = await prisma.account.findMany({ where: accountFilter, select: { id: true, platform: true, expiresAt: true, credentials: true } });
     const inspected = accounts.map((a) => inspectAccount(a));
-    const banner: BannerAccount[] = accounts.map((a, i) => ({ platform: a.platform as AnalyticsPlatform, expiresAt: inspected[i]!.reconnectBy ?? a.expiresAt, canRead: inspected[i]!.canRead }));
+    const banner: BannerAccount[] = accounts.map((a, i) => ({ platform: a.platform as AnalyticsPlatform, expiresAt: inspected[i]!.reconnectBy ?? a.expiresAt, canRead: inspected[i]!.canRead, personal: inspected[i]!.personal }));
     const published = publishedTarget(accounts.filter((_, i) => inspected[i]!.canRead).map((a) => a.id));
 
     const [jobs, daily, first, lastDaily, lastPost] = await Promise.all([
