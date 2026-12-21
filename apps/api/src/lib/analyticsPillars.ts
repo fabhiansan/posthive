@@ -38,13 +38,15 @@ export type PillarQuestion =
 
 const rangeOf = (fromKey: string, toKey: string) => ({ from: wibStart(monthOf(`${fromKey}-01`).start), to: wibStart(monthOf(`${toKey}-01`).end) });
 
-/** Year to date: 1 January of this year (WIB) to the end of this month. In January it is just that month. */
-function ytdOf(now: Date): Period {
-  const thisMonth = wibKey(now).slice(0, 7);
-  const year = thisMonth.slice(0, 4);
-  const label = thisMonth.endsWith("-01") ? labelOf(thisMonth) : `Jan–${MONTHS[Number(thisMonth.slice(5)) - 1]} ${year}`;
-  return { key: "ytd", label, ...rangeOf(`${year}-01`, thisMonth) };
+/** 1 January of the month's year (WIB) to the end of that month, "Jan–Nov 2026"; in January it is just that month. */
+export function yearTo(month: string): Omit<Period, "key"> {
+  const year = month.slice(0, 4);
+  const label = month.endsWith("-01") ? labelOf(month) : `Jan–${MONTHS[Number(month.slice(5)) - 1]} ${year}`;
+  return { label, ...rangeOf(`${year}-01`, month) };
 }
+
+/** Year to date: 1 January of this year (WIB) to the end of this month. */
+const ytdOf = (now: Date): Period => ({ key: "ytd", ...yearTo(wibKey(now).slice(0, 7)) });
 
 /**
  * `?month=` is nothing or "ytd" (year to date), a year ("2025"; this year is year to date) or a month ("2026-11"), and
@@ -196,7 +198,7 @@ function averagesOf(rows: Measured[]): Averages {
 
 const byName = (a: string | null, b: string | null): number => (a ?? "").localeCompare(b ?? "");
 
-function groupBy<T, K>(rows: T[], key: (row: T) => K): Array<[K, T[]]> {
+export function groupBy<T, K>(rows: T[], key: (row: T) => K): Array<[K, T[]]> {
   const groups = new Map<K, T[]>();
   for (const row of rows) {
     const k = key(row);

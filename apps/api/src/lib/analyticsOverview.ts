@@ -172,14 +172,15 @@ export function contentsIn<T extends ContentRow>(rows: T[], win: Pick<Window, "f
 
 const targetsOf = (rows: ContentRow[], platform: AnalyticsPlatform): TargetRow[] => rows.flatMap((c) => c.targets.filter((t) => t.platform === platform));
 
-interface PlatformTotals {
+export interface PlatformTotals {
   views: number | null;
   engagement: number | null;
   rate: number | null;
   posts: number;
 }
 
-function totalsOf(rows: ContentRow[], platform: AnalyticsPlatform): PlatformTotals {
+/** One platform's numbers over some contents (the Mirroring tab asks it for one content at a time). */
+export function totalsOf(rows: ContentRow[], platform: AnalyticsPlatform): PlatformTotals {
   const withStats = targetsOf(rows, platform).filter((t): t is TargetRow & { stats: Stat } => t.stats !== null);
   const withReach = withStats.filter((t) => t.stats.reach !== null);
   const reach = sum(withStats.map((t) => t.stats.reach)); // a null reach adds nothing
