@@ -96,6 +96,7 @@ model Workspace {
   apiKeys          ApiKey[]
   feedbacks        Feedback[]
   accountGroups    AccountGroup[]
+  quarterPlans     QuarterPlan[]
   designAssets     DesignAsset[]
   designs          Design[]
   designSubmissions    DesignSubmission[]
@@ -1023,4 +1024,92 @@ model OAuthClient {
   clientName   String
   redirectUris Json // String[]
   createdAt    DateTime @default(now())
+}
+
+// Plan the Quarter with AI (docs/ai/plan-quarter). A proposed plan is its own domain: it is NOT a PostJob until the person
+// chooses Create drafts, and it never touches ContentPlan (an imported file). Workspace-scoped, so it goes with the workspace.
+// User ids are plain strings (no foreign key), so a removed person never blocks or erases a plan.
+model QuarterPlan {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdById String
+
+  status                  String  @default("collecting") // collecting | confirmed | active
+  draftSettings           Json // the conversation's settings card; AI suggestions stay in "suggestedFields" until the person confirms
+  confirmedSettings       Json? // frozen at confirm
+  brandContext            Json? // plan-level snapshot of the brand answers, taken at confirm
+  messages                Json // the persisted conversation
+  distributionExplanation String?
+  version                 Int     @default(1) // +1 on every change to the plan's items or settings
+
+  items     QuarterPlanItem[]
+  revisions QuarterPlanRevision[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, status])
+}
+
+// One platform-specific item. A shared item targets every selected account of its platform. plannedDate is a WIB "YYYY-MM-DD":
+// an editorial date, never a publishing time.
+model QuarterPlanItem {
+  id     String      @id @default(cuid())
+  planId String
+  plan   QuarterPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  plannedDate String
+  platform    String
+  accountIds  String[]
+  pillar      String
+  category    String
+  title       String
+  format      String // single | carousel
+  keyMessage  String
+
+  suggestedTemplateId       String?
+  suggestedTemplateSnapshot Json? // name + preview at suggestion time; revalidated when the draft is created
+
+  lifecycleStatus  String    @default("planned") // planned | draft_created | draft_creation_failed
+  draftPostJobId   String? // plain id: the draft is an independent post
+  draftErrorCode   String?
+  draftErrorMessage String?
+  draftAttemptAt   DateTime? // the claim of an attempt in flight: set atomically, cleared when it ends
+
+  manualFields String[] // fields the person edited by hand: an AI revision must not overwrite them silently
+  manualEdits  Json? // { field: { by, at } }
+  orderIndex   Int       @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([planId, plannedDate])
+  @@index([planId, lifecycleStatus])
+}
+
+// An AI proposal to change a plan. The proposal is immutable; applying or rejecting only moves the status.
+model QuarterPlanRevision {
+  id     String      @id @default(cuid())
+  planId String
+  plan   QuarterPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  status          String @default("proposed") // proposed | applied | rejected | superseded
+  instruction     String
+  basePlanVersion Int
+  proposal        Json // { additions, updates: [{ itemId, changes: { field: { from, to } } }], removals: [itemId] }
+  summary         String @default("")
+  createdById     String
+  appliedById     String?
+  appliedAt       DateTime?
+  rejectedById    String?
+  rejectedAt      DateTime?
+  resolutions     Json? // the person's keep / accept_ai decisions
+  beforeSnapshot  Json? // the plan's items before it was applied
+  afterSnapshot   Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([planId, createdAt])
 }
