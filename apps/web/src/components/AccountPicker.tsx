@@ -24,10 +24,11 @@ type Props = {
   /** Accessible name of the group. */
   label?: string;
   className?: string;
+  disabled?: boolean;
 };
 
 /** A list of accounts to tick: account groups, library settings. Each row tints with its platform colour. */
-export function AccountPicker({ accounts, value, onChange, empty, label = "Accounts", className }: Props) {
+export function AccountPicker({ accounts, value, onChange, empty, label = "Accounts", className, disabled = false }: Props) {
   if (accounts.length === 0) {
     return empty ? <div className="type-body-r-xs text-muted">{empty}</div> : null;
   }
@@ -45,11 +46,12 @@ export function AccountPicker({ accounts, value, onChange, empty, label = "Accou
             key={a.id}
             type="button"
             aria-pressed={on}
+            disabled={disabled}
             onClick={() => toggle(a.id)}
             // runtime platform colour as a CSS variable
             style={{ "--platform": PLATFORM_COLOR[a.platform] ?? "#6b7280" } as React.CSSProperties}
             className={cn(
-              "flex w-full cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+              "flex w-full cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60",
               on ? "border-(color:--platform)/25 bg-(color:--platform)/7" : "border-border bg-bg"
             )}
           >

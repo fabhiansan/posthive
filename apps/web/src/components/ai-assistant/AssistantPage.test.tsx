@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { DraftCreationResult, PlanContext, PlanDetail, PlanItem, RevisionView } from "@/lib/planQuarter";
 
@@ -674,5 +674,130 @@ describe("revisions", () => {
     expect(screen.queryByText(/provider raw body/)).toBeNull();
     expect(box.value).toBe("Hello there");
     expect(screen.getByText("Hi! Which quarter are we planning?")).toBeTruthy();
+  });
+});
+
+describe("assistant modes", () => {
+  it("defaults to Plan a quarter and switches to One post from scratch on the same page", async () => {
+    const api = serve({
+      "GET /context": () => context(),
+      "GET /plans": () => listOf(collecting()),
+      "GET /plans/p1": () => ({ plan: collecting() }),
+      "GET /one-post/context": () => ({
+        canView: true, canManage: true, workspace: { id: "ws-1", name: "Bhumi" }, accounts: [], templates: [],
+      }),
+    });
+    const user = userEvent.setup();
+    render(<AssistantPage />);
+    const planMode = screen.getByRole("button", { name: "Plan a quarter" });
+    const onePostMode = screen.getByRole("button", { name: "One post from scratch" });
+    expect(planMode.getAttribute("aria-pressed")).toBe("true");
+    expect(onePostMode.getAttribute("aria-pressed")).toBe("false");
+    await screen.findByRole("group", { name: "Context sources" });
+    expect(api.calls.some((c) => c.key === "GET /one-post/context")).toBe(false);
+
+    await user.click(onePostMode);
+    expect(planMode.getAttribute("aria-pressed")).toBe("false");
+    expect(onePostMode.getAttribute("aria-pressed")).toBe("true");
+    expect(await screen.findByText(/What would you like to post/)).toBeTruthy();
+    expect(screen.getByText("One post from scratch", { selector: "p" })).toBeTruthy();
+    expect(api.calls.some((c) => c.key === "GET /one-post/context")).toBe(true);
+    expect(screen.queryByRole("heading", { name: "Plan the Quarter with AI" })).toBeNull();
+  });
+
+  describe("while a One post draft is being created", () => {
+    const onePostContext = {
+      canView: true, canManage: true, workspace: { id: "ws-1", name: "Bhumi" },
+      accounts: [{ id: "a1", platform: "linkedin", displayName: "Bhumi Warih" }], templates: [],
+    };
+    const proposal = {
+      title: "Port safety", pillar: "Educational", category: "Tips/How To", format: "single", caption: "Wear PPE.",
+      keyPoints: [], photoSuggestions: [], suggestedTemplateId: null, suggestedTemplate: null,
+    };
+    const start = async (drafts: () => Promise<unknown>) => {
+      serve({
+        "GET /context": () => context(),
+        "GET /plans": () => listOf(collecting()),
+        "GET /plans/p1": () => ({ plan: collecting() }),
+        "GET /one-post/context": () => onePostContext,
+        "POST /one-post/chat": () => ({ status: "proposed", reply: "Here is your draft.", proposal, preserved: [] }),
+        "POST /one-post/drafts": drafts as Handler,
+      });
+      const user = userEvent.setup();
+      render(<AssistantPage />);
+      await screen.findByRole("group", { name: "Context sources" });
+      const planMode = screen.getByRole("button", { name: "Plan a quarter" }) as HTMLButtonElement;
+      const onePostMode = screen.getByRole("button", { name: "One post from scratch" }) as HTMLButtonElement;
+      await user.click(onePostMode);
+      await user.type(await screen.findByLabelText("Message to the AI Assistant"), "A post about port safety");
+      await user.click(screen.getByRole("button", { name: "Send" }));
+      const panel = await screen.findByRole("region", { name: "Proposed draft" });
+      await user.click(within(within(panel).getByRole("group", { name: "Channels" })).getByRole("button", { name: /Bhumi Warih/ }));
+      const create = within(panel).getByRole("button", { name: "Create draft" }) as HTMLButtonElement;
+      return { user, planMode, onePostMode, create, panel };
+    };
+
+    it("holds both mode buttons and the view until the draft is created, then shows the result", async () => {
+      let resolveDraft: (v: unknown) => void = () => {};
+      const { user, planMode, onePostMode, create, panel } = await start(() => new Promise((r) => { resolveDraft = r; }));
+      await user.click(create);
+      await waitFor(() => expect(planMode.disabled).toBe(true));
+      expect(onePostMode.disabled).toBe(true);
+      fireEvent.click(planMode);
+      expect(onePostMode.getAttribute("aria-pressed")).toBe("true");
+      expect(screen.queryByRole("group", { name: "Context sources" })).toBeNull();
+      expect(screen.getByRole("region", { name: "Proposed draft" })).toBe(panel);
+
+      resolveDraft({ draft: { id: "job1", editUrl: "/jobs/job1/edit" } });
+      expect(await screen.findByText(/Draft created/)).toBeTruthy();
+      // the page learns `creating=false` from an effect, a beat after the result text
+      await waitFor(() => expect(planMode.disabled).toBe(false));
+      expect(onePostMode.disabled).toBe(false);
+      expect(onePostMode.getAttribute("aria-pressed")).toBe("true");
+      expect(screen.getByRole("link", { name: "Open draft" })).toBeTruthy();
+    });
+
+    it("re-enables the mode buttons and keeps the error and the proposal when creating fails", async () => {
+      let rejectDraft: (e: unknown) => void = () => {};
+      const { user, planMode, onePostMode, create, panel } = await start(() => new Promise((_, r) => { rejectDraft = r; }));
+      await user.click(create);
+      await waitFor(() => expect(planMode.disabled).toBe(true));
+      rejectDraft(fail(500, { error: "boom" }));
+      await waitFor(() => expect(planMode.disabled).toBe(false));
+      expect(onePostMode.disabled).toBe(false);
+      expect(onePostMode.getAttribute("aria-pressed")).toBe("true");
+      expect((within(panel).getByLabelText("Title") as HTMLInputElement).value).toBe("Port safety");
+      expect(within(panel).queryByText(/Draft created/)).toBeNull();
+    });
+  });
+
+  it("round-trips Plan → One post → Plan: Plan still loads and the One post session is reset", async () => {
+    const api = serve({
+      "GET /context": () => context(),
+      "GET /plans": () => listOf(collecting()),
+      "GET /plans/p1": () => ({ plan: collecting() }),
+      "GET /one-post/context": () => ({
+        canView: true, canManage: true, workspace: { id: "ws-1", name: "Bhumi" }, accounts: [], templates: [],
+      }),
+      "POST /one-post/chat": () => ({ status: "need_more_info", reply: "Who is this for?" }),
+    });
+    const user = userEvent.setup();
+    render(<AssistantPage />);
+    await screen.findByRole("group", { name: "Context sources" });
+
+    await user.click(screen.getByRole("button", { name: "One post from scratch" }));
+    await user.type(await screen.findByLabelText("Message to the AI Assistant"), "A post idea");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Who is this for?")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Plan a quarter" }));
+    expect(await screen.findByRole("group", { name: "Context sources" })).toBeTruthy();
+    expect(await within(screen.getByRole("log", { name: "Conversation" })).findByText("Hi! Which quarter are we planning?")).toBeTruthy();
+    expect(screen.queryByText("Who is this for?")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "One post from scratch" }));
+    expect(await screen.findByText(/What would you like to post/)).toBeTruthy();
+    expect(screen.queryByText("Who is this for?")).toBeNull();
+    expect(api.calls.filter((c) => c.key === "GET /one-post/context")).toHaveLength(2);
   });
 });

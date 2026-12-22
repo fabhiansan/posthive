@@ -1,0 +1,533 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { OnePostChatResponse, OnePostContext, OnePostProposal } from "@/lib/onePost";
+
+const h = vi.hoisted(() => ({ apiFetch: vi.fn() }));
+
+vi.mock("@/lib/api", () => ({ apiFetch: h.apiFetch, assetUrl: (u: string) => u, API_BASE: "https://api.test" }));
+vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
+
+import { OnePostAssistant } from "./OnePostAssistant";
+
+const T1 = { id: "t1", name: "Tips both", pillar: "Educational", category: "Tips/How To", format: "single", platforms: ["linkedin", "instagram"], previewUrl: null };
+const T2 = { id: "t2", name: "LinkedIn Tips", pillar: "Educational", category: "Tips/How To", format: "single", platforms: ["linkedin"], previewUrl: null };
+const T3 = { id: "t3", name: "Carousel both", pillar: "Educational", category: "Tips/How To", format: "carousel", platforms: ["linkedin", "instagram"], previewUrl: null };
+
+const ctx = (patch: Partial<OnePostContext> = {}): OnePostContext => ({
+  canView: true,
+  canManage: true,
+  workspace: { id: "ws-1", name: "Bhumi" },
+  accounts: [
+    { id: "a1", platform: "linkedin", displayName: "Bhumi Warih" },
+    { id: "a2", platform: "instagram", displayName: "bhumi.ig" },
+  ],
+  templates: [T1, T2, T3],
+  ...patch,
+});
+
+const proposal = (patch: Partial<OnePostProposal> = {}): OnePostProposal => ({
+  title: "Port safety",
+  pillar: "Educational",
+  category: "Tips/How To",
+  format: "single",
+  caption: "Wear PPE on the dock.",
+  keyPoints: ["PPE first", "Check weather"],
+  photoSuggestions: ["Dock at dawn"],
+  suggestedTemplateId: null,
+  suggestedTemplate: null,
+  ...patch,
+});
+
+const proposed = (patch: Partial<OnePostProposal> = {}, preserved: OnePostChatResponse["preserved"] = []): OnePostChatResponse => ({
+  status: "proposed",
+  reply: "Here is your draft.",
+  proposal: proposal(patch),
+  preserved,
+});
+
+type Handler = (body: unknown) => unknown | Promise<unknown>;
+function serve(handlers: Record<string, Handler>) {
+  const calls: Array<{ key: string; body: unknown }> = [];
+  h.apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+    const key = `${init?.method ?? "GET"} ${path}`;
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ key, body });
+    const handler = handlers[key];
+    if (!handler) throw Object.assign(new Error(`unexpected ${key}`), { status: 500, data: {} });
+    const out = await handler(body);
+    if (out instanceof Error) throw out;
+    return out;
+  });
+  return { calls, bodies: (key: string) => calls.filter((c) => c.key === key).map((c) => c.body) };
+}
+
+const fail = (status: number, data: Record<string, unknown>) => Object.assign(new Error("x"), { status, data });
+
+async function openProposal(handlers: Record<string, Handler> = {}, response: OnePostChatResponse = proposed()) {
+  const api = serve({
+    "GET /one-post/context": () => ctx(),
+    "POST /one-post/chat": () => response,
+    ...handlers,
+  });
+  const user = userEvent.setup();
+  render(<OnePostAssistant />);
+  const box = await screen.findByLabelText("Message to the AI Assistant");
+  await user.type(box, "A post about port safety");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  const panel = await screen.findByRole("region", { name: "Proposed draft" });
+  await within(panel).findByLabelText("Title");
+  return { api, user, box, panel };
+}
+
+beforeEach(() => {
+  h.apiFetch.mockReset();
+});
+afterEach(cleanup);
+
+describe("chat-first workflow", () => {
+  it("asks for clarification first and shows the proposed draft automatically once the brief is sufficient", async () => {
+    let chats = 0;
+    const api = serve({
+      "GET /one-post/context": () => ctx(),
+      "POST /one-post/chat": () => (++chats === 1 ? { status: "need_more_info", reply: "Who is this post for?" } : proposed()),
+    });
+    const user = userEvent.setup();
+    render(<OnePostAssistant />);
+    expect(await screen.findByText(/What would you like to post/)).toBeTruthy();
+    expect(screen.getByText("No draft yet")).toBeTruthy();
+    expect(screen.queryByLabelText("Caption draft")).toBeNull();
+
+    const box = screen.getByLabelText("Message to the AI Assistant");
+    expect((box as HTMLTextAreaElement).placeholder).toBe("Ask the assistant");
+    await user.type(box, "A post about port safety");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Who is this post for?")).toBeTruthy();
+    expect(screen.queryByLabelText("Caption draft")).toBeNull();
+
+    const first = api.bodies("POST /one-post/chat")[0] as Record<string, any>;
+    expect(first.messages.at(-1)).toEqual({ role: "user", content: "A post about port safety" });
+    expect(first.proposal).toBeNull();
+    expect(first.accountIds).toEqual([]);
+
+    await user.type(box, "For port operations teams");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Here is your draft.")).toBeTruthy();
+    const panel = await screen.findByRole("region", { name: "Proposed draft" });
+    expect(within(panel).getByLabelText("Title")).toBeTruthy();
+    expect((box as HTMLTextAreaElement).placeholder).toBe("Ask the AI to revise the draft…");
+    expect(api.bodies("POST /one-post/chat")).toHaveLength(2);
+    expect((api.bodies("POST /one-post/chat")[1] as Record<string, any>).messages.at(-1).content).toBe("For port operations teams");
+  });
+
+  it("keeps the typed words and shows a safe error when sending fails", async () => {
+    serve({
+      "GET /one-post/context": () => ctx(),
+      "POST /one-post/chat": () => fail(502, { error: "provider raw secret", code: "AI_PROVIDER_UNAVAILABLE" }),
+    });
+    const user = userEvent.setup();
+    render(<OnePostAssistant />);
+    const box = (await screen.findByLabelText("Message to the AI Assistant")) as HTMLTextAreaElement;
+    await user.type(box, "Hello there");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/AI service isn't available/)).toBeTruthy();
+    expect(screen.queryByText(/provider raw secret/)).toBeNull();
+    expect(box.value).toBe("Hello there");
+    expect(screen.getByText(/What would you like to post/)).toBeTruthy();
+  });
+});
+
+describe("proposed draft panel", () => {
+  it("shows every field in the required order, uses the AccountPicker and creates ONE draft for all selected accounts", async () => {
+    const api = serve({
+      "GET /one-post/context": () => ctx(),
+      "POST /one-post/chat": () => proposed(),
+      "POST /one-post/drafts": () => ({ draft: { id: "job7", editUrl: "/jobs/job7/edit" } }),
+    });
+    const user = userEvent.setup();
+    render(<OnePostAssistant />);
+    const box = await screen.findByLabelText("Message to the AI Assistant");
+    await user.type(box, "A post about port safety");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    const panel = await screen.findByRole("region", { name: "Proposed draft" });
+    await within(panel).findByLabelText("Title");
+
+    const form = screen.getByRole("form", { name: "Proposed draft" });
+    expect(within(form).getByRole("heading", { name: "Draft post" })).toBeTruthy();
+    expect(within(form).getByText("From this chat")).toBeTruthy();
+    const order = ["Draft post", "Title", "Pillar · format", "Channels", "Suggested template", "Caption draft", "Key Points", "Photos to add", "Create draft"];
+    const text = form.textContent ?? "";
+    const indexes = order.map((label) => text.indexOf(label));
+    expect(indexes.every((i) => i >= 0)).toBe(true);
+    expect([...indexes].sort((a, b) => a - b)).toEqual(indexes);
+
+    expect((within(form).getByLabelText("Title") as HTMLInputElement).value).toBe("Port safety");
+    expect((within(form).getByLabelText("Content category") as HTMLSelectElement).value).toBe("Tips/How To");
+    expect((within(form).getByLabelText("Format") as HTMLSelectElement).value).toBe("single");
+    expect((within(form).getByLabelText("Caption draft") as HTMLTextAreaElement).value).toBe("Wear PPE on the dock.");
+    expect((within(form).getByLabelText("Key Points") as HTMLTextAreaElement).value).toBe("PPE first\nCheck weather");
+    // Photos to add is a checklist, not a field: one checkbox per suggestion, none ticked, nothing to type in
+    const photo = within(form).getByRole("checkbox", { name: "Dock at dawn" });
+    expect(photo.getAttribute("aria-checked")).toBe("false");
+    expect(within(form).queryByLabelText("Photos to add")).toBeNull();
+    expect(within(form).getByText("AI can't supply real photos. You upload them in the draft's Materials.")).toBeTruthy();
+    expect(within(form).getByText("Educational")).toBeTruthy();
+
+    const accounts = within(form).getByRole("group", { name: "Channels" });
+    expect(within(accounts).getByRole("button", { name: /Bhumi Warih/ })).toBeTruthy();
+    expect(within(accounts).getByRole("button", { name: /bhumi.ig/ })).toBeTruthy();
+
+    const template = within(form).getByLabelText("Suggested template") as HTMLSelectElement;
+    expect(template.disabled).toBe(false);
+    expect(template.value).toBe("");
+    expect([...template.options].map((o) => o.textContent)).toEqual(["No template (Path B)", "Tips both", "LinkedIn Tips"]);
+    expect(within(form).getByText(/Showing templates for this category and format/)).toBeTruthy();
+    expect(within(form).getByText(/reference only\. Choosing a template does not attach it to the draft/)).toBeTruthy();
+    expect(within(form).getByText("Select at least one account to create the draft.")).toBeTruthy();
+
+    const create = within(form).getByRole("button", { name: "Create draft" }) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+
+    await user.click(within(accounts).getByRole("button", { name: /Bhumi Warih/ }));
+    await user.click(within(accounts).getByRole("button", { name: /bhumi.ig/ }));
+    await waitFor(() => expect((within(form).getByLabelText("Suggested template") as HTMLSelectElement).value).toBe("t1"));
+    expect((within(form).getByLabelText("Suggested template") as HTMLSelectElement).disabled).toBe(false);
+    expect(create.disabled).toBe(false);
+
+    // ticking a photo is a local reminder: it toggles, and never reaches the draft that is created
+    await user.click(photo);
+    expect(photo.getAttribute("aria-checked")).toBe("true");
+    await user.click(within(form).getByText("Dock at dawn"));
+    expect(photo.getAttribute("aria-checked")).toBe("false");
+    await user.click(photo);
+    expect(photo.getAttribute("aria-checked")).toBe("true");
+
+    await user.click(create);
+    expect(await screen.findByText(/Draft created/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open draft" }).getAttribute("href")).toBe("/jobs/job7/edit");
+    expect(create.disabled).toBe(true);
+    expect(api.bodies("POST /one-post/drafts")).toEqual([{
+      title: "Port safety",
+      category: "Tips/How To",
+      format: "single",
+      caption: "Wear PPE on the dock.",
+      keyPoints: ["PPE first", "Check weather"],
+      photoSuggestions: ["Dock at dawn"],
+      suggestedTemplateId: "t1",
+      accountIds: ["a1", "a2"],
+    }]);
+  });
+
+  it("keeps a template suggestion in line with every selected account and clears an unfit manual choice", async () => {
+    const { user, panel } = await openProposal();
+    const accounts = within(panel).getByRole("group", { name: "Channels" });
+    await user.click(within(accounts).getByRole("button", { name: /Bhumi Warih/ }));
+    const select = () => within(panel).getByLabelText("Suggested template") as HTMLSelectElement;
+    await waitFor(() => expect(select().value).toBe("t1"));
+    expect([...select().options].map((o) => o.textContent)).toEqual(["No template (Path B)", "Tips both", "LinkedIn Tips"]);
+
+    await user.selectOptions(select(), "t2");
+    expect(select().value).toBe("t2");
+    await user.click(within(accounts).getByRole("button", { name: /bhumi.ig/ }));
+    // LinkedIn-only template is no longer compatible with every selected account; it is cleared rather than kept.
+    expect(select().value).toBe("");
+    expect([...select().options].map((o) => o.textContent)).toEqual(["No template (Path B)", "Tips both"]);
+  });
+
+  it("shows Path B when no common template covers every selected account and creates the draft without a template", async () => {
+    const api = serve({
+      "GET /one-post/context": () => ctx({ templates: [T2] }),
+      "POST /one-post/chat": () => proposed(),
+      "POST /one-post/drafts": () => ({ draft: { id: "job8", editUrl: "/jobs/job8/edit" } }),
+    });
+    const user = userEvent.setup();
+    render(<OnePostAssistant />);
+    const box = await screen.findByLabelText("Message to the AI Assistant");
+    await user.type(box, "A post about port safety");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    const panel = await screen.findByRole("region", { name: "Proposed draft" });
+    await within(panel).findByLabelText("Title");
+    const accounts = within(panel).getByRole("group", { name: "Channels" });
+    await user.click(within(accounts).getByRole("button", { name: /Bhumi Warih/ }));
+    await user.click(within(accounts).getByRole("button", { name: /bhumi.ig/ }));
+    await waitFor(() => expect(within(panel).getByText(/No compatible template.*Path B/)).toBeTruthy());
+    const select = within(panel).getByLabelText("Suggested template") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(select.disabled).toBe(true);
+    await user.click(within(panel).getByRole("button", { name: "Create draft" }));
+    expect(await screen.findByText(/Draft created/)).toBeTruthy();
+    expect((api.bodies("POST /one-post/drafts")[0] as Record<string, unknown>).suggestedTemplateId).toBeNull();
+  });
+
+  it("tracks direct edits as manual and keeps them protected while a chat revision updates the rest", async () => {
+    let revision: Record<string, any> | null = null;
+    let n = 0;
+    serve({
+      "GET /one-post/context": () => ctx(),
+      "POST /one-post/chat": (body) => {
+        if (n++ === 0) return proposed();
+        revision = body as Record<string, any>;
+        const p = revision.proposal;
+        return {
+          ...proposed({
+            title: p.title,
+            category: p.category,
+            pillar: "Promotional",
+            format: p.format,
+            caption: "A shorter caption.",
+            keyPoints: p.keyPoints,
+            photoSuggestions: ["Fresh photo idea"],
+            suggestedTemplateId: null,
+          }, ["title", "category", "format", "keyPoints"]),
+          reply: "Updated your draft.",
+        };
+      },
+    });
+    const user = userEvent.setup();
+    render(<OnePostAssistant />);
+    const box = await screen.findByLabelText("Message to the AI Assistant");
+    await user.type(box, "A post about port safety");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    const panel = await screen.findByRole("region", { name: "Proposed draft" });
+    await within(panel).findByLabelText("Title");
+
+    const accounts = within(panel).getByRole("group", { name: "Channels" });
+    await user.click(within(accounts).getByRole("button", { name: /Bhumi Warih/ }));
+
+    const title = within(panel).getByLabelText("Title");
+    await user.clear(title);
+    await user.type(title, "My title");
+    await user.selectOptions(within(panel).getByLabelText("Format"), "carousel");
+    await waitFor(() => expect((within(panel).getByLabelText("Suggested template") as HTMLSelectElement).value).toBe("t3"));
+    await user.selectOptions(within(panel).getByLabelText("Content category"), "Case Study");
+    expect(within(panel).getByText(/Pillar:/).textContent).toContain("Promotional");
+    await waitFor(() => expect(within(panel).getByText(/No compatible template.*Path B/)).toBeTruthy());
+
+    const keyPoints = within(panel).getByLabelText("Key Points");
+    await user.clear(keyPoints);
+    await user.type(keyPoints, "Mine{enter}Second");
+    // ticking a photo is not an edit: it never becomes a manual field
+    await user.click(within(panel).getByRole("checkbox", { name: "Dock at dawn" }));
+
+    await user.type(screen.getByLabelText("Message to the AI Assistant"), "Make it shorter");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Updated your draft.")).toBeTruthy();
+    await waitFor(() => expect(revision).not.toBeNull());
+    expect([...(revision!.manualFields as string[])].sort()).toEqual(["category", "format", "keyPoints", "title"]);
+    expect(revision!.proposal).toMatchObject({
+      title: "My title",
+      category: "Case Study",
+      format: "carousel",
+      caption: "Wear PPE on the dock.",
+      keyPoints: ["Mine", "Second"],
+      photoSuggestions: ["Dock at dawn"],
+    });
+
+    await waitFor(() => expect((within(panel).getByLabelText("Caption draft") as HTMLTextAreaElement).value).toBe("A shorter caption."));
+    expect((within(panel).getByLabelText("Title") as HTMLInputElement).value).toBe("My title");
+    expect((within(panel).getByLabelText("Key Points") as HTMLTextAreaElement).value).toBe("Mine\nSecond");
+    // the revision's photo suggestions replace the checklist (they are not manually protected)
+    expect(within(panel).getByRole("checkbox", { name: "Fresh photo idea" }).getAttribute("aria-checked")).toBe("false");
+    expect(within(panel).queryByRole("checkbox", { name: "Dock at dawn" })).toBeNull();
+    expect(within(panel).getByText(/Your manual edits were kept/)).toBeTruthy();
+  }, 15000);
+
+  it("keeps the content, edits and selected accounts when Create draft fails, and can retry", async () => {
+    let attempts = 0;
+    const api = serve({
+      "GET /one-post/context": () => ctx(),
+      "POST /one-post/chat": () => proposed(),
+      "POST /one-post/drafts": () => {
+        if (attempts++ === 0) throw fail(403, { error: "nope", code: "ACCOUNT_NOT_ALLOWED" });
+        return { draft: { id: "job9", editUrl: "/jobs/job9/edit" } };
+      },
+    });
+    const user = userEvent.setup();
+    render(<OnePostAssistant />);
+    const box = await screen.findByLabelText("Message to the AI Assistant");
+    await user.type(box, "A post about port safety");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    const panel = await screen.findByRole("region", { name: "Proposed draft" });
+    await within(panel).findByLabelText("Title");
+    const accounts = within(panel).getByRole("group", { name: "Channels" });
+    await user.click(within(accounts).getByRole("button", { name: /Bhumi Warih/ }));
+    const title = within(panel).getByLabelText("Title");
+    await user.clear(title);
+    await user.type(title, "My title");
+
+    const create = within(panel).getByRole("button", { name: "Create draft" }) as HTMLButtonElement;
+    await user.click(create);
+    expect(await within(panel).findByText("You can't post to one of these accounts.")).toBeTruthy();
+    expect((within(panel).getByLabelText("Title") as HTMLInputElement).value).toBe("My title");
+    expect((within(panel).getByLabelText("Caption draft") as HTMLTextAreaElement).value).toBe("Wear PPE on the dock.");
+    expect(within(accounts).getByRole("button", { name: /Bhumi Warih/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(create.disabled).toBe(false);
+
+    await user.click(create);
+    expect(await screen.findByText(/Draft created/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open draft" }).getAttribute("href")).toBe("/jobs/job9/edit");
+    expect(api.bodies("POST /one-post/drafts")).toHaveLength(2);
+    expect((api.bodies("POST /one-post/drafts")[1] as Record<string, any>).title).toBe("My title");
+  });
+
+  it("creates only one draft when Create draft is clicked twice while the request is in flight", async () => {
+    let resolveDraft: (v: unknown) => void = () => {};
+    const pending = new Promise((resolve) => { resolveDraft = resolve; });
+    const api = serve({
+      "GET /one-post/context": () => ctx(),
+      "POST /one-post/chat": () => proposed(),
+      "POST /one-post/drafts": () => pending,
+    });
+    const user = userEvent.setup();
+    render(<OnePostAssistant />);
+    const box = await screen.findByLabelText("Message to the AI Assistant");
+    await user.type(box, "A post about port safety");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    const panel = await screen.findByRole("region", { name: "Proposed draft" });
+    await within(panel).findByLabelText("Title");
+    const accounts = within(panel).getByRole("group", { name: "Channels" });
+    await user.click(within(accounts).getByRole("button", { name: /Bhumi Warih/ }));
+    const create = within(panel).getByRole("button", { name: "Create draft" }) as HTMLButtonElement;
+    fireEvent.click(create);
+    await waitFor(() => expect(create.disabled).toBe(true));
+    expect(create.getAttribute("aria-busy")).toBe("true");
+    // the chat is locked while the draft is being created
+    expect((screen.getByLabelText("Message to the AI Assistant") as HTMLTextAreaElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(create);
+    fireEvent.submit(create.closest("form")!);
+    expect(api.bodies("POST /one-post/drafts")).toHaveLength(1);
+    resolveDraft({ draft: { id: "job10", editUrl: "/jobs/job10/edit" } });
+    expect(await screen.findByText(/Draft created/)).toBeTruthy();
+    fireEvent.click(create);
+    expect(api.bodies("POST /one-post/drafts")).toHaveLength(1);
+  });
+});
+
+describe("photo checklist and key points sizing", () => {
+  it("keeps duplicate photo suggestions as separate rows with independent ticks and an unchanged payload", async () => {
+    const photos = ["A", "B", "A"];
+    const { api, user, panel } = await openProposal(
+      { "POST /one-post/drafts": () => ({ draft: { id: "job12", editUrl: "/jobs/job12/edit" } }) },
+      proposed({ photoSuggestions: photos, keyPoints: ["One", "Two", "Three"] }),
+    );
+    const rows = () => within(panel).getAllByRole("checkbox").map((c) => c.getAttribute("aria-checked"));
+    expect(within(panel).getAllByRole("checkbox", { name: "A" })).toHaveLength(2);
+    expect(rows()).toEqual(["false", "false", "false"]);
+
+    await user.click(within(panel).getAllByRole("checkbox", { name: "A" })[0]);
+    expect(rows()).toEqual(["true", "false", "false"]);
+    await user.click(within(panel).getAllByRole("checkbox", { name: "A" })[1]);
+    await user.click(within(panel).getAllByRole("checkbox", { name: "A" })[0]);
+    expect(rows()).toEqual(["false", "false", "true"]);
+
+    // room for every wrapped line: one more row than the items, never fewer than three
+    expect((within(panel).getByLabelText("Key Points") as HTMLTextAreaElement).rows).toBe(4);
+
+    await user.click(within(panel).getByRole("group", { name: "Channels" }).querySelector("button")!);
+    await user.click(within(panel).getByRole("button", { name: "Create draft" }));
+    expect(await screen.findByText(/Draft created/)).toBeTruthy();
+    expect((api.bodies("POST /one-post/drafts")[0] as Record<string, unknown>).photoSuggestions).toEqual(photos);
+  });
+
+  it("caps the Key Points rows at 8 for a long list", async () => {
+    const points = Array.from({ length: 12 }, (_, i) => `Point ${i + 1}`);
+    const { panel } = await openProposal({}, proposed({ keyPoints: points }));
+    expect((within(panel).getByLabelText("Key Points") as HTMLTextAreaElement).rows).toBe(8);
+  });
+});
+
+describe("busy states and the template sent", () => {
+  it("disables Create draft while the chat answers but only spins while creating", async () => {
+    let n = 0;
+    let resolveChat: (v: unknown) => void = () => {};
+    const later = new Promise((resolve) => { resolveChat = resolve; });
+    serve({
+      "GET /one-post/context": () => ctx(),
+      "POST /one-post/chat": () => (n++ === 0 ? proposed() : later),
+    });
+    const user = userEvent.setup();
+    render(<OnePostAssistant />);
+    await user.type(await screen.findByLabelText("Message to the AI Assistant"), "A post about port safety");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    const panel = await screen.findByRole("region", { name: "Proposed draft" });
+    await within(panel).findByLabelText("Title");
+    await user.click(within(within(panel).getByRole("group", { name: "Channels" })).getByRole("button", { name: /Bhumi Warih/ }));
+    const create = within(panel).getByRole("button", { name: "Create draft" }) as HTMLButtonElement;
+    expect(create.disabled).toBe(false);
+
+    await user.type(screen.getByLabelText("Message to the AI Assistant"), "Make it shorter");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(create.disabled).toBe(true));
+    expect(create.getAttribute("aria-busy")).not.toBe("true");
+    resolveChat(proposed());
+    await waitFor(() => expect(create.disabled).toBe(false));
+  });
+
+  it("sends the template the select shows: a stale proposal id that is hidden becomes null", async () => {
+    let n = 0;
+    const api = serve({
+      "GET /one-post/context": () => ctx(),
+      // the revision names a carousel template, but the post is single
+      "POST /one-post/chat": () => proposed(n++ === 0 ? {} : { suggestedTemplateId: "t3" }),
+      "POST /one-post/drafts": () => ({ draft: { id: "job11", editUrl: "/jobs/job11/edit" } }),
+    });
+    const user = userEvent.setup();
+    render(<OnePostAssistant />);
+    await user.type(await screen.findByLabelText("Message to the AI Assistant"), "A post about port safety");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    const panel = await screen.findByRole("region", { name: "Proposed draft" });
+    await within(panel).findByLabelText("Title");
+    await user.click(within(within(panel).getByRole("group", { name: "Channels" })).getByRole("button", { name: /Bhumi Warih/ }));
+    await waitFor(() => expect((within(panel).getByLabelText("Suggested template") as HTMLSelectElement).value).toBe("t1"));
+    await user.type(screen.getByLabelText("Message to the AI Assistant"), "Revise it");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findAllByText("Here is your draft.");
+    await waitFor(() => expect(n).toBe(2));
+    await waitFor(() => expect((within(panel).getByLabelText("Suggested template") as HTMLSelectElement).value).toBe(""));
+    await user.click(within(panel).getByRole("button", { name: "Create draft" }));
+    expect(await screen.findByText(/Draft created/)).toBeTruthy();
+    expect((api.bodies("POST /one-post/drafts")[0] as Record<string, unknown>).suggestedTemplateId).toBeNull();
+  });
+
+  it("does not ask to select an account when no account is available", async () => {
+    serve({ "GET /one-post/context": () => ctx({ accounts: [] }), "POST /one-post/chat": () => proposed() });
+    const user = userEvent.setup();
+    render(<OnePostAssistant />);
+    await user.type(await screen.findByLabelText("Message to the AI Assistant"), "A post about port safety");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    const panel = await screen.findByRole("region", { name: "Proposed draft" });
+    await within(panel).findByLabelText("Title");
+    expect(within(panel).getByText("No accounts are available to you in this workspace.")).toBeTruthy();
+    expect(within(panel).queryByText(/Select at least one account/)).toBeNull();
+  });
+});
+
+describe("authorization and context states", () => {
+  it("is view-only for a Team Mode approver: the chat is disabled and nothing is created", async () => {
+    const api = serve({ "GET /one-post/context": () => ctx({ canManage: false }) });
+    render(<OnePostAssistant />);
+    expect(await screen.findByText(/View only — One post from scratch is managed by Marketing in Team Mode/)).toBeTruthy();
+    const box = screen.getByLabelText("Message to the AI Assistant") as HTMLTextAreaElement;
+    expect(box.disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Create draft" })).toBeNull();
+    expect(api.calls.filter((c) => c.key.startsWith("POST"))).toHaveLength(0);
+  });
+
+  it("shows a safe load error with Try again when the context is refused", async () => {
+    let calls = 0;
+    serve({
+      "GET /one-post/context": () => {
+        if (calls++ === 0) throw fail(403, { error: "One post from scratch is not available for your role.", code: "FORBIDDEN" });
+        return ctx();
+      },
+    });
+    const user = userEvent.setup();
+    render(<OnePostAssistant />);
+    expect(await screen.findByText("One post from scratch didn't load")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText("Message to the AI Assistant")).toBeTruthy();
+  });
+});
