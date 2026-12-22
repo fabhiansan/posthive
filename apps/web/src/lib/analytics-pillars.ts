@@ -3,7 +3,8 @@
 //
 // "–" means there is no number to average; "0" is a real zero. The server decides which; this file never turns one into the other.
 import { PILLARS, type Category, type Pillar } from "./contentTypes";
-import type { PlatformFilter } from "./analytics-overview";
+import { PLATFORM_NAME, type PlatformFilter } from "./analytics-overview";
+import { csvLines } from "./csv";
 
 export { PILLARS, type Category, type Pillar };
 
@@ -62,7 +63,7 @@ export function ytdPeriod(now: Date): { key: string; label: string } {
  * What `?month=` may hold. The Pillar tab reads year to date ("ytd"), a year ("2025") or a month; the other tabs know only a month, so
  * a year or year to date is no choice there (null: the month we are in).
  */
-export function periodParam(value: string | null, tab: "overview" | "posts" | "pillars" | "mirroring"): string | null {
+export function periodParam(value: string | null, tab: "overview" | "posts" | "pillars" | "mirroring" | "audience"): string | null {
   if (value === null) return null;
   if (/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) return value;
   if (tab === "pillars" && (value === "ytd" || /^\d{4}$/.test(value))) return value;
@@ -115,3 +116,39 @@ export function targetProblem(input: TargetInput): string | null {
 
 /** The numbers to save. Only call it when `targetProblem` is null. */
 export const targetsFrom = (input: TargetInput): Targets => Object.fromEntries(PILLARS.map((p) => [p, wholeOf(input[p]) ?? 0])) as Targets;
+
+// ── The export ──────────────────────────────────────────────────────────────
+
+/** `lilt-pillars-2025.csv`, `lilt-pillars-2026-11.csv`; year to date says where it ends, so two files of one year never share a name. */
+export function pillarsCsvName(o: ApiPillars): string {
+  if (o.period.key !== "ytd") return `lilt-pillars-${o.period.key}.csv`;
+  const end = /([A-Z][a-z]{2}) (\d{4})$/.exec(o.period.label);
+  const month = end ? MONTHS.indexOf(end[1]!) + 1 : 0;
+  return month ? `lilt-pillars-ytd-${end![2]}-${String(month).padStart(2, "0")}.csv` : "lilt-pillars-ytd.csv";
+}
+
+/**
+ * The three cards as one CSV, in the screen's order and for the screen's platform: averages by pillar, the posting mix against the
+ * target, averages by category. Blocks are told apart by a blank line. A number there is none of is an empty cell, never a 0.
+ */
+export function pillarsCsv(o: ApiPillars): string {
+  const averages = (a: Averages) => [a.posts, a.sample, a.avgViews, a.avgReach, a.avgRate, a.enough ? "Yes" : "No"];
+  return csvLines([
+    ["Period", o.period.label],
+    ["Platform", o.platform === "all" ? "All platforms" : PLATFORM_NAME[o.platform]],
+    ...(o.cap === null ? [] : [["Note", `Based on the first ${o.cap.toLocaleString("en-US")} posts of this period`]]),
+    [],
+    ["Average performance by pillar"],
+    ["Pillar", "Posts", "Sample (n)", "Avg views", "Avg reach", "Avg ER (%)", "Enough data"],
+    ...o.pillars.map((r) => [pillarLabel(r.pillar), ...averages(r)]),
+    [],
+    ["Posting mix vs target"],
+    ["Pillar", "Posts", "Actual (%)", "Target (%)", "Diff (pts)"],
+    ...o.mix.rows.map((r) => [r.pillar, r.posts, r.actual, r.target, r.diff]),
+    ...(o.mix.noPillar > 0 ? [["Posts with no pillar (not in the shares)", o.mix.noPillar]] : []),
+    [],
+    ["Average performance by category"],
+    ["Category", "Pillar", "Posts", "Sample (n)", "Avg views", "Avg reach", "Avg ER (%)", "Enough data"],
+    ...o.categories.map((r) => [categoryLabel(r.category), pillarLabel(r.pillar), ...averages(r)]),
+  ]);
+}

@@ -12,10 +12,12 @@ import { cn } from "@/lib/cn";
 import { downloadCsv } from "@/lib/csv";
 import { currentMonth, isEmptyOverview, overviewCsv, overviewCsvName, type ApiOverview, type PlatformFilter } from "@/lib/analytics-overview";
 import { postsCsv, postsCsvName, type ApiPosts, type PostRow } from "@/lib/analytics-posts";
-import { periodParam, ytdPeriod, type ApiPillars } from "@/lib/analytics-pillars";
+import { periodParam, pillarsCsv, pillarsCsvName, ytdPeriod, type ApiPillars } from "@/lib/analytics-pillars";
 import { mirroringCsv, mirroringCsvName, type ApiMirroring } from "@/lib/analytics-mirroring";
+import { audienceCsv, audienceCsvName, isEmptyAudience, type ApiAudience } from "@/lib/analytics-audience";
 import { isAdminRole } from "@/lib/permissions";
 import { useAnalytics } from "@/lib/useAnalyticsOverview";
+import { AnalyticsAudience } from "./AnalyticsAudience";
 import { AnalyticsControls, type AnalyticsTab } from "./AnalyticsControls";
 import { AnalyticsMirroring } from "./AnalyticsMirroring";
 import { AnalyticsOverview } from "./AnalyticsOverview";
@@ -27,10 +29,11 @@ const TITLE: Record<AnalyticsTab, { h1: string; subtitle: string }> = {
   posts: { h1: "Post performance", subtitle: "One row per content. Open a row to see the numbers per platform." },
   pillars: { h1: "Pillar & category", subtitle: "Which pillars and categories work best, and whether the mix follows the plan." },
   mirroring: { h1: "Mirroring comparison", subtitle: "Content mirrored between Instagram and LinkedIn, compared side by side." },
+  audience: { h1: "Audience", subtitle: "Follower growth and who your followers are." },
 };
 
-const TABS: readonly AnalyticsTab[] = ["overview", "posts", "pillars", "mirroring"];
-type Answer = ApiOverview | ApiPosts | ApiPillars | ApiMirroring;
+const TABS: readonly AnalyticsTab[] = ["overview", "posts", "pillars", "mirroring", "audience"];
+type Answer = ApiOverview | ApiPosts | ApiPillars | ApiMirroring | ApiAudience;
 
 const PLATFORM_PARAM = (v: string | null): PlatformFilter => (v === "instagram" || v === "linkedin" ? v : "all");
 
@@ -86,6 +89,7 @@ export function AnalyticsPage() {
   const posts = tab === "posts" ? (data as ApiPosts | null) : null;
   const pillars = tab === "pillars" ? (data as ApiPillars | null) : null;
   const mirroring = tab === "mirroring" ? (data as ApiMirroring | null) : null;
+  const audience = tab === "audience" ? (data as ApiAudience | null) : null;
   // What the Posts table shows now (after its filters and sort): Export saves exactly this.
   const [shown, setShown] = useState<readonly PostRow[]>([]);
   const onShown = useCallback((rows: readonly PostRow[]) => setShown(rows), []);
@@ -123,15 +127,19 @@ export function AnalyticsPage() {
           onExport={
             overview ? () => downloadCsv(overviewCsvName(overview), overviewCsv(overview))
             : posts ? () => downloadCsv(postsCsvName(posts), postsCsv(shown))
+            : pillars ? () => downloadCsv(pillarsCsvName(pillars), pillarsCsv(pillars))
             : mirroring ? () => downloadCsv(mirroringCsvName(mirroring), mirroringCsv(mirroring))
+            : audience ? () => downloadCsv(audienceCsvName(audience), audienceCsv(audience))
             : undefined
           }
           canExport={
             overview ? canExportOverview
+            : pillars ? !loading && pillars.mix.total > 0
+            : audience ? !loading && !isEmptyAudience(audience)
             : mirroring ? !loading && (mirroring.contents.length > 0 || mirroring.categories.length > 0)
             : posts !== null && !loading && shown.length > 0
           }
-          showPlatform={tab !== "mirroring"}
+          showPlatform={tab !== "mirroring" && tab !== "audience"}
         />
 
         {error && (
@@ -159,6 +167,7 @@ export function AnalyticsPage() {
             {posts && user && activeWorkspace && <AnalyticsPosts key={`${month ?? ""}|${platform}`} data={posts} userId={user.id} workspaceId={activeWorkspace.id} onShown={onShown} />}
             {pillars && <AnalyticsPillars data={pillars} canEditTarget={isAdminRole(activeWorkspace?.role)} onTargetSaved={reload} />}
             {mirroring && <AnalyticsMirroring data={mirroring} role={activeWorkspace?.role} allGroups={activeWorkspace?.allGroups} />}
+            {audience && <AnalyticsAudience data={audience} role={activeWorkspace?.role} allGroups={activeWorkspace?.allGroups} canEditTarget={isAdminRole(activeWorkspace?.role)} onTargetSaved={reload} />}
           </div>
         )}
       </div>

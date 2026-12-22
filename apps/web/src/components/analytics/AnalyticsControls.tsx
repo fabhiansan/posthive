@@ -6,9 +6,9 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { PLATFORMS, PLATFORM_NAME, type PlatformFilter } from "@/lib/analytics-overview";
 import { PlatformDot } from "./PlatformDot";
 
-// The tabs the design draws. Overview, Posts, Pillar & format and Mirroring exist; the others are shown so the page looks like the design, but cannot be opened.
-export type AnalyticsTab = "overview" | "posts" | "pillars" | "mirroring";
-const OPEN: readonly string[] = ["overview", "posts", "pillars", "mirroring"];
+// The tabs the design draws (Consistency is left out).
+export type AnalyticsTab = "overview" | "posts" | "pillars" | "mirroring" | "audience";
+const OPEN: readonly string[] = ["overview", "posts", "pillars", "mirroring", "audience"];
 const TABS = [
   { value: "overview", label: "Overview" },
   { value: "posts", label: "Posts" },
@@ -31,7 +31,7 @@ type Props = {
   /** Saves what is on the screen as a CSV. Without numbers on screen there is nothing to save. */
   onExport?: () => void;
   canExport: boolean;
-  /** false on a tab that always compares both platforms (Mirroring): the switch would mean nothing there. */
+  /** false on a tab that always shows both platforms (Mirroring, Audience): the switch would mean nothing there. */
   showPlatform?: boolean;
 };
 

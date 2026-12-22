@@ -69,6 +69,7 @@ import { analyticsOverviewRoutes } from "./routes/analyticsOverview.js";
 import { analyticsPostsRoutes } from "./routes/analyticsPosts.js";
 import { analyticsPillarsRoutes } from "./routes/analyticsPillars.js";
 import { analyticsMirroringRoutes } from "./routes/analyticsMirroring.js";
+import { analyticsAudienceRoutes } from "./routes/analyticsAudience.js";
 import { trackRoutes } from "./routes/track.js";
 import { feedbackRoutes } from "./routes/feedback.js";
 import { aiRoutes } from "./routes/ai.js";
@@ -235,6 +236,7 @@ async function main() {
   await app.register(analyticsPostsRoutes);
   await app.register(analyticsPillarsRoutes);
   await app.register(analyticsMirroringRoutes);
+  await app.register(analyticsAudienceRoutes);
   await app.register(trackRoutes);
   await app.register(feedbackRoutes);
   await app.register(aiRoutes);

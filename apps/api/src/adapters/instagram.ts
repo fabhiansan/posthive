@@ -1,6 +1,6 @@
 import type { Account } from "@prisma/client";
 import { decrypt, encrypt } from "../lib/encryption.js";
-import type { AnalyticsResult, CommentResult, DailyStat, PlatformAdapter, PostResult } from "./types.js";
+import type { AnalyticsResult, AudienceFacet, AudienceResult, AudienceSlice, CommentResult, DailyStat, Demographics, PlatformAdapter, PostResult } from "./types.js";
 import { addDays, dayStartMs, eachDay, utcDay } from "../lib/analyticsDays.js";
 import { prisma } from "../lib/prisma.js";
 import type { StorageAdapter } from "../lib/storage.js";
@@ -400,6 +400,11 @@ export const instagramAdapter: PlatformAdapter = {
     const { accessToken, userId } = getCredentials(account);
     return readAccountDaily(accessToken, userId, from, to, utcDay(Date.now()));
   },
+
+  async getAudience(account: Account, withDemographics: boolean): Promise<AudienceResult> {
+    const { accessToken, userId } = getCredentials(account);
+    return readAudience(accessToken, userId, withDemographics);
+  },
 };
 
 // ── Analytics ───────────────────────────────────────────────────────────────
@@ -545,4 +550,62 @@ export async function readAccountDaily(token: string, userId: string, from: stri
   }
 
   return { days: [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1)), notes };
+}
+
+// ── Audience ────────────────────────────────────────────────────────────────
+
+const BREAKDOWNS = ["city", "age", "gender", "country"] as const satisfies readonly AudienceFacet[];
+const GENDER: Record<string, string> = { M: "Men", F: "Women", U: "Not specified" };
+const countryNames = new Intl.DisplayNames(["en"], { type: "region" });
+
+/** What one value of a breakdown is called on the page: a city without its region, a country by name, "55+" for the two oldest groups. */
+function igSlice(facet: (typeof BREAKDOWNS)[number], value: string): { key: string; label: string } {
+  if (facet === "city") return { key: value, label: value.split(",")[0]!.trim() };
+  if (facet === "gender") return { key: value, label: GENDER[value] ?? value };
+  if (facet === "age") return value === "55-64" || value === "65+" ? { key: "55+", label: "55+" } : { key: value, label: value.replace("-", "–") };
+  let label = value;
+  try { label = countryNames.of(value) ?? value; } catch { /* not a country code: shown as it came */ }
+  return { key: value, label: label === value || label === "Unknown Region" ? value : label };
+}
+
+type BreakdownAnswer = { data?: Array<{ total_value?: { breakdowns?: Array<{ results?: Array<{ dimension_values?: string[]; value?: unknown }> }> } }> };
+
+/**
+ * The account's followers now (`followers_count`) and, when asked, who they are (`follower_demographics`, one lifetime request per
+ * breakdown). Meta gives the breakdowns only from 100 followers, only the top 45 values of each and only for the followers it knows
+ * about, so a breakdown adds up to less than the total. A part that fails is left out and named in `notes`.
+ */
+export async function readAudience(token: string, userId: string, withDemographics: boolean): Promise<AudienceResult> {
+  const notes: string[] = [];
+  let followers: number | undefined;
+  try {
+    const me = await apiGet<{ followers_count?: unknown }>(`/${userId}`, token, { fields: "followers_count" });
+    if (typeof me.followers_count === "number") followers = me.followers_count;
+  } catch (err) {
+    notes.push(`followers_count: ${err instanceof Error ? err.message : "failed"}`);
+  }
+  if (!withDemographics) return { ...(followers !== undefined ? { followers } : {}), notes };
+
+  const demographics: Demographics = {};
+  let refused = false;
+  for (const facet of BREAKDOWNS) {
+    try {
+      const res = await apiGet<BreakdownAnswer>(`/${userId}/insights`, token, { metric: "follower_demographics", period: "lifetime", metric_type: "total_value", breakdown: facet });
+      const bySlice = new Map<string, AudienceSlice>();
+      for (const r of res.data?.[0]?.total_value?.breakdowns?.[0]?.results ?? []) {
+        const value = r.dimension_values?.at(-1);
+        if (typeof value !== "string" || typeof r.value !== "number") continue;
+        const { key, label } = igSlice(facet, value);
+        const held = bySlice.get(key);
+        if (held) held.count += r.value;
+        else bySlice.set(key, { key, label, count: r.value });
+      }
+      if (bySlice.size) demographics[facet] = [...bySlice.values()];
+    } catch (err) {
+      refused = true;
+      notes.push(`follower_demographics ${facet}: ${err instanceof Error ? err.message : "failed"}`);
+    }
+  }
+  if (!refused && Object.keys(demographics).length === 0) notes.push("Instagram gives follower demographics from 100 followers");
+  return { ...(followers !== undefined ? { followers } : {}), demographics, notes };
 }

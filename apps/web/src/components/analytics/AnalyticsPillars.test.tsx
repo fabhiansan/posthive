@@ -94,11 +94,11 @@ describe("the page", () => {
     for (const text of [/Workspace:/, /Marketer/, /Admin view/, /Performance by format/, /4 vs 5 slides/]) expect(screen.queryByText(text)).toBeNull();
   });
 
-  it("the Pillar & format tab is open; Audience still says Soon", async () => {
+  it("the Pillar & format tab is open, among the five", async () => {
     serve();
     await open();
     const tabs = within(screen.getByRole("tablist", { name: "Analytics sections" })).getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Overview", "Posts", "Pillar & format", "Mirroring", "AudienceSoon"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Overview", "Posts", "Pillar & format", "Mirroring", "Audience"]);
     expect((tabs[2] as HTMLButtonElement).disabled).toBe(false);
   });
 });
@@ -440,9 +440,32 @@ describe("the target dialog", () => {
 });
 
 describe("Export", () => {
-  it("is off on this tab for now (the Pillar file comes with its own step)", async () => {
+  const exportButton = () => screen.getByRole("button", { name: /Export/ }) as HTMLButtonElement;
+
+  it("saves lilt-pillars-<period>.csv with the three cards, for the period and platform on screen", async () => {
     serve();
     await open();
-    expect((screen.getByRole("button", { name: /Export/ }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(exportButton());
+    expect(h.download).toHaveBeenCalledTimes(1);
+    expect(h.download.mock.calls[0]![0]).toBe("lilt-pillars-ytd-2026-11.csv");
+    const csv = h.download.mock.calls[0]![1] as string;
+    expect(csv).toContain('"Period","Jan–Nov 2026"');
+    expect(csv).toContain('"Posting mix vs target"');
+    expect(csv).toContain('"Geospatial Insight/Expertise","Educational",14,14,2090,1720,9.8,"Yes"');
+  });
+
+  it("is off when the period has no published post (a target alone is nothing to save)", async () => {
+    serve(pillars({ pillars: [], categories: [], mix: { total: 0, noPillar: 0, hasTarget: true, rows: [] } }));
+    render(<AnalyticsPage />);
+    await screen.findAllByText("No published posts in this period");
+    expect(exportButton().disabled).toBe(true);
+  });
+
+  it("is off while another period loads, so it never saves the period being left", async () => {
+    serve();
+    await open();
+    h.apiFetch.mockReturnValue(new Promise(() => {}));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Period" }), "2026-10");
+    await waitFor(() => expect(exportButton().disabled).toBe(true));
   });
 });

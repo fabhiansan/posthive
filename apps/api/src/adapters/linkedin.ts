@@ -22,7 +22,7 @@ import { prisma } from "../lib/prisma.js";
 import type { StorageAdapter } from "../lib/storage.js";
 import { PublishError, PublishOutcomeUnknown } from "../lib/publishError.js";
 import { pdfPages } from "../lib/contentSubmission.js";
-import type { AnalyticsResult, CommentResult, DailyStat, PlatformAdapter, PostResult, PublishHooks, PublishMedia } from "./types.js";
+import type { AnalyticsResult, AudienceFacet, AudienceResult, AudienceSlice, CommentResult, DailyStat, Demographics, PlatformAdapter, PostResult, PublishHooks, PublishMedia } from "./types.js";
 import { dayStartMs, utcDay } from "../lib/analyticsDays.js";
 
 const API_BASE = "https://api.linkedin.com";
@@ -434,6 +434,12 @@ export const linkedinAdapter: PlatformAdapter = {
     if (!creds.organizationUrn) return { days: [], notes: ["LinkedIn gives statistics for a Company Page only."] };
     return readPageDaily(creds.accessToken, creds.organizationUrn, from, to, Date.now());
   },
+
+  async getAudience(account: Account, withDemographics: boolean): Promise<AudienceResult> {
+    const creds = getCredentials(account);
+    if (!creds.organizationUrn) return { notes: ["LinkedIn gives follower statistics for a Company Page only."] };
+    return readAudience(creds.accessToken, creds.organizationUrn, withDemographics);
+  },
 };
 
 // ── Analytics ───────────────────────────────────────────────────────────────
@@ -539,6 +545,133 @@ export async function readPageDaily(token: string, organizationUrn: string, from
   return { days: [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1)), notes };
 }
 
+
+// ── Audience ────────────────────────────────────────────────────────────────
+
+// LinkedIn's own tables (docs: reference-tables/seniority-codes; organization-lookup-api for the staff count ranges). Fixed, so no request.
+const SENIORITY: Record<string, string> = {
+  "1": "Unpaid", "2": "Training", "3": "Entry-level", "4": "Senior", "5": "Manager",
+  "6": "Director", "7": "Vice President", "8": "CXO", "9": "Partner", "10": "Owner",
+};
+const STAFF_COUNT: Record<string, string> = {
+  SIZE_1: "1", SIZE_2_TO_10: "2–10", SIZE_11_TO_50: "11–50", SIZE_51_TO_200: "51–200", SIZE_201_TO_500: "201–500",
+  SIZE_501_TO_1000: "501–1,000", SIZE_1001_TO_5000: "1,001–5,000", SIZE_5001_TO_10000: "5,001–10,000", SIZE_10001_OR_MORE: "10,001+",
+};
+/** The breakdowns of the lifetime follower statistics: our name, LinkedIn's list, the field holding the code. */
+const FOLLOWER_FACETS = [
+  ["industry", "followerCountsByIndustry", "industry"],
+  ["seniority", "followerCountsBySeniority", "seniority"],
+  ["function", "followerCountsByFunction", "function"],
+  ["companySize", "followerCountsByStaffCountRange", "staffCountRange"],
+  ["country", "followerCountsByGeoCountry", "geo"],
+] as const satisfies ReadonlyArray<readonly [AudienceFacet, string, string]>;
+const NAME_LISTS = { function: "/v2/functions", industry: "/v2/industryTaxonomyVersions/DEFAULT/industries" } as const;
+const LIST_PAGE = 100;
+const GEO_BATCH = 50;
+
+// The names, kept for the life of the process: they hardly ever change, and every Page of every workspace shares them. A list that
+// failed is not kept, so the next run asks again.
+const listNames = new Map<string, Map<string, string>>();
+const geoNames = new Map<string, string>();
+/** For tests: forget the names, as a fresh process would. */
+export function forgetLinkedInNames(): void {
+  listNames.clear();
+  geoNames.clear();
+}
+
+const idOf = (urn: string): string => urn.slice(urn.lastIndexOf(":") + 1);
+type Localized = { name?: { localized?: Record<string, string> } };
+
+/** A whole standardized list (functions, industries), page by page. */
+async function readNameList(path: string, token: string): Promise<Map<string, string>> {
+  const held = listNames.get(path);
+  if (held) return held;
+  const names = new Map<string, string>();
+  for (let start = 0; start < 20 * LIST_PAGE; start += LIST_PAGE) {
+    const res = await liRequest("GET", `${path}?start=${start}&count=${LIST_PAGE}`, token, undefined, true);
+    if (!res.ok) throw await statisticsError(path, res);
+    const elements = ((await res.json()) as { elements?: Array<Localized & { id?: number | string }> }).elements ?? [];
+    for (const e of elements) {
+      const name = e.name?.localized?.en_US;
+      if (e.id !== undefined && name) names.set(String(e.id), name);
+    }
+    if (elements.length < LIST_PAGE) break;
+  }
+  listNames.set(path, names);
+  return names;
+}
+
+/** The countries' names, only the ones not known yet, a batch at a time. */
+async function readGeoNames(ids: string[], token: string): Promise<void> {
+  const missing = [...new Set(ids)].filter((id) => !geoNames.has(id));
+  for (let i = 0; i < missing.length; i += GEO_BATCH) {
+    const res = await liRequest("GET", `/v2/geo?ids=List(${missing.slice(i, i + GEO_BATCH).join(",")})`, token, undefined, true);
+    if (!res.ok) throw await statisticsError("country names", res);
+    const results = ((await res.json()) as { results?: Record<string, { defaultLocalizedName?: { value?: string } }> }).results ?? {};
+    for (const [id, r] of Object.entries(results)) if (r.defaultLocalizedName?.value) geoNames.set(id, r.defaultLocalizedName.value);
+  }
+}
+
+type FollowerRow = Record<string, unknown> & { followerCounts?: { organicFollowerCount?: unknown } };
+
+/**
+ * The Page's followers now (`networkSizes`) and, when asked, who they are: the lifetime follower statistics (no time range), whose
+ * counts are `organicFollowerCount` alone (LinkedIn rolls the paid followers into it for these). Each code gets its English name;
+ * one LinkedIn cannot name is "Other". A part that fails is left out (or unnamed) and said in `notes`.
+ */
+export async function readAudience(token: string, organizationUrn: string, withDemographics: boolean): Promise<AudienceResult> {
+  const notes: string[] = [];
+  let followers: number | undefined;
+  try {
+    const res = await liRequest("GET", `/rest/networkSizes/${encodeURIComponent(organizationUrn)}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`, token);
+    if (!res.ok) throw await statisticsError("follower count", res);
+    const size = ((await res.json()) as { firstDegreeSize?: unknown }).firstDegreeSize;
+    if (typeof size === "number") followers = size;
+  } catch (err) {
+    notes.push(err instanceof Error ? err.message : "follower count failed");
+  }
+  const total = followers !== undefined ? { followers } : {};
+  if (!withDemographics) return { ...total, notes };
+
+  let element: Record<string, FollowerRow[] | undefined> = {};
+  try {
+    const res = await liRequest("GET", `/rest/organizationalEntityFollowerStatistics?q=organizationalEntity&organizationalEntity=${encodeURIComponent(organizationUrn)}`, token);
+    if (!res.ok) throw await statisticsError("follower statistics", res);
+    element = ((await res.json()) as { elements?: Array<typeof element> }).elements?.[0] ?? {};
+  } catch (err) {
+    notes.push(err instanceof Error ? err.message : "follower statistics failed");
+    return { ...total, demographics: {}, notes };
+  }
+
+  const counted = FOLLOWER_FACETS.map(([facet, list, field]) => ({
+    facet,
+    rows: (element[list] ?? []).flatMap((r) => {
+      const key = r[field];
+      const count = r.followerCounts?.organicFollowerCount;
+      return typeof key === "string" && typeof count === "number" ? [{ key, count }] : [];
+    }),
+  }));
+
+  // the names: fixed tables, the two lists, and geo for the countries; a lookup that fails leaves its codes unnamed
+  const lists: Partial<Record<AudienceFacet, Map<string, string>>> = {};
+  for (const [facet, path] of Object.entries(NAME_LISTS) as Array<[keyof typeof NAME_LISTS, string]>) {
+    try { lists[facet] = await readNameList(path, token); } catch (err) { notes.push(`${facet} names: ${err instanceof Error ? err.message : "failed"}`); }
+  }
+  const countries = counted.find((c) => c.facet === "country")!.rows.map((r) => idOf(r.key));
+  try { await readGeoNames(countries, token); } catch (err) { notes.push(err instanceof Error ? err.message : "country names failed"); }
+
+  const nameOf = (facet: AudienceFacet, key: string): string | undefined => {
+    if (facet === "seniority") return SENIORITY[idOf(key)];
+    if (facet === "companySize") return STAFF_COUNT[key];
+    if (facet === "country") return geoNames.get(idOf(key));
+    return lists[facet]?.get(idOf(key));
+  };
+  const demographics: Demographics = {};
+  for (const { facet, rows } of counted) {
+    if (rows.length) demographics[facet] = rows.map((r): AudienceSlice => ({ key: r.key, label: nameOf(facet, r.key) ?? "Other", count: r.count }));
+  }
+  return { ...total, demographics, notes };
+}
 
 export async function encryptLinkedInCredentials(
   accessToken: string,

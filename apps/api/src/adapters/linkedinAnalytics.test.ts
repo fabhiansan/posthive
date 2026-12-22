@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 vi.mock("../lib/prisma.js", () => ({ prisma: { account: { update: vi.fn() } } }));
 beforeAll(() => { process.env.ENCRYPTION_KEY = "0".repeat(64); });
 
-import { linkedinAdapter, readPageDaily, readPostStatistics } from "./linkedin.js";
+import { forgetLinkedInNames, linkedinAdapter, readAudience, readPageDaily, readPostStatistics } from "./linkedin.js";
 import { encrypt } from "../lib/encryption.js";
 
 const ORG = "urn:li:organization:555";
@@ -159,5 +159,136 @@ describe("a Page's days", () => {
     expect(r.days).toEqual([]);
     expect(r.notes[0]).toMatch(/Company Page/);
     expect(urls).toHaveLength(0);
+  });
+});
+
+describe("a Page's followers and who they are", () => {
+  const row = (field: string, key: string, organic: unknown, paid = 999) => ({ [field]: key, followerCounts: { organicFollowerCount: organic, paidFollowerCount: paid } });
+  const STATS = {
+    elements: [{
+      followerCountsByIndustry: [row("industry", "urn:li:industry:56", 280), row("industry", "urn:li:industry:4", 90), row("industry", "urn:li:industry:77777", 5)],
+      followerCountsBySeniority: [row("seniority", "urn:li:seniority:5", 240), row("seniority", "urn:li:seniority:3", 210), row("seniority", "urn:li:seniority:99", 1)],
+      followerCountsByFunction: [row("function", "urn:li:function:18", 260), row("function", "urn:li:function:8", "x")],
+      followerCountsByStaffCountRange: [row("staffCountRange", "SIZE_2_TO_10", 220), row("staffCountRange", "SIZE_10001_OR_MORE", 40)],
+      followerCountsByGeoCountry: [row("geo", "urn:li:geo:102478259", 880), row("geo", "urn:li:geo:102454443", 30)],
+    }],
+  };
+  const named = (pairs: Array<[number, string]>) => ({ elements: pairs.map(([id, name]) => ({ id, name: { localized: { en_US: name } } })) });
+  const li = (url: string): { status?: number; body: unknown } => {
+    const u = dec(url);
+    if (u.includes("/rest/networkSizes/")) return { body: { firstDegreeSize: 3066 } };
+    if (u.includes("organizationalEntityFollowerStatistics")) return { body: STATS };
+    if (u.includes("/v2/functions")) return { body: named([[18, "Operations"], [8, "Engineering"]]) };
+    if (u.includes("/v2/industryTaxonomyVersions/DEFAULT/industries")) return { body: named([[56, "Mining"], [4, "Computer Software"]]) };
+    if (u.includes("/v2/geo")) return { body: { results: { "102478259": { defaultLocalizedName: { value: "Indonesia" } }, "102454443": { defaultLocalizedName: { value: "Singapore" } } } } };
+    return { status: 404, body: "no" };
+  };
+  beforeEach(() => forgetLinkedInNames());
+
+  it("the total from networkSizes (COMPANY_FOLLOWED_BY_MEMBER, the versioned call); without demographics nothing else is asked", async () => {
+    answer = li;
+    expect(await readAudience("tok", ORG, false)).toEqual({ followers: 3066, notes: [] });
+    expect(urls).toHaveLength(1);
+    expect(dec(urls[0]!)).toContain("/rest/networkSizes/urn:li:organization:555?edgeType=COMPANY_FOLLOWED_BY_MEMBER");
+    expect(headers[0]!["LinkedIn-Version"]).toBeTruthy();
+  });
+
+  it("the lifetime follower statistics (no time range), each count is organicFollowerCount alone (LinkedIn already rolls paid into it)", async () => {
+    answer = li;
+    const { demographics } = await readAudience("tok", ORG, true);
+    const stats = urls.map(dec).find((u) => u.includes("organizationalEntityFollowerStatistics"))!;
+    expect(stats).toContain("q=organizationalEntity&organizationalEntity=urn:li:organization:555");
+    expect(stats).not.toContain("timeIntervals");
+    expect(demographics!.industry![0]).toEqual({ key: "urn:li:industry:56", label: "Mining", count: 280 });
+  });
+
+  it("names every code: seniority and company size from LinkedIn's fixed tables, function and industry from its lists, country from geo; an unknown code is Other; a count that is not a number is left out", async () => {
+    answer = li;
+    const { demographics } = await readAudience("tok", ORG, true);
+    expect(demographics).toEqual({
+      industry: [{ key: "urn:li:industry:56", label: "Mining", count: 280 }, { key: "urn:li:industry:4", label: "Computer Software", count: 90 }, { key: "urn:li:industry:77777", label: "Other", count: 5 }],
+      seniority: [{ key: "urn:li:seniority:5", label: "Manager", count: 240 }, { key: "urn:li:seniority:3", label: "Entry-level", count: 210 }, { key: "urn:li:seniority:99", label: "Other", count: 1 }],
+      function: [{ key: "urn:li:function:18", label: "Operations", count: 260 }],
+      companySize: [{ key: "SIZE_2_TO_10", label: "2–10", count: 220 }, { key: "SIZE_10001_OR_MORE", label: "10,001+", count: 40 }],
+      country: [{ key: "urn:li:geo:102478259", label: "Indonesia", count: 880 }, { key: "urn:li:geo:102454443", label: "Singapore", count: 30 }],
+    });
+  });
+
+  it("the name lists are /v2 calls without the version header, and geo is asked once for all the countries", async () => {
+    answer = li;
+    await readAudience("tok", ORG, true);
+    const at = (part: string) => urls.map(dec).findIndex((u) => u.includes(part));
+    for (const part of ["/v2/functions", "/v2/industryTaxonomyVersions/DEFAULT/industries", "/v2/geo"]) {
+      expect(at(part)).toBeGreaterThanOrEqual(0);
+      expect(headers[at(part)]!["LinkedIn-Version"]).toBeUndefined();
+    }
+    expect(dec(urls[at("/v2/geo")]!)).toContain("ids=List(102478259,102454443)");
+    expect(urls.filter((u) => dec(u).includes("/v2/geo"))).toHaveLength(1);
+  });
+
+  it("the lists are kept: a second account (or run) does not ask for them again", async () => {
+    answer = li;
+    await readAudience("tok", ORG, true);
+    await readAudience("tok", ORG, true);
+    expect(urls.filter((u) => dec(u).includes("/v2/functions"))).toHaveLength(1);
+    expect(urls.filter((u) => dec(u).includes("/v2/industryTaxonomyVersions"))).toHaveLength(1);
+    expect(urls.filter((u) => dec(u).includes("/v2/geo"))).toHaveLength(1);
+  });
+
+  it("a list read page by page until a short page", async () => {
+    const full = Array.from({ length: 100 }, (_, i) => [i + 1000, `Industry ${i}`] as [number, string]);
+    answer = (url) => {
+      const u = dec(url);
+      if (u.includes("/v2/industryTaxonomyVersions")) return { body: named(u.includes("start=0") ? full : [[56, "Mining"]]) };
+      return li(url);
+    };
+    const { demographics } = await readAudience("tok", ORG, true);
+    expect(urls.filter((u) => dec(u).includes("/v2/industryTaxonomyVersions")).map((u) => /start=(\d+)/.exec(dec(u))![1])).toEqual(["0", "100"]);
+    expect(demographics!.industry![0]!.label).toBe("Mining");
+  });
+
+  it("a name list that fails leaves its codes as Other, says why, is asked again next time; the counts are still kept", async () => {
+    answer = (url) => (dec(url).includes("/v2/functions") ? { status: 403, body: "denied" } : li(url));
+    const got = await readAudience("tok", ORG, true);
+    expect(got.demographics!.function).toEqual([{ key: "urn:li:function:18", label: "Other", count: 260 }]);
+    expect(got.notes.some((n) => n.includes("function names") && n.includes("403"))).toBe(true);
+    answer = li;
+    expect((await readAudience("tok", ORG, true)).demographics!.function![0]!.label).toBe("Operations");
+  });
+
+  it("follower statistics that fail give no breakdowns and say why; the total is still kept", async () => {
+    answer = (url) => (dec(url).includes("organizationalEntityFollowerStatistics") ? { status: 403, body: "nope li-secret-9999 https://x.y" } : li(url));
+    const got = await readAudience("li-secret-9999", ORG, true);
+    expect(got.followers).toBe(3066);
+    expect(got.demographics).toEqual({});
+    expect(got.notes.join(" ")).toContain("follower statistics");
+    expect(got.notes.join(" ")).not.toContain("https://x.y");
+  });
+
+  it("a total LinkedIn does not give stays undefined and says why", async () => {
+    answer = (url) => (dec(url).includes("networkSizes") ? { status: 500, body: "down" } : li(url));
+    const got = await readAudience("tok", ORG, false);
+    expect(got.followers).toBeUndefined();
+    expect(got.notes[0]).toContain("follower count");
+  });
+
+  it("a total that is not a number is no total; a breakdown LinkedIn did not send is left out, not written empty", async () => {
+    answer = (url) => {
+      const u = dec(url);
+      if (u.includes("networkSizes")) return { body: { firstDegreeSize: "3066" } };
+      if (u.includes("organizationalEntityFollowerStatistics")) return { body: { elements: [{ followerCountsBySeniority: STATS.elements[0]!.followerCountsBySeniority }] } };
+      return li(url);
+    };
+    const got = await readAudience("tok", ORG, true);
+    expect(got.followers).toBeUndefined();
+    expect(Object.keys(got.demographics!)).toEqual(["seniority"]);
+  });
+
+  it("a personal profile has no followers to read here: nothing is asked", async () => {
+    expect(await linkedinAdapter.getAudience!(profile(), true)).toEqual({ notes: ["LinkedIn gives follower statistics for a Company Page only."] });
+    expect(urls).toHaveLength(0);
+    answer = li;
+    expect((await linkedinAdapter.getAudience!(page(), false)).followers).toBe(3066);
+    expect(headers[0]!.Authorization).toBe("Bearer li-secret-9999");
   });
 });

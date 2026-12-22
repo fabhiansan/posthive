@@ -86,6 +86,7 @@ model Workspace {
 
   webhookUrl String? // outbound webhook fired on post publish
   pillarTargets Json? // Analytics > Pillar & format: the share of posts wanted per pillar, {"Educational":35,...} adding up to 100; null = no target (lib/analyticsPillars.ts)
+  audienceTargets Json? // Analytics > Audience: the target market as LinkedIn codes, {"industries":["urn:li:industry:56"],"seniorities":["urn:li:seniority:5"]}; null = none set
 
   // Per-workspace overrides — set by admin to give a specific workspace higher limits than their plan
 
@@ -234,6 +235,7 @@ model Account {
   targets      PostJobTarget[]
   groupMembers AccountGroupMember[]
   dailyStats   AccountDailyStats[]
+  audience     AccountAudience?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -529,6 +531,21 @@ model AccountDailyStats {
   createdAt DateTime @default(now())
 
   @@unique([accountId, day])
+}
+
+// An account's followers now and who they are (Analytics > Audience). One row per account, overwritten by the analytics sync
+// (lib/statsCron.ts): the total every run, the breakdowns once a day. No history: the platforms only give today's followers.
+model AccountAudience {
+  accountId String  @id
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  followers      Int? // null = never read
+  followersAt    DateTime?
+  // {"industry":[{"key":"urn:li:industry:56","label":"Mining","count":120}],"age":[...]}: only the breakdowns the platform gave
+  demographics   Json?
+  demographicsAt DateTime?
+
+  updatedAt DateTime @updatedAt
 }
 
 // Email verification token — single-use, 24-hour TTL.

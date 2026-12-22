@@ -58,7 +58,7 @@ describe("the page", () => {
     expect(screen.getByText(/One row per content/)).toBeTruthy();
   });
 
-  it("the Posts tab is selected, Overview can be opened, and Audience is still Soon", async () => {
+  it("the Posts tab is selected, and Overview can be opened", async () => {
     ok(posts());
     render(<AnalyticsPage />);
     await screen.findByRole("table", { name: "Post performance" });
@@ -66,7 +66,6 @@ describe("the page", () => {
     expect(within(tabs).getByRole("tab", { name: "Posts" }).getAttribute("aria-selected")).toBe("true");
     expect(within(tabs).getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("false");
     expect((within(tabs).getByRole("tab", { name: "Overview" }) as HTMLButtonElement).disabled).toBe(false);
-    expect((within(tabs).getByRole("tab", { name: /Audience/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("while the first answer is on its way there is a loading state, never zeroes", () => {

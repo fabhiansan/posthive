@@ -7,17 +7,18 @@
  *     has numbers is refreshed while it is younger than 30 days and its numbers are older than 11 hours.
  *  2. Accounts: each connected account's own numbers per day go into AccountDailyStats. A new account gets its history (Instagram keeps 30
  *     days of followers, LinkedIn 12 months; we take 90 for LinkedIn), later runs read again from 3 days before the newest stored day,
- *     because the platforms correct the last two days after the fact.
+ *     because the platforms correct the last two days after the fact. Then the account's followers now (AccountAudience): the total every
+ *     run, who they are once a day (they change slowly, and Meta is up to 48 hours behind). The platforms keep no history of these.
  *
  * What a platform did not give is stored as null, never 0, and a write never turns a number we have into null. Other platforms' PostStats
  * rows are left alone and no longer refreshed.
  */
 
 import cron from "node-cron";
-import type { Account } from "@prisma/client";
+import type { Account, Prisma } from "@prisma/client";
 import { prisma } from "./prisma.js";
 import { adapters } from "../adapters/index.js";
-import type { DailyStat } from "../adapters/types.js";
+import type { AudienceResult, DailyStat, Demographics, PlatformAdapter } from "../adapters/types.js";
 import { addDays, columnOfDay, utcDay } from "./analyticsDays.js";
 import { PUBLISHED_STATUSES } from "./analyticsOverview.js";
 
@@ -31,6 +32,7 @@ const BATCH = 5; // concurrent platform API calls
 const BATCH_DELAY_MS = 300; // pause between batches (rate-limit headroom)
 const PAGE_SIZE = 500;
 const DAY_MS = 86_400_000;
+const DEMOGRAPHICS_EVERY_MS = 20 * 60 * 60 * 1000; // with a run every 12 hours: once a day, and again soon after a missed run
 
 let isRunning = false;
 
@@ -177,6 +179,7 @@ export async function syncAccountDaily(now: number = Date.now()): Promise<{ ok: 
         const { days, notes } = await adapter.getAccountDaily(account, from, to);
         for (const note of notes) console.warn(`[stats-cron] account ${acct.id} (${acct.platform}): ${note}`);
         await saveDailyStats(acct.id, days, new Date(now));
+        if (adapter.getAudience) await syncAudience(acct.id, adapter, account, now);
         // an account that gave nothing at all and said why is a failure; one that simply had nothing new is not
         if (days.length === 0 && notes.length > 0) fail++;
         else ok++;
@@ -190,6 +193,33 @@ export async function syncAccountDaily(now: number = Date.now()): Promise<{ ok: 
 
   if (ok + fail > 0) console.log(`[stats-cron] accounts — ${ok} synced, ${fail} failed`);
   return { ok, fail };
+}
+
+/**
+ * Writes what came. A total or a breakdown that did not come keeps the stored one (a breakdown that came replaces its own old one), so
+ * a run that could not read leaves the page as it was and the dates stay true.
+ */
+export async function saveAudience(accountId: string, got: AudienceResult, held: Demographics | null, at: Date): Promise<void> {
+  const data: { followers?: number; followersAt?: Date; demographics?: Prisma.InputJsonValue; demographicsAt?: Date } = {};
+  if (got.followers !== undefined) Object.assign(data, { followers: got.followers, followersAt: at });
+  if (got.demographics && Object.keys(got.demographics).length) {
+    Object.assign(data, { demographics: { ...held, ...got.demographics } as Prisma.InputJsonValue, demographicsAt: at });
+  }
+  if (!Object.keys(data).length) return;
+  await prisma.accountAudience.upsert({ where: { accountId }, create: { accountId, ...data }, update: data });
+}
+
+/** One account's followers now; who they are when that was last read 20 hours ago or more. Its failure is the log's, not the days'. */
+async function syncAudience(accountId: string, adapter: PlatformAdapter, account: Account, now: number): Promise<void> {
+  try {
+    const held = await prisma.accountAudience.findUnique({ where: { accountId }, select: { demographics: true, demographicsAt: true } });
+    const due = !held?.demographicsAt || now - held.demographicsAt.getTime() >= DEMOGRAPHICS_EVERY_MS;
+    const got = await adapter.getAudience!(account, due);
+    for (const note of got.notes) console.warn(`[stats-cron] account ${accountId} audience: ${note}`);
+    await saveAudience(accountId, got, (held?.demographics ?? null) as Demographics | null, new Date(now));
+  } catch (e) {
+    console.warn(`[stats-cron] account ${accountId} audience failed:`, (e as Error).message);
+  }
 }
 
 export function startStatsCron(): void {

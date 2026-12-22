@@ -2,7 +2,8 @@
 // the difference from the target is called and how it is coloured, and which target a person may save.
 import { describe, expect, it } from "vitest";
 import {
-  barPercent, diffBadge, markerPercent, pillarLabel, categoryLabel, periodParam, targetProblem, targetsFrom, targetTotal, ytdPeriod,
+  barPercent, diffBadge, markerPercent, pillarLabel, categoryLabel, periodParam, pillarsCsv, pillarsCsvName, targetProblem, targetsFrom, targetTotal, ytdPeriod,
+  type ApiPillars,
 } from "./analytics-pillars";
 
 describe("year to date", () => {
@@ -108,5 +109,67 @@ describe("the target a person types", () => {
 
   it.each([["3.5"], ["-5"], ["abc"], ["101"], ["1e2"], [" 5"]])("%j is not a whole number from 0 to 100", (bad) => {
     expect(targetProblem({ ...typed, Educational: bad })).toBe("Use whole numbers from 0 to 100");
+  });
+});
+
+describe("the export", () => {
+  const avg = (posts: number, sample: number, avgViews: number | null, avgReach: number | null, avgRate: number | null) => ({ posts, sample, enough: sample >= 5, avgViews, avgReach, avgRate });
+  const answer = (patch: Partial<ApiPillars> = {}): ApiPillars => ({
+    period: { key: "ytd", label: "Jan–Nov 2026" },
+    platform: "all",
+    periods: [],
+    cap: null,
+    targets: { Educational: 35, Conversational: 25, Promotional: 25, Entertainment: 15 },
+    pillars: [{ pillar: "Educational", ...avg(29, 29, 1980, 1650, 9.1) }, { pillar: null, ...avg(3, 2, 800, null, null) }],
+    mix: {
+      total: 32, noPillar: 3, hasTarget: true,
+      rows: [
+        { pillar: "Educational", posts: 29, actual: 91, target: 35, diff: 56 },
+        { pillar: "Entertainment", posts: 0, actual: 0, target: 15, diff: -15 },
+      ],
+    },
+    categories: [{ category: "Tips/How To", pillar: "Educational", ...avg(9, 9, 2260, 1890, 10.4) }, { category: null, pillar: null, ...avg(3, 2, 800, null, null) }],
+    ...patch,
+  });
+  const lines = (o: ApiPillars) => pillarsCsv(o).split("\r\n");
+
+  it("is named after the period; year to date says the month it ends with", () => {
+    expect(pillarsCsvName(answer())).toBe("lilt-pillars-ytd-2026-11.csv");
+    expect(pillarsCsvName(answer({ period: { key: "ytd", label: "Jan 2027" } }))).toBe("lilt-pillars-ytd-2027-01.csv");
+    expect(pillarsCsvName(answer({ period: { key: "ytd", label: "?" } }))).toBe("lilt-pillars-ytd.csv");
+    expect(pillarsCsvName(answer({ period: { key: "2025", label: "Jan–Dec 2025" } }))).toBe("lilt-pillars-2025.csv");
+    expect(pillarsCsvName(answer({ period: { key: "2026-10", label: "Oct 2026" } }))).toBe("lilt-pillars-2026-10.csv");
+  });
+
+  it("three blocks in the screen's order: pillars, the mix against the target, categories", () => {
+    expect(lines(answer())).toEqual([
+      '"Period","Jan–Nov 2026"',
+      '"Platform","All platforms"',
+      "",
+      '"Average performance by pillar"',
+      '"Pillar","Posts","Sample (n)","Avg views","Avg reach","Avg ER (%)","Enough data"',
+      '"Educational",29,29,1980,1650,9.1,"Yes"',
+      '"No pillar",3,2,800,,,"No"',
+      "",
+      '"Posting mix vs target"',
+      '"Pillar","Posts","Actual (%)","Target (%)","Diff (pts)"',
+      '"Educational",29,91,35,56',
+      '"Entertainment",0,0,15,-15',
+      '"Posts with no pillar (not in the shares)",3',
+      "",
+      '"Average performance by category"',
+      '"Category","Pillar","Posts","Sample (n)","Avg views","Avg reach","Avg ER (%)","Enough data"',
+      '"Tips/How To","Educational",9,9,2260,1890,10.4,"Yes"',
+      '"Uncategorized","No pillar",3,2,800,,,"No"',
+      "",
+    ]);
+  });
+
+  it("names the platform picked, says when the period was cut, and leaves out the no-pillar line when every post has one", () => {
+    const csv = lines(answer({ platform: "linkedin", cap: 2000, mix: { total: 29, noPillar: 0, hasTarget: false, rows: [{ pillar: "Educational", posts: 29, actual: 100, target: null, diff: null }] } }));
+    expect(csv[1]).toBe('"Platform","LinkedIn"');
+    expect(csv[2]).toBe('"Note","Based on the first 2,000 posts of this period"');
+    expect(csv).toContain('"Educational",29,100,,');
+    expect(csv.some((l) => l.startsWith('"Posts with no pillar'))).toBe(false);
   });
 });

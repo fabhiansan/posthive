@@ -85,18 +85,19 @@ describe("the page", () => {
 });
 
 describe("the tabs and the controls", () => {
-  it("Overview, Posts, Pillar & format and Mirroring are the open tabs; Audience is shown with Soon and cannot be opened; there is no Consistency tab", async () => {
+  it("Overview, Posts, Pillar & format, Mirroring and Audience are the open tabs; there is no Consistency tab", async () => {
     ok(overview());
     render(<AnalyticsPage />);
     await screen.findByRole("heading", { name: "Analytics", level: 1 });
     const tabs = screen.getByRole("tablist", { name: "Analytics sections" });
-    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "Posts", "Pillar & format", "Mirroring", "AudienceSoon"]);
+    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "Posts", "Pillar & format", "Mirroring", "Audience"]);
     expect(within(tabs).getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
     expect((within(tabs).getByRole("tab", { name: "Posts" }) as HTMLButtonElement).disabled).toBe(false);
     expect((within(tabs).getByRole("tab", { name: "Pillar & format" }) as HTMLButtonElement).disabled).toBe(false);
     expect((within(tabs).getByRole("tab", { name: "Mirroring" }) as HTMLButtonElement).disabled).toBe(false);
-    expect((within(tabs).getByRole("tab", { name: /Audience/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(tabs).getByRole("tab", { name: "Audience" }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByText(/consistency/i)).toBeNull();
+    expect(screen.queryByText("Soon")).toBeNull();
   });
 
   it("has no Workspace or Marketer filter", async () => {

@@ -43,6 +43,23 @@ export interface DailyStat {
   followersGained?: number;
 }
 
+/** One group of an account's followers: `key` is the platform's own value (a code), `label` the English name shown, `count` its followers. */
+export interface AudienceSlice {
+  key: string;
+  label: string;
+  count: number;
+}
+/** LinkedIn gives industry, seniority, function, companySize and country; Instagram city, age, gender and country. */
+export type AudienceFacet = "industry" | "seniority" | "function" | "companySize" | "country" | "city" | "age" | "gender";
+export type Demographics = Partial<Record<AudienceFacet, AudienceSlice[]>>;
+
+/** An account's followers now. undefined = the platform did not say (never 0); a breakdown it did not give is left out. */
+export interface AudienceResult {
+  followers?: number;
+  demographics?: Demographics;
+  notes: string[];
+}
+
 /**
  * Approved Canvas media for one target (runner/submissionMedia.ts). Only set for a Path A post, and only on LinkedIn and
  * Instagram; every other post and adapter keeps using `mediaUrls`. A PDF is a `document`, never an image.
@@ -143,4 +160,10 @@ export interface PlatformAdapter {
     from: string,
     to: string
   ): Promise<{ days: DailyStat[]; notes: string[] }>;
+
+  /**
+   * The account's followers now and, when `withDemographics`, who they are. A snapshot: the platforms keep no history of it. `notes`
+   * collects what could not be read.
+   */
+  getAudience?(account: Account, withDemographics: boolean): Promise<AudienceResult>;
 }

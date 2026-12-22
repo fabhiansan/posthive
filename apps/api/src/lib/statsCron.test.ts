@@ -13,6 +13,11 @@ const h = vi.hoisted(() => ({
   postAnswer: { likes: 1, fetchedAt: "2026-12-18T00:00:00.000Z" } as any,
   adapter: { canRead: true, refreshThrows: false },
   dailyCalls: [] as Array<{ id: string; from: string; to: string }>,
+  audienceHeld: null as any,
+  audienceUpserts: [] as any[],
+  audienceAnswer: { followers: 3532, demographics: { age: [{ key: "25-34", label: "25–34", count: 9 }] }, notes: [] } as any,
+  audienceCalls: [] as Array<{ id: string; withDemographics: boolean }>,
+  audienceThrows: false,
 }));
 
 vi.mock("./prisma.js", () => ({
@@ -24,6 +29,10 @@ vi.mock("./prisma.js", () => ({
       findFirst: vi.fn(async () => h.newest),
       upsert: vi.fn(async (a: any) => void h.dailyUpserts.push(a)),
     },
+    accountAudience: {
+      findUnique: vi.fn(async () => h.audienceHeld),
+      upsert: vi.fn(async (a: any) => void h.audienceUpserts.push(a)),
+    },
   },
 }));
 vi.mock("../adapters/index.js", () => {
@@ -33,12 +42,17 @@ vi.mock("../adapters/index.js", () => {
     canReadAnalytics: vi.fn(() => h.adapter.canRead),
     getAnalytics: vi.fn(async () => h.postAnswer),
     getAccountDaily: vi.fn(async (a: any, from: string, to: string) => { h.dailyCalls.push({ id: a.id, from, to }); return h.dailyAnswer; }),
+    getAudience: vi.fn(async (a: any, withDemographics: boolean) => {
+      h.audienceCalls.push({ id: a.id, withDemographics });
+      if (h.audienceThrows) throw new Error("audience down");
+      return h.audienceAnswer;
+    }),
   });
   return { adapters: [make("instagram"), make("linkedin"), { name: "bluesky", refreshTokenIfNeeded: vi.fn(), getAnalytics: vi.fn() }] };
 });
 vi.mock("node-cron", () => ({ default: { schedule: vi.fn() } }));
 
-import { dailyWindow, saveDailyStats, syncAccountDaily, syncPostStats } from "./statsCron.js";
+import { dailyWindow, saveAudience, saveDailyStats, syncAccountDaily, syncPostStats } from "./statsCron.js";
 
 const NOW = Date.parse("2026-12-18T10:00:00Z");
 const target = (id: string, platform = "instagram") => ({ id, platformPostId: `P-${id}`, account: { id: `acc-${platform}`, platform } });
@@ -46,6 +60,8 @@ const target = (id: string, platform = "instagram") => ({ id, platformPostId: `P
 beforeEach(() => {
   h.targetWhere = []; h.targets = []; h.accounts = []; h.newest = null; h.statsUpserts = []; h.dailyUpserts = []; h.dailyCalls = [];
   h.dailyAnswer = { days: [], notes: [] };
+  h.audienceHeld = null; h.audienceUpserts = []; h.audienceCalls = []; h.audienceThrows = false;
+  h.audienceAnswer = { followers: 3532, demographics: { age: [{ key: "25-34", label: "25–34", count: 9 }] }, notes: [] };
   h.postAnswer = { likes: 1, fetchedAt: "2026-12-18T00:00:00.000Z" };
   h.adapter = { canRead: true, refreshThrows: false };
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -198,5 +214,62 @@ describe("syncing the accounts", () => {
     h.adapter.canRead = false;
     expect(await syncAccountDaily(NOW)).toEqual({ ok: 0, fail: 0 });
     expect(h.dailyCalls).toEqual([]);
+  });
+});
+
+describe("an account's followers and who they are", () => {
+  const ig = () => [{ id: "ig1", platform: "instagram", workspaceId: "w" }];
+  const HOUR = 3_600_000;
+
+  it("an account never read gets its total and its breakdowns, both written with the time", async () => {
+    h.accounts = ig();
+    await syncAccountDaily(NOW);
+    expect(h.audienceCalls).toEqual([{ id: "ig1", withDemographics: true }]);
+    expect(h.audienceUpserts[0].where).toEqual({ accountId: "ig1" });
+    expect(h.audienceUpserts[0].create).toEqual({
+      accountId: "ig1", followers: 3532, followersAt: new Date(NOW),
+      demographics: { age: [{ key: "25-34", label: "25–34", count: 9 }] }, demographicsAt: new Date(NOW),
+    });
+  });
+
+  it("the breakdowns once a day: read less than 20 hours ago only the total is asked; 20 hours or more, both", async () => {
+    h.accounts = ig();
+    h.audienceHeld = { demographics: {}, demographicsAt: new Date(NOW - 20 * HOUR + 1) };
+    await syncAccountDaily(NOW);
+    h.accounts = ig();
+    h.audienceHeld = { demographics: {}, demographicsAt: new Date(NOW - 20 * HOUR) };
+    await syncAccountDaily(NOW);
+    console.error("DBG", JSON.stringify((console.warn as any).mock.calls));
+    expect(h.audienceCalls.map((c) => c.withDemographics)).toEqual([false, true]);
+  });
+
+  it("a part that did not come keeps what is stored: no total, no total written; a breakdown that came replaces its old one, the others stay", async () => {
+    await saveAudience("a1", { demographics: { age: [{ key: "18-24", label: "18–24", count: 4 }] }, notes: [] }, { age: [{ key: "x", label: "x", count: 1 }], city: [{ key: "J", label: "J", count: 2 }] }, new Date(NOW));
+    expect(h.audienceUpserts[0].update).toEqual({
+      demographics: { age: [{ key: "18-24", label: "18–24", count: 4 }], city: [{ key: "J", label: "J", count: 2 }] },
+      demographicsAt: new Date(NOW),
+    });
+  });
+
+  it("a real zero total is written; an answer with nothing in it writes nothing (the date of the old breakdowns stays true)", async () => {
+    await saveAudience("a1", { followers: 0, demographics: {}, notes: [] }, null, new Date(NOW));
+    expect(h.audienceUpserts[0].update).toEqual({ followers: 0, followersAt: new Date(NOW) });
+    await saveAudience("a1", { demographics: {}, notes: ["Instagram gives follower demographics from 100 followers"] }, null, new Date(NOW));
+    expect(h.audienceUpserts).toHaveLength(1);
+  });
+
+  it("a failure here never fails the account's days, and the next account is still read", async () => {
+    h.accounts = [...ig(), { id: "li1", platform: "linkedin", workspaceId: "w" }];
+    h.audienceThrows = true;
+    expect(await syncAccountDaily(NOW)).toEqual({ ok: 2, fail: 0 });
+    expect(h.audienceCalls.map((c) => c.id)).toEqual(["ig1", "li1"]);
+    expect(h.dailyCalls.map((c) => c.id)).toEqual(["ig1", "li1"]);
+  });
+
+  it("a personal LinkedIn profile is not asked", async () => {
+    h.accounts = [{ id: "li1", platform: "linkedin", workspaceId: "w" }];
+    h.adapter.canRead = false;
+    await syncAccountDaily(NOW);
+    expect(h.audienceCalls).toEqual([]);
   });
 });

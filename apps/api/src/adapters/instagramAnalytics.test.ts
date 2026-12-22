@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 vi.mock("../lib/prisma.js", () => ({ prisma: { account: { update: vi.fn() } } }));
 beforeAll(() => { process.env.ENCRYPTION_KEY = "0".repeat(64); });
 
-import { DEFAULT_IG_VERSION, dayOfEndTime, instagramApiVersion, instagramAdapter, probeMediaInsights, readAccountDaily, readMediaMetrics } from "./instagram.js";
+import { DEFAULT_IG_VERSION, dayOfEndTime, instagramApiVersion, instagramAdapter, probeMediaInsights, readAccountDaily, readAudience, readMediaMetrics } from "./instagram.js";
 import { encrypt } from "../lib/encryption.js";
 
 type Req = { path: string; params: Record<string, string> };
@@ -206,5 +206,95 @@ describe("an account's days", () => {
   it("an end_time reads as the day BEFORE it, and a value that is not a time reads as nothing", () => {
     expect(dayOfEndTime("2026-12-16T08:00:00+0000")).toBe("2026-12-15");
     expect(dayOfEndTime("nonsense")).toBeNull();
+  });
+});
+
+describe("an account's followers and who they are", () => {
+  const breakdown = (dim: string, results: Array<[string, unknown]>) => ({
+    data: [{ name: "follower_demographics", period: "lifetime", total_value: { breakdowns: [{ dimension_keys: [dim], results: results.map(([v, value]) => ({ dimension_values: [v], value })) }] } }],
+  });
+  const ANSWERS: Record<string, Array<[string, unknown]>> = {
+    city: [["Jakarta, Jakarta Special Capital Region", 310], ["Bandung, West Java", 120]],
+    age: [["25-34", 460], ["55-64", 20], ["65+", 10], ["18-24", "x"]],
+    gender: [["M", 640], ["F", 350], ["U", 10]],
+    country: [["ID", 920], ["MY", 20], ["ZZ", 1]],
+  };
+  const meta = (r: Req) => {
+    if (r.path === "/IG1") return { body: { followers_count: 3532, id: "IG1" } };
+    if (r.params.metric === "follower_demographics") return { body: breakdown(r.params.breakdown!, ANSWERS[r.params.breakdown!] ?? []) };
+    return { body: { data: [] } };
+  };
+
+  it("the total comes from followers_count; without demographics nothing else is asked", async () => {
+    answer = meta;
+    expect(await readAudience("tok", "IG1", false)).toEqual({ followers: 3532, notes: [] });
+    expect(calls).toEqual([{ path: "/IG1", params: { access_token: "tok", fields: "followers_count" } }]);
+  });
+
+  it("one lifetime request per breakdown, with no timeframe (the dev account showed Meta takes it that way)", async () => {
+    answer = meta;
+    await readAudience("tok", "IG1", true);
+    const asked = calls.filter((c) => c.params.metric === "follower_demographics");
+    expect(asked.map((c) => c.params.breakdown)).toEqual(["city", "age", "gender", "country"]);
+    for (const c of asked) {
+      expect(c.path).toBe("/IG1/insights");
+      expect(c.params).toMatchObject({ period: "lifetime", metric_type: "total_value" });
+      expect(c.params.timeframe).toBeUndefined();
+    }
+  });
+
+  it("names a city without its region, a country by its English name, a gender in words; 55–64 and 65+ become one 55+; a count that is not a number is left out", async () => {
+    answer = meta;
+    const { demographics } = await readAudience("tok", "IG1", true);
+    expect(demographics!.city).toEqual([
+      { key: "Jakarta, Jakarta Special Capital Region", label: "Jakarta", count: 310 },
+      { key: "Bandung, West Java", label: "Bandung", count: 120 },
+    ]);
+    expect(demographics!.age).toEqual([{ key: "25-34", label: "25–34", count: 460 }, { key: "55+", label: "55+", count: 30 }]);
+    expect(demographics!.gender).toEqual([{ key: "M", label: "Men", count: 640 }, { key: "F", label: "Women", count: 350 }, { key: "U", label: "Not specified", count: 10 }]);
+    expect(demographics!.country).toEqual([{ key: "ID", label: "Indonesia", count: 920 }, { key: "MY", label: "Malaysia", count: 20 }, { key: "ZZ", label: "ZZ", count: 1 }]);
+  });
+
+  it("an account under 100 followers gets nothing from Meta: no breakdowns, and the note says why", async () => {
+    answer = (r) => (r.path === "/IG1" ? { body: { followers_count: 40 } } : { body: { data: [] } });
+    const got = await readAudience("tok", "IG1", true);
+    expect(got.followers).toBe(40);
+    expect(got.demographics).toEqual({});
+    expect(got.notes).toEqual(["Instagram gives follower demographics from 100 followers"]);
+  });
+
+  it("a breakdown Meta refuses is left out and named; the others and the total are kept; the token never shows", async () => {
+    answer = (r) => (r.params.breakdown === "city" ? { status: 400, body: { error: { message: "city refused for tok-secret-1234" } } } : meta(r));
+    const got = await readAudience("tok-secret-1234", "IG1", true);
+    expect(got.demographics!.city).toBeUndefined();
+    expect(got.demographics!.age).toHaveLength(2);
+    expect(got.followers).toBe(3532);
+    expect(got.notes).toHaveLength(1);
+    expect(got.notes[0]).toContain("follower_demographics city");
+    expect(got.notes.join(" ")).not.toContain("tok-secret-1234");
+  });
+
+  it("a total Meta does not give stays undefined (never 0) and says why", async () => {
+    answer = (r) => (r.path === "/IG1" ? { status: 500, body: { error: { message: "down" } } } : { body: { data: [] } });
+    const got = await readAudience("tok", "IG1", false);
+    expect(got.followers).toBeUndefined();
+    expect(got.notes[0]).toContain("followers_count");
+    answer = () => ({ body: { id: "IG1" } });
+    expect((await readAudience("tok", "IG1", false)).followers).toBeUndefined();
+    answer = () => ({ body: { followers_count: "12" } });
+    expect((await readAudience("tok", "IG1", false)).followers).toBeUndefined();
+  });
+
+  it("when Meta refuses every breakdown, the refusals are the notes, not the 100-followers explanation", async () => {
+    answer = (r) => (r.path === "/IG1" ? meta(r) : { status: 400, body: { error: { message: "refused" } } });
+    const got = await readAudience("tok", "IG1", true);
+    expect(got.notes).toHaveLength(4);
+    expect(got.notes.some((n) => n.includes("100 followers"))).toBe(false);
+  });
+
+  it("the adapter reads the account's own user id and token", async () => {
+    answer = meta;
+    expect((await instagramAdapter.getAudience!(account(), false)).followers).toBe(3532);
+    expect(calls[0]).toMatchObject({ path: "/IG1", params: { access_token: "tok-secret-1234" } });
   });
 });
