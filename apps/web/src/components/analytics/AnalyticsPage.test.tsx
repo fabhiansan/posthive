@@ -4,19 +4,19 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import type { ApiOverview } from "@/lib/analytics-overview";
 
-const h = vi.hoisted(() => ({ apiFetch: vi.fn(), download: vi.fn(), role: "member", allGroups: true, search: "" }));
+const h = vi.hoisted(() => ({ apiFetch: vi.fn(), download: vi.fn(), role: "member", allGroups: true, search: "", wsName: "Braga" as string | undefined }));
 
 vi.mock("@/lib/csv", async (orig) => ({ ...(await orig<typeof import("@/lib/csv")>()), downloadCsv: h.download }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(h.search) }));
 vi.mock("@/lib/api", () => ({ apiFetch: h.apiFetch, assetUrl: (u: string) => u, API_BASE: "https://api.test" }));
 vi.mock("@/context/AuthContext", () => ({ useAuth: () => ({ user: { id: "u1", name: "Putri Anggraini", avatarUrl: null, role: h.role } }) }));
-vi.mock("@/context/WorkspaceContext", () => ({ useWorkspace: () => ({ activeWorkspace: { id: "ws-1", role: h.role, allGroups: h.allGroups, approvalRequired: true }, loading: false }) }));
+vi.mock("@/context/WorkspaceContext", () => ({ useWorkspace: () => ({ activeWorkspace: { id: "ws-1", name: h.wsName, role: h.role, allGroups: h.allGroups, approvalRequired: true }, loading: false }) }));
 vi.mock("@/components/notifications/NotificationBell", () => ({ NotificationBell: () => null }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 // recharts measures the screen, which jsdom has none of: the chart's own numbers are tested in lib/analytics-overview.test.ts
 vi.mock("recharts", () => {
   const Pass = ({ children }: { children?: React.ReactNode }) => <div data-testid="chart">{children}</div>;
-  return { ResponsiveContainer: Pass, LineChart: Pass, Line: () => null, XAxis: () => null, YAxis: () => null, CartesianGrid: () => null, Tooltip: () => null };
+  return { ResponsiveContainer: Pass, LineChart: Pass, AreaChart: Pass, Area: () => null, Line: () => null, XAxis: () => null, YAxis: () => null, CartesianGrid: () => null, Tooltip: () => null };
 });
 
 import { AnalyticsPage } from "./AnalyticsPage";
@@ -46,7 +46,7 @@ const overview = (patch: Partial<ApiOverview> = {}): ApiOverview => ({
 const ok = (o: ApiOverview) => h.apiFetch.mockResolvedValue(o);
 const card = (name: string) => screen.getByRole("article", { name });
 
-beforeEach(() => { h.apiFetch.mockReset(); h.download.mockReset(); h.search = ""; window.history.replaceState(null, "", "/analytics"); h.role = "member"; h.allGroups = true; });
+beforeEach(() => { h.apiFetch.mockReset(); h.download.mockReset(); h.search = ""; window.history.replaceState(null, "", "/analytics"); h.role = "member"; h.allGroups = true; h.wsName = "Braga"; });
 afterEach(cleanup);
 
 describe("the page", () => {
@@ -62,6 +62,27 @@ describe("the page", () => {
     expect(within(card("New followers")).getByText("+298")).toBeTruthy();
     expect(within(card("Posts published")).getByText("8")).toBeTruthy();
     expect(within(card("Posts published")).getByText(/On both platforms/).textContent).toContain("6");
+  });
+
+  it("the subtitle names the workspace (design 8.1)", async () => {
+    ok(overview());
+    render(<AnalyticsPage />);
+    expect(await screen.findByText("Performance of Braga's Instagram and LinkedIn content for the selected period.")).toBeTruthy();
+  });
+
+  it("another tab keeps its own subtitle, without the workspace's name", async () => {
+    h.search = "tab=posts";
+    h.apiFetch.mockResolvedValue({ month: { key: "2026-12", label: "Dec 2026", running: true }, platform: "all", months: [{ key: "2026-12", label: "Dec 2026" }], contents: [] });
+    render(<AnalyticsPage />);
+    expect(await screen.findByText("One row per content. Open a row to see the numbers per platform.")).toBeTruthy();
+    expect(screen.queryByText(/Braga's/)).toBeNull();
+  });
+
+  it("without a workspace name the subtitle still reads well", async () => {
+    h.wsName = undefined;
+    ok(overview());
+    render(<AnalyticsPage />);
+    expect(await screen.findByText("Performance of Instagram and LinkedIn content for the selected period.")).toBeTruthy();
   });
 
   it("with both platforms the rate card says it is per platform and shows each; the number is not combined", async () => {

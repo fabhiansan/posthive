@@ -32,7 +32,7 @@ export function PostsColumnPicker({ columns, onApply }: Props) {
       }}
     >
       <PopoverTrigger asChild>
-        <Button variant="secondary" className="rounded-full">
+        <Button variant="secondary" className="rounded-full data-[state=open]:bg-neutral-50">
           Edit columns
         </Button>
       </PopoverTrigger>

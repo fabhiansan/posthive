@@ -1,4 +1,4 @@
-import { DownloadIcon } from "lucide-react";
+import { CloudDownloadIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -78,7 +78,7 @@ export function AnalyticsControls({ tab, onTab, platform, onPlatform, month, mon
         </label>
 
         <Button variant="olive" className="h-11" disabled={!canExport || !onExport} onClick={onExport}>
-          <DownloadIcon />
+          <CloudDownloadIcon />
           Export
         </Button>
       </div>

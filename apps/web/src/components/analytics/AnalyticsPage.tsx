@@ -25,7 +25,7 @@ import { AnalyticsPillars } from "./AnalyticsPillars";
 import { AnalyticsPosts } from "./AnalyticsPosts";
 
 const TITLE: Record<AnalyticsTab, { h1: string; subtitle: string }> = {
-  overview: { h1: "Analytics", subtitle: "Performance of Instagram and LinkedIn content for the selected period." },
+  overview: { h1: "Analytics", subtitle: "Performance of Instagram and LinkedIn content for the selected period." }, // with the workspace's name: see `subtitle`
   posts: { h1: "Post performance", subtitle: "One row per content. Open a row to see the numbers per platform." },
   pillars: { h1: "Pillar & category", subtitle: "Which pillars and categories work best, and whether the mix follows the plan." },
   mirroring: { h1: "Mirroring comparison", subtitle: "Content mirrored between Instagram and LinkedIn, compared side by side." },
@@ -94,6 +94,9 @@ export function AnalyticsPage() {
   const [shown, setShown] = useState<readonly PostRow[]>([]);
   const onShown = useCallback((rows: readonly PostRow[]) => setShown(rows), []);
   const canExportOverview = overview !== null && !loading && !isEmptyOverview(overview);
+  // "Performance of Braga's Instagram and LinkedIn content …" (design 8.1); without a name the plain sentence
+  const name = activeWorkspace?.name?.trim();
+  const subtitle = tab === "overview" && name ? `Performance of ${name}'s Instagram and LinkedIn content for the selected period.` : TITLE[tab].subtitle;
 
   return (
     <div className="theme-dashboard flex-1 overflow-y-auto bg-background">
@@ -110,7 +113,7 @@ export function AnalyticsPage() {
               </BreadcrumbList>
             </Breadcrumb>
             <h1 className="mt-3 type-display-m-6 text-fg">{TITLE[tab].h1}</h1>
-            <p className="mt-1 max-w-4xl type-body-r-m text-fg">{TITLE[tab].subtitle}</p>
+            <p className="mt-1 max-w-4xl type-body-r-m text-fg">{subtitle}</p>
           </div>
           <TopbarActions fullName={user?.name ?? ""} avatarUrl={user?.avatarUrl} today={today} />
         </header>

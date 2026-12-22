@@ -22,7 +22,7 @@ vi.mock("recharts", () => {
       {children}
     </div>
   );
-  return { ResponsiveContainer: Pass, BarChart, Bar: () => null, LineChart: Pass, Line: () => null, XAxis: () => null, YAxis: () => null, CartesianGrid: () => null, Tooltip: () => null };
+  return { ResponsiveContainer: Pass, BarChart, Bar: () => null, LineChart: Pass, AreaChart: Pass, Area: () => null, Line: () => null, XAxis: () => null, YAxis: () => null, CartesianGrid: () => null, Tooltip: () => null };
 });
 
 import { AnalyticsPage } from "./AnalyticsPage";

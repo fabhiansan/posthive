@@ -1,7 +1,7 @@
 "use client";
 
 import { TrendingUpIcon } from "lucide-react";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
 import { PLATFORMS, PLATFORM_NAME, chartRows, formatCount, type AnalyticsPlatform, type ChartRow, type OverviewDay } from "@/lib/analytics-overview";
 import { PLATFORM_HEX, PlatformDot } from "./PlatformDot";
 
@@ -11,6 +11,9 @@ type Props = {
   updatingFrom: string | null;
   platforms: readonly AnalyticsPlatform[];
 };
+
+// How strongly each area is filled (design 8.1): LinkedIn lies over Instagram, so Instagram shows through where it is higher
+const FILL_OPACITY: Record<AnalyticsPlatform, number> = { instagram: 0.12, linkedin: 0.22 };
 
 /** A day that stands alone has no line to show it, so it gets a dot (every other day is on the line). */
 export function showsLoneDot(row: ChartRow | undefined, p: AnalyticsPlatform): boolean {
@@ -45,7 +48,7 @@ function Tip({ active, payload, platforms }: { active?: boolean; payload?: Array
   );
 }
 
-/** "Views per day": one line per platform from the account's own daily numbers. A day with no number is a gap; the last days are dashed (still being corrected). */
+/** "Views per day": one filled area per platform from the account's own daily numbers. A day with no number is a gap; the last days are dashed (still being corrected). */
 export function ViewsChart({ monthLabel, days, updatingFrom, platforms }: Props) {
   const rows = chartRows(days, updatingFrom, platforms);
   const dashed = updatingFrom !== null && rows.some((r) => r.updating);
@@ -61,16 +64,16 @@ export function ViewsChart({ monthLabel, days, updatingFrom, platforms }: Props)
 
       <div className="mt-4 h-64 w-full" role="img" aria-label={`Daily views, ${monthLabel}, ${platforms.map((p) => PLATFORM_NAME[p]).join(" and ")}`}>
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={rows} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
+          <AreaChart data={rows} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
             <CartesianGrid vertical={false} stroke="var(--color-neutral-100)" />
             <XAxis dataKey="label" tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={28} tick={{ fontSize: 12, fill: "var(--color-neutral-600)" }} />
             <YAxis width={44} tickLine={false} axisLine={false} tickFormatter={(v: number) => formatCount(v)} tick={{ fontSize: 12, fill: "var(--color-neutral-600)" }} />
             <ChartTooltip content={<Tip platforms={platforms} />} />
             {platforms.flatMap((p) => [
-              <Line key={p} type="monotone" dataKey={p} stroke={PLATFORM_HEX[p]} strokeWidth={2} dot={loneDot(p)} connectNulls={false} isAnimationActive={false} />,
-              <Line key={`${p}Tail`} type="monotone" dataKey={`${p}Tail`} stroke={PLATFORM_HEX[p]} strokeWidth={2} strokeDasharray="4 4" dot={loneDot(p)} connectNulls={false} isAnimationActive={false} legendType="none" />,
+              <Area key={p} type="linear" dataKey={p} stroke={PLATFORM_HEX[p]} strokeWidth={2} fill={PLATFORM_HEX[p]} fillOpacity={FILL_OPACITY[p]} dot={loneDot(p)} connectNulls={false} isAnimationActive={false} />,
+              <Area key={`${p}Tail`} type="linear" dataKey={`${p}Tail`} stroke={PLATFORM_HEX[p]} strokeWidth={2} strokeDasharray="4 4" fill={PLATFORM_HEX[p]} fillOpacity={FILL_OPACITY[p]} dot={loneDot(p)} connectNulls={false} isAnimationActive={false} legendType="none" />,
             ])}
-          </LineChart>
+          </AreaChart>
         </ResponsiveContainer>
       </div>
 

@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, SearchIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/cn";
@@ -18,6 +18,10 @@ import { PostsColumnPicker } from "./PostsColumnPicker";
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const FORMAT_OPTIONS = [["single", "Single"], ["carousel", "Carousel"], ["reels", "Reels"]] as const;
 const NUMERIC = (key: ColumnKey): key is MetricColumn => !["pillar", "format", "platform", "designPic", "designFile"].includes(key);
+
+// What account an opened row's platform line is about (design 8.2). Fixed words: analytics only reads Instagram professional accounts
+// and LinkedIn Company Pages (a personal profile's posts never reach it), and Lilt does not store Business vs Creator.
+const ACCOUNT_KIND: Record<PlatformNumbers["platform"], string> = { instagram: "Professional account", linkedin: "Company page" };
 
 const show = (key: MetricColumn, n: Numbers): string => (key === "rate" ? formatRate(n[key]) : formatCount(n[key]));
 
@@ -62,8 +66,8 @@ export function AnalyticsPosts({ data, userId, workspaceId, onShown }: Props) {
   const has = (key: ColumnKey) => columns.includes(key);
   const toggleRow = (id: string) => setOpened((s) => { const next = new Set(s); if (!next.delete(id)) next.add(id); return next; });
   const total = filtered.length;
-  // the columns before the numbers: open button, date, content, and each optional context column that is on
-  const lead = 3 + ["format", "platform", "designPic", "designFile"].filter((k) => has(k as ColumnKey)).length;
+  // the columns before the numbers: open button, date, content, and each optional context column that is on (Platform is a line in Content)
+  const lead = 3 + ["format", "designPic", "designFile"].filter((k) => has(k as ColumnKey)).length;
 
   return (
     <>
@@ -77,26 +81,23 @@ export function AnalyticsPosts({ data, userId, workspaceId, onShown }: Props) {
         </header>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
-          <label className="relative min-w-52 flex-1 basis-72">
-            <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
+          <label className="min-w-52 flex-1 basis-72">
             <input
               type="search"
               aria-label="Search content title"
               placeholder="Search content title"
               value={filters.search}
               onChange={(e) => change({ search: e.target.value })}
-              className="h-11 w-full rounded-xl border border-border bg-bg pr-3 pl-9 type-body-r-s text-fg outline-none focus:border-primary focus:ring-2 focus:ring-ring/30"
+              className="h-11 w-full rounded-xl border border-border bg-bg px-3 type-body-r-s text-fg outline-none focus:border-primary focus:ring-2 focus:ring-ring/30"
             />
           </label>
           <Filter label="Pillar" value={filters.pillar ?? ""} onChange={(v) => change({ pillar: v || null })} options={options.pillars.map((p) => [p, p])} all="All" />
           <Filter label="Category" value={filters.category ?? ""} onChange={(v) => change({ category: v || null })} options={options.categories.map((c) => [c, c])} all="All" />
           <Filter label="Format" value={filters.format ?? ""} onChange={(v) => change({ format: (v || null) as Filters["format"] })} options={FORMAT_OPTIONS.map(([v, l]) => [v, l])} all="All" />
           <Filter label="Slides" value={filters.slides === null ? "" : String(filters.slides)} onChange={(v) => change({ slides: v ? Number(v) : null })} options={options.slides.map((n) => [String(n), String(n)])} all="Any" />
-          {isFiltered(filters) && (
-            <button type="button" onClick={() => { setFilters(NO_FILTERS); setWanted(1); }} className="cursor-pointer type-body-sb-s text-fg underline-offset-2 hover:underline">
-              Reset filters
-            </button>
-          )}
+          <button type="button" disabled={!isFiltered(filters)} onClick={() => { setFilters(NO_FILTERS); setWanted(1); }} className="cursor-pointer type-body-sb-s text-fg underline-offset-2 hover:underline disabled:cursor-default disabled:text-muted disabled:no-underline">
+            Reset filters
+          </button>
         </div>
 
         {total === 0 ? (
@@ -114,9 +115,8 @@ export function AnalyticsPosts({ data, userId, workspaceId, onShown }: Props) {
                   <tr>
                     <th className="sticky left-0 z-10 w-10 bg-neutral-50" aria-label="Open" />
                     <SortHead label="Date" sortKey="date" sort={sort} onSort={(k) => { setSort(nextSort(sort, k)); setWanted(1); }} className="sticky left-10 z-10 bg-neutral-50 text-left" />
-                    <th className="min-w-72 px-3 py-3 text-left type-body-sb-xs text-muted">Content</th>
+                    <th className="min-w-56 px-3 py-3 text-left type-body-sb-xs text-muted">Content</th>
                     {has("format") && <th className="px-3 py-3 text-left type-body-sb-xs text-muted">Format</th>}
-                    {has("platform") && <th className="px-3 py-3 text-left type-body-sb-xs text-muted">Platform</th>}
                     {has("designPic") && <th className="px-3 py-3 text-left type-body-sb-xs text-muted">Design PIC</th>}
                     {has("designFile") && <th className="px-3 py-3 text-left type-body-sb-xs text-muted">Design file</th>}
                     {metrics.map((m) => (
@@ -208,7 +208,7 @@ function Row({ row, columns, metrics, open, onToggle, platformFilter, lead }: { 
           <p className="type-body-sb-m text-fg">{day}</p>
           <p className="type-body-r-xs text-muted">{weekday}</p>
         </td>
-        <td className="min-w-72 max-w-80 px-3 py-4">
+        <td className="min-w-56 max-w-64 px-3 py-4">
           <Link href={`/jobs?open=${row.id}`} className="type-body-sb-m text-fg hover:underline">{row.title}</Link>
           {has("pillar") && (row.pillar || row.category) && (
             <p className="mt-2 flex flex-wrap gap-2">
@@ -216,17 +216,15 @@ function Row({ row, columns, metrics, open, onToggle, platformFilter, lead }: { 
               {row.category && <span className="rounded-md bg-neutral-50 px-2.5 py-1 type-body-r-xs text-muted">{row.category}</span>}
             </p>
           )}
-          {!row.synced && <p className="mt-2 type-body-r-xs text-muted">No numbers yet</p>}
-        </td>
-        {has("format") && <td className="px-3 py-4 whitespace-nowrap type-body-r-xs text-muted">{row.format}</td>}
-        {has("platform") && (
-          <td className="px-3 py-4 whitespace-nowrap">
-            <p className="flex items-center gap-1.5">
+          {has("platform") && (
+            <p className="mt-2 flex items-center gap-1.5">
               {dots.map((p) => <PlatformDot key={p} platform={p} />)}
               <span className="type-body-r-xs text-muted">{row.channels === "Both" ? "Mirrored" : `${row.channels} only`}</span>
             </p>
-          </td>
-        )}
+          )}
+          {!row.synced && <p className="mt-2 type-body-r-xs text-muted">No numbers yet</p>}
+        </td>
+        {has("format") && <td className="px-3 py-4 whitespace-nowrap type-body-r-xs text-muted">{row.format}</td>}
         {has("designPic") && <td className="px-3 py-4 whitespace-nowrap">{row.designPic ?? <span className="text-muted">–</span>}</td>}
         {has("designFile") && (
           <td className="px-3 py-4 whitespace-nowrap">
@@ -254,11 +252,12 @@ function PlatformLine({ p, metrics, lead }: { p: PlatformNumbers; metrics: Metri
     <tr aria-label={PLATFORM_NAME[p.platform]} className="border-t border-border bg-neutral-50 align-top">
       <td colSpan={2} />
       <td colSpan={lead - 2} className="px-3 py-3">
-        <p className="flex items-center gap-2 type-body-sb-m">
-          <span className={cn("h-8 w-1 rounded-full", p.platform === "instagram" ? "bg-[#e1306c]" : "bg-[#0077b5]")} aria-hidden="true" />
-          <span className={p.platform === "instagram" ? "text-[#e1306c]" : "text-[#0077b5]"}>{PLATFORM_NAME[p.platform]}</span>
-        </p>
-        {!p.synced && <p className="mt-1 type-body-r-xs text-muted">No numbers yet</p>}
+        {/* the platform's colour bar runs along its name and the kind of account, as in the design */}
+        <div className={cn("border-l-[3px] pl-2.5", p.platform === "instagram" ? "border-[#e1306c]" : "border-[#0077b5]")}>
+          <p className={cn("type-body-sb-m", p.platform === "instagram" ? "text-[#e1306c]" : "text-[#0077b5]")}>{PLATFORM_NAME[p.platform]}</p>
+          <p className="type-body-r-xs text-muted">{ACCOUNT_KIND[p.platform]}</p>
+          {!p.synced && <p className="mt-1 type-body-r-xs text-muted">No numbers yet</p>}
+        </div>
       </td>
       {metrics.map((m) => (
         <td key={m} className="px-3 py-3 text-right tabular-nums">

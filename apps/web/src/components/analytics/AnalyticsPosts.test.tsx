@@ -120,6 +120,18 @@ describe("a row", () => {
     expect(within(rowOf("Hari Pahlawan")).getByText("Instagram only")).toBeTruthy();
   });
 
+  it("the platforms sit in the Content cell under the chips; there is no Platform column (design 8.2)", async () => {
+    ok(posts());
+    render(<AnalyticsPage />);
+    await screen.findByRole("table");
+    expect(within(table()).queryByRole("columnheader", { name: "Platform" })).toBeNull();
+    const content = within(table()).getByRole("link", { name: "Content 5" }).closest("td") as HTMLElement;
+    expect(within(content).getByText("Mirrored")).toBeTruthy();
+    expect(within(content).getByText("Geospatial Insight")).toBeTruthy();
+    const hari = within(table()).getByRole("link", { name: "Hari Pahlawan" }).closest("td") as HTMLElement;
+    expect(within(hari).getByText("Instagram only")).toBeTruthy();
+  });
+
   it("the numbers of the row, a dash for a number the platform does not give, and a 0 stays 0", async () => {
     ok(posts({ contents: [row(5, { total: nums({ views: 4220, saves: null, clicks: 0 }), only: {} })] }));
     render(<AnalyticsPage />);
@@ -170,6 +182,15 @@ describe("a row", () => {
     expect(li.textContent).toContain("unique impr.");
     expect(li.textContent).toContain("reactions");
     expect(li.textContent).toContain("n/a"); // LinkedIn has no saves
+    expect(within(ig).getByText("Professional account")).toBeTruthy();
+    expect(within(li).getByText("Company page")).toBeTruthy();
+    expect(ig.textContent).not.toContain("Company page");
+    expect(li.textContent).not.toContain("Professional account");
+    // an opened line spans exactly the table's columns, so each number sits under its own header
+    const span = (tr: HTMLElement) => [...tr.querySelectorAll("td")].reduce((n, td) => n + td.colSpan, 0);
+    const heads = within(table()).getAllByRole("columnheader").length;
+    expect(span(ig)).toBe(heads);
+    expect(span(li)).toBe(heads);
     await user.click(open);
     expect(screen.queryByText("impressions")).toBeNull();
   });
@@ -240,15 +261,18 @@ describe("the filters", () => {
     expect(titles()).toEqual(["Smart Dewatering"]);
   });
 
-  it("Reset filters clears them all, and is only there while one is on", async () => {
+  it("Reset filters is always there (design 8.2), off until a filter is on, and clears them all", async () => {
     const user = userEvent.setup();
     ok(many());
     render(<AnalyticsPage />);
     await screen.findByRole("table");
-    expect(screen.queryByRole("button", { name: "Reset filters" })).toBeNull();
+    const reset = () => screen.getByRole("button", { name: "Reset filters" }) as HTMLButtonElement;
+    expect(reset().disabled).toBe(true);
     await user.selectOptions(screen.getByRole("combobox", { name: "Pillar" }), "Educational");
+    expect(reset().disabled).toBe(false);
     await user.type(search(), "apa");
-    await user.click(screen.getByRole("button", { name: "Reset filters" }));
+    await user.click(reset());
+    expect(reset().disabled).toBe(true);
     expect(titles()).toHaveLength(3);
     expect((search() as HTMLInputElement).value).toBe("");
   });
@@ -385,6 +409,20 @@ describe("the column picker", () => {
     expect(within(table()).getByRole("columnheader", { name: /Profile visits/ })).toBeTruthy();
     expect(within(table()).queryByRole("columnheader", { name: /Comments/ })).toBeNull();
     expect(JSON.parse(window.localStorage.getItem("lilt.analytics.columns.u1.ws-1")!)).toContain("profileVisits");
+  });
+
+  it("unticking Platform takes the platform line out of the Content cell", async () => {
+    const user = userEvent.setup();
+    ok(posts());
+    render(<AnalyticsPage />);
+    await screen.findByRole("table");
+    expect(within(rowOf("Content 5")).getByText("Mirrored")).toBeTruthy();
+    await open(user);
+    await user.click(screen.getByRole("checkbox", { name: "Platform" }));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(within(rowOf("Content 5")).queryByText("Mirrored")).toBeNull();
+    expect(within(rowOf("Hari Pahlawan")).queryByText("Instagram only")).toBeNull();
+    expect(within(rowOf("Content 5")).getByText("Educational")).toBeTruthy();
   });
 
   it("Escape closes it without applying, and so does a click outside; it reopens from what is applied", async () => {
