@@ -1,4 +1,4 @@
-﻿// The autosave controller, with fake timers and a request the test answers by hand. No DOM, no network.
+// The autosave controller, with fake timers and a request the test answers by hand. No DOM, no network.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAutosave, PAINT_CLIENT_STALE_CODE, PAINT_CLIENT_STALE_MESSAGE, PAINT_WRITE_DISABLED_CODE, PAINT_WRITE_DISABLED_MESSAGE, sameJson, type AbandonReason, type AutosaveInfo, type Saved, type Snapshot } from "./autosave";
 
@@ -12,14 +12,14 @@ const offline = () => new TypeError("Failed to fetch");
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
 function setup(start: Saved<Doc> = { version: 1, doc: D0, name: "A" }, auto?: boolean) {
-  const requests: Array<{ version: number; snapshot: Snapshot<Doc>; ok(version?: number): void; fail(err: unknown): void }> = [];
+  const requests: Array<{ version: number; snapshot: Snapshot<Doc>; meta?: unknown; ok(version?: number): void; fail(err: unknown): void }> = [];
   const states: AutosaveInfo[] = [];
   const abandoned: Array<{ reason: AbandonReason; snapshot: Snapshot<Doc>; message: string }> = [];
   let server: Saved<Doc> = start;
   const save = vi.fn(
-    (version: number, snapshot: Snapshot<Doc>) =>
+    (version: number, snapshot: Snapshot<Doc>, meta?: unknown) =>
       new Promise<{ version: number }>((resolve, reject) => {
-        requests.push({ version, snapshot, ok: (v = version + 1) => resolve({ version: v }), fail: reject });
+        requests.push({ version, snapshot, meta, ok: (v = version + 1) => resolve({ version: v }), fail: reject });
       }),
   );
   const fetchLatest = vi.fn(async () => server);
@@ -1057,5 +1057,209 @@ describe("auto:false: a Studio opened from Figma Review commits only on an expli
     expect(save).toHaveBeenLastCalledWith(2, { doc: doc(2), name: "A" });
     requests[1].ok(3);
     await expect(second).resolves.toBe(true);
+  });
+});
+
+describe("saveNow: save exactly this snapshot, now, and learn what became of it", () => {
+  it("sends in the same tick (no debounce), carries meta as the third argument, and answers saved with the version", async () => {
+    const { a, save, requests } = setup();
+    a.update(doc(1), "A");
+    const out = a.saveNow(doc(2), "A", { slide: 0 });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith(1, { doc: doc(2), name: "A" }, { slide: 0 });
+    expect(requests[0].meta).toEqual({ slide: 0 });
+    requests[0].ok(2);
+    await expect(out).resolves.toEqual({ status: "saved", version: 2 });
+    expect(a.info).toMatchObject({ state: "saved", dirty: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(save).toHaveBeenCalledTimes(1); // the debounce the earlier update() started is gone
+  });
+
+  it("answers saved without a request when the server already holds exactly that", async () => {
+    const { a, save } = setup();
+    await expect(a.saveNow(D0, "A")).resolves.toEqual({ status: "saved", version: 1 });
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("a refused snapshot (400) is failed with state rejected, and nothing retries it", async () => {
+    const { a, save, requests } = setup();
+    const out = a.saveNow(doc(1), "A");
+    requests[0].fail(http(400, "Bad design"));
+    await expect(out).resolves.toEqual({ status: "failed", state: "rejected", message: "Bad design" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [403, "forbidden"],
+    [404, "deleted"],
+    [401, "session"],
+  ] as const)("a %i halts and is failed with state %s", async (status, state) => {
+    const { a, requests } = setup();
+    const out = a.saveNow(doc(1), "A");
+    requests[0].fail(http(status));
+    await expect(out).resolves.toMatchObject({ status: "failed", state });
+  });
+
+  it("a 413 is failed (rejected) with the size message", async () => {
+    const { a, requests } = setup();
+    const out = a.saveNow(doc(1), "A");
+    requests[0].fail(http(413));
+    await expect(out).resolves.toEqual({ status: "failed", state: "rejected", message: "This design is too large to save." });
+  });
+
+  it("a 409 whose latest holds this snapshot is saved; a 409 with someone else's version is a conflict failure", async () => {
+    const one = setup();
+    const a1 = one.a.saveNow(doc(1), "A");
+    one.setServer({ version: 4, doc: doc(1), name: "A" });
+    one.requests[0].fail(http(409));
+    await expect(a1).resolves.toEqual({ status: "saved", version: 4 });
+
+    const two = setup();
+    const a2 = two.a.saveNow(doc(1), "A");
+    two.setServer({ version: 5, doc: doc(9), name: "A" });
+    two.requests[0].fail(http(409));
+    await expect(a2).resolves.toMatchObject({ status: "failed", state: "conflict" });
+    expect(two.a.conflict?.version).toBe(5);
+  });
+
+  it("no answer + the server holds the snapshot (the answer was lost): saved, and the timers are quiet", async () => {
+    const { a, save, requests, setServer } = setup();
+    const out = a.saveNow(doc(1), "A");
+    setServer({ version: 2, doc: doc(1), name: "A" });
+    requests[0].fail(offline());
+    await expect(out).resolves.toEqual({ status: "saved", version: 2 });
+    expect(a.info).toMatchObject({ state: "saved", dirty: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("a 5xx + the server still has the old version: failed, with no retry left running", async () => {
+    const { a, save, requests } = setup();
+    const out = a.saveNow(doc(1), "A");
+    requests[0].fail(http(503));
+    await expect(out).resolves.toMatchObject({ status: "failed", state: "failed" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("no answer + the server holds someone else's newer version: a conflict failure", async () => {
+    const { a, requests, setServer } = setup();
+    const out = a.saveNow(doc(1), "A");
+    setServer({ version: 7, doc: doc(9), name: "A" });
+    requests[0].fail(offline());
+    await expect(out).resolves.toMatchObject({ status: "failed", state: "conflict" });
+    expect(a.conflict?.version).toBe(7);
+  });
+
+  it("no answer and the lookup fails too: unknown, and the normal retry stays on", async () => {
+    const { a, save, requests, fetchLatest } = setup();
+    fetchLatest.mockRejectedValueOnce(offline());
+    const out = a.saveNow(doc(1), "A");
+    requests[0].fail(offline());
+    await expect(out).resolves.toMatchObject({ status: "unknown", state: "retrying" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith(1, { doc: doc(1), name: "A" }); // the retry is a normal save: no meta
+  });
+
+  describe("meta of an unknown saveNow", () => {
+    it("rides the automatic retry of that exact snapshot, and a success clears it for later saves", async () => {
+      const { a, save, requests, fetchLatest } = setup();
+      fetchLatest.mockRejectedValueOnce(offline());
+      const d1 = doc(1);
+      const out = a.saveNow(d1, "A", "m");
+      requests[0].fail(offline());
+      await expect(out).resolves.toMatchObject({ status: "unknown" });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(save).toHaveBeenLastCalledWith(1, { doc: d1, name: "A" }, "m");
+      requests[1].ok(2);
+      await settle();
+      a.update(doc(2), "A");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(save).toHaveBeenCalledTimes(3);
+      expect(save).toHaveBeenLastCalledWith(2, { doc: doc(2), name: "A" }); // no meta again
+    });
+
+    it("keeps riding while the retry fails again, then drops with a failed answer", async () => {
+      const { a, save, requests, fetchLatest } = setup();
+      fetchLatest.mockRejectedValueOnce(offline());
+      const d1 = doc(1);
+      void a.saveNow(d1, "A", "m");
+      requests[0].fail(offline());
+      await settle();
+      await vi.advanceTimersByTimeAsync(2000);
+      requests[1].fail(offline());
+      await settle();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(save.mock.calls.length).toBeGreaterThanOrEqual(3);
+      expect(save).toHaveBeenLastCalledWith(1, { doc: d1, name: "A" }, "m");
+    });
+
+    it("is not attached to a newer edit made before the retry", async () => {
+      const { a, save, requests, fetchLatest } = setup();
+      fetchLatest.mockRejectedValueOnce(offline());
+      void a.saveNow(doc(1), "A", "m");
+      requests[0].fail(offline());
+      await settle();
+      a.update(doc(2), "A");
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(save).toHaveBeenLastCalledWith(1, { doc: doc(2), name: "A" });
+      requests[1].ok(2);
+      await settle();
+      a.update(doc(1), "A"); // a different object with the same content is still not the attempted snapshot
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(save).toHaveBeenLastCalledWith(2, { doc: doc(1), name: "A" });
+    });
+
+    it("is dropped by a reset", async () => {
+      const { a, save, requests, fetchLatest } = setup();
+      fetchLatest.mockRejectedValueOnce(offline());
+      const d1 = doc(1);
+      void a.saveNow(d1, "A", "m");
+      requests[0].fail(offline());
+      await settle();
+      a.reset({ version: 5, doc: doc(0), name: "A" });
+      a.update(d1, "A");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(save).toHaveBeenLastCalledWith(5, { doc: d1, name: "A" });
+    });
+  });
+  it("waits for the request in flight, then sends this snapshot with its meta", async () => {
+    const { a, save, requests } = setup();
+    a.update(doc(1), "A");
+    const flushed = a.flush();
+    expect(save).toHaveBeenCalledTimes(1);
+    const out = a.saveNow(doc(2), "A", "m");
+    expect(save).toHaveBeenCalledTimes(1);
+    requests[0].ok(2);
+    await settle();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith(2, { doc: doc(2), name: "A" }, "m");
+    requests[1].ok(3);
+    await expect(out).resolves.toEqual({ status: "saved", version: 3 });
+    await expect(flushed).resolves.toBe(true);
+  });
+
+  it("a reload while it is out answers failed, and the late answer changes nothing", async () => {
+    const { a, requests } = setup();
+    const out = a.saveNow(doc(1), "A");
+    a.reset({ version: 9, doc: doc(5), name: "A" });
+    await expect(out).resolves.toMatchObject({ status: "failed" });
+    requests[0].ok(2);
+    await settle();
+    expect(a.version).toBe(9);
+    expect(a.info).toMatchObject({ state: "saved", dirty: false });
+  });
+
+  it("answers failed on a halted controller and never sends", async () => {
+    const { a, save, requests } = setup();
+    a.saveNow(doc(1), "A");
+    requests[0].fail(http(403));
+    await settle();
+    await expect(a.saveNow(doc(2), "A")).resolves.toMatchObject({ status: "failed", state: "forbidden" });
+    expect(save).toHaveBeenCalledTimes(1);
   });
 });

@@ -9,7 +9,8 @@ export type { ToastType };
 // This file keeps the API every page already uses: const { toast, success, error, danger, warning } = useToast().
 // A page that shows its own header (the Template Library) asks for its toasts under that header: useToast("top-right").
 // The default stays where it always was, at the bottom right.
-export type ToastPosition = "top-right";
+// Canvas Studio's AI Generate confirms "Background updated" at the bottom centre of the canvas: useToast("bottom-center").
+export type ToastPosition = "top-right" | "bottom-center";
 
 const DEFAULT_MS = 4000;
 const ERROR_MS = 6000; // errors stay a little longer
@@ -45,7 +46,8 @@ function make(position?: ToastPosition): ToastContextValue {
 
 const api = make();
 const apiTopRight = make("top-right");
+const apiBottomCenter = make("bottom-center");
 
 export function useToast(position?: ToastPosition): ToastContextValue {
-  return position === "top-right" ? apiTopRight : api;
+  return position === "top-right" ? apiTopRight : position === "bottom-center" ? apiBottomCenter : api;
 }

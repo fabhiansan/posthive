@@ -139,6 +139,18 @@ describe("useToast (sonner adapter)", () => {
     custom.mockRestore();
   });
 
+  it("a toast can ask for the bottom centre (Canvas AI Generate); the other hooks are untouched", () => {
+    const custom = vi.spyOn(sonner, "custom");
+    let bottom!: ReturnType<typeof useToast>;
+    function Probe() { bottom = useToast("bottom-center"); return null; }
+    render(<Probe />);
+    bottom.success("Background updated");
+    expect(custom.mock.calls.map((c) => c[1])).toEqual([{ duration: 4000, position: "bottom-center" }]);
+    expect(bottom).not.toBe(useToast());
+    expect(bottom).not.toBe(useToast("top-right"));
+    custom.mockRestore();
+  });
+
   it("each position's hook is one stable object, so it is safe in an effect's dependency list", () => {
     const seen: unknown[] = [];
     function Probe() { seen.push(useToast("top-right")); return null; }

@@ -16,7 +16,7 @@ export const reviewHref = (designId: string) => `/compose?design=${encodeURIComp
  * something to submit. "Review" saves first; if the save cannot be completed it stays on the page, because submitting
  * names the saved version and nothing else.
  */
-export function ReviewAction({ designId, review, flush }: { designId: string; review: ReviewSummary; flush: () => Promise<boolean> }) {
+export function ReviewAction({ designId, review, flush, disabled = false }: { designId: string; review: ReviewSummary; flush: () => Promise<boolean>; disabled?: boolean }) {
   const router = useRouter();
   const [going, setGoing] = useState(false);
   const can = canSubmitReview(review);
@@ -36,7 +36,7 @@ export function ReviewAction({ designId, review, flush }: { designId: string; re
         <ReviewChips review={review} />
         <ReviewComment review={review} />
       </div>
-      <Button size="sm" onClick={() => void go()} disabled={!can || going} title={can ? undefined : "Nothing has changed since you last submitted this design."}>
+      <Button size="sm" onClick={() => void go()} disabled={!can || going || disabled} title={can ? undefined : "Nothing has changed since you last submitted this design."}>
         <SendIcon /> <span className="max-sm:sr-only">Review</span>
       </Button>
     </div>

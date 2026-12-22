@@ -246,7 +246,7 @@ export function CanvasShell({ title, onRename, nameMaxLength, status, banner, on
         {onRename ? <NameField value={title} maxLength={nameMaxLength} onCommit={onRename} fill /> : <p className="truncate type-body-sb-s text-fg">{title}</p>}
         <p className="type-body-r-xs text-muted">Canvas works best on a larger screen. You can still edit here.</p>
       </div>
-      {/* {banner && <div className="shrink-0 border-b border-border bg-surface px-3 py-2">{banner}</div>} */}
+      {banner && <div className="shrink-0 border-b border-border bg-surface px-3 py-2 empty:hidden">{banner}</div>}
 
       <div className="flex min-h-0 flex-1">
         <aside className="hidden w-60 shrink-0 border-r border-border rounded-b-lg bg-surface lg:block">{layers}</aside>

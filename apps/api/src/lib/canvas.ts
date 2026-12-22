@@ -833,6 +833,112 @@ export function validateInstanceDeck(
   return { ok: true, overrides: { ...overrides, baseSlideIds, fields } };
 }
 
+// ── Marketing background apply ──────────────────────────────────────────────
+// A save may say it is a "use as background" apply (`backgroundApply`, request-only: never stored). The intent is checked
+// against the PINNED revision only: the target must be the full-artboard image layer the design team opened up, and the
+// save may change nothing of it but its `assetId`. Plain saves (no intent) are untouched by this.
+
+/** What a save sends to say "this is a background apply": the 1-based slide and the layer. */
+export type BackgroundApply = { slide: number; nodeId: string };
+
+/** The pinned base of an instance: one revision (document + manifest), or a cloned deck with its deck manifest. */
+export type BackgroundApplyBase = { revision: { document: unknown; manifest: unknown } } | { deck: CanvasDeckJson; manifest: unknown };
+
+/** The eligible target of a background apply, resolved from the pinned base alone (never from what is stored). */
+export type BackgroundTarget = { intent: BackgroundApply; node: Record<string, unknown> };
+
+type BackgroundFailure = { ok: false; slide: number } & OverrideFailure;
+
+/**
+ * Phase 1: the target must be the full-artboard image layer the design team opened up. Depends only on the pinned base,
+ * the intent and the shape of `next` (slide count, baseSlideIds), so it is safe to run before the version check.
+ * Pure; throws RevisionUnreadable for a corrupt manifest or document, like the other validators.
+ */
+export function resolveBackgroundTarget(
+  base: BackgroundApplyBase,
+  intent: BackgroundApply,
+  next: Pick<InstanceOverrides, "slides" | "baseSlideIds">,
+): { ok: true; target: BackgroundTarget } | BackgroundFailure {
+  const fail = (code: OverrideFailure["code"], error: string) => ({ ok: false as const, slide: intent.slide, code, error: `slide ${intent.slide}: ${error}` });
+  const at = intent.slide - 1;
+  if (!Number.isInteger(at) || at < 0 || at >= next.slides) return fail("INVALID_BASE", "this slide is not in the design.");
+
+  let document: unknown;
+  let manifestRaw: unknown;
+  if ("deck" in base) {
+    const deckManifest = deckManifestSchema.safeParse(base.manifest);
+    if (!deckManifest.success) throw new RevisionUnreadable("The revision's manifest is not valid.");
+    if (deckManifest.data.slides.length !== base.deck.slides.length || deckManifest.data.slideIds.some((id, i) => id !== base.deck.slideIds[i])) {
+      throw new RevisionUnreadable("The revision's deck and its manifest do not line up.");
+    }
+    const baseAt = base.deck.slideIds.indexOf((next.baseSlideIds ?? base.deck.slideIds.slice(0, next.slides))[at]);
+    if (baseAt < 0) return fail("INVALID_BASE", "its base slide is not in the published design.");
+    document = base.deck.slides[baseAt];
+    manifestRaw = deckManifest.data.slides[baseAt];
+  } else {
+    document = base.revision.document;
+    manifestRaw = base.revision.manifest;
+  }
+  const manifest = manifestSchema.safeParse(manifestRaw);
+  if (!manifest.success) throw new RevisionUnreadable("The revision's manifest is not valid.");
+  const bases = indexDocument(document);
+  const { width, height } = document as { width?: unknown; height?: unknown };
+  if (typeof width !== "number" || typeof height !== "number" || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    throw new RevisionUnreadable("The revision's document has no valid size.");
+  }
+
+  const was = bases.get(intent.nodeId);
+  if (!was) return fail("UNKNOWN_NODE", "this layer is not in the design.");
+  const n = was.node;
+  if (!manifest.data.fields.some((f) => f.nodeId === intent.nodeId && f.kind === "image") || was.type !== "image" || was.permission !== "image") {
+    return fail("LOCKED_NODE", "the design team has not opened this layer for a background image.");
+  }
+  if (n.visible !== true || was.parentId !== null || n.x !== 0 || n.y !== 0 || n.rotation !== 0 || n.width !== width || n.height !== height) {
+    return fail("INVALID_LAYER", "only a visible, top-level image that fills the whole design can be replaced as the background.");
+  }
+
+  return { ok: true, target: { intent, node: n as Record<string, unknown> } };
+}
+
+/**
+ * Phase 2: the layer as this slide has it now (`stored`) and as the save would leave it (`next`); only `assetId` may differ.
+ * Depends on the stored deck, so a route runs it only after the version check: against a stale read it would mean nothing.
+ */
+export function validateBackgroundDelta(
+  target: BackgroundTarget,
+  stored: InstanceOverrides,
+  next: InstanceOverrides,
+): { ok: true } | BackgroundFailure {
+  const { intent, node: n } = target;
+  const fail = (code: OverrideFailure["code"], error: string) => ({ ok: false as const, slide: intent.slide, code, error: `slide ${intent.slide}: ${error}` });
+  const at = intent.slide - 1;
+  const effective = (fields: SlideOverrides | undefined): Record<string, unknown> | null => {
+    const e = fields?.find((x) => x.nodeId === intent.nodeId);
+    return !e ? n : "assetId" in e ? { ...n, assetId: e.assetId } : "node" in e ? (e.node as Record<string, unknown>) : null;
+  };
+  const before = effective(stored.fields[at]);
+  const after = effective(next.fields[at]);
+  const image = (x: Record<string, unknown> | null): x is Record<string, unknown> => x !== null && x.type === "image" && typeof x.assetId === "string";
+  if (!image(before) || !image(after)) return fail("INVALID_LAYER", "this layer cannot be replaced as the background.");
+  const rest = (x: Record<string, unknown>) => Object.entries(x).filter(([k]) => k !== "assetId");
+  if (!isDeepStrictEqual(new Map(rest(before)), new Map(rest(after)))) return fail("INVALID_LAYER", "a background replacement changes only the image, nothing else of the layer.");
+  return { ok: true };
+}
+
+/**
+ * Both phases in one call. `stored` is the deck as it is now (normalized), `next` the checked deck this save would store
+ * (validateInstance* output). Pure; throws RevisionUnreadable like the other validators.
+ */
+export function validateBackgroundApply(
+  base: BackgroundApplyBase,
+  intent: BackgroundApply,
+  stored: InstanceOverrides,
+  next: InstanceOverrides,
+): { ok: true } | BackgroundFailure {
+  const resolved = resolveBackgroundTarget(base, intent, next);
+  return resolved.ok ? validateBackgroundDelta(resolved.target, stored, next) : resolved;
+}
+
 // ── Pagination of "my designs" ──────────────────────────────────────────────
 // Keyset, in the order createdAt DESC, id DESC. createdAt is written once, by the database, so a save (which changes
 // updatedAt) can never move a row. A page boundary is a VALUE taken from the last row returned, never a row, so deleting
@@ -964,10 +1070,16 @@ export const saveBody = z
 /**
  * PUT /canvas/instances/:id. `overrides` is the COMPLETE set, not a patch (and is required): a field left out goes back to
  * the base revision's value, and [] resets everything. No name = keep the stored one. Nothing else can be sent: no
- * document, manifest, revision or kind. (After designName, which it uses.)
+ * document, manifest, revision or kind. (After designName, which it uses.) `backgroundApply` is the optional, request-only
+ * intent of a Marketing background replacement (validateBackgroundApply); it is never stored.
  */
 export const saveInstanceBody = z
-  .object({ version: z.number().int().min(1).max(2_000_000_000), overrides: z.union([overrideList, instanceOverridesSchema]), name: designName.optional() })
+  .object({
+    version: z.number().int().min(1).max(2_000_000_000),
+    overrides: z.union([overrideList, instanceOverridesSchema]),
+    name: designName.optional(),
+    backgroundApply: z.object({ slide: z.number().int().min(1).max(MAX_SLIDES), nodeId: identifier }).strict().optional(),
+  })
   .strict();
 
 /** The first thing wrong with a body, as a short message (at most 200 characters) and the field it is about. Nothing of the client's data is echoed except the name of an unknown key. */

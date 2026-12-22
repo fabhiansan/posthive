@@ -1,4 +1,4 @@
-﻿// @vitest-environment jsdom
+// @vitest-environment jsdom
 // The generalized useAutosave: it connects ONE saved design to the real autosave controller (lib/autosave.ts, tested on its own).
 // This pins the parts the generalization added or could have broken: the two calls (save, fetchLatest) are passed in and read
 // when a save runs; the controller is made once per design and not per render; the designer's document and a Marketing design's
@@ -328,5 +328,50 @@ describe("useAutosave: auto:false (a Studio opened from Figma Review)", () => {
     expect(save).toHaveBeenCalledWith("d1", 1, { doc: { nodes: ["a", "b"] }, name: "Spring" });
     expect(result.current.info.dirty).toBe(false);
     expect(h.unsaved).toHaveBeenLastCalledWith("canvas-design", false);
+  });
+});
+
+describe("useAutosave: saveNow", () => {
+  it("saves the exact snapshot in the same tick as the state change (no render, no debounce), passing meta as the 4th save argument", async () => {
+    const { result, save } = mount();
+    let out!: Promise<unknown>;
+    act(() => {
+      out = result.current.saveNow({ nodes: ["a", "bg"] }, "Spring", { slide: 0, nodeId: "bg" });
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith("d1", 1, { doc: { nodes: ["a", "bg"] }, name: "Spring" }, { slide: 0, nodeId: "bg" });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await expect(out).resolves.toEqual({ status: "saved", version: 2 });
+    expect(result.current.version).toBe(2);
+  });
+
+  it("is a stable callback, and normal saves carry no meta", async () => {
+    const { result, rerender, save, props } = mount();
+    const first = result.current.saveNow;
+    rerender({ ...props, value: { nodes: ["a", "b"] } });
+    expect(result.current.saveNow).toBe(first);
+    await flushSave();
+    expect(save).toHaveBeenCalledWith("d1", 1, { doc: { nodes: ["a", "b"] }, name: "Spring" });
+  });
+
+  it("reports a refused save as failed and never rejects", async () => {
+    const { result, save } = mount();
+    save.mockRejectedValueOnce(Object.assign(new Error("bad"), { status: 400, data: { error: "Bad design" } }));
+    let out!: Promise<unknown>;
+    act(() => {
+      out = result.current.saveNow({ nodes: [] }, "Spring");
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await expect(out).resolves.toMatchObject({ status: "failed", state: "rejected", message: "Bad design" });
+  });
+
+  it("without an item (the local editor) answers failed and sends nothing", async () => {
+    const { result, save } = mount({ item: undefined });
+    await expect(result.current.saveNow({ nodes: [] }, "x")).resolves.toMatchObject({ status: "failed" });
+    expect(save).not.toHaveBeenCalled();
   });
 });

@@ -28,12 +28,14 @@ import {
 import { attachDesignExport, designExportOf, discardDesignFile, formatFromMime, notifyDesignExportSaved, previewPlan, slideHash, uploadDesignFile, type DesignExportFile } from "@/lib/designExport";
 import { fetchJob } from "@/lib/jobActions";
 import { SENT_FOR_APPROVAL, parseContent } from "@/lib/post-editor";
-import { aiTargetCheck, buildAiCapture, type AiTarget } from "@/lib/aiGenerate";
+import { aiTargetCheck, buildAiCapture, type AiApplyResult, type AiTarget } from "@/lib/aiGenerate";
+import { findEligibleMarketingBackground, withBackgroundOverride } from "@/lib/aiBackground";
 import { packExport, type ExportChoice } from "@/lib/exportFiles";
 import type { CanvasEngine, LoadedImages } from "./useCanvasBootstrap";
 import { download, isTyping, slugOf } from "./CanvasEditor";
 import { packSubmission, reviewPlatforms, submissionRender, submitContent, type SubmissionArtifact } from "@/lib/submissions";
 import type { AiEditorBridge } from "./AiGeneratePanel";
+import { useCanvasToast } from "./CanvasToast";
 import { CanvasShell } from "./CanvasShell";
 import { ExportDialog } from "./ExportDialog";
 import { ExportMenu } from "./ExportMenu";
@@ -55,11 +57,13 @@ const ZOOM_STEP = 1.25;
 
 /** What the person has changed, as the stored deck. Read only: every edit makes a new deck (or returns this one). */
 type Deck = InstanceOverrides;
+/** What a "Use as background" save adds to the request (the server re-checks the target against the pinned revision). */
+type SaveMeta = { backgroundApply?: { slide: number; nodeId: string } };
 
 /**
  * The editor for a Marketing design: a published revision plus a deck of changes. A Single Image has one slide; a
  * Carousel has N (cloned from the revision, each with its own changes). The person can change the layers the design
- * team opened up (the revision's manifest) — their text and every property the design team's own inspector offers —
+ * team opened up (the revision's manifest) â€” their text and every property the design team's own inspector offers â€”
  * and add text and images of its own to the active slide. A layer the design team kept protected can never be
  * selected, moved, resized or deleted, and Marketing access itself is never offered here; the server refuses the same
  * things. The person's own layers are stored with this design, never with the revision. The stage shows the active
@@ -68,6 +72,7 @@ type Deck = InstanceOverrides;
 export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasEngine; instance: InstanceDetail & LoadedImages; backHref?: string }) {
   const { CanvasStage, applyOverrides, setOverride, clearOverride, sameOverrides, nodeById, textRoom, cleanName, cleanText, createHistory, commit, seal, undo, redo, canUndo, canRedo, ExportError, LIMITS, newNodeId, createText, createImage, canAdd, updateNode } = engine;
   const toast = useToast();
+  const canvasToast = useCanvasToast();
   const router = useRouter();
   // The compose draft that opened this design (Path A): Save exports and attaches there. Opened from /canvas, there is none.
   const postId = useSearchParams().get("post");
@@ -98,6 +103,9 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   const [postCaption, setPostCaption] = useState("");
   const [textSignal, setTextSignal] = useState(0);
   const [leaving, setLeaving] = useState<((leave: boolean) => void) | null>(null);
+  // "Use as background" holds the editor still until its save settles (Â§7.2). The ref is the lock (set before anything async); the state redraws.
+  const applyingRef = useRef(false);
+  const [applying, setApplying] = useState(false);
   const stage = useRef<CanvasStageHandle>(null);
   const rasterizer = useRef<RasterHandle>(null);
   const fonts = useMemo(() => editorFonts(), []);
@@ -106,6 +114,9 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   const deck = history.present;
   // Undo can remove the slide that was added; the active index is clamped to the deck that is stored.
   const at = Math.min(active, Math.max(0, deck.slides - 1));
+  // What an apply reads at the moment it starts: the exact history object, and the slide, selection and name it was made from.
+  const historyRef = useRef(history);
+  historyRef.current = history;
   // A cloned carousel has one base per published slide; a single image or an older instance has one shared base.
   const slideBasesOf = useMemo(() => slideBases(instance, deck), [instance, deck]);
   const base: CanvasDocument = (slideBasesOf[at] ?? slideBasesOf[0])?.document ?? instance.document;
@@ -122,6 +133,8 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   /** Everything the person may move on the stage: the layers of its own and the revision's open ones. A protected layer is in neither set. */
   const movable = useMemo(() => new Set([...added.map((n) => n.id), ...manifest.fields.map((f) => f.nodeId)]), [added, manifest]);
   const selectedId = selection !== null && (selectable.has(selection) || movable.has(selection)) ? selection : null;
+  const live = useRef({ at, base, manifest, selection, name });
+  live.current = { at, base, manifest, selection, name };
 
   // The post's channels, for the Export dialog and the Save defaults.
   useEffect(() => {
@@ -140,7 +153,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
     };
   }, [postId]);
 
-  // ── Saving ────────────────────────────────────────────────────────────────
+  // â”€â”€ Saving â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   /** Reload latest after a conflict: the server's deck replaces everything here, history included. */
   const onReload = useCallback(
     (next: Saved<Deck>) => {
@@ -153,12 +166,14 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   );
   // Stable: the autosave makes its controller when this changes, so it is memoized on the loaded design (never rebuilt per render).
   const savedItem = useMemo(() => ({ id: instance.id, version: instance.version, name: instance.name, value: instance.overrides }), [instance]);
-  const autosave = useAutosave<Deck>({
+  const autosave = useAutosave<Deck, SaveMeta>({
     item: savedItem,
     value: deck,
     name,
     // The WHOLE deck, every time (not a patch): what the server stores is exactly this, and a field left out is back to the revision's value.
-    save: (id, version, snapshot) => saveInstance(id, { version, overrides: snapshot.doc, name: snapshot.name }),
+    // `backgroundApply` rides only on the one save that "Use as background" asks for; every other save omits it.
+    save: (id, version, snapshot, meta) =>
+      saveInstance(id, { version, overrides: snapshot.doc, name: snapshot.name, ...(meta?.backgroundApply && { backgroundApply: meta.backgroundApply }) }),
     fetchLatest: async (id) => {
       const { instance: latest } = await getInstance(id);
       return { version: latest.version, doc: latest.overrides, name: latest.name };
@@ -180,6 +195,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   };
 
   const rename = (raw: string) => {
+    if (applyingRef.current) return;
     const next = cleanName(raw, LIMITS.designName.max);
     if (next) setName(next); // a blank name is refused: the field shows the old one again
   };
@@ -207,15 +223,30 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
     }
   }, [effective, images, toast]);
 
-  // ── Editing: the revision's open fields, and the person's own layers, on the active slide ──
+  // â”€â”€ Editing: the revision's open fields, and the person's own layers, on the active slide â”€â”€
   /** Replaces the active slide's added layers (a missing list counts as none). One undo step per `key`. */
-  const setAdded = (next: CanvasNode[] | ((current: CanvasNode[]) => CanvasNode[]), key?: string) =>
+  const setAdded = (next: CanvasNode[] | ((current: CanvasNode[]) => CanvasNode[]), key?: string) => {
+    if (applyingRef.current) return;
     setHistory((h) => {
       const current = h.present;
       const layers = current.added ?? current.fields.map(() => []);
       const list = typeof next === "function" ? next(layers[at] ?? []) : next;
       return commit(h, { ...current, added: layers.map((l, i) => (i === at ? list : l)) }, key);
     });
+  };
+  // Selection and history moves that hold still while a background apply is being saved.
+  const select = (id: string | null) => {
+    if (!applyingRef.current) setSelection(id);
+  };
+  const undoStep = () => {
+    if (!applyingRef.current) setHistory(undo);
+  };
+  const redoStep = () => {
+    if (!applyingRef.current) setHistory(redo);
+  };
+  const sealStep = () => {
+    if (!applyingRef.current) setHistory(seal);
+  };
 
   const isAdded = (nodeId: string) => added.some((n) => n.id === nodeId);
 
@@ -225,6 +256,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
    * shape becomes its override, so the revision itself is never touched.
    */
   const patchLayer = (nodeId: string, patch: NodePatch, key?: string) => {
+    if (applyingRef.current) return;
     const next = updateNode(effective, nodeId, patch).nodes.find((n) => n.id === nodeId);
     if (!next) return;
     if (isAdded(nodeId)) {
@@ -251,6 +283,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
 
   /** Replaces an image on the active slide: the file is uploaded and decoded first, so the stage never shows a grey box for it. */
   const onImage = async (nodeId: string, file: File) => {
+    if (applyingRef.current) return;
     setUploading(true);
     try {
       const asset = await uploadCanvasAsset(file);
@@ -264,21 +297,24 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
     }
   };
 
-  const onReset = (nodeId: string) =>
+  const onReset = (nodeId: string) => {
+    if (applyingRef.current) return;
     setHistory((h) => {
       const current = h.present;
       const next = clearOverride(current.fields[at] ?? [], nodeId);
       return commit(h, { ...current, fields: current.fields.map((f, i) => (i === at ? next : f)) });
     });
+  };
 
   const onDelete = (nodeId: string) => {
-    if (!isAdded(nodeId)) return;
+    if (applyingRef.current || !isAdded(nodeId)) return;
     setAdded((cur) => cur.filter((n) => n.id !== nodeId));
     setSelection(null);
   };
 
   /** Adds a text layer of the person's own to the active slide. It is drawn over the revision's layers and is not part of it. */
   const addText = () => {
+    if (applyingRef.current) return;
     const node = createText(effective);
     const problem = canAdd(effective, node);
     if (problem) return toast.warning(problem);
@@ -287,16 +323,88 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
     setTextSignal((n) => n + 1); // the new text is ready to type over
   };
 
-  // ── AI Generate: what the tab reads and writes (always the live slide, never a copy) ──
+  // â”€â”€ AI Generate: what the tab reads and writes (always the live slide, never a copy) â”€â”€
   const slideId = slideIds[at];
   const aiCurrent = (t: AiTarget) => {
     const node = nodeById(effective, t.layerId ?? null);
     return { slideId, node, editable: !!node && (isAdded(node.id) || selectable.has(node.id) || movable.has(node.id)) };
   };
+  const BUSY: AiApplyResult = { ok: false, message: "A background change is being saved. Try again in a moment." };
+  const NO_BACKGROUND = "This template has no replaceable background image layer.";
+
+  /**
+   * "Use as background" (spec Â§7.2, Â§8.3): the target is only ever the PINNED revision's own eligible image layer (never what was added or
+   * changed). Upload, one keyless history step that sets only that layer's assetId, then the save, which tells the server which layer.
+   * A save that did not happen puts the exact pre-apply History and selection back (never undo(): commit() cleared the redo list).
+   */
+  const applyBackground = async (png: Blob): Promise<AiApplyResult> => {
+    if (applyingRef.current) return BUSY;
+    if (uploading) return { ok: false, message: "An image is still uploading. Try again in a moment." };
+    applyingRef.current = true;
+    setApplying(true);
+    try {
+      const before = historyRef.current;
+      const { at: slide, base: pinned, manifest: pinnedManifest, selection: priorSelection, name: applyName } = live.current;
+      const nodeId = findEligibleMarketingBackground(pinned, pinnedManifest);
+      if (!nodeId) return { ok: false, message: NO_BACKGROUND };
+
+      // Pending ordinary edits are saved first through the autosave (its version and its failure/conflict feedback stay as they are), so the
+      // apply save only ever adds the background. Any non-true answer (failed, conflict, retrying, throw) stops before an asset is made.
+      let flushed = false;
+      try {
+        flushed = await autosave.flush();
+      } catch {
+        flushed = false;
+      }
+      if (!flushed) return { ok: false, message: "Your pending changes couldn't be saved, so the background wasn't changed. Check the save message and try again." };
+
+      let assetId: string;
+      try {
+        const asset = await uploadCanvasAsset(new File([png], "ai-image.png", { type: "image/png" }));
+        const image = await loadAsset(asset.id); // decoded before the override exists, so the stage never draws a grey box
+        setImages((m) => new Map(m).set(asset.id, image));
+        assetId = asset.id;
+      } catch (err) {
+        return { ok: false, message: canvasProblem(err, "The image could not be added.") };
+      }
+
+      const list = withBackgroundOverride(before.present.fields[slide] ?? [], nodeId, assetId);
+      if (!list) return { ok: false, message: "The background can't be changed here." };
+      const nextDeck: Deck = { ...before.present, fields: before.present.fields.map((f, i) => (i === slide ? list : f)) };
+      const next = commit(before, nextDeck, null);
+      historyRef.current = next;
+      setHistory(next);
+
+      const outcome = await autosave.saveNow(nextDeck, applyName, { backgroundApply: { slide: slide + 1, nodeId } });
+      if (outcome.status === "saved") {
+        setSelection(nodeId);
+        return { ok: true, message: "Background updated" };
+      }
+      if (outcome.status === "failed") {
+        historyRef.current = before;
+        setHistory(before);
+        setSelection(priorSelection);
+        return { ok: false, message: outcome.message };
+      }
+      // unknown: the server may hold it, so nothing is rolled back or claimed; the autosave keeps trying.
+      return { ok: false, message: "The background was applied here but couldn't be confirmed. Check your connection, then try again or reload the latest version." };
+    } finally {
+      applyingRef.current = false;
+      setApplying(false);
+    }
+  };
+
   const aiBridge: AiEditorBridge = {
     capture: () => buildAiCapture({ slideId, nodes: effective.nodes, selectedId, designTitle: name, post: { platform: platforms.join(", "), caption: postCaption } }),
     checkTarget: (t) => aiTargetCheck(t, aiCurrent(t)),
+    checkImageBackground: () => (findEligibleMarketingBackground(base, manifest) ? { valid: true } : { valid: false, reason: NO_BACKGROUND }),
+    onApplyImageBackground: async (png) => {
+      const result = await applyBackground(png);
+      if (result.ok) canvasToast.show(result.message ?? "Background updated");
+      return result;
+    },
     onApplyToLayer: (t, text) => {
+      if (applyingRef.current) return BUSY;
       const check = aiTargetCheck(t, aiCurrent(t));
       if (!check.valid || !t.layerId) return { ok: false, message: check.reason ?? "This layer can't be changed." };
       const clean = cleanText(text);
@@ -305,6 +413,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
       return { ok: true };
     },
     onAddTextLayer: (_t, text) => {
+      if (applyingRef.current) return BUSY;
       const clean = cleanText(text);
       const node = createText(effective);
       const problem = canAdd(effective, { ...node, text: clean });
@@ -319,6 +428,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
 
   /** Adds an imported PNG or SVG as a layer of the person's own: uploaded and decoded first, so it never shows as a grey box. */
   const addImage = async (file: File) => {
+    if (applyingRef.current) return;
     const problem = canAdd(effective, createImage(effective, { id: "pending", width: 1, height: 1 }));
     if (problem) return toast.warning(problem);
     setUploading(true);
@@ -343,7 +453,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
 
   /** Appends a slide that starts from the active slide's effective changes. Stops at MAX_SLIDES. */
   const addSlide = () => {
-    if (deck.format !== "carousel" || deck.slides >= MAX_SLIDES) return;
+    if (applyingRef.current || deck.format !== "carousel" || deck.slides >= MAX_SLIDES) return;
     const added = deck.slides;
     setHistory((h) => {
       const current = h.present;
@@ -372,6 +482,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   };
 
   const selectSlide = (index: number) => {
+    if (applyingRef.current) return;
     setActive(index);
     setSelection(null);
   };
@@ -395,6 +506,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
 
   /** A list click selects the comment and, when its slide still exists, navigates to it by verified slide id. */
   const selectCommentFromList = (commentId: string) => {
+    if (applyingRef.current) return;
     setSelectedCommentId(commentId);
     const comment = feedback.state === "ready" ? feedback.comments.find((c) => c.id === commentId) : undefined;
     const index = comment && comment.slideId !== null ? slideIds.indexOf(comment.slideId) : -1;
@@ -404,7 +516,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
     }
   };
 
-  // ── Drawing the slides for Save and Export ────────────────────────────────
+  // â”€â”€ Drawing the slides for Save and Export â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   /** Draws only the slides at `indices`, keyed by their deck position, through the renderer both Save and Export use. */
   const exportSome = (indices: readonly number[], format: "png" | "jpeg"): Promise<Map<number, Blob>> => {
     const raster = rasterizer.current;
@@ -594,7 +706,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   // Keyboard: undo and redo, and Escape. Nothing here moves or deletes a layer. Typing in a field keeps its own keys.
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      if (isTyping(e.target)) return;
+      if (isTyping(e.target) || applyingRef.current) return; // held still while a background apply is saved
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       if (mod && key === "z") {
@@ -611,7 +723,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
     return () => window.removeEventListener("keydown", down);
   }, [redo, undo]);
 
-  // ── What the side panels show ─────────────────────────────────────────────
+  // â”€â”€ What the side panels show â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const rows = useMemo<FieldRow[]>(
     () => [
       // The person's own layers are drawn over the revision's, so they come first (the panel shows the front-most first).
@@ -662,17 +774,17 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
         }
         toolbar={
           <Toolbar
-            canUndo={canUndo(history)}
-            canRedo={canRedo(history)}
-            onUndo={() => setHistory(undo)}
-            onRedo={() => setHistory(redo)}
+            canUndo={canUndo(history) && !applying}
+            canRedo={canRedo(history) && !applying}
+            onUndo={undoStep}
+            onRedo={redoStep}
             onAdd={(type) => {
               if (type === "text") addText();
             }}
             tools={["text"]}
             onImage={(file) => void addImage(file)}
-            uploading={uploading}
-            onDeselect={() => setSelection(null)}
+            uploading={uploading || applying}
+            onDeselect={() => select(null)}
             zoom={zoom}
             onZoomIn={() => stage.current?.zoomBy(ZOOM_STEP)}
             onZoomOut={() => stage.current?.zoomBy(1 / ZOOM_STEP)}
@@ -698,7 +810,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
               <Button
                 size="sm"
                 onClick={() => void saveToDraft(finishHref)}
-                disabled={savingExport || submitting || exporting || saveBlocked}
+                disabled={savingExport || submitting || exporting || saveBlocked || applying}
                 aria-busy={savingExport}
                 title="Save the design, attach it to the post and go back to the revision"
               >
@@ -710,32 +822,32 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
                 size="sm"
                 variant={finishHref ? "secondary" : undefined}
                 onClick={() => void saveToDraft()}
-                disabled={savingExport || submitting || exporting || saveBlocked}
+                disabled={savingExport || submitting || exporting || saveBlocked || applying}
                 aria-busy={savingExport}
                 title="Save the design and attach it to the post"
               >
-                <SaveIcon /> <span className="max-sm:sr-only">{savingExport ? "Saving…" : "Save"}</span>
+                <SaveIcon /> <span className="max-sm:sr-only">{savingExport ? "Savingâ€¦" : "Save"}</span>
               </Button>
             ) : (
-              <SaveDraftAction flush={autosave.flush} disabled={saveBlocked} />
+              <SaveDraftAction flush={autosave.flush} disabled={saveBlocked || applying} />
             )}
-            {!postId && <ReviewAction designId={instance.id} review={review} flush={autosave.flush} />}
+            {!postId && <ReviewAction designId={instance.id} review={review} flush={autosave.flush} disabled={applying} />}
             {postId ? (
-              <Button variant="secondary" size="sm" onClick={() => setExportOpen(true)} disabled={exporting || savingExport} aria-busy={exporting}>
+              <Button variant="secondary" size="sm" onClick={() => setExportOpen(true)} disabled={exporting || savingExport || applying} aria-busy={exporting}>
                 <DownloadIcon /> <span className="max-sm:sr-only">Export</span>
               </Button>
             ) : (
-              <ExportMenu width={effective.width} height={effective.height} busy={exporting} onExport={onExportMenu} />
+              <ExportMenu width={effective.width} height={effective.height} busy={exporting || applying} onExport={onExportMenu} />
             )}
           </>
         }
-        layers={<FieldsPanel fields={rows} lockedCount={Math.max(0, base.nodes.length - manifest.fields.length)} selectedId={selectedId} onSelect={setSelection} />}
+        layers={<FieldsPanel fields={rows} lockedCount={Math.max(0, base.nodes.length - manifest.fields.length)} selectedId={selectedId} onSelect={select} />}
         properties={
           <Inspector
             doc={effective}
             selected={selectedId ? nodeById(effective, selectedId) : undefined}
             onPatch={onPatch}
-            onSeal={() => setHistory(seal)}
+            onSeal={sealStep}
             onDelete={selectedId && isAdded(selectedId) ? () => onDelete(selectedId) : undefined}
             onReset={selectedId && !isAdded(selectedId) && overrides.some((o) => o.nodeId === selectedId) ? () => onReset(selectedId) : undefined}
             onReplaceImage={selectedId ? (file) => void onImage(selectedId, file) : undefined}
@@ -752,7 +864,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
           <div className="relative min-h-0 flex-1">
             <CanvasStage
               ref={stage}
-              mode="marketing"
+              mode={applying ? "readonly" : "marketing"}
               selectable={selectable}
               movable={movable}
               doc={effective}
@@ -760,9 +872,10 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
               images={images}
               fonts={fonts}
               loadFonts={ensureFonts}
-              onSelect={(id) => setSelection(id !== null && (selectable.has(id) || movable.has(id)) ? id : null)}
+              onSelect={(id) => select(id !== null && (selectable.has(id) || movable.has(id)) ? id : null)}
               onChange={onMove} // a layer the person may edit moves; a protected layer is never draggable
               onEditText={(id) => {
+                if (applyingRef.current) return;
                 setSelection(id);
                 setTextSignal((n) => n + 1);
               }}
@@ -770,6 +883,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
               onViewChange={onViewChange}
               className="absolute inset-0 touch-none overflow-hidden outline-none data-[panning]:cursor-grab"
             />
+            {canvasToast.toast}
             {hasComments && !commentsHidden && (
               <StudioCommentPins
                 comments={feedbackComments}

@@ -46,6 +46,8 @@ import {
   sameInstanceOverrides,
   saveBody,
   saveInstanceBody,
+  resolveBackgroundTarget,
+  validateBackgroundDelta,
   validateInstanceDeck,
   validateInstanceOverrides,
   type CanvasArtJson,
@@ -1238,7 +1240,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
 
     const parsed = saveInstanceBody.safeParse(req.body);
     if (!parsed.success) return reply.status(400).send(invalidBody(parsed.error));
-    const { version, name } = parsed.data;
+    const { version, name, backgroundApply } = parsed.data;
     // Older clients (and the single-image tests) send the flat v1 list; the route stores the v2 one-slide deck.
     const overrides: InstanceOverrides = Array.isArray(parsed.data.overrides)
       ? { schemaVersion: 2, format: "single", slides: 1, fields: [parsed.data.overrides] }
@@ -1271,6 +1273,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     const storedDeck: InstanceOverrides = stored.slideIds ? stored : { ...stored, slideIds: deriveSlideIds(stored, clone?.slideIds) };
 
     let checked;
+    let background: ReturnType<typeof resolveBackgroundTarget> | null = null;
     try {
       if (clone) {
         // Each slide is checked against the cloned slide its baseSlideIds names, never against one shared document.
@@ -1279,18 +1282,27 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
           ? published.data
           : buildDeckManifest(clone).manifest;
         checked = validateInstanceDeck(clone, deckManifest, overrides);
+        if (checked.ok && backgroundApply) background = resolveBackgroundTarget({ deck: clone, manifest: deckManifest }, backgroundApply, checked.overrides);
       } else {
         checked = validateInstanceOverrides(row.baseRevision, overrides);
+        if (checked.ok && backgroundApply) background = resolveBackgroundTarget({ revision: row.baseRevision }, backgroundApply, checked.overrides);
       }
     } catch (err) {
       if (err instanceof RevisionUnreadable) throw new Error(`The revision behind design ${id} cannot be read: ${err.message}`); // fails closed: nothing is written
       throw err;
     }
     if (!checked.ok) return reply.status(400).send({ error: checked.error, code: checked.code, slide: checked.slide });
+    // The background target must be eligible in the pinned base before the version check: an ineligible apply writes nothing.
+    if (background && !background.ok) return reply.status(400).send({ error: background.error, code: background.code, slide: background.slide });
     // A deck saved before slide ids existed gets them once, derived; the client's own ids are kept when it sent them.
     const confirmed: InstanceOverrides = checked.overrides.slideIds ? checked.overrides : { ...checked.overrides, slideIds: deriveSlideIds(checked.overrides, clone?.slideIds) };
 
     if (row.version !== version) return reply.status(409).send({ error: "This design was changed somewhere else.", code: "VERSION_CONFLICT" });
+    // Only against the current version does the stored deck mean anything: the "only the image changes" delta is checked now.
+    if (background?.ok) {
+      const delta = validateBackgroundDelta(background.target, storedDeck, checked.overrides);
+      if (!delta.ok) return reply.status(400).send({ error: delta.error, code: delta.code, slide: delta.slide });
+    }
     // Nothing to write: the same deck (already normalized and checked when it was stored) under the same name. R3: no version bump.
     if (sameInstanceOverrides(confirmed, storedDeck) && (name === undefined || name === row.name)) return reply.send({ version });
 

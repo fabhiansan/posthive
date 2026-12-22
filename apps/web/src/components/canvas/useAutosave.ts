@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/Toast";
-import { createAutosave, type Autosave, type AutosaveInfo, type Saved } from "@/lib/autosave";
+import { createAutosave, type Autosave, type AutosaveInfo, type Saved, type SaveNowOutcome } from "@/lib/autosave";
 import { useUnsavedChanges } from "@/lib/session";
 
 /** What a saved thing is to the autosave: its id, the version the server confirmed, what is being edited, and its name. */
@@ -36,7 +36,7 @@ interface SavedItem<D> {
  *     reports through a toast if the last ones could not be saved;
  *  5. the session expires: the unsaved-changes registry makes the app offer to save instead of redirecting.
  */
-export function useAutosave<D>({
+export function useAutosave<D, M = unknown>({
   item,
   value,
   name,
@@ -48,8 +48,8 @@ export function useAutosave<D>({
   item: SavedItem<D> | undefined;
   value: D;
   name: string;
-  /** Sends one save on top of `version`; resolves with the new version. */
-  save(id: string, version: number, snapshot: { doc: D; name: string }): Promise<{ version: number }>;
+  /** Sends one save on top of `version`; resolves with the new version. `meta` is what saveNow() was given (undefined for every other save). */
+  save(id: string, version: number, snapshot: { doc: D; name: string }, meta?: M): Promise<{ version: number }>;
   /** The design as the server has it now (asked after a 409). */
   fetchLatest(id: string): Promise<Saved<D>>;
   onReload(next: Saved<D>): void;
@@ -57,7 +57,7 @@ export function useAutosave<D>({
   auto?: boolean;
 }) {
   const toast = useToast();
-  const controller = useRef<Autosave<D> | null>(null);
+  const controller = useRef<Autosave<D, M> | null>(null);
   const [info, setInfo] = useState<AutosaveInfo>({ state: "saved", dirty: false, ...(item?.savedAt !== undefined && { savedAt: item.savedAt }) });
   // The version the server last confirmed, for the page to compare with the latest published revision.
   const [version, setVersion] = useState(item?.version ?? 0);
@@ -67,11 +67,12 @@ export function useAutosave<D>({
 
   useEffect(() => {
     if (!item) return;
-    const c: Autosave<D> = createAutosave<D>(
+    const c: Autosave<D, M> = createAutosave<D, M>(
       { version: item.version, doc: item.value, name: item.name, savedAt: item.savedAt },
       {
         auto,
-        save: (version, snapshot) => calls.current.save(item.id, version, snapshot),
+        save: (version, snapshot, meta) =>
+          meta === undefined ? calls.current.save(item.id, version, snapshot) : calls.current.save(item.id, version, snapshot, meta),
         fetchLatest: () => calls.current.fetchLatest(item.id),
         onState: (next) => {
           setInfo(next);
@@ -116,6 +117,16 @@ export function useAutosave<D>({
 
   const retry = useCallback(() => controller.current?.retry(), []);
   const flush = useCallback(() => controller.current?.flush() ?? Promise.resolve(true), []);
+  /**
+   * Saves exactly (doc, name) now: no debounce, bypassing the render that would feed `value`. `meta` reaches the `save` prop
+   * as its 4th argument. Never rejects; see SaveNowOutcome in lib/autosave.ts.
+   */
+  const saveNow = useCallback(
+    (doc: D, docName: string, meta?: M): Promise<SaveNowOutcome> =>
+      controller.current?.saveNow(doc, docName, meta) ??
+      Promise.resolve<SaveNowOutcome>({ status: "failed", state: "failed", message: "This design can't be saved here." }),
+    [],
+  );
   /** The version the server last confirmed, read at the moment it is needed (a publish names it right after flush()). */
   const currentVersion = useCallback(() => controller.current?.version ?? null, []);
   /** Reload latest after a conflict: takes the server's version and discards the unsaved changes here. */
@@ -128,5 +139,5 @@ export function useAutosave<D>({
     onReload(latest);
   }, [onReload]);
 
-  return { info, version, retry, flush, currentVersion, reload };
+  return { info, version, retry, flush, saveNow, currentVersion, reload };
 }

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiFetch: h.apiFetch }));
 
-import { CONTEXT_TEXT_MAX, OTHER_TEXTS_MAX, aiErrorMessage, aiTargetCheck, buildAiCapture, generateText } from "./aiGenerate";
+import { CONTEXT_TEXT_MAX, OTHER_TEXTS_MAX, aiErrorMessage, aiImageError, aiTargetCheck, buildAiCapture, dataUrlToPngBlob, generateImage, generateText, isAbortError } from "./aiGenerate";
 
 const text = (id: string, t: string, extra: Record<string, unknown> = {}) => ({ id, type: "text", name: `Name ${id}`, text: t, ...extra });
 const rect = (id: string) => ({ id, type: "rect", name: "Box", fill: "#fff", brand: "x" });
@@ -102,5 +102,94 @@ describe("generateText", () => {
   it("refuses an answer that is not exactly three non-empty suggestions", async () => {
     h.apiFetch.mockResolvedValue({ suggestions: [{ id: "a", text: "A" }, { id: "b", text: " " }, { id: "c", text: "C" }] });
     await expect(generateText(request)).rejects.toMatchObject({ code: "AI_INVALID_RESPONSE" });
+  });
+});
+
+describe("generateImage", () => {
+  const PNG = "data:image/png;base64,iVBORw0KGgo=";
+  const preview = (over: Record<string, unknown> = {}) => ({ dataUrl: PNG, width: 1024, height: 1024, mimeType: "image/png", bytes: 8, ...over });
+  const four = (over: Record<string, unknown> = {}) => [preview(over), preview(), preview(), preview()];
+  const request = { prompt: "A lake", style: "Photo", aspectRatio: "1:1" } as const;
+
+  it("posts the request as JSON with the abort signal and returns exactly four previews", async () => {
+    h.apiFetch.mockResolvedValue({ images: four() });
+    const ac = new AbortController();
+    const out = await generateImage(request, ac.signal);
+    expect(out).toHaveLength(4);
+    expect(h.apiFetch).toHaveBeenCalledWith("/ai/generate-image", { method: "POST", body: JSON.stringify(request), signal: ac.signal });
+  });
+
+  it.each([
+    ["not an array", { images: "x" }],
+    ["three images", { images: four().slice(0, 3) }],
+    ["five images", { images: [...four(), preview()] }],
+    ["no body", undefined],
+    ["a jpeg mime type", { images: four({ mimeType: "image/jpeg" }) }],
+    ["a fractional width", { images: four({ width: 10.5 }) }],
+    ["a zero height", { images: four({ height: 0 }) }],
+    ["a negative byte count", { images: four({ bytes: -1 }) }],
+    ["a data url of another type", { images: four({ dataUrl: "data:image/jpeg;base64,AAAA" }) }],
+    ["an empty payload", { images: four({ dataUrl: "data:image/png;base64," }) }],
+    ["a remote url", { images: four({ dataUrl: "https://evil.example/a.png" }) }],
+    ["a null entry", { images: [null, preview(), preview(), preview()] }],
+  ])("refuses %s with a safe AI_INVALID_RESPONSE that never carries the data", async (_n, body) => {
+    h.apiFetch.mockResolvedValue(body);
+    const err = await generateImage(request).catch((e) => e);
+    expect(err).toMatchObject({ code: "AI_INVALID_RESPONSE" });
+    expect(String(err.message)).not.toMatch(/data:|iVBOR|evil/);
+  });
+});
+
+describe("aiImageError", () => {
+  const api = (status: number, code?: string) => Object.assign(new Error("raw provider words https://secret.example"), { status, data: { code, error: "raw provider words" } });
+
+  it("marks a rejected prompt (by code, or a bare 422)", () => {
+    expect(aiImageError(api(422, "AI_PROMPT_REJECTED"))).toEqual({ promptRejected: true, message: "This prompt can't be used" });
+    expect(aiImageError(api(422)).promptRejected).toBe(true);
+  });
+
+  it.each([
+    ["AI_DISABLED", 503, /switched off/],
+    ["AI_NOT_CONFIGURED", 503, /isn't set up/],
+    ["CANVAS_STORAGE_UNSUPPORTED", 501, /storage/],
+    ["AI_TIMEOUT", 504, /in time/],
+    ["AI_RATE_LIMITED", 429, /lot of requests/],
+    ["AI_PROVIDER_UNAVAILABLE", 502, /isn't available/],
+    ["AI_INVALID_RESPONSE", 502, /couldn't use/],
+    ["AI_EMPTY_RESULT", 502, /didn't return any images/],
+    ["AI_CANCELLED", 499, /cancelled/],
+    ["AI_GENERATION_FAILED", 500, /Something went wrong/],
+  ] as const)("maps %s to fixed safe words", (code, status, re) => {
+    const out = aiImageError(api(status, code));
+    expect(out.promptRejected).toBe(false);
+    expect(out.message).toMatch(re);
+    expect(out.message).not.toMatch(/raw|secret/);
+  });
+
+  it("covers a lost connection, a lost session, and anything unknown with the generic sentence", () => {
+    expect(aiImageError(new TypeError("Failed to fetch")).message).toMatch(/connection/);
+    expect(aiImageError(api(401)).message).toMatch(/Sign in again/);
+    expect(aiImageError(api(500)).message).toBe("Couldn't generate images. Please try again.");
+    expect(aiImageError(api(418, "SOMETHING_NEW")).message).toBe("Couldn't generate images. Please try again.");
+    expect(aiImageError(null).promptRejected).toBe(false);
+  });
+});
+
+describe("dataUrlToPngBlob / isAbortError", () => {
+  it("decodes a PNG data URL to a Blob of type image/png with the right bytes", async () => {
+    const blob = dataUrlToPngBlob("data:image/png;base64,iVBORw0KGgo=");
+    expect(blob.type).toBe("image/png");
+    expect(blob.size).toBe(8);
+    expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  });
+
+  it.each(["", "data:image/jpeg;base64,AAAA", "data:image/png;base64,", "data:image/png;base64,@@@", "https://x/a.png"])("refuses %j with the safe error", (bad) => {
+    expect(() => dataUrlToPngBlob(bad)).toThrowError(expect.objectContaining({ code: "AI_INVALID_RESPONSE" }));
+  });
+
+  it("recognises an AbortError and nothing else", () => {
+    expect(isAbortError(Object.assign(new Error("a"), { name: "AbortError" }))).toBe(true);
+    expect(isAbortError(new Error("a"))).toBe(false);
+    expect(isAbortError(null)).toBe(false);
   });
 });

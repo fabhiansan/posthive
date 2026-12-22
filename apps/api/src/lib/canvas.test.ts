@@ -39,6 +39,9 @@ import {
   saveBody,
   saveInstanceBody,
   validateAdded,
+  validateBackgroundApply,
+  resolveBackgroundTarget,
+  validateBackgroundDelta,
   validateInstanceOverrides,
   validateOverrides,
   type InstanceOverrides,
@@ -1401,5 +1404,166 @@ describe("F4.3 paint compatibility", () => {
     process.env.CANVAS_DECK_WRITE = "0";
     expect(deckWriteEnabled()).toBe(false);
     delete process.env.CANVAS_DECK_WRITE;
+  });
+});
+
+// ── Marketing background apply ──────────────────────────────────────────────────────────────────────────────────
+
+describe("saveInstanceBody: the request-only backgroundApply intent", () => {
+  const body = (backgroundApply: unknown) => ({ version: 1, overrides: [{ nodeId: "bg", assetId: "asset-2" }], backgroundApply });
+  it("accepts a slide 1..20 and a node id, with overrides and a name", () => {
+    for (const slide of [1, 2, 20]) expect(saveInstanceBody.safeParse(body({ slide, nodeId: "bg" })).success, String(slide)).toBe(true);
+    expect(saveInstanceBody.safeParse({ ...body({ slide: 1, nodeId: "bg" }), name: " Mine " }).success).toBe(true);
+    expect(saveInstanceBody.safeParse({ version: 1, overrides: [] }).success).toBe(true); // optional
+  });
+  it("refuses a malformed intent, extra keys and null", () => {
+    for (const bad of [null, {}, [], "bg", { slide: 0, nodeId: "bg" }, { slide: 21, nodeId: "bg" }, { slide: 1.5, nodeId: "bg" }, { slide: "1", nodeId: "bg" }, { slide: -1, nodeId: "bg" }, { slide: 1 }, { nodeId: "bg" }, { slide: 1, nodeId: "" }, { slide: 1, nodeId: "a b" }, { slide: 1, nodeId: "a/b" }, { slide: 1, nodeId: 5 }, { slide: 1, nodeId: "x".repeat(65) }, { slide: 1, nodeId: "bg", assetId: "a" }, { slide: 1, nodeId: "bg", x: 0 }]) {
+      expect(saveInstanceBody.safeParse(body(bad)).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+  it("is not a designer save field", () => {
+    expect(saveBody.safeParse({ version: 1, document: BLANK_DOCUMENT, backgroundApply: { slide: 1, nodeId: "bg" } }).success).toBe(false);
+  });
+});
+
+describe("validateBackgroundApply: only the full-artboard image layer, and only its assetId", () => {
+  const W = BLANK_DOCUMENT.width;
+  const H = BLANK_DOCUMENT.height;
+  const bgNode = (c: Record<string, unknown> = {}) => ({
+    id: "bg", name: "Background", parentId: null, x: 0, y: 0, width: W, height: H, rotation: 0, opacity: 1, visible: true, permission: "image", type: "image", assetId: "asset-bg", fit: "cover", ...c,
+  });
+  const headNode = () => ({ ...createText(blank), id: "head", permission: "text", text: "Hi" });
+  const bgRevision = (c: Record<string, unknown> = {}, manifest: unknown = { schemaVersion: 1, fields: [{ nodeId: "bg", kind: "image" }, { nodeId: "head", kind: "text" }] }) => ({
+    document: { ...BLANK_DOCUMENT, nodes: [bgNode(c), headNode()] } as unknown,
+    manifest,
+  });
+  const deckOf = (fields: OverrideEntry[][]): InstanceOverrides => ({ schemaVersion: 2, format: fields.length > 1 ? "carousel" : "single", slides: fields.length, fields });
+  const intent = { slide: 1, nodeId: "bg" };
+  const run = (next: OverrideEntry[], prior: OverrideEntry[] = [], rev = bgRevision(), at = intent) => validateBackgroundApply({ revision: rev }, at, deckOf([prior]), deckOf([next]));
+  const code = (r: ReturnType<typeof run>) => (r.ok ? null : r.code);
+  const whole = (c: Record<string, unknown> = {}): OverrideEntry => ({ nodeId: "bg", node: bgNode({ assetId: "asset-2", ...c }) as never });
+
+  it("accepts the compact assetId entry and the whole layer with only the assetId changed", () => {
+    expect(run([img("bg", "asset-2")])).toEqual({ ok: true });
+    expect(run([whole()])).toEqual({ ok: true });
+  });
+  it("allows a no-op (nothing changed) and unrelated sibling overrides, which normal validation governs", () => {
+    expect(run([])).toEqual({ ok: true });
+    expect(run([txt("head", "Other"), img("bg", "asset-2")])).toEqual({ ok: true });
+  });
+
+  it("refuses a layer the manifest does not open as an image, or that is not there", () => {
+    expect(code(run([], [], bgRevision({}, { schemaVersion: 1, fields: [] })))).toBe("LOCKED_NODE");
+    expect(code(run([], [], bgRevision({}, { schemaVersion: 1, fields: [{ nodeId: "bg", kind: "text" }] })))).toBe("LOCKED_NODE");
+    expect(code(run([], [], bgRevision(), { slide: 1, nodeId: "nope" }))).toBe("UNKNOWN_NODE");
+    expect(code(run([], [], bgRevision(), { slide: 1, nodeId: "head" }))).toBe("LOCKED_NODE"); // a text layer
+    expect(code(run([], [], bgRevision({ permission: "protected" })))).toBe("LOCKED_NODE");
+  });
+  it("refuses a base layer that is not a visible, top-level, unrotated, full-artboard image", () => {
+    const wrong: Array<[string, Record<string, unknown>]> = [
+      ["hidden", { visible: false }], ["nested", { parentId: "head" }], ["x", { x: 1 }], ["y", { y: -1 }], ["width", { width: W - 1 }], ["height", { height: H + 1 }], ["rotation", { rotation: 90 }],
+    ];
+    for (const [label, change] of wrong) {
+      const r = run([img("bg", "asset-2")], [], bgRevision(change));
+      expect(r.ok, label).toBe(false);
+      expect(code(r), label).toBe("INVALID_LAYER");
+      expect(r).toMatchObject({ slide: 1, error: expect.stringMatching(/^slide 1: /) });
+    }
+  });
+  it("a text shape in the manifest as an image is still refused (the type is read from the document)", () => {
+    expect(code(run([], [], { document: bgRevision().document, manifest: { schemaVersion: 1, fields: [{ nodeId: "head", kind: "image" }] } }, { slide: 1, nodeId: "head" }))).toBe("LOCKED_NODE");
+  });
+
+  it("refuses any change but the assetId, compact reset or whole layer", () => {
+    const changes: Array<[string, Record<string, unknown>]> = [
+      ["x", { x: 5 }], ["y", { y: 5 }], ["width", { width: 100 }], ["height", { height: 100 }], ["rotation", { rotation: 10 }], ["fit", { fit: "contain" }], ["opacity", { opacity: 0.5 }],
+      ["cornerRadius", { cornerRadius: 12 }], ["shadow", { shadow: { x: 1, y: 1, blur: 2, color: "#000000" } }], ["visible", { visible: false }], ["name", { name: "Renamed" }],
+      ["permission", { permission: "protected" }], ["parentId", { parentId: "head" }], ["id", { id: "other" }], ["type", { type: "text" }], ["extra key", { extra: 1 }],
+    ];
+    for (const [label, change] of changes) expect(code(run([whole(change)])), label).toBe("INVALID_LAYER");
+    // a stored property edit survives only a whole layer that carries it
+    expect(code(run([whole({ fit: "contain" })]))).toBe("INVALID_LAYER");
+  });
+  it("preserves a prior whole-layer edit: the whole layer with the same edit passes, a compact entry (which resets it) is refused", () => {
+    const prior: OverrideEntry[] = [{ nodeId: "bg", node: bgNode({ fit: "contain", opacity: 0.5 }) as never }];
+    expect(run([{ nodeId: "bg", node: bgNode({ fit: "contain", opacity: 0.5, assetId: "asset-2" }) as never }], prior)).toEqual({ ok: true });
+    expect(code(run([img("bg", "asset-2")], prior))).toBe("INVALID_LAYER");
+    expect(code(run([], prior))).toBe("INVALID_LAYER"); // a reset of the edit is not a background apply
+    expect(code(run([{ nodeId: "bg", node: bgNode({ fit: "contain", opacity: 0.4, assetId: "asset-2" }) as never }], prior))).toBe("INVALID_LAYER");
+  });
+  it("a prior assetId-only entry and a compact apply agree", () => {
+    expect(run([img("bg", "asset-3")], [img("bg", "asset-2")])).toEqual({ ok: true });
+  });
+
+  it("a slide outside the deck is INVALID_BASE and reports the slide the client named", () => {
+    const r = run([], [], bgRevision(), { slide: 2, nodeId: "bg" });
+    expect(r).toMatchObject({ ok: false, code: "INVALID_BASE", slide: 2 });
+  });
+  it("does not change the revision or the entries", () => {
+    const rev = bgRevision();
+    const copy = JSON.stringify(rev);
+    run([whole()], [], rev);
+    expect(JSON.stringify(rev)).toBe(copy);
+  });
+
+  it("a revision that is not what publishing wrote throws RevisionUnreadable", () => {
+    const good = bgRevision();
+    for (const manifest of [null, {}, { schemaVersion: 2, fields: [] }, { schemaVersion: 1, fields: [{ nodeId: "bg", kind: "audio" }] }]) {
+      expect(() => run([], [], { document: good.document, manifest }), JSON.stringify(manifest)).toThrow(RevisionUnreadable);
+    }
+    for (const document of [null, {}, { nodes: "x" }, { nodes: [null] }, { nodes: [{ id: "bg", type: "image" }] }, { ...BLANK_DOCUMENT, width: "1080", nodes: [bgNode()] }, { ...BLANK_DOCUMENT, height: 0, nodes: [bgNode()] }, { ...BLANK_DOCUMENT, width: Infinity, nodes: [bgNode()] }]) {
+      expect(() => run([], [], { document, manifest: good.manifest }), JSON.stringify(document)).toThrow(RevisionUnreadable);
+    }
+  });
+
+  it("reads a v1 (flat) set promoted to a one-slide deck", () => {
+    const next = readInstanceOverrides({ schemaVersion: 1, fields: [{ nodeId: "bg", assetId: "asset-2" }] })!;
+    const prior = readInstanceOverrides({ schemaVersion: 1, fields: [] })!;
+    expect(validateBackgroundApply({ revision: bgRevision() }, intent, prior, next)).toEqual({ ok: true });
+  });
+
+  describe("the two phases", () => {
+    const prior: OverrideEntry[] = [{ nodeId: "bg", node: bgNode({ x: 40, opacity: 0.5 }) as never }];
+    it("the target depends on the pinned base only, never on what is stored", () => {
+      const r = resolveBackgroundTarget({ revision: bgRevision() }, intent, deckOf([[img("bg", "asset-2")]]));
+      expect(r).toMatchObject({ ok: true, target: { intent, node: { id: "bg", assetId: "asset-bg" } } });
+      expect(resolveBackgroundTarget({ revision: bgRevision({ x: 1 }) }, intent, deckOf([[]]))).toMatchObject({ ok: false, code: "INVALID_LAYER", slide: 1 });
+      expect(resolveBackgroundTarget({ revision: bgRevision() }, { slide: 2, nodeId: "bg" }, deckOf([[]]))).toMatchObject({ ok: false, code: "INVALID_BASE", slide: 2 });
+      expect(resolveBackgroundTarget({ revision: bgRevision() }, { slide: 1, nodeId: "nope" }, deckOf([[]]))).toMatchObject({ ok: false, code: "UNKNOWN_NODE" });
+    });
+    it("the delta compares stored with next and rejects any property difference", () => {
+      const r = resolveBackgroundTarget({ revision: bgRevision() }, intent, deckOf([[img("bg", "asset-2")]]));
+      if (!r.ok) throw new Error("target expected");
+      expect(validateBackgroundDelta(r.target, deckOf([[]]), deckOf([[img("bg", "asset-2")]]))).toEqual({ ok: true });
+      expect(validateBackgroundDelta(r.target, deckOf([prior]), deckOf([[img("bg", "asset-2")]]))).toMatchObject({ ok: false, code: "INVALID_LAYER", slide: 1 });
+      expect(validateBackgroundDelta(r.target, deckOf([[]]), deckOf([[whole({ opacity: 0.5 })]]))).toMatchObject({ ok: false, code: "INVALID_LAYER", slide: 1 });
+    });
+  });
+
+  describe("a cloned carousel: each slide is checked against its own base", () => {
+    const slideDoc = (c: Record<string, unknown>) => ({ ...BLANK_DOCUMENT, nodes: [bgNode(c), headNode()] }) as unknown as CanvasDocument;
+    const full = { schemaVersion: 1, fields: [{ nodeId: "bg", kind: "image" }, { nodeId: "head", kind: "text" }] };
+    const cloneDeck = (a: Record<string, unknown>, b: Record<string, unknown>) => ({ schemaVersion: 2 as const, format: "carousel" as const, slideIds: ["s1", "s2"], slides: [slideDoc(a), slideDoc(b)] });
+    const manifest = { schemaVersion: 2, slideIds: ["s1", "s2"], slides: [full, full] };
+    const apply = (slide: number, baseSlideIds: string[], d = cloneDeck({}, { x: 3 })) => {
+      const fields: OverrideEntry[][] = baseSlideIds.map((_, i) => (i === slide - 1 ? [img("bg", "asset-2")] : []));
+      const next: InstanceOverrides = { ...deckOf(fields), baseSlideIds };
+      return validateBackgroundApply({ deck: d, manifest }, { slide, nodeId: "bg" }, { ...deckOf(baseSlideIds.map(() => [])), baseSlideIds }, next);
+    };
+    it("slide 1 (eligible base) passes, slide 2 (displaced base) is refused", () => {
+      expect(apply(1, ["s1", "s2"])).toEqual({ ok: true });
+      expect(apply(2, ["s1", "s2"])).toMatchObject({ ok: false, code: "INVALID_LAYER", slide: 2 });
+    });
+    it("follows baseSlideIds: a reordered or duplicated base decides, not the slide index", () => {
+      expect(apply(1, ["s2", "s1"])).toMatchObject({ ok: false, code: "INVALID_LAYER", slide: 1 });
+      expect(apply(2, ["s2", "s1"])).toEqual({ ok: true });
+      expect(apply(2, ["s1", "s1"])).toEqual({ ok: true });
+    });
+    it("an unknown base, an out-of-range slide and a deck/manifest mismatch", () => {
+      expect(apply(1, ["s1", "nope"], cloneDeck({}, {}))).toEqual({ ok: true });
+      expect(apply(2, ["s1", "nope"], cloneDeck({}, {}))).toMatchObject({ ok: false, code: "INVALID_BASE", slide: 2 });
+      expect(apply(3, ["s1", "s2"], cloneDeck({}, {}))).toMatchObject({ ok: false, code: "INVALID_BASE", slide: 3 });
+      expect(() => validateBackgroundApply({ deck: cloneDeck({}, {}), manifest: { ...manifest, slideIds: ["s1", "x"] } }, { slide: 1, nodeId: "bg" }, deckOf([[], []]), deckOf([[], []]))).toThrow(RevisionUnreadable);
+    });
   });
 });

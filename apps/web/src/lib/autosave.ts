@@ -36,9 +36,25 @@ export interface AutosaveInfo {
   savedAt?: number;
 }
 
-export interface AutosaveDeps<D> {
-  /** Sends one save on top of `version`. Resolves with the new version; throws what apiFetch throws (an Error with `status` and `data`). */
-  save(version: number, snapshot: Snapshot<D>): Promise<{ version: number }>;
+/**
+ * What saveNow() found out about the exact snapshot it was given:
+ *  - saved: the server holds it, at `version`.
+ *  - failed: the server does NOT hold it (refused, never sent, or looked up and absent). `state` is the controller's state now
+ *    (e.g. "rejected", "conflict", "forbidden", "failed") and `message` is safe words for the person. No retry is left running for it.
+ *  - unknown: the request may or may not have landed and the server could not be asked. The normal retry/conflict machinery stays
+ *    active, so a later save converges; do not treat it as either result.
+ */
+export type SaveNowOutcome =
+  | { status: "saved"; version: number }
+  | { status: "failed"; state: SaveState; message: string }
+  | { status: "unknown"; state: SaveState; message: string };
+
+export interface AutosaveDeps<D, M = unknown> {
+  /**
+   * Sends one save on top of `version`. Resolves with the new version; throws what apiFetch throws (an Error with `status` and `data`).
+   * `meta` is what saveNow() was given for this snapshot; normal (auto, flush, retry) saves pass undefined.
+   */
+  save(version: number, snapshot: Snapshot<D>, meta?: M): Promise<{ version: number }>;
   /** The design as the server has it now. Asked after a 409. */
   fetchLatest(): Promise<Saved<D>>;
   /** Called when the state changes, never after dispose(). */
@@ -52,9 +68,15 @@ export interface AutosaveDeps<D> {
   auto?: boolean;
 }
 
-export interface Autosave<D> {
+export interface Autosave<D, M = unknown> {
   /** The editor's current document and name. Call it on every change; it is cheap. */
   update(doc: D, name: string): void;
+  /**
+   * Makes (doc, name) the current snapshot and sends exactly it NOW (no debounce, in the same tick when nothing is in flight; else
+   * right after the request in flight is answered), with `meta` as the save callback's 3rd argument. It never rejects. See
+   * SaveNowOutcome. A request whose outcome is indeterminate (no status, 408, 429, 5xx) is reconciled with fetchLatest().
+   */
+  saveNow(doc: D, name: string, meta?: M): Promise<SaveNowOutcome>;
   /** Saves now. Resolves true when everything is saved, false when it could not be (conflict, error, retrying). */
   flush(): Promise<boolean>;
   /** Tries again after "failed", "rejected" or "session". */
@@ -130,7 +152,17 @@ function judge(err: unknown): Verdict {
   return { kind: "rejected", message: sent ?? (err instanceof Error ? err.message : "This design could not be saved.") };
 }
 
-export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Autosave<D> {
+/** One saveNow() request: the snapshot it carries, its meta, and how its answer reaches the caller (exactly once). */
+interface Intent<D, M> {
+  snapshot: Snapshot<D>;
+  meta: M | undefined;
+  resolve(outcome: SaveNowOutcome): void;
+  done: boolean;
+  /** Re-runs the start of this saveNow once the request in flight has ended. */
+  start(): void;
+}
+
+export function createAutosave<D, M = unknown>(initial: Saved<D>, deps: AutosaveDeps<D, M>): Autosave<D, M> {
   const auto = deps.auto ?? true;
   let saved: Saved<D> = initial;
   let current: Snapshot<D> = { doc: initial.doc, name: initial.name };
@@ -154,6 +186,25 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
   let lastEmitted = "";
   let savedAt: number | undefined = initial.savedAt; // set only when the server confirms a save
   const waiters: Array<(ok: boolean) => void> = [];
+  // saveNow(): callers waiting for the request in flight to end, the intent that request carries, and "one saveNow at a time".
+  const waitingIntents: Array<Intent<D, M>> = [];
+  let activeIntent: Intent<D, M> | null = null;
+  // A saveNow() whose outcome stayed unknown: its meta rides with that exact snapshot (doc reference + name) on the automatic retries, and nowhere else.
+  let carried: { snapshot: Snapshot<D>; meta: M | undefined } | null = null;
+
+  /** The request in flight (if any) has ended, one way or another. Waiting saveNow()s start on a microtask, after the caller has set its state. */
+  function idle() {
+    busy = false;
+    if (waitingIntents.length) queueMicrotask(() => waitingIntents.splice(0).forEach((w) => w.start()));
+  }
+
+  /** Delivers a saveNow() answer exactly once. */
+  function finish(intent: Intent<D, M> | undefined, outcome: SaveNowOutcome) {
+    if (!intent || intent.done) return;
+    intent.done = true;
+    if (activeIntent === intent) activeIntent = null;
+    intent.resolve(outcome);
+  }
 
   const isDirty = () => current.doc !== saved.doc || current.name !== saved.name;
   const stateNow = (): SaveState => halted ?? (busy ? "saving" : (failure?.kind ?? (isDirty() ? "dirty" : "saved")));
@@ -196,7 +247,7 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
   function halt(kind: Halt, message = HALT_MESSAGE[kind]) {
     halted = kind;
     haltMessage = message;
-    busy = false;
+    idle();
     clearTimers();
     emit();
     settle();
@@ -226,56 +277,98 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
     if (!isDirty()) {
       emit();
       settle();
-    } else if (disposed || waiters.length > 0) pump();
+    } else if (disposed || (waiters.length > 0 && !waitingIntents.length)) pump(); // a waiting saveNow() sends next, with its meta
     else {
       if (auto) schedule();
       emit();
     }
   }
 
-  /** Sends one save of the newest snapshot, unless one is already out or nothing is waiting. */
-  function pump() {
+  /** Sends one save of the newest snapshot, unless one is already out or nothing is waiting. `intent` is a saveNow() riding along. */
+  function pump(intent?: Intent<D, M>) {
     if (busy || halted) return;
     clearTimers();
     if (!isDirty()) {
       failure = null;
       emit();
       settle();
+      finish(intent, { status: "saved", version: saved.version }); // the server already holds exactly this
       return;
     }
     failure = null;
     busy = true;
     const gen = generation;
     const snapshot: Snapshot<D> = { doc: current.doc, name: current.name };
+    const retryOfUnknown = !intent && carried !== null && carried.snapshot.doc === snapshot.doc && carried.snapshot.name === snapshot.name ? carried : null;
+    carried = retryOfUnknown; // an edit since (or a new saveNow) ends it
+    if (intent) {
+      intent.snapshot = snapshot;
+      activeIntent = intent;
+    }
     emit();
-    deps.save(saved.version, snapshot).then(
-      (result) => onSaved(gen, snapshot, result.version),
-      (err) => void onFailed(gen, snapshot, err),
+    (intent ? deps.save(saved.version, snapshot, intent.meta) : retryOfUnknown ? deps.save(saved.version, snapshot, retryOfUnknown.meta) : deps.save(saved.version, snapshot)).then(
+      (result) => onSaved(gen, snapshot, result.version, intent),
+      (err) => void onFailed(gen, snapshot, err, intent),
     );
   }
 
-  function onSaved(gen: number, snapshot: Snapshot<D>, version: number) {
-    if (gen !== generation) return; // answered after reset(): about a document that is no longer tracked
-    busy = false;
+  function onSaved(gen: number, snapshot: Snapshot<D>, version: number, intent?: Intent<D, M>) {
+    if (gen !== generation) return; // answered after reset(): about a document that is no longer tracked (reset() answered the intent)
+    idle();
     failure = null;
     retryCount = 0;
+    carried = null;
     // What was confirmed is the snapshot that was SENT, not what the editor holds now: edits made while the request
     // was out are still unsaved, and go out next, on top of the version just returned.
     saved = { version, doc: snapshot.doc, name: snapshot.name };
     savedAt = Date.now();
     afterConfirmed();
+    finish(intent, { status: "saved", version });
   }
 
-  async function onFailed(gen: number, snapshot: Snapshot<D>, err: unknown) {
+  /** The server's own state is `server` and it holds `landed` (a snapshot we sent): that is the saved baseline now. */
+  function confirm(server: Saved<D>, landed: Snapshot<D>) {
+    carried = null;
+    failure = null;
+    retryCount = 0;
+    saved = { version: server.version, doc: landed.doc, name: landed.name };
+    savedAt = Date.now();
+    maybeLanded.length = 0;
+  }
+
+  function adopt(server: Saved<D>, landed: Snapshot<D>) {
+    idle();
+    confirm(server, landed);
+    afterConfirmed();
+  }
+
+  /** A saveNow() snapshot is known NOT to be stored, and nothing may send it again by itself: a plain failure the next edit starts over from. */
+  function notStored(server: Saved<D>, earlier: Snapshot<D> | undefined, message: string) {
+    idle();
+    clearTimers();
+    carried = null;
+    if (earlier) confirm(server, earlier);
+    failure = { kind: "failed", message };
+    emit();
+    settle();
+    abandon("network", message);
+  }
+
+  async function onFailed(gen: number, snapshot: Snapshot<D>, err: unknown, intent?: Intent<D, M>) {
     if (gen !== generation) return;
     const verdict = judge(err);
+    const failed = (message = verdict.message) => finish(intent, { status: "failed", state: stateNow(), message });
 
     if (verdict.kind === "conflict") {
       let server: Saved<D>;
       try {
         server = await deps.fetchLatest();
       } catch {
-        if (gen === generation) transient("Couldn't reach the server."); // cannot tell yet what is stored: try again later
+        if (gen === generation) {
+          if (intent?.meta !== undefined) carried = { snapshot, meta: intent.meta };
+          transient("Couldn't reach the server."); // cannot tell yet what is stored: try again later
+          finish(intent, { status: "unknown", state: stateNow(), message: "Couldn't reach the server to check whether this was saved." });
+        }
         return;
       }
       if (gen !== generation) return;
@@ -284,39 +377,80 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
       // version, with the snapshot it holds as the saved one; anything newer in the editor is still unsaved and goes on.
       const landed = [snapshot, ...maybeLanded].find((s) => sameJson(server.doc, s.doc) && server.name === s.name);
       if (landed) {
-        busy = false;
-        failure = null;
-        retryCount = 0;
-        saved = { version: server.version, doc: landed.doc, name: landed.name };
-        savedAt = Date.now();
-        afterConfirmed();
+        if (landed === snapshot || !intent) {
+          adopt(server, landed);
+          finish(intent, { status: "saved", version: server.version });
+        } else {
+          // An earlier snapshot landed, not this one: nothing may keep sending the failed one on its own.
+          const message = "This change could not be saved. Try again.";
+          notStored(server, landed, message);
+          failed(message);
+        }
         return;
       }
       latest = server;
       halt("conflict", verdict.message);
+      failed();
       return;
     }
 
     if (verdict.kind === "deleted" || verdict.kind === "archived" || verdict.kind === "forbidden" || verdict.kind === "session") {
       halt(verdict.kind);
+      failed();
       return;
     }
     if (verdict.kind === "rejected") {
       // The server refused this content: trying again would be refused again. The next edit tries a new snapshot.
-      busy = false;
+      idle();
+      carried = null;
       failure = { kind: "rejected", message: verdict.message };
       emit();
       settle();
       abandon("rejected", verdict.message);
+      failed();
       return;
     }
-    maybeLanded.push(snapshot);
-    if (maybeLanded.length > RETRY_DELAYS_MS.length + 1) maybeLanded.shift();
-    transient(verdict.message);
+
+    if (!intent) {
+      maybeLanded.push(snapshot);
+      if (maybeLanded.length > RETRY_DELAYS_MS.length + 1) maybeLanded.shift();
+      transient(verdict.message);
+      return;
+    }
+
+    // saveNow() and no answer (or a 5xx): the server may have stored it. Ask the server instead of guessing.
+    let server: Saved<D>;
+    try {
+      server = await deps.fetchLatest();
+    } catch {
+      if (gen !== generation) return;
+      maybeLanded.push(snapshot);
+      if (maybeLanded.length > RETRY_DELAYS_MS.length + 1) maybeLanded.shift();
+      if (intent.meta !== undefined) carried = { snapshot, meta: intent.meta };
+      transient(verdict.message); // the normal retries stay on, so a later save or a 409 settles it
+      finish(intent, { status: "unknown", state: stateNow(), message: `${verdict.message} We couldn't confirm whether this was saved.` });
+      return;
+    }
+    if (gen !== generation) return;
+    if (sameJson(server.doc, snapshot.doc) && server.name === snapshot.name) {
+      adopt(server, snapshot);
+      finish(intent, { status: "saved", version: server.version });
+      return;
+    }
+    const earlier = maybeLanded.find((s) => sameJson(server.doc, s.doc) && server.name === s.name);
+    if (earlier || server.version === saved.version) {
+      // Not stored, and nobody else wrote (or only an earlier lost-answer save of ours landed): a plain failure, nothing retries it.
+      notStored(server, earlier, verdict.message);
+      failed();
+      return;
+    }
+    latest = server;
+    halt("conflict", HALT_MESSAGE.conflict);
+    failed();
   }
 
   function transient(message: string) {
-    busy = false;
+    idle();
     if (retryCount < RETRY_DELAYS_MS.length) {
       failure = { kind: "retrying", message };
       const delay = RETRY_DELAYS_MS[retryCount++];
@@ -369,6 +503,19 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
       emit();
     },
 
+    saveNow(doc, name, meta) {
+      return new Promise<SaveNowOutcome>((resolve) => {
+        const intent: Intent<D, M> = { snapshot: { doc, name }, meta, resolve, done: false, start };
+        function start() {
+          if (halted) return finish(intent, { status: "failed", state: stateNow(), message: haltMessage ?? HALT_MESSAGE[halted] });
+          if (busy) return void waitingIntents.push(intent); // one request at a time: this one goes out right after
+          pump(intent);
+        }
+        current = { doc, name }; // synchronously: the caller's state, not whatever render comes next
+        start();
+      });
+    },
+
     flush() {
       if (halted) return Promise.resolve(false);
       if (!isDirty() && !busy) return Promise.resolve(true);
@@ -393,10 +540,14 @@ export function createAutosave<D>(initial: Saved<D>, deps: AutosaveDeps<D>): Aut
       if (disposed) return;
       generation++; // whatever was in flight is about the old state
       clearTimers();
+      const message = "The design was reloaded, so this was not saved.";
+      finish(activeIntent ?? undefined, { status: "failed", state: "saved", message });
+      waitingIntents.splice(0).forEach((w) => finish(w, { status: "failed", state: "saved", message }));
       busy = false;
       halted = null;
       failure = null;
       latest = null;
+      carried = null;
       maybeLanded.length = 0;
       retryCount = 0;
       abandoned = false;

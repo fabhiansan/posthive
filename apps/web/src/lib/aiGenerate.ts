@@ -188,6 +188,103 @@ export function aiErrorMessage(err: unknown): string {
   return typeof safe === "string" && safe.trim() && safe.length <= 200 ? safe.trim() : GENERIC;
 }
 
+// ── Image (POST /ai/generate-image) ─────────────────────────────────────────
+// Four normalized PNG previews come back as data URLs. They are held in browser memory only; nothing is stored until a
+// variation is applied to the design.
+
+export const IMAGE_STYLES = ["Photo", "Illustration", "3D", "Minimal"] as const;
+export const IMAGE_ASPECTS = ["1:1", "4:5", "9:16", "16:9"] as const;
+export type ImageStyle = (typeof IMAGE_STYLES)[number];
+export type ImageAspectRatio = (typeof IMAGE_ASPECTS)[number];
+export const IMAGE_COUNT = 4;
+
+export interface ImageGenerateRequest {
+  prompt: string;
+  style: ImageStyle;
+  aspectRatio: ImageAspectRatio;
+}
+
+export interface ImagePreview {
+  dataUrl: string;
+  width: number;
+  height: number;
+  mimeType: "image/png";
+  bytes: number;
+}
+
+const PNG_PREFIX = "data:image/png;base64,";
+const invalidImageResponse = () => Object.assign(new Error("Invalid AI image response"), { code: "AI_INVALID_RESPONSE" });
+
+/** True for a fetch aborted by an AbortController (a cancellation, never an error to show). */
+export function isAbortError(err: unknown): boolean {
+  return (err as { name?: unknown } | null)?.name === "AbortError";
+}
+
+function validPreview(x: unknown): x is ImagePreview {
+  const p = x as Partial<ImagePreview> | null;
+  return (
+    typeof p === "object" && p !== null &&
+    p.mimeType === "image/png" &&
+    Number.isInteger(p.width) && (p.width as number) > 0 &&
+    Number.isInteger(p.height) && (p.height as number) > 0 &&
+    Number.isInteger(p.bytes) && (p.bytes as number) >= 0 &&
+    typeof p.dataUrl === "string" && p.dataUrl.startsWith(PNG_PREFIX) && p.dataUrl.length > PNG_PREFIX.length
+  );
+}
+
+/** Calls the Posthive API; always resolves to exactly four valid PNG previews or throws (never with the raw data in the error). */
+export async function generateImage(request: ImageGenerateRequest, signal?: AbortSignal): Promise<ImagePreview[]> {
+  const res = await apiFetch<{ images?: unknown }>("/ai/generate-image", { method: "POST", body: JSON.stringify(request), signal });
+  const list = Array.isArray(res?.images) ? res.images : null;
+  if (!list || list.length !== IMAGE_COUNT || !list.every(validPreview)) throw invalidImageResponse();
+  return list.map((p) => ({ dataUrl: p.dataUrl, width: p.width, height: p.height, mimeType: p.mimeType, bytes: p.bytes }));
+}
+
+/** Decodes a validated preview's data URL to a PNG Blob. A bad one throws the same safe AI_INVALID_RESPONSE error. */
+export function dataUrlToPngBlob(dataUrl: string): Blob {
+  if (typeof dataUrl !== "string" || !dataUrl.startsWith(PNG_PREFIX)) throw invalidImageResponse();
+  let binary: string;
+  try {
+    binary = atob(dataUrl.slice(PNG_PREFIX.length));
+  } catch {
+    throw invalidImageResponse();
+  }
+  if (!binary.length) throw invalidImageResponse();
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: "image/png" });
+}
+
+const IMAGE_MESSAGES: Record<string, string> = {
+  AI_DISABLED: "AI image generation is switched off for now.",
+  AI_NOT_CONFIGURED: "AI image generation isn't set up yet. Ask an admin to finish the setup.",
+  CANVAS_STORAGE_UNSUPPORTED: "Image generation isn't available with this workspace's storage yet.",
+  AI_TIMEOUT: "The AI service didn't respond in time. Try again in a moment.",
+  AI_RATE_LIMITED: "You've sent a lot of requests. Wait a moment, then try again.",
+  AI_PROVIDER_UNAVAILABLE: "The AI service isn't available right now. Try again in a few minutes.",
+  AI_INVALID_RESPONSE: "The AI service sent back something we couldn't use. Try again.",
+  AI_EMPTY_RESULT: "The AI service didn't return any images. Try again or reword your description.",
+  INVALID_REQUEST: "The request wasn't valid. Check your description and try again.",
+  WORKSPACE_FORBIDDEN: "You don't have access to AI generation in this workspace.",
+  AI_CANCELLED: "Image generation was cancelled. Try again.",
+  AI_GENERATION_FAILED: "Something went wrong while creating images. Try again.",
+};
+const IMAGE_GENERIC = "Couldn't generate images. Please try again.";
+
+/** What to show for a failed image request: a rejected prompt gets its own card; every other message is fixed, safe text. */
+export function aiImageError(err: unknown): { promptRejected: boolean; message: string } {
+  const e = err as { status?: unknown; data?: { code?: unknown }; code?: unknown } | null;
+  const code = typeof e?.data?.code === "string" ? e.data.code : typeof e?.code === "string" ? e.code : null;
+  const status = typeof e?.status === "number" ? e.status : null;
+  if (code === "AI_PROMPT_REJECTED" || (code === null && status === 422)) return { promptRejected: true, message: "This prompt can't be used" };
+  if (code && IMAGE_MESSAGES[code]) return { promptRejected: false, message: IMAGE_MESSAGES[code] };
+  if (status === null) return { promptRejected: false, message: "Couldn't reach the server. Check your connection and try again." };
+  if (status === 401) return { promptRejected: false, message: "Your session has ended. Sign in again to use AI Generate." };
+  if (status === 403) return { promptRejected: false, message: IMAGE_MESSAGES.WORKSPACE_FORBIDDEN };
+  if (status === 429) return { promptRejected: false, message: IMAGE_MESSAGES.AI_RATE_LIMITED };
+  return { promptRejected: false, message: IMAGE_GENERIC };
+}
+
 /** Calls the Posthive API; always resolves to exactly three non-empty suggestions or throws. */
 export async function generateText(request: AiGenerateRequest): Promise<AiSuggestion[]> {
   const res = await apiFetch<{ suggestions?: unknown }>("/ai/generate-text", { method: "POST", body: JSON.stringify(request) });

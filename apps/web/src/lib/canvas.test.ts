@@ -471,6 +471,8 @@ describe("Marketing's designs: instances (phase 5)", () => {
     const empty: import("./canvas").InstanceOverrides = { schemaVersion: 2, format: "single", slides: 1, fields: [[]] };
     await saveInstance("i1", { version: 2, overrides: empty, name: "Spring launch" });
     expect(body()).toEqual({ version: 2, overrides: empty, name: "Spring launch" }); // an empty deck is sent, not left out: a missing list is never "no change"
+    await saveInstance("i1", { version: 3, overrides: empty, backgroundApply: { slide: 0, nodeId: "bg" } });
+    expect(body()).toEqual({ version: 3, overrides: empty, backgroundApply: { slide: 0, nodeId: "bg" } }); // only when asked for (the AI background apply)
   });
 
   it("the first page asks for no cursor and no limit; the next pages carry the cursor the server gave", async () => {

@@ -238,4 +238,12 @@ describe("the AI Generate tab", () => {
     fireEvent.mouseDown(screen.getByRole("tab", { name: "AI Generate" }), { button: 0 });
     expect((screen.getByRole("button", { name: /Generate text/ }) as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("shows the save banner (the conflict's Reload latest) above the work area, and nothing when there is none", () => {
+    const { unmount } = shell({ banner: <button>Reload latest</button> });
+    expect(screen.getByRole("button", { name: "Reload latest" })).toBeTruthy();
+    unmount();
+    shell();
+    expect(screen.queryByRole("button", { name: "Reload latest" })).toBeNull();
+  });
 });

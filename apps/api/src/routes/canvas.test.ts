@@ -3251,6 +3251,216 @@ describe("PUT /canvas/instances/:id: a carousel keeps each slide's properties ap
   });
 });
 
+describe("PUT /canvas/instances/:id: Marketing background apply (backgroundApply)", () => {
+  const SIDE = BLANK_DOCUMENT.width; // the artboard is square: width === height
+  const bgLayer = (change: Record<string, unknown> = {}) => photoLayer({ id: "bg", name: "Background", width: SIDE, height: BLANK_DOCUMENT.height, assetId: "asset-1", ...change });
+  const MANIFEST = { schemaVersion: 1, fields: [{ nodeId: "head", kind: "text" }, { nodeId: "bg", kind: "image" }, { nodeId: "photo", kind: "image" }] };
+  const intent = { slide: 1, nodeId: "bg" };
+  const onBg = { nodeId: "bg", assetId: "asset-2" };
+  let id: string;
+
+  /** Re-pins what the base revision holds, then makes my instance from it (the revision is immutable once an instance exists). */
+  async function start(nodes: unknown[] = [textLayer("head", { permission: "text", text: "Headline" }), bgLayer(), photoLayer(), groupLayer("grp")], manifest: unknown = MANIFEST) {
+    h.revisions[0].document = docOf(...nodes);
+    h.revisions[0].manifest = manifest;
+    id = (await customize("tpl")).json().instance.id;
+    db.design.updateMany.mockClear();
+  }
+  const row = () => h.designs.find((d) => d.id === id)!;
+  const save = (overrides: unknown, extra: Record<string, unknown> = { backgroundApply: intent }, version = 1) => putInstance(id, { version, overrides, ...extra });
+  beforeEach(() => {
+    h.role = "member";
+    seedCampaign();
+    h.rows.push({ id: "asset-1", workspaceId: "ws-1", storageRef: "w" }, { id: "asset-2", workspaceId: "ws-1", storageRef: "x" }, { id: "foreign", workspaceId: "ws-2", storageRef: "y" });
+  });
+
+  it("applies only an assetId to the eligible layer: 200, an ordinary stored override, the revision untouched, and a reopen draws it", async () => {
+    await start();
+    const revision = JSON.stringify(h.revisions);
+    const res = await save([onBg]);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ version: 2 });
+    expect(row().overrides).toEqual({ schemaVersion: 1, fields: [onBg] });
+    expect(JSON.stringify(row())).not.toContain("backgroundApply"); // request-only: never stored
+    expect(JSON.stringify(h.revisions)).toBe(revision);
+    expect((await getInstance(id)).json().instance.overrides).toEqual([onBg]);
+  });
+
+  it("accepts the whole layer when only the assetId changed, and the same apply again as a no-op", async () => {
+    await start();
+    expect((await save([{ nodeId: "bg", node: bgLayer({ assetId: "asset-2" }) }])).statusCode).toBe(200);
+    expect(stored(row())).toEqual([{ nodeId: "bg", node: bgLayer({ assetId: "asset-2" }) }]);
+    db.design.updateMany.mockClear();
+    const again = await save([{ nodeId: "bg", node: bgLayer({ assetId: "asset-2" }) }], { backgroundApply: intent }, 2);
+    expect(again.json()).toEqual({ version: 2 });
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("a whole layer that changes anything but the assetId is INVALID_LAYER and writes nothing; the same save with no intent is a normal edit", async () => {
+    await start();
+    for (const change of [{ x: 40 }, { fit: "contain" }, { opacity: 0.5 }, { rotation: 5 }, { width: 500 }, { cornerRadius: 10 }]) {
+      const res = await save([{ nodeId: "bg", node: bgLayer({ assetId: "asset-2", ...change }) }]);
+      expect(res.statusCode, JSON.stringify(change)).toBe(400);
+      expect(res.json(), JSON.stringify(change)).toMatchObject({ code: "INVALID_LAYER", slide: 1, error: expect.stringMatching(/^slide 1: /) });
+    }
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+    expect(row().version).toBe(1);
+    // Regression: Marketing's ordinary geometry/fit edit of a manifest image is unchanged without the intent.
+    const plain = await save([{ nodeId: "bg", node: bgLayer({ fit: "contain", x: 40, opacity: 0.5 }) }], {});
+    expect(plain.statusCode).toBe(200);
+    expect(row().version).toBe(2);
+  });
+
+  it("keeps a prior whole-layer edit: apply carrying the edit passes, a compact apply (which would reset it) is refused", async () => {
+    await start();
+    const edited = (assetId: string) => ({ nodeId: "bg", node: bgLayer({ fit: "contain", opacity: 0.5, assetId }) });
+    expect((await save([edited("asset-1")], {})).statusCode).toBe(200); // a plain edit first
+    const compact = await save([onBg], { backgroundApply: intent }, 2);
+    expect(compact.statusCode).toBe(400);
+    expect(compact.json()).toMatchObject({ code: "INVALID_LAYER", slide: 1 });
+    expect(row().version).toBe(2);
+    expect((await save([edited("asset-2")], { backgroundApply: intent }, 2)).statusCode).toBe(200);
+    expect(stored(row())).toEqual([edited("asset-2")]);
+  });
+
+  it("an unrelated edit of another layer alongside the apply is still governed by the normal rules", async () => {
+    await start();
+    expect((await save([{ nodeId: "head", text: "New headline" }, onBg])).statusCode).toBe(200);
+    expect((await save([{ nodeId: "legal", text: "x" }, onBg], { backgroundApply: intent }, 2)).json()).toMatchObject({ code: "UNKNOWN_NODE" });
+  });
+
+  it("refuses a layer that is not an eligible background, with the code and slide, and writes nothing", async () => {
+    const cases: Array<[string, unknown[], unknown, string, string]> = [
+      ["not full-artboard (the campaign photo)", [bgLayer(), photoLayer()], MANIFEST, "photo", "INVALID_LAYER"],
+      ["nested in a group", [groupLayer("grp"), bgLayer({ parentId: "grp" })], MANIFEST, "bg", "INVALID_LAYER"],
+      ["hidden", [bgLayer({ visible: false })], MANIFEST, "bg", "INVALID_LAYER"],
+      ["rotated", [bgLayer({ rotation: 90 })], MANIFEST, "bg", "INVALID_LAYER"],
+      ["offset", [bgLayer({ y: 4 })], MANIFEST, "bg", "INVALID_LAYER"],
+      ["protected", [bgLayer({ permission: "protected" })], MANIFEST, "bg", "LOCKED_NODE"],
+      ["a text layer", [textLayer("head", { permission: "text" }), bgLayer()], MANIFEST, "head", "LOCKED_NODE"],
+      ["not in the manifest", [bgLayer()], { schemaVersion: 1, fields: [] }, "bg", "LOCKED_NODE"],
+      ["not in the revision", [bgLayer()], MANIFEST, "nope", "UNKNOWN_NODE"],
+    ];
+    for (const [label, nodes, manifest, nodeId, expected] of cases) {
+      h.designs = h.designs.filter((d) => d.kind !== "instance");
+      await start(nodes, manifest);
+      const res = await save([], { backgroundApply: { slide: 1, nodeId } });
+      expect(res.statusCode, label).toBe(400);
+      expect(res.json(), label).toMatchObject({ code: expected, slide: 1, error: expect.stringMatching(/^slide 1: /) });
+    }
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("checks the intent before the version, the asset and the write: an ineligible apply is 400 even when stale, an eligible stale one is 409", async () => {
+    await start();
+    expect((await save([], { backgroundApply: { slide: 1, nodeId: "photo" } }, 7)).statusCode).toBe(400);
+    expect((await save([onBg], { backgroundApply: intent }, 7)).statusCode).toBe(409);
+    expect((await save([{ nodeId: "bg", assetId: "foreign" }])).json()).toMatchObject({ code: "UNKNOWN_ASSET" });
+    expect((await save([{ nodeId: "bg", assetId: "nope" }])).json()).toMatchObject({ code: "UNKNOWN_ASSET" });
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("the stored-vs-next delta is checked only against the current version: stale is 409 VERSION_CONFLICT, current is 400 INVALID_LAYER, neither writes", async () => {
+    await start();
+    // Another tab moved, resized and faded the opened-up layer (a whole-layer override) and saved: version 2.
+    expect((await save([{ nodeId: "bg", node: bgLayer({ x: 40, width: 500, opacity: 0.5 }) }], {})).statusCode).toBe(200);
+    expect(row().version).toBe(2);
+    db.design.updateMany.mockClear();
+
+    const stale = await save([onBg], { backgroundApply: intent }, 1);
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json()).toMatchObject({ code: "VERSION_CONFLICT" });
+    const fresh = await save([onBg], { backgroundApply: intent }, 2);
+    expect(fresh.statusCode).toBe(400);
+    expect(fresh.json()).toMatchObject({ code: "INVALID_LAYER", slide: 1 });
+    // An ineligible target is still 400 when stale; a clean eligible stale apply is still 409.
+    expect((await save([], { backgroundApply: { slide: 1, nodeId: "photo" } }, 1)).statusCode).toBe(400);
+    expect((await save([onBg], { backgroundApply: intent }, 1)).statusCode).toBe(409);
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+    expect(row().version).toBe(2);
+  });
+
+  it("a slide outside the design is refused as INVALID_BASE with the slide named", async () => {
+    await start();
+    const res = await save([onBg], { backgroundApply: { slide: 2, nodeId: "bg" } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: "INVALID_BASE", slide: 2 });
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("a malformed intent is INVALID_REQUEST, an extra key too, and nothing is written", async () => {
+    await start();
+    for (const bad of [null, {}, { slide: 0, nodeId: "bg" }, { slide: 21, nodeId: "bg" }, { slide: 1.5, nodeId: "bg" }, { slide: "1", nodeId: "bg" }, { slide: 1 }, { slide: 1, nodeId: "a b" }, { slide: 1, nodeId: "bg", assetId: "asset-2" }]) {
+      const res = await save([onBg], { backgroundApply: bad });
+      expect(res.statusCode, JSON.stringify(bad)).toBe(400);
+      expect(res.json(), JSON.stringify(bad)).toMatchObject({ code: "INVALID_REQUEST" });
+    }
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("a damaged manifest fails closed even with the intent", async () => {
+    await start();
+    h.revisions[0].manifest = { schemaVersion: 7, fields: [] };
+    expect((await save([])).statusCode).toBe(500);
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("is not a field of a designer's save", async () => {
+    seedDesign({ id: "d1" });
+    h.role = "designer";
+    const res = await put("d1", { version: 1, document: BLANK_DOCUMENT, backgroundApply: intent });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: "INVALID_REQUEST" });
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("a design saved by an apply is an ordinary instance: it can be submitted", async () => {
+    await start();
+    expect((await save([onBg])).statusCode).toBe(200);
+    const res = await submit(id, { version: 2 });
+    expect(res.statusCode).toBe(201);
+    const snap = h.submissions[0].document as { nodes: Array<{ id: string; assetId?: string; width?: number }> };
+    expect(snap.nodes.find((n) => n.id === "bg")).toMatchObject({ assetId: "asset-2", width: SIDE });
+  });
+
+  describe("a cloned carousel: the slide's own base decides", () => {
+    async function startDeck() {
+      h.templates[0].format = "carousel";
+      h.templates[0].slides = 2;
+      const slides = [docOf(bgLayer()), docOf(bgLayer({ width: 300, height: 200 }))];
+      const one = { schemaVersion: 1, fields: [{ nodeId: "bg", kind: "image" }] };
+      h.revisions[0].document = { schemaVersion: 2, format: "carousel", slideIds: ["s1", "s2"], slides };
+      h.revisions[0].manifest = { schemaVersion: 2, slideIds: ["s1", "s2"], slides: [one, one] };
+      const created = await customize("tpl");
+      expect(created.statusCode).toBe(201);
+      id = created.json().instance.id;
+      db.design.updateMany.mockClear();
+    }
+    const deck = (fields: unknown[][], baseSlideIds = ["s1", "s2"]) => ({ schemaVersion: 2, format: "carousel", slides: 2, baseSlideIds, fields });
+
+    it("slide 1 (full artboard) is accepted and slide 2 (a smaller layer) is refused with its own slide number", async () => {
+      await startDeck();
+      const revision = JSON.stringify(h.revisions);
+      const refused = await save(deck([[], [onBg]]), { backgroundApply: { slide: 2, nodeId: "bg" } });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json()).toMatchObject({ code: "INVALID_LAYER", slide: 2, error: expect.stringMatching(/^slide 2: /) });
+      expect(db.design.updateMany).not.toHaveBeenCalled();
+      const ok = await save(deck([[onBg], []]), { backgroundApply: { slide: 1, nodeId: "bg" } });
+      expect(ok.statusCode).toBe(200);
+      expect((row().overrides as { fields: unknown[][] }).fields[0]).toEqual([onBg]);
+      expect(JSON.stringify(h.revisions)).toBe(revision);
+    });
+
+    it("follows baseSlideIds (a reordered deck), and a slide beyond the deck is INVALID_BASE", async () => {
+      await startDeck();
+      const swapped = await save(deck([[onBg], []], ["s2", "s1"]), { backgroundApply: { slide: 1, nodeId: "bg" } });
+      expect(swapped.json()).toMatchObject({ code: "INVALID_LAYER", slide: 1 });
+      expect((await save(deck([[], [onBg]], ["s2", "s1"]), { backgroundApply: { slide: 2, nodeId: "bg" } })).statusCode).toBe(200);
+      expect((await save(deck([[], []]), { backgroundApply: { slide: 3, nodeId: "bg" } }, 2)).json()).toMatchObject({ code: "INVALID_BASE", slide: 3 });
+    });
+  });
+});
+
 describe("DELETE /canvas/instances/:id", () => {
   it("deletes my own design, with the delete scoped to the workspace, the kind and me, and keeps the base revision and the images", async () => {
     h.role = "member";

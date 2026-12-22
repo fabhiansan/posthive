@@ -40,6 +40,8 @@ interface PublishActionProps {
   /** true: no "Revision n" readout beside the trigger. */
   hideRevision?: boolean;
   className?: string;
+  /** true: the trigger is off (the editor is holding still while a change is saved). */
+  disabled?: boolean;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -50,7 +52,7 @@ const hiddenLine = (h: HiddenEditable) => (h.group === null ? `“${h.name}” i
  * The designer's Publish for a saved design: it freezes the saved design as a new revision, together with the layers
  * Marketing may change. It does not make anything visible to Marketing: that is the template's own Publish, on its page.
  */
-export function PublishAction({ designId, template, revision, version, dirty, deck, analyse, flush, currentVersion, exportPreviews, onPublished, onBackTemplate, label = "Publish", variant = "secondary", icon = true, hideRevision = false, className }: PublishActionProps) {
+export function PublishAction({ designId, template, revision, version, dirty, deck, analyse, flush, currentVersion, exportPreviews, onPublished, onBackTemplate, label = "Publish", variant = "secondary", icon = true, hideRevision = false, className, disabled = false }: PublishActionProps) {
   const toast = useToast();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -127,6 +129,7 @@ export function PublishAction({ designId, template, revision, version, dirty, de
         variant={variant}
         size="sm"
         className={className}
+        disabled={disabled}
         onClick={() => {
           published.current = false;
           setOpen(true);
