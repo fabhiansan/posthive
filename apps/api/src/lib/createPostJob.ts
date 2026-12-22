@@ -119,11 +119,13 @@ export interface CreateJobInput {
   /** The raw request body: the schema strips unknown keys, so the raw one is read too (direct upload must name no Canvas link). */
   body: unknown;
   storage: StorageAdapter;
+  /** A caller-chosen primary key (One Post marks its drafts with a prefix, lib/onePost/service.ts); left out, the database makes the cuid. */
+  id?: string;
   /** Runs inside the transaction that stores the post (a throw rolls the post back): Plan the Quarter links its item here, so a draft and its link are one write. */
   onCreated?: (tx: Prisma.TransactionClient, job: { id: string }) => Promise<void>;
 }
 
-export async function createPostJob({ userId, workspaceId, body, storage, onCreated }: CreateJobInput): Promise<CreateJobResult> {
+export async function createPostJob({ userId, workspaceId, body, storage, id, onCreated }: CreateJobInput): Promise<CreateJobResult> {
   const refuse = (status: number, payload: object): CreateJobResult => ({ ok: false, status, body: payload as Record<string, unknown> });
 
   const parsed = createJobBody.safeParse(body);
@@ -229,6 +231,7 @@ export async function createPostJob({ userId, workspaceId, body, storage, onCrea
       }
       const created = await tx.postJob.create({
         data: {
+          ...(id ? { id } : {}),
           scheduledFor: scheduledFor ? new Date(scheduledFor) : null,
           status: draft ? "draft" : "pending",
           // Pillar is derived from the category, never trusted from the client

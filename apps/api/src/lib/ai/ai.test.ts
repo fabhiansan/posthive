@@ -49,7 +49,9 @@ describe("getAiConfig", () => {
     expect(featureModelKey("generate_text")).toBe("AI_MODEL_GENERATE_TEXT");
     expect(featureModelKey("caption")).toBe("AI_MODEL_CAPTION");
     expect(featureModelKey("plan_quarter")).toBe("AI_MODEL_PLAN_QUARTER");
+    expect(featureModelKey("one_post")).toBe("AI_MODEL_ONE_POST");
     expect(getAiConfig({ ...READY, AI_MODEL_PLAN_QUARTER: "plan-model" }, "plan_quarter")).toMatchObject({ config: { model: "plan-model" } });
+    expect(getAiConfig({ ...READY, AI_MODEL_ONE_POST: "one-post-model" }, "one_post")).toMatchObject({ config: { model: "one-post-model" } });
   });
   it("prefers the feature's model, falls back to AI_MODEL when the override is blank, and works with only the override", () => {
     expect(getAiConfig({ ...READY, AI_MODEL_GENERATE_TEXT: " big-model " }, "generate_text")).toMatchObject({ config: { model: "big-model" } });

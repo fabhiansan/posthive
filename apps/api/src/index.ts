@@ -75,6 +75,7 @@ import { feedbackRoutes } from "./routes/feedback.js";
 import { aiRoutes } from "./routes/ai.js";
 import { accountGroupRoutes } from "./routes/accountGroups.js";
 import { planQuarterRoutes } from "./routes/planQuarter.js";
+import { onePostRoutes } from "./routes/onePost.js";
 import { canvasRoutes } from "./routes/canvas.js";
 import { isPrivateAssetStorage } from "./lib/canvasAssets.js";
 import { prewarmFigWorker } from "./lib/figNative/session.js";
@@ -242,6 +243,7 @@ async function main() {
   await app.register(aiRoutes);
   await app.register(accountGroupRoutes);
   await app.register(planQuarterRoutes, { storage });
+  await app.register(onePostRoutes, { storage });
   await app.register(canvasRoutes, { storage });
 
   app.get("/health", async () => ({ ok: true, build: process.env.GIT_SHA ?? null, paintWrite: paintWriteEnabled(), deckWrite: deckWriteEnabled(), ...linkedinHealth() }));

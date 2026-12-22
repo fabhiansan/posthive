@@ -8,7 +8,7 @@ export const AI_PROTOCOLS = ["openai-compatible"] as const;
 export type AiProtocol = (typeof AI_PROTOCOLS)[number];
 
 /** Features that may override the model with AI_MODEL_<FEATURE>. */
-export type AiFeature = "generate_text" | "caption" | "plan_quarter";
+export type AiFeature = "generate_text" | "caption" | "plan_quarter" | "one_post";
 
 export interface AiConfig {
   protocol: AiProtocol;
