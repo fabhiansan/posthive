@@ -29,11 +29,11 @@ function Bar({ percent, muted }: { percent: number; muted: boolean }) {
   );
 }
 
-const Chip = ({ children, quiet }: { children: string; quiet?: boolean }) => (
+export const Chip = ({ children, quiet }: { children: string; quiet?: boolean }) => (
   <span className={cn("inline-block rounded-md px-2.5 py-1 type-body-r-s text-fg", quiet ? "bg-neutral-100 text-muted" : "bg-brand-100")}>{children}</span>
 );
 
-const Th = ({ children, right }: { children: string; right?: boolean }) => (
+export const Th = ({ children, right }: { children: string; right?: boolean }) => (
   <th scope="col" className={cn("px-4 py-3 type-body-sb-xs text-muted", right ? "text-right" : "text-left")}>{children}</th>
 );
 

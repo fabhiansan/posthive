@@ -13,9 +13,11 @@ import { downloadCsv } from "@/lib/csv";
 import { currentMonth, isEmptyOverview, overviewCsv, overviewCsvName, type ApiOverview, type PlatformFilter } from "@/lib/analytics-overview";
 import { postsCsv, postsCsvName, type ApiPosts, type PostRow } from "@/lib/analytics-posts";
 import { periodParam, ytdPeriod, type ApiPillars } from "@/lib/analytics-pillars";
+import { mirroringCsv, mirroringCsvName, type ApiMirroring } from "@/lib/analytics-mirroring";
 import { isAdminRole } from "@/lib/permissions";
 import { useAnalytics } from "@/lib/useAnalyticsOverview";
 import { AnalyticsControls, type AnalyticsTab } from "./AnalyticsControls";
+import { AnalyticsMirroring } from "./AnalyticsMirroring";
 import { AnalyticsOverview } from "./AnalyticsOverview";
 import { AnalyticsPillars } from "./AnalyticsPillars";
 import { AnalyticsPosts } from "./AnalyticsPosts";
@@ -24,9 +26,11 @@ const TITLE: Record<AnalyticsTab, { h1: string; subtitle: string }> = {
   overview: { h1: "Analytics", subtitle: "Performance of Instagram and LinkedIn content for the selected period." },
   posts: { h1: "Post performance", subtitle: "One row per content. Open a row to see the numbers per platform." },
   pillars: { h1: "Pillar & category", subtitle: "Which pillars and categories work best, and whether the mix follows the plan." },
+  mirroring: { h1: "Mirroring comparison", subtitle: "Content mirrored between Instagram and LinkedIn, compared side by side." },
 };
 
-const TABS: readonly AnalyticsTab[] = ["overview", "posts", "pillars"];
+const TABS: readonly AnalyticsTab[] = ["overview", "posts", "pillars", "mirroring"];
+type Answer = ApiOverview | ApiPosts | ApiPillars | ApiMirroring;
 
 const PLATFORM_PARAM = (v: string | null): PlatformFilter => (v === "instagram" || v === "linkedin" ? v : "all");
 
@@ -61,9 +65,9 @@ export function AnalyticsPage() {
     setMonth((m) => periodParam(m, next));
   };
 
-  const { data, loading, error, reload } = useAnalytics<ApiOverview | ApiPosts | ApiPillars>(tab, month, platform);
+  const { data, loading, error, reload } = useAnalytics<Answer>(tab, month, platform);
   // What the picker offers, from the last answer: a request that fails empties `data`, but the person must still be able to pick another one
-  const pickList = (d: ApiOverview | ApiPosts | ApiPillars): Array<{ key: string; label: string }> => ("periods" in d ? d.periods : d.months);
+  const pickList = (d: Answer): Array<{ key: string; label: string }> => ("periods" in d ? d.periods : d.months);
   const [known, setKnown] = useState<{ tab: AnalyticsTab; list: Array<{ key: string; label: string }> } | null>(null);
   useEffect(() => {
     if (data) setKnown({ tab, list: pickList(data) });
@@ -81,6 +85,7 @@ export function AnalyticsPage() {
   const overview = tab === "overview" ? (data as ApiOverview | null) : null;
   const posts = tab === "posts" ? (data as ApiPosts | null) : null;
   const pillars = tab === "pillars" ? (data as ApiPillars | null) : null;
+  const mirroring = tab === "mirroring" ? (data as ApiMirroring | null) : null;
   // What the Posts table shows now (after its filters and sort): Export saves exactly this.
   const [shown, setShown] = useState<readonly PostRow[]>([]);
   const onShown = useCallback((rows: readonly PostRow[]) => setShown(rows), []);
@@ -115,8 +120,18 @@ export function AnalyticsPage() {
           months={months}
           canPickMonth={knownList !== null}
           onMonth={setMonth}
-          onExport={overview ? () => downloadCsv(overviewCsvName(overview), overviewCsv(overview)) : posts ? () => downloadCsv(postsCsvName(posts), postsCsv(shown)) : undefined}
-          canExport={overview ? canExportOverview : posts !== null && !loading && shown.length > 0}
+          onExport={
+            overview ? () => downloadCsv(overviewCsvName(overview), overviewCsv(overview))
+            : posts ? () => downloadCsv(postsCsvName(posts), postsCsv(shown))
+            : mirroring ? () => downloadCsv(mirroringCsvName(mirroring), mirroringCsv(mirroring))
+            : undefined
+          }
+          canExport={
+            overview ? canExportOverview
+            : mirroring ? !loading && (mirroring.contents.length > 0 || mirroring.categories.length > 0)
+            : posts !== null && !loading && shown.length > 0
+          }
+          showPlatform={tab !== "mirroring"}
         />
 
         {error && (
@@ -143,6 +158,7 @@ export function AnalyticsPage() {
             {overview && <AnalyticsOverview data={overview} platform={platform} role={activeWorkspace?.role} allGroups={activeWorkspace?.allGroups} />}
             {posts && user && activeWorkspace && <AnalyticsPosts key={`${month ?? ""}|${platform}`} data={posts} userId={user.id} workspaceId={activeWorkspace.id} onShown={onShown} />}
             {pillars && <AnalyticsPillars data={pillars} canEditTarget={isAdminRole(activeWorkspace?.role)} onTargetSaved={reload} />}
+            {mirroring && <AnalyticsMirroring data={mirroring} role={activeWorkspace?.role} allGroups={activeWorkspace?.allGroups} />}
           </div>
         )}
       </div>

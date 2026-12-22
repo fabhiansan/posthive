@@ -8,6 +8,7 @@ import {
 } from "../lib/analyticsOverview.js";
 import { contentOf } from "../lib/dashboardData.js";
 import { FORBIDDEN, JOB_LIMIT, PLATFORMS, inspectAccount, parseQuestion, publishedTarget } from "../lib/analyticsQuery.js";
+import { lastSyncedAt } from "../lib/analyticsSync.js";
 
 /** Two months of days for at most a few accounts per platform. */
 const DAILY_LIMIT = 4000;
@@ -35,7 +36,7 @@ export async function analyticsOverviewRoutes(app: FastifyInstance): Promise<voi
     const banner: BannerAccount[] = accounts.map((a, i) => ({ platform: a.platform as AnalyticsPlatform, expiresAt: inspected[i]!.reconnectBy ?? a.expiresAt, canRead: inspected[i]!.canRead, personal: inspected[i]!.personal }));
     const published = publishedTarget(accounts.filter((_, i) => inspected[i]!.canRead).map((a) => a.id));
 
-    const [jobs, daily, first, lastDaily, lastPost] = await Promise.all([
+    const [jobs, daily, first, newest] = await Promise.all([
       prisma.postJob.findMany({
         where: { workspaceId, dryRun: false, targets: { some: { ...published, publishedAt: { gte: cmp.from, lt: win.to } } } },
         take: JOB_LIMIT,
@@ -59,8 +60,7 @@ export async function analyticsOverviewRoutes(app: FastifyInstance): Promise<voi
         select: { day: true, views: true, followersGained: true, account: { select: { platform: true } } },
       }),
       prisma.postJobTarget.aggregate({ where: { ...published, postJob: { workspaceId, dryRun: false } }, _min: { publishedAt: true } }),
-      prisma.accountDailyStats.aggregate({ where: { account: accountFilter }, _max: { fetchedAt: true } }),
-      prisma.postStats.aggregate({ where: { target: { ...published, postJob: { workspaceId, dryRun: false } } }, _max: { fetchedAt: true } }),
+      lastSyncedAt(workspaceId, published),
     ]);
 
     const contents: ContentRow[] = jobs.map((j) => ({
@@ -69,7 +69,6 @@ export async function analyticsOverviewRoutes(app: FastifyInstance): Promise<voi
       targets: j.targets.flatMap((t) => (t.publishedAt ? [{ platform: t.account.platform as AnalyticsPlatform, publishedAt: t.publishedAt, stats: t.stats }] : [])),
     }));
     const days: DailyRow[] = daily.map((d) => ({ platform: d.account.platform as AnalyticsPlatform, day: d.day.toISOString().slice(0, 10), views: d.views, followersGained: d.followersGained }));
-    const newest = [lastDaily._max.fetchedAt, lastPost._max.fetchedAt].filter((d): d is Date => d !== null).sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
 
     return reply.send(
       buildOverview({ month, platform, now, contents, daily: days, accounts: banner, lastSyncedAt: newest, firstPublishedAt: first._min.publishedAt }),

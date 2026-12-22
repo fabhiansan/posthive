@@ -16,8 +16,8 @@ import { normalizeCategory, type Category } from "./contentTypes.js";
 import { wibKey } from "./dashboardData.js";
 import { titleOf } from "./contentList.js";
 import {
-  PLATFORM_ORDER, changePct, contentsIn, firstOut, monthList, monthWindow, totalsOf,
-  type AnalyticsPlatform, type ContentRow, type TargetRow,
+  PLATFORM_ORDER, accountBanner, changePct, contentsIn, firstOut, monthList, monthWindow, totalsOf,
+  type AnalyticsPlatform, type BannerAccount, type ContentRow, type TargetRow,
 } from "./analyticsOverview.js";
 import { MIN_SAMPLE, groupBy, yearTo } from "./analyticsPillars.js";
 
@@ -96,6 +96,9 @@ export interface MirroringInput {
   setup: Setup;
   /** The most contents one answer reads when the period was cut at it, else null. */
   cap: number | null;
+  /** For the sync banner, as on the Overview. */
+  accounts: BannerAccount[];
+  lastSyncedAt: Date | null;
 }
 
 export function buildMirroring(input: MirroringInput) {
@@ -144,6 +147,7 @@ export function buildMirroring(input: MirroringInput) {
     patternPeriod: { label: pattern.label },
     cap: input.cap,
     setup: input.setup,
+    sync: { lastSyncedAt: input.lastSyncedAt ? input.lastSyncedAt.toISOString() : null, platforms: accountBanner(input.accounts, input.now) },
     contents,
     categories,
   };

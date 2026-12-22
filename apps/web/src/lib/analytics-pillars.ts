@@ -62,7 +62,7 @@ export function ytdPeriod(now: Date): { key: string; label: string } {
  * What `?month=` may hold. The Pillar tab reads year to date ("ytd"), a year ("2025") or a month; the other tabs know only a month, so
  * a year or year to date is no choice there (null: the month we are in).
  */
-export function periodParam(value: string | null, tab: "overview" | "posts" | "pillars"): string | null {
+export function periodParam(value: string | null, tab: "overview" | "posts" | "pillars" | "mirroring"): string | null {
   if (value === null) return null;
   if (/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) return value;
   if (tab === "pillars" && (value === "ytd" || /^\d{4}$/.test(value))) return value;

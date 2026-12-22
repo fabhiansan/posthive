@@ -16,7 +16,7 @@ const pair = (id: string, day: string, igViews: number | null, liViews: number |
 
 const SETUP = { readable: { instagram: true, linkedin: true }, mirroringGroup: true };
 const build = (contents: MirrorContent[], over: { month?: string; now?: Date; cap?: number | null; first?: Date | null } = {}) =>
-  buildMirroring({ month: over.month ?? "2026-12", now: over.now ?? NOW, contents, firstPublishedAt: over.first ?? null, setup: SETUP, cap: over.cap ?? null });
+  buildMirroring({ month: over.month ?? "2026-12", now: over.now ?? NOW, contents, firstPublishedAt: over.first ?? null, setup: SETUP, cap: over.cap ?? null, accounts: [], lastSyncedAt: null });
 
 describe("which contents count", () => {
   it("published on Instagram AND LinkedIn with one of the two added by mirroring, in either direction", () => {
@@ -141,13 +141,23 @@ describe("the pattern per category", () => {
 
 describe("the answer", () => {
   it("the month, the months to pick, the cap and what the page needs to explain an empty table", () => {
-    const body = buildMirroring({ month: "2026-12", now: NOW, contents: [], firstPublishedAt: new Date("2026-10-05T03:00:00Z"), setup: { readable: { instagram: true, linkedin: false }, mirroringGroup: false }, cap: 2000 });
+    const body = buildMirroring({
+      month: "2026-12", now: NOW, contents: [], firstPublishedAt: new Date("2026-10-05T03:00:00Z"), setup: { readable: { instagram: true, linkedin: false }, mirroringGroup: false }, cap: 2000,
+      accounts: [{ platform: "instagram", expiresAt: null, canRead: true, personal: false }, { platform: "linkedin", expiresAt: null, canRead: false, personal: true }],
+      lastSyncedAt: new Date("2026-12-17T12:00:00Z"),
+    });
     expect(body.month).toEqual({ key: "2026-12", label: "Dec 2026", running: true });
     expect(body.months.map((m) => m.key)).toEqual(["2026-12", "2026-11", "2026-10"]);
     expect(body.cap).toBe(2000);
     expect(body.setup).toEqual({ readable: { instagram: true, linkedin: false }, mirroringGroup: false });
     expect(body.contents).toEqual([]);
     expect(body.categories).toEqual([]);
+    // the same sync banner as the Overview
+    expect(body.sync).toEqual({
+      lastSyncedAt: "2026-12-17T12:00:00.000Z",
+      platforms: [{ platform: "instagram", status: "connected", daysLeft: null, accounts: 1 }, { platform: "linkedin", status: "personal", daysLeft: null, accounts: 0 }],
+    });
+    expect(build([]).sync.lastSyncedAt).toBeNull();
   });
 });
 

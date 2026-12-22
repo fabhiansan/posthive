@@ -2,10 +2,11 @@ import type { FastifyInstance } from "fastify";
 import { prisma } from "../lib/prisma.js";
 import { getUser, getWorkspaceId, getWorkspaceRole, isContentRole, withAuth } from "../lib/auth/withAuth.js";
 import { contentOf } from "../lib/dashboardData.js";
-import type { AnalyticsPlatform } from "../lib/analyticsOverview.js";
+import type { AnalyticsPlatform, BannerAccount } from "../lib/analyticsOverview.js";
 import { yearTo } from "../lib/analyticsPillars.js";
 import { buildMirroring, mirrorsAcross, type MirrorContent } from "../lib/analyticsMirroring.js";
 import { FORBIDDEN, JOB_LIMIT, PLATFORMS, inspectAccount, parseQuestion, publishedTarget } from "../lib/analyticsQuery.js";
+import { lastSyncedAt } from "../lib/analyticsSync.js";
 
 export async function analyticsMirroringRoutes(app: FastifyInstance): Promise<void> {
   // GET /analytics/mirroring?month=YYYY-MM — the Mirroring tab: the contents an account group mirrored between Instagram and LinkedIn, read
@@ -21,12 +22,14 @@ export async function analyticsMirroringRoutes(app: FastifyInstance): Promise<vo
     const { month } = question;
     const pattern = yearTo(month); // the rows are the month, the pattern per category runs from January: one read covers both
 
-    // Credentials are read only to ask the adapter "can this account be read"; they never go in the answer.
-    const accounts = await prisma.account.findMany({ where: { workspaceId, platform: { in: PLATFORMS } }, select: { id: true, platform: true, credentials: true } });
-    const readableAccounts = accounts.filter((a) => inspectAccount(a).canRead);
+    // Credentials are read only to ask the adapter "can this account be read, and when must it be reconnected"; they never go in the answer.
+    const accounts = await prisma.account.findMany({ where: { workspaceId, platform: { in: PLATFORMS } }, select: { id: true, platform: true, expiresAt: true, credentials: true } });
+    const inspected = accounts.map((a) => inspectAccount(a));
+    const banner: BannerAccount[] = accounts.map((a, i) => ({ platform: a.platform as AnalyticsPlatform, expiresAt: inspected[i]!.reconnectBy ?? a.expiresAt, canRead: inspected[i]!.canRead, personal: inspected[i]!.personal }));
+    const readableAccounts = accounts.filter((_, i) => inspected[i]!.canRead);
     const published = publishedTarget(readableAccounts.map((a) => a.id));
 
-    const [jobs, first, groups] = await Promise.all([
+    const [jobs, first, groups, synced] = await Promise.all([
       prisma.postJob.findMany({
         where: {
           workspaceId,
@@ -59,6 +62,7 @@ export async function analyticsMirroringRoutes(app: FastifyInstance): Promise<vo
         where: { workspaceId, mirroring: true, sourceAccountId: { not: null } },
         select: { sourceAccountId: true, members: { select: { accountId: true, account: { select: { platform: true } } } } },
       }),
+      lastSyncedAt(workspaceId, published),
     ]);
 
     const cap = jobs.length > JOB_LIMIT ? JOB_LIMIT : null;
@@ -75,6 +79,6 @@ export async function analyticsMirroringRoutes(app: FastifyInstance): Promise<vo
       }))),
     };
 
-    return reply.send(buildMirroring({ month, now, contents, firstPublishedAt: first._min.publishedAt, setup, cap }));
+    return reply.send(buildMirroring({ month, now, contents, firstPublishedAt: first._min.publishedAt, setup, cap, accounts: banner, lastSyncedAt: synced }));
   });
 }

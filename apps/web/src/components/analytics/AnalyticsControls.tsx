@@ -6,9 +6,9 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { PLATFORMS, PLATFORM_NAME, type PlatformFilter } from "@/lib/analytics-overview";
 import { PlatformDot } from "./PlatformDot";
 
-// The tabs the design draws. Overview, Posts and Pillar & format exist; the others are shown so the page looks like the design, but cannot be opened.
-export type AnalyticsTab = "overview" | "posts" | "pillars";
-const OPEN: readonly string[] = ["overview", "posts", "pillars"];
+// The tabs the design draws. Overview, Posts, Pillar & format and Mirroring exist; the others are shown so the page looks like the design, but cannot be opened.
+export type AnalyticsTab = "overview" | "posts" | "pillars" | "mirroring";
+const OPEN: readonly string[] = ["overview", "posts", "pillars", "mirroring"];
 const TABS = [
   { value: "overview", label: "Overview" },
   { value: "posts", label: "Posts" },
@@ -31,6 +31,8 @@ type Props = {
   /** Saves what is on the screen as a CSV. Without numbers on screen there is nothing to save. */
   onExport?: () => void;
   canExport: boolean;
+  /** false on a tab that always compares both platforms (Mirroring): the switch would mean nothing there. */
+  showPlatform?: boolean;
 };
 
 /**
@@ -38,7 +40,7 @@ type Props = {
  * narrow, the controls move under the tabs as one group (Export stays next to the period) instead of squeezing the tabs.
  * Every control is 44px high, as in the design.
  */
-export function AnalyticsControls({ tab, onTab, platform, onPlatform, month, months, canPickMonth, onMonth, onExport, canExport }: Props) {
+export function AnalyticsControls({ tab, onTab, platform, onPlatform, month, months, canPickMonth, onMonth, onExport, canExport, showPlatform = true }: Props) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <Tabs value={tab} onValueChange={(v) => OPEN.includes(v) && onTab(v as AnalyticsTab)} className="min-w-0 max-w-full">
@@ -54,15 +56,17 @@ export function AnalyticsControls({ tab, onTab, platform, onPlatform, month, mon
       </Tabs>
 
       <div className="flex flex-wrap items-center gap-3">
-        <ToggleGroup type="single" variant="pill" value={platform} onValueChange={(v) => v && onPlatform(v as PlatformFilter)} aria-label="Platform">
-          <ToggleGroupItem value="all" size="lg" className="py-1.25">All platforms</ToggleGroupItem>
-          {PLATFORMS.map((p) => (
-            <ToggleGroupItem key={p} value={p} size="lg" className="py-1.25">
-              <PlatformDot platform={p} />
-              {PLATFORM_NAME[p]}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+        {showPlatform && (
+          <ToggleGroup type="single" variant="pill" value={platform} onValueChange={(v) => v && onPlatform(v as PlatformFilter)} aria-label="Platform">
+            <ToggleGroupItem value="all" size="lg" className="py-1.25">All platforms</ToggleGroupItem>
+            {PLATFORMS.map((p) => (
+              <ToggleGroupItem key={p} value={p} size="lg" className="py-1.25">
+                <PlatformDot platform={p} />
+                {PLATFORM_NAME[p]}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        )}
 
         <label className="flex h-11 items-center gap-1 rounded-xl border border-border bg-surface pl-3 type-body-r-s text-muted">
           Period:

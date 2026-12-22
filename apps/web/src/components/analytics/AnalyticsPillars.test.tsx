@@ -94,11 +94,11 @@ describe("the page", () => {
     for (const text of [/Workspace:/, /Marketer/, /Admin view/, /Performance by format/, /4 vs 5 slides/]) expect(screen.queryByText(text)).toBeNull();
   });
 
-  it("the Pillar & format tab is open now; Mirroring and Audience still say Soon", async () => {
+  it("the Pillar & format tab is open; Audience still says Soon", async () => {
     serve();
     await open();
     const tabs = within(screen.getByRole("tablist", { name: "Analytics sections" })).getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Overview", "Posts", "Pillar & format", "MirroringSoon", "AudienceSoon"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Overview", "Posts", "Pillar & format", "Mirroring", "AudienceSoon"]);
     expect((tabs[2] as HTMLButtonElement).disabled).toBe(false);
   });
 });

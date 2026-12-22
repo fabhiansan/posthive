@@ -9,6 +9,8 @@ const h = vi.hoisted(() => ({
   accounts: [] as unknown[],
   groups: [] as unknown[],
   first: null as Date | null,
+  lastDaily: null as Date | null,
+  lastPost: null as Date | null,
   calls: [] as Array<{ model: string; fn: string; args: any }>,
 }));
 
@@ -20,6 +22,8 @@ vi.mock("../lib/prisma.js", () => {
       postJobTarget: { aggregate: rec("postJobTarget", "aggregate", () => ({ _min: { publishedAt: h.first } })) },
       account: { findMany: rec("account", "findMany", () => h.accounts) },
       accountGroup: { findMany: rec("accountGroup", "findMany", () => h.groups) },
+      accountDailyStats: { aggregate: rec("accountDailyStats", "aggregate", () => ({ _max: { fetchedAt: h.lastDaily } })) },
+      postStats: { aggregate: rec("postStats", "aggregate", () => ({ _max: { fetchedAt: h.lastPost } })) },
     },
   };
 });
@@ -57,11 +61,11 @@ const mirroredJob = (id: string, day = "2026-12-02") => job(id, [target("instagr
 const get = (q = "") => app.inject({ method: "GET", url: `/analytics/mirroring${q}` });
 const modelCalls = (model: string, fn: string) => h.calls.filter((c) => c.model === model && c.fn === fn);
 const READABLE = [
-  { id: "ig-1", platform: "instagram", credentials: "any" },
-  { id: "li-page", platform: "linkedin", credentials: "page" },
+  { id: "ig-1", platform: "instagram", expiresAt: null, credentials: "any" },
+  { id: "li-page", platform: "linkedin", expiresAt: null, credentials: "page" },
 ];
 
-beforeEach(() => { h.role = "member"; h.jobs = []; h.accounts = READABLE; h.groups = []; h.first = null; h.calls = []; });
+beforeEach(() => { h.role = "member"; h.jobs = []; h.accounts = READABLE; h.groups = []; h.first = null; h.lastDaily = null; h.lastPost = null; h.calls = []; });
 
 describe("who may ask", () => {
   it.each([["owner"], ["admin"], ["member"]])("%s may", async (role) => {
@@ -144,6 +148,23 @@ describe("the answer", () => {
     // the source is the group's own source account: a Threads source that also holds Instagram and LinkedIn mirrors to both, not across them
     h.groups = [{ sourceAccountId: "th-1", members: [{ accountId: "th-1", account: { platform: "threads" } }, { accountId: "ig-1", account: { platform: "instagram" } }, { accountId: "li-page", account: { platform: "linkedin" } }] }];
     expect((await get()).json().setup.mirroringGroup).toBe(false);
+  });
+
+  it("the sync banner of the Overview: the newest sync of the posts and the account days, and where each platform stands", async () => {
+    h.accounts = [READABLE[0], { id: "li-me", platform: "linkedin", expiresAt: null, credentials: "profile" }];
+    h.lastPost = new Date("2026-12-15T02:00:00Z");
+    h.lastDaily = new Date("2026-12-16T12:00:00Z");
+    const { sync } = (await get()).json();
+    expect(sync.lastSyncedAt).toBe("2026-12-16T12:00:00.000Z");
+    expect(sync.platforms.map((p: { status: string }) => p.status)).toEqual(["connected", "personal"]);
+    expect(modelCalls("postStats", "aggregate")[0]!.args.where.target).toMatchObject({ accountId: { in: ["ig-1"] }, postJob: { workspaceId: "ws-1", dryRun: false } });
+    expect(modelCalls("accountDailyStats", "aggregate")[0]!.args.where).toEqual({ account: { workspaceId: "ws-1", platform: { in: ["instagram", "linkedin"] } } });
+  });
+
+  it("an account's own expiry is read for the banner, never its credentials in the answer", async () => {
+    h.accounts = [{ id: "ig-1", platform: "instagram", expiresAt: new Date("2026-12-01T00:00:00Z"), credentials: "any" }, READABLE[1]];
+    expect((await get()).json().sync.platforms[0]).toMatchObject({ platform: "instagram", status: "reconnect" });
+    expect(modelCalls("account", "findMany")[0]!.args.select).toMatchObject({ expiresAt: true });
   });
 
   it("not capped at exactly the limit, capped past it (and the extra content is dropped)", async () => {
