@@ -7,6 +7,7 @@ import { LandingHeader } from "@/components/landing/LandingHeader";
 import { Hero } from "@/components/landing/Hero";
 import { WorkflowSection } from "@/components/landing/WorkflowSection";
 import { StoryIntro, StorySection } from "@/components/landing/StorySection";
+import { RolesSection } from "@/components/landing/RolesSection";
 import { PlatformIcon } from "../components/PlatformIcon";
 import { LandingFooter } from "@/components/LandingFooter";
 import { cn } from "../lib/cn";
@@ -274,6 +275,7 @@ export default function RootPage() {
         <WorkflowSection />
         <StoryIntro />
         <StorySection user={!!user} loading={authLoading} />
+        <RolesSection />
 
         {/* ── FEATURES ── */}
         <section
