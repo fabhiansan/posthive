@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { LandingHeader } from "@/components/landing/LandingHeader";
 import { Hero } from "@/components/landing/Hero";
+import { WorkflowSection } from "@/components/landing/WorkflowSection";
 import { PlatformIcon } from "../components/PlatformIcon";
 import { LandingFooter } from "@/components/LandingFooter";
 import { cn } from "../lib/cn";
@@ -216,43 +217,6 @@ function useIsIndia(): [boolean, (v: boolean) => void] {
   return [india, setIndia];
 }
 
-function useCountUp(target: number, duration = 1200) {
-  const [val, setVal] = useState(0);
-  const started = useRef(false);
-  const ref = useRef<HTMLSpanElement | null>(null);
-  useEffect(() => {
-    if (!ref.current) return;
-    const el = ref.current;
-    const io = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting || started.current) return;
-      started.current = true;
-      const start = performance.now();
-      const tick = (now: number) => {
-        const p = Math.min((now - start) / duration, 1);
-        const ease = 1 - Math.pow(1 - p, 3);
-        setVal(Math.round(ease * target));
-        if (p < 1) requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-      io.disconnect();
-    }, { threshold: 0.3 });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [target, duration]);
-  return { val, ref };
-}
-
-function usePublicStats() {
-  const [stats, setStats] = useState<{ accounts: number; published: number } | null>(null);
-  useEffect(() => {
-    fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001"}/stats/public`)
-      .then((r) => r.json())
-      .then((d) => setStats(d))
-      .catch(() => { /* silently fail — bar shows static fallbacks */ });
-  }, []);
-  return stats;
-}
-
 function useScrollReveal() {
   useEffect(() => {
     const els = document.querySelectorAll<HTMLElement>(".scroll-hidden");
@@ -272,33 +236,12 @@ function useScrollReveal() {
   }, []);
 }
 
-function StatSkeleton({ width, height }: { width: number; height: number }) {
-  return (
-    <span
-      className="inline-block h-(--h) w-(--w) animate-pulse rounded-md bg-black/10 align-middle"
-      style={{ "--w": `${width}px`, "--h": `${height}px` } as React.CSSProperties}
-    />
-  );
-}
-
-function LiveStat({ value, label, skeletonWidth = 120, skeletonHeight = 56 }: { value: number | null; label: string; fallback?: string; skeletonWidth?: number; skeletonHeight?: number }) {
-  const { val, ref } = useCountUp(value ?? 0);
-  if (value === null) return <StatSkeleton width={skeletonWidth} height={skeletonHeight} />;
-  const display = val > 0 ? val.toLocaleString() : value.toLocaleString();
-  return (
-    <span ref={ref}>
-      {display}{label}
-    </span>
-  );
-}
-
 export default function RootPage() {
   const { user, loading: authLoading } = useAuth();
   const [isIndia, setIsIndia] = useIsIndia();
   useScrollReveal();
   const ctaHref = user ? "/dashboard" : "/register";
   const ctaLabel = user ? "Go to scheduler" : "Get started free";
-  const publicStats = usePublicStats();
 
   return (
     <>
@@ -316,6 +259,10 @@ export default function RootPage() {
         .scroll-hidden.d3 { transition-delay: .25s; }
         .scroll-hidden.d4 { transition-delay: .35s; }
         .scroll-hidden.d5 { transition-delay: .45s; }
+        .scroll-hidden.d6 { transition-delay: .55s; }
+        @media (prefers-reduced-motion: reduce) {
+          .scroll-hidden { opacity: 1; transform: none; transition: none; }
+        }
       `}</style>
 
       <LandingHeader user={!!user} loading={authLoading} />
@@ -323,48 +270,7 @@ export default function RootPage() {
       <div className="overflow-x-clip antialiased selection:bg-brand-200">
         <Hero user={!!user} loading={authLoading} />
 
-        {/* ── STATS TILES ── */}
-        <section className="border-t border-border bg-bg">
-          <div className="mx-auto grid max-w-6xl grid-cols-1 gap-4 px-5 py-14 md:grid-cols-3 md:px-12">
-            {/* Posts published — neutral */}
-            <div className="card flex min-h-45 flex-col justify-end px-7 py-8">
-              <div className="type-display-m-4 tracking-tight text-fg">
-                <LiveStat value={publicStats?.published ?? null} label="" skeletonWidth={100} skeletonHeight={52} />
-              </div>
-              <p className="mt-2.5 type-body-sb-xs uppercase tracking-wider text-muted">Posts published</p>
-            </div>
-
-            {/* Accounts connected — accent */}
-            <div className="flex min-h-45 flex-col justify-end rounded-2xl border border-accent bg-accent px-7 py-8 text-accent-fg">
-              <div className="type-display-m-4 tracking-tight">
-                <LiveStat value={publicStats?.accounts ?? null} label="" skeletonWidth={80} skeletonHeight={52} />
-              </div>
-              <p className="mt-2.5 type-body-sb-xs uppercase tracking-wider text-neutral-800">Accounts connected</p>
-            </div>
-
-            {/* Platforms supported — green */}
-            <div className="flex min-h-45 flex-col justify-between rounded-2xl border border-green-200 bg-green-100 px-7 py-8">
-              <div>
-                <div className="mb-2.5 type-display-m-4 tracking-tight text-green-700">14+</div>
-                <p className="mb-3.5 type-body-sb-xs uppercase tracking-wider text-green-800">Platforms supported</p>
-                <div className="flex flex-nowrap gap-1 overflow-hidden">
-                  {["bluesky","threads","instagram","linkedin","twitter","youtube","tiktok","facebook","mastodon","pinterest","telegram","discord","tumblr","nostr"].map(p => (
-                    <PlatformIcon key={p} platform={p} size={14} />
-                  ))}
-                </div>
-              </div>
-              <a
-                href="https://github.com/punkpeye/awesome-mcp-servers"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-3.5 inline-flex items-center gap-1.5 self-start rounded-full border border-green-200 bg-green-50 px-3 py-1 type-body-r-xs text-green-800"
-              >
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" className="text-brand-700"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" /></svg>
-                Featured in awesome-mcp-servers
-              </a>
-            </div>
-          </div>
-        </section>
+        <WorkflowSection />
 
         {/* ── FEATURES ── */}
         <section
