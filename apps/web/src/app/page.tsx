@@ -9,6 +9,7 @@ import { WorkflowSection } from "@/components/landing/WorkflowSection";
 import { StoryIntro, StorySection } from "@/components/landing/StorySection";
 import { RolesSection } from "@/components/landing/RolesSection";
 import { FeaturesSection } from "@/components/landing/FeaturesSection";
+import { AssistantSection } from "@/components/landing/AssistantSection";
 import { PlatformIcon } from "../components/PlatformIcon";
 import { LandingFooter } from "@/components/LandingFooter";
 import { cn } from "../lib/cn";
@@ -279,6 +280,7 @@ export default function RootPage() {
         <RolesSection />
 
         <FeaturesSection />
+        <AssistantSection />
 
         {/* ── FEATURE DEEP-DIVE: 1 MULTI-PLATFORM ── */}
         <section className="border-t border-border bg-surface/40">

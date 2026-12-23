@@ -461,6 +461,12 @@
   to   { opacity: 1; transform: scale(1) translateY(0); }
 }
 
+/* Landing: the AI assistant's progress bar, filled once per item (the item changes on animationend) */
+@keyframes landingProgress {
+  from { transform: scaleX(0); }
+  to   { transform: scaleX(1); }
+}
+
 /* Job card action buttons (edit / delete) */
 .job-action-btn {
   display: inline-flex;
