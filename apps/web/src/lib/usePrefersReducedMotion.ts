@@ -1,15 +1,20 @@
 import { useEffect, useState } from "react";
 
-/** True while the visitor asks the system for reduced motion; follows changes live. */
-export function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(false);
+/** True while the media query matches; follows changes live. False on the server and where matchMedia is missing. */
+export function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(false);
   useEffect(() => {
-    const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const mq = window.matchMedia?.(query);
     if (!mq) return;
-    setReduced(mq.matches);
-    const onChange = (e: MediaQueryListEvent) => setReduced(e.matches);
+    setMatches(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setMatches(e.matches);
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
-  }, []);
-  return reduced;
+  }, [query]);
+  return matches;
+}
+
+/** True while the visitor asks the system for reduced motion. */
+export function usePrefersReducedMotion(): boolean {
+  return useMediaQuery("(prefers-reduced-motion: reduce)");
 }
