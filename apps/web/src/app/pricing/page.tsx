@@ -310,7 +310,7 @@ export default function PricingPage() {
         </div>
 
         {/* FAQ */}
-        <div className="mx-auto mb-20 max-w-170">
+        <div id="faq" className="mx-auto mb-20 max-w-170 scroll-mt-24">
           <h2 className="mb-8 text-center type-head-sb-5 tracking-tight text-fg md:type-head-sb-4">
             Frequently asked questions
           </h2>
