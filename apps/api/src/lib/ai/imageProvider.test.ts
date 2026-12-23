@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE } from "../canvasImageBounds.js";
 import { IMAGE_REQUEST_TIMEOUT_MS, ImageProviderError, createImageProvider, type ImageAspectRatio } from "./imageProvider.js";
 
@@ -22,6 +22,24 @@ describe("createImageProvider", () => {
       expect((err as Error).message).toBe("Image provider error: unavailable");
       expect((err as Error).message).not.toContain("sk-image-secret");
     }
+  });
+
+  it("builds the Cloudflare provider outside production (no request until generate) and refuses it in production", () => {
+    const cf = { provider: "cloudflare", baseUrl: "https://api.cloudflare.com/client/v4/accounts/a/ai/run", apiKey: "sk-image-secret", model: "@cf/m" };
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    for (const nodeEnv of ["test", "development", undefined]) {
+      expect(typeof createImageProvider(cf, { nodeEnv, fetchImpl }).generate).toBe("function");
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(() => createImageProvider(cf, { nodeEnv: "production", fetchImpl })).toThrow(expect.objectContaining({ kind: "unavailable" }));
+    expect(() => createImageProvider(cf, { nodeEnv: " Production ", fetchImpl })).toThrow(ImageProviderError);
+  });
+
+  it("keeps the shared exports available from imageProvider", async () => {
+    const core = await import("./imageProviderCore.js");
+    expect(core.ImageProviderError).toBe(ImageProviderError);
+    expect(core.IMAGE_VARIATIONS).toBe(4);
+    expect(core.IMAGE_DIMENSIONS["9:16"]).toEqual({ width: 450, height: 800 });
   });
 
   it("has its own timeout, not the text AI one", () => {

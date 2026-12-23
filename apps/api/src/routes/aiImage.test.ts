@@ -31,7 +31,7 @@ vi.mock("../lib/auth/withAuth.js", () => ({
 }));
 
 import { LocalDiskStorage, type StorageAdapter } from "../lib/storage.js";
-import { ImageProviderError, type ImageProvider } from "../lib/ai/imageProvider.js";
+import { ImageProviderError, createImageProvider, type ImageProvider } from "../lib/ai/imageProvider.js";
 import { aiImageRoutes } from "./aiImage.js";
 
 const ENV = {
@@ -286,6 +286,83 @@ describe("provider failures", () => {
     const res = await post(BODY, a);
     expect([res.statusCode, res.json().code]).toEqual([502, "AI_PROVIDER_UNAVAILABLE"]);
     await a.close();
+  });
+});
+
+describe("cloudflare provider (fake fetch, never the network)", () => {
+  const CF_ENV = {
+    AI_IMAGE_GENERATION_ENABLED: "true",
+    AI_IMAGE_PROVIDER: "cloudflare",
+    AI_IMAGE_API_BASE_URL: "https://api.cloudflare.com/client/v4/accounts/acct123/ai/run",
+    AI_IMAGE_API_KEY: "cf-secret-token",
+    AI_IMAGE_MODEL: "@cf/black-forest-labs/flux-1-schnell",
+  };
+  const buildCf = async (fetchImpl: typeof fetch) => {
+    const a = Fastify();
+    await a.register(aiImageRoutes, { storage: localStorage, createProvider: (cfg) => createImageProvider(cfg, { fetchImpl }) });
+    await a.ready();
+    return a;
+  };
+  const answer = async () => {
+    const jpg = await sharp({ create: { width: 320, height: 200, channels: 3, background: { r: 20, g: 90, b: 160 } } }).jpeg().toBuffer();
+    return () => new Response(JSON.stringify({ result: { image: jpg.toString("base64") }, success: true, errors: [], messages: [] }), { status: 200 });
+  };
+
+  it("returns four PNG previews at the target size; nothing is stored and nothing leaks", async () => {
+    const respond = await answer();
+    const fetchImpl = vi.fn(async () => respond()) as unknown as typeof fetch;
+    const a = await buildCf(fetchImpl);
+    setEnv(CF_ENV);
+    const res = await post({ ...BODY, aspectRatio: "9:16" }, a);
+    expect(res.statusCode).toBe(200);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    const { images } = res.json();
+    expect(images.map((i: { width: number; height: number; mimeType: string }) => [i.width, i.height, i.mimeType])).toEqual(Array(4).fill([450, 800, "image/png"]));
+    for (const img of images) expect((await sharp(Buffer.from(img.dataUrl.split(",")[1], "base64")).metadata()).format).toBe("png");
+    expect(h.assetCreate).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    for (const secret of ["cf-secret-token", "api.cloudflare.com", "acct123", "flux-1-schnell", "storageRef"]) expect(res.body).not.toContain(secret);
+    await a.close();
+  });
+
+  it("a provider failure answers with the fixed error only and no upstream text", async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ errors: [{ message: "bad cf-secret-token" }] }), { status: 429 })) as unknown as typeof fetch;
+    const a = await buildCf(fetchImpl);
+    setEnv(CF_ENV);
+    const res = await post(BODY, a);
+    expect([res.statusCode, res.json().code]).toEqual([429, "AI_RATE_LIMITED"]);
+    expect(Object.keys(res.json()).sort()).toEqual(["code", "error"]);
+    expect(res.body).not.toContain("cf-secret-token");
+    expect(h.assetCreate).not.toHaveBeenCalled();
+    await a.close();
+  });
+
+  it.each([
+    ["a wrong host", { AI_IMAGE_API_BASE_URL: "https://img.example.test/client/v4/accounts/a/ai/run" }],
+    ["a missing key", { AI_IMAGE_API_KEY: "" }],
+  ])("%s: 503 AI_NOT_CONFIGURED, no request", async (_n, patch) => {
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const a = await buildCf(fetchImpl);
+    setEnv({ ...CF_ENV, ...patch });
+    const res = await post(BODY, a);
+    expect([res.statusCode, res.json().code]).toEqual([503, "AI_NOT_CONFIGURED"]);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await a.close();
+  });
+
+  it("is refused in production: 503 AI_NOT_CONFIGURED, no request", async () => {
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const a = await buildCf(fetchImpl);
+    setEnv(CF_ENV);
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      const res = await post(BODY, a);
+      expect([res.statusCode, res.json().code]).toEqual([503, "AI_NOT_CONFIGURED"]);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      await a.close();
+    }
   });
 });
 

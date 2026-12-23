@@ -58,6 +58,10 @@ describe("getImageConfig", () => {
     expect(getImageConfig({ ...READY, NODE_ENV })).toEqual({ status: "not_configured" });
   });
 
+  it("mock stays ready for any base url, key or model, whatever the provider casing", () => {
+    expect(getImageConfig({ ...READY, AI_IMAGE_PROVIDER: "Mock", AI_IMAGE_API_BASE_URL: "https://api.cloudflare.com/x?y#z", AI_IMAGE_MODEL: "../x" })).toMatchObject({ status: "ready", config: { provider: "mock" } });
+  });
+
   it("reads the environment on every call", () => {
     const env: NodeJS.ProcessEnv = { ...READY, AI_IMAGE_GENERATION_ENABLED: "false" };
     expect(getImageConfig(env).status).toBe("disabled");
@@ -74,5 +78,112 @@ describe("getImageConfig", () => {
   it("is disabled under the test defaults (process.env)", () => {
     expect(getImageConfig(process.env)).toEqual({ status: "disabled" });
     expect(getImageConfig()).toEqual({ status: "disabled" });
+  });
+});
+
+describe("getImageConfig: cloudflare (temporary, local/testing only)", () => {
+  const BASE = "https://api.cloudflare.com/client/v4/accounts/acct_ID-1/ai/run";
+  const CF = {
+    AI_IMAGE_GENERATION_ENABLED: "true",
+    AI_IMAGE_PROVIDER: "cloudflare",
+    AI_IMAGE_API_BASE_URL: BASE,
+    AI_IMAGE_API_KEY: "cf-secret-token",
+    AI_IMAGE_MODEL: "@cf/black-forest-labs/flux-1-schnell",
+  };
+  const READY_CF = { status: "ready", config: { provider: "cloudflare", baseUrl: BASE, apiKey: "cf-secret-token", model: "@cf/black-forest-labs/flux-1-schnell" } };
+  const notConfigured = (patch: Record<string, string | undefined>) => {
+    const state = getImageConfig({ ...CF, ...patch });
+    expect(state).toEqual({ status: "not_configured" });
+    expect(JSON.stringify(state)).not.toContain("cf-secret-token");
+  };
+
+  it("is ready with a valid base url, key and model; trims, lowercases the provider and drops one trailing slash", () => {
+    expect(getImageConfig(CF)).toEqual(READY_CF);
+    expect(getImageConfig({ ...CF, AI_IMAGE_PROVIDER: " Cloudflare " })).toEqual(READY_CF);
+    expect(getImageConfig({ ...CF, AI_IMAGE_API_BASE_URL: ` ${BASE}/ `, AI_IMAGE_API_KEY: " cf-secret-token ", AI_IMAGE_MODEL: " @cf/black-forest-labs/flux-1-schnell " })).toEqual(READY_CF);
+    for (const NODE_ENV of [undefined, "test", "development"]) expect(getImageConfig({ ...CF, NODE_ENV })).toEqual(READY_CF);
+  });
+
+  it.each([
+    "@cf/stabilityai/stable-diffusion-xl-base-1.0",
+    "some_model.v2",
+    "@cf/black-forest-labs/flux-1-schnell/",
+    "@cf/black-forest-labs/flux-1-schnell-2",
+    "@CF/black-forest-labs/flux-1-schnell",
+  ])("pins the model: %j is not configured", (model) => {
+    notConfigured({ AI_IMAGE_MODEL: model });
+  });
+
+  it.each(["tok en", "tok\ten", "tok\nen", "tok\u0000en", "tok\u007fen", "tok\u00a0en"])("rejects an API key with whitespace or control characters (%j)", (key) => {
+    notConfigured({ AI_IMAGE_API_KEY: key });
+  });
+
+  it("is disabled without the flag, not configured without the provider", () => {
+    expect(getImageConfig({ ...CF, AI_IMAGE_GENERATION_ENABLED: "false" })).toEqual({ status: "disabled" });
+    notConfigured({ AI_IMAGE_PROVIDER: undefined });
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["blank", "   "],
+    ["http", BASE.replace("https", "http")],
+    ["uppercase scheme", BASE.replace("https", "HTTPS")],
+    ["another host", BASE.replace("api.cloudflare.com", "api.cloudflare.com.evil.test")],
+    ["a subdomain", BASE.replace("api.", "x.api.")],
+    ["an unrelated host", "https://img.example.test/client/v4/accounts/acct/ai/run"],
+    ["credentials", BASE.replace("https://", "https://user:pw@")],
+    ["a port", BASE.replace(".com", ".com:8443")],
+    ["the default port spelled out", BASE.replace(".com", ".com:443")],
+    ["a query", `${BASE}?x=1`],
+    ["an empty query marker", `${BASE}?`],
+    ["a fragment", `${BASE}#x`],
+    ["an empty fragment marker", `${BASE}#`],
+    ["a missing account", "https://api.cloudflare.com/client/v4/accounts//ai/run"],
+    ["a missing ai/run", "https://api.cloudflare.com/client/v4/accounts/acct"],
+    ["a wrong path", "https://api.cloudflare.com/client/v3/accounts/acct/ai/run"],
+    ["an extra trailing segment", `${BASE}/v1`],
+    ["two trailing slashes", `${BASE}//`],
+    ["an extra account segment", "https://api.cloudflare.com/client/v4/accounts/a/b/ai/run"],
+    ["a dot account", "https://api.cloudflare.com/client/v4/accounts/./ai/run"],
+    ["a dot-dot account", "https://api.cloudflare.com/client/v4/accounts/../ai/run"],
+    ["a percent-encoded account", "https://api.cloudflare.com/client/v4/accounts/a%2Fb/ai/run"],
+    ["a percent-encoded dot", "https://api.cloudflare.com/client/v4/accounts/%2e%2e/ai/run"],
+    ["a backslash", "https://api.cloudflare.com/client/v4/accounts/a\\b/ai/run"],
+    ["whitespace inside", "https://api.cloudflare.com/client/v4/accounts/a b/ai/run"],
+    ["a different api path", "https://api.cloudflare.com/client/v4/accounts/acct/ai/v1"],
+  ])("is not configured with a base url that is %s", (_n, url) => {
+    notConfigured({ AI_IMAGE_API_BASE_URL: url });
+  });
+
+  it.each([
+    ["missing key", { AI_IMAGE_API_KEY: undefined }],
+    ["blank key", { AI_IMAGE_API_KEY: "  " }],
+    ["missing model", { AI_IMAGE_MODEL: undefined }],
+    ["blank model", { AI_IMAGE_MODEL: "  " }],
+  ])("is not configured with a %s", (_n, patch) => {
+    notConfigured(patch);
+  });
+
+  it.each([
+    "/@cf/black-forest-labs/flux-1-schnell",
+    "@cf//flux",
+    "@cf/flux/",
+    "@cf/../flux",
+    "../flux",
+    "./flux",
+    "@cf/./flux",
+    "@cf/flux?x=1",
+    "@cf/flux#x",
+    "@cf/fl%75x",
+    "@cf\\flux",
+    "@cf/fl ux",
+    "https://x.test/flux",
+    "@cf/flux\n/x",
+  ])("is not configured with the unsafe model %j", (model) => {
+    notConfigured({ AI_IMAGE_MODEL: model });
+  });
+
+  it.each(["production", " Production "])("is never allowed with NODE_ENV=%j", (NODE_ENV) => {
+    notConfigured({ NODE_ENV });
   });
 });

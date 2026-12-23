@@ -1,54 +1,12 @@
-// AI image provider seam. Only a deterministic mock exists in this phase: it uses sharp alone (no network, no key)
-// and is refused in production. A real adapter is added to `createImageProvider` later, behind the same interface.
+// AI image provider factory. The deterministic mock uses sharp alone (no network, no key) and is refused in production;
+// the temporary Cloudflare adapter (local/testing only, also refused in production) lives in cloudflareImageProvider.ts.
+// Types and shared constants are in imageProviderCore.ts and re-exported here, so existing imports keep working.
 import { createHash } from "node:crypto";
 import type { ImageConfig } from "./imageConfig.js";
+import { createCloudflareImageProvider } from "./cloudflareImageProvider.js";
+import { IMAGE_DIMENSIONS, IMAGE_VARIATIONS, ImageProviderError, type ImageProvider } from "./imageProviderCore.js";
 
-export type ImageStyle = "Photo" | "Illustration" | "3D" | "Minimal";
-export type ImageAspectRatio = "1:1" | "4:5" | "9:16" | "16:9";
-
-export interface ImageGenerationInput {
-  prompt: string;
-  style: ImageStyle;
-  aspectRatio: ImageAspectRatio;
-}
-
-/** Hard ceiling for one image request, from "Generate" to the last variation. Own constant: not the text AI timeout. */
-export const IMAGE_REQUEST_TIMEOUT_MS = 60_000;
-
-export type ImageErrorKind =
-  | "timeout"
-  | "rate_limited"
-  | "unavailable"
-  | "invalid_response"
-  | "empty_result"
-  | "prompt_rejected"
-  | "cancelled";
-
-/** The message is fixed on purpose: it never carries a provider body, key or URL. */
-export class ImageProviderError extends Error {
-  constructor(readonly kind: ImageErrorKind) {
-    super(`Image provider error: ${kind}`);
-    this.name = "ImageProviderError";
-  }
-}
-
-export interface ImageProviderOutput {
-  /** The adapter returns exactly four; the service validates it. */
-  images: Buffer[];
-}
-
-export interface ImageProvider {
-  generate(input: ImageGenerationInput, options: { signal: AbortSignal }): Promise<ImageProviderOutput>;
-}
-
-export const IMAGE_VARIATIONS = 4;
-
-const DIMENSIONS: Record<ImageAspectRatio, { width: number; height: number }> = {
-  "1:1": { width: 512, height: 512 },
-  "4:5": { width: 512, height: 640 },
-  "9:16": { width: 450, height: 800 },
-  "16:9": { width: 640, height: 360 },
-};
+export * from "./imageProviderCore.js";
 
 function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) throw new ImageProviderError("cancelled");
@@ -60,7 +18,7 @@ function createMockImageProvider(): ImageProvider {
     async generate(input, { signal }) {
       throwIfAborted(signal);
       const sharp = (await import("sharp")).default;
-      const { width, height } = DIMENSIONS[input.aspectRatio];
+      const { width, height } = IMAGE_DIMENSIONS[input.aspectRatio];
       const images: Buffer[] = [];
       for (let variation = 0; variation < IMAGE_VARIATIONS; variation++) {
         throwIfAborted(signal);
@@ -88,8 +46,9 @@ function createMockImageProvider(): ImageProvider {
   };
 }
 
-export function createImageProvider(config: ImageConfig, opts: { nodeEnv?: string } = {}): ImageProvider {
+export function createImageProvider(config: ImageConfig, opts: { nodeEnv?: string; fetchImpl?: typeof fetch } = {}): ImageProvider {
   const nodeEnv = (opts.nodeEnv ?? process.env.NODE_ENV)?.trim().toLowerCase();
   if (config.provider === "mock" && nodeEnv !== "production") return createMockImageProvider();
+  if (config.provider === "cloudflare" && nodeEnv !== "production") return createCloudflareImageProvider(config, { fetchImpl: opts.fetchImpl });
   throw new ImageProviderError("unavailable");
 }
