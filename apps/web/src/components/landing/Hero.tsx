@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { PlatformIcon } from "@/components/PlatformIcon";
 import { cn } from "@/lib/cn";
+import { usePrefersReducedMotion } from "@/lib/usePrefersReducedMotion";
 
 /** The "Watch 2-min demo" video. The button stays hidden while this is empty. */
 export const DEMO_URL = "";
@@ -133,19 +134,10 @@ export function Hero({ user, loading, demoUrl = DEMO_URL }: Props) {
 function Showcase() {
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
-  const [reducedMotion, setReducedMotion] = useState(false);
+  const reducedMotion = usePrefersReducedMotion();
   // A visitor who picks a step has taken over: the showcase stops moving for good.
   const [stopped, setStopped] = useState(false);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
-
-  useEffect(() => {
-    const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    if (!mq) return;
-    setReducedMotion(mq.matches);
-    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
 
   useEffect(() => {
     if (paused || reducedMotion || stopped) return;

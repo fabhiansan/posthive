@@ -6,6 +6,7 @@ import { useAuth } from "../context/AuthContext";
 import { LandingHeader } from "@/components/landing/LandingHeader";
 import { Hero } from "@/components/landing/Hero";
 import { WorkflowSection } from "@/components/landing/WorkflowSection";
+import { StoryIntro, StorySection } from "@/components/landing/StorySection";
 import { PlatformIcon } from "../components/PlatformIcon";
 import { LandingFooter } from "@/components/LandingFooter";
 import { cn } from "../lib/cn";
@@ -271,6 +272,8 @@ export default function RootPage() {
         <Hero user={!!user} loading={authLoading} />
 
         <WorkflowSection />
+        <StoryIntro />
+        <StorySection user={!!user} loading={authLoading} />
 
         {/* ── FEATURES ── */}
         <section
@@ -780,50 +783,6 @@ export default function RootPage() {
                 </span>
               </a>
             </div>
-          </div>
-        </section>
-
-        {/* ── HOW IT WORKS ── */}
-        <section
-          id="how"
-          className="mx-auto max-w-6xl px-5 py-16 md:px-12 md:py-24"
-        >
-          <div className="mb-15 text-center">
-            <span className="type-body-sb-xs uppercase tracking-wider text-brand-800">HOW IT WORKS</span>
-            <h2 className="mt-4 type-head-sb-3 tracking-tight text-fg md:type-head-sb-1">
-              From zero to scheduled in minutes
-            </h2>
-          </div>
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-            {[
-              {
-                n: "01",
-                title: "Connect your accounts",
-                desc: "Authenticate all your networks in a couple of clicks. OAuth, encrypted at rest.",
-              },
-              {
-                n: "02",
-                title: "Compose & tailor",
-                desc: "Write once, then fine-tune copy and media per platform. Preview exactly what each network shows.",
-              },
-              {
-                n: "03",
-                title: "Set it and forget it",
-                desc: "Pick a date and time. Lilt fires on the second. Drag to reschedule from the calendar.",
-              },
-            ].map(({ n, title, desc }) => (
-              <div key={n} className="card p-8">
-                <span className="inline-block rounded-lg border border-brand-300 bg-brand-100 px-2.5 py-1 type-mono-m-s text-brand-800">
-                  {n}
-                </span>
-                <h3 className="mt-6 mb-2.5 type-body-sb-l text-fg">
-                  {title}
-                </h3>
-                <p className="type-body-r-s text-muted">
-                  {desc}
-                </p>
-              </div>
-            ))}
           </div>
         </section>
 
