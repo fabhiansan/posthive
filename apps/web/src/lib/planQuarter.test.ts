@@ -4,7 +4,7 @@ const h = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiFetch: h.apiFetch }));
 
 import {
-  applyRevision, conflictsFromError, createDrafts, confirmPlan, dayKey, formatFieldValue, groupByMonth, missingSettings, patchItem, patchSettings,
+  applyRevision, conflictsFromError, createDrafts, confirmPlan, dayKey, formatFieldValue, generatePlan, getPlan, groupByMonth, missingSettings, patchItem, patchSettings,
   planQuarterErrorMessage, quarterText, sendChat, settingsOf, type PlanContext, type PlanItem,
 } from "./planQuarter";
 
@@ -20,7 +20,7 @@ const item = (id: string, plannedDate: string, orderIndex = 0): PlanItem => ({
 describe("API calls", () => {
   it("calls the plan-quarter routes with the contract's methods and bodies, and unwraps { plan }", async () => {
     h.apiFetch.mockResolvedValue({ plan: { id: "p1" }, results: [], revision: null });
-    expect(await sendChat("p1", "hi")).toEqual({ id: "p1" });
+    expect(await sendChat("p1", "hi")).toEqual({ id: "p1", items: [] }); // a missing items list reads as no items
     expect(h.apiFetch).toHaveBeenLastCalledWith("/plan-quarter/plans/p1/chat", { method: "POST", body: JSON.stringify({ message: "hi" }) });
     await patchSettings("p1", { postsPerWeek: 3 });
     expect(h.apiFetch).toHaveBeenLastCalledWith("/plan-quarter/plans/p1/settings", { method: "PATCH", body: JSON.stringify({ postsPerWeek: 3 }) });
@@ -32,6 +32,17 @@ describe("API calls", () => {
     expect(h.apiFetch).toHaveBeenLastCalledWith("/plan-quarter/plans/p1/revisions/r1/apply", { method: "POST", body: JSON.stringify({ resolutions: [{ itemId: "i1", field: "title", resolution: "keep" }] }) });
     await createDrafts("p1", ["i1", "i2"]);
     expect(h.apiFetch).toHaveBeenLastCalledWith("/plan-quarter/plans/p1/drafts", { method: "POST", body: JSON.stringify({ itemIds: ["i1", "i2"] }) });
+  });
+
+  it("returns the generated items as they came, and treats a missing or non-list `items` as empty", async () => {
+    const rows = [item("i1", "2027-01-05")];
+    h.apiFetch.mockResolvedValue({ plan: { id: "p1", items: rows } });
+    expect((await confirmPlan("p1")).items).toBe(rows);
+    expect((await generatePlan("p1")).items).toBe(rows);
+    expect((await getPlan("p1")).items).toBe(rows);
+    h.apiFetch.mockResolvedValue({ plan: { id: "p1", items: null }, results: [] });
+    expect((await generatePlan("p1")).items).toEqual([]);
+    expect((await createDrafts("p1", ["i1"])).plan.items).toEqual([]);
   });
 });
 

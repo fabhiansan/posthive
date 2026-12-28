@@ -2,8 +2,7 @@
 
 import { Fragment, useMemo, useState } from "react";
 import Link from "next/link";
-import { ExternalLinkIcon, LoaderCircleIcon, TableIcon } from "lucide-react";
-import { EmptyState } from "@/components/EmptyState";
+import { ExternalLinkIcon, LoaderCircleIcon } from "lucide-react";
 import { InlineAlert } from "@/components/InlineAlert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -101,7 +100,9 @@ export function PlanView({ plan, context, canManage, onPlan }: Props) {
         {error && <InlineAlert tone="danger" className="m-3">{error}</InlineAlert>}
 
         {plan.items.length === 0 ? (
-          <EmptyState size="compact" icon={<TableIcon />} title="No items in this plan" description="The plan has no items yet. Ask the AI Assistant for changes to add some." />
+          <InlineAlert tone="warning" title="This plan has no content items" className="m-3">
+            The plan did not produce any items (or every item was removed), so there is nothing to review or turn into drafts. Reload the page to check; if it is still empty, ask the AI Assistant in the chat to add items.
+          </InlineAlert>
         ) : (
           <Table aria-label="Proposed plan items">
             <TableHeader>

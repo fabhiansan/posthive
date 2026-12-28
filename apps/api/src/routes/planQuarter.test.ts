@@ -337,12 +337,54 @@ describe("collecting and confirming", () => {
     expect((await call("POST", `/plans/${id}/generate`)).statusCode).toBe(200);
     expect(h.db.plans[0].status).toBe("active");
   });
-  it("refuses a suggestion of a template that does not fit, leaving no partial items", async () => {
+  it("keeps the plan when the AI suggests a template that does not fit: the items arrive without it", async () => {
     const id = await newPlan();
     queue(itemsAnswer(13, { suggestedTemplateId: "t1" })); // t1 is a carousel template; the items are single
     const res = await call("POST", `/plans/${id}/confirm`, { settings: SETTINGS });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().plan.status).toBe("active");
+    expect(res.json().plan.items).toHaveLength(13);
+    expect(itemsOf(id).every((i) => i.suggestedTemplateId === null)).toBe(true);
+    expect(res.json().plan.items.every((i: { suggestedTemplate: unknown }) => i.suggestedTemplate === null)).toBe(true);
+  });
+
+  it("normalizes a category's letter case and an invented template id instead of losing the whole plan", async () => {
+    const id = await newPlan();
+    queue(itemsAnswer(13, { category: " tips/how to ", format: "Carousel", suggestedTemplateId: "t-invented" }));
+    const res = await call("POST", `/plans/${id}/confirm`, { settings: SETTINGS });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().plan.items[0]).toMatchObject({ category: "Tips/How To", format: "carousel", suggestedTemplateId: null });
+  });
+
+  it("keeps a fitting template, and persists the items so a reload of the plan returns the same list (no PostJob is created)", async () => {
+    const id = await newPlan();
+    queue(itemsAnswer(13, { format: "carousel", suggestedTemplateId: "t1" }));
+    const res = await call("POST", `/plans/${id}/confirm`, { settings: SETTINGS });
+    const made = res.json().plan;
+    expect(made.items).toHaveLength(13);
+    expect(made.items[0].suggestedTemplate).toMatchObject({ id: "t1" });
+    expect(itemsOf(id)).toHaveLength(13);
+    const reload = (await call("GET", `/plans/${id}`)).json().plan;
+    expect(reload.status).toBe("active");
+    expect(reload.items.map((i: { id: string }) => i.id)).toEqual(made.items.map((i: { id: string }) => i.id));
+    expect(createPostJob).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["too few items", itemsAnswer(5)],
+    ["an unknown category", itemsAnswer(13, { category: "Memes" })],
+    ["a bad format", itemsAnswer(13, { format: "video" })],
+    ["an empty list", JSON.stringify({ items: [] })],
+    ["a truncated answer", itemsAnswer(13).slice(0, 400)],
+  ])("never turns %s into a half or empty plan: the plan stays confirmed, retryable, with no items", async (_n, bad) => {
+    const id = await newPlan();
+    queue(bad);
+    const res = await call("POST", `/plans/${id}/confirm`, { settings: SETTINGS });
     expect(res.statusCode).toBe(502);
     expect(h.db.items).toHaveLength(0);
+    expect(h.db.plans[0].status).toBe("confirmed");
+    expect((await call("GET", `/plans/${id}`)).json().plan).toMatchObject({ status: "confirmed", items: [] });
+    expect(createPostJob).not.toHaveBeenCalled();
   });
 });
 

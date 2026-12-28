@@ -100,16 +100,24 @@ export function buildItemsPrompt(i: ItemsInput): { system: string; user: string 
   };
 }
 
+// Harmless deviations of a real model are normalized instead of killing the whole plan: the format's letter case, an over-long text
+// (cut to the limit). What is not a usable item (no text, an unknown format or category, a wrong count) is still refused.
+const lower = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase() : v);
 const itemShape = z.object({
   slot: z.number().int().optional(),
   category: z.string(),
-  title: z.string().trim().min(1).max(TITLE_MAX),
-  format: z.enum(ITEM_FORMATS),
-  keyMessage: z.string().trim().min(1).max(KEY_MESSAGE_MAX),
+  title: z.string().trim().min(1).transform((s) => s.slice(0, TITLE_MAX)),
+  format: z.preprocess(lower, z.enum(ITEM_FORMATS)),
+  keyMessage: z.string().trim().min(1).transform((s) => s.slice(0, KEY_MESSAGE_MAX)),
   suggestedTemplateId: z.string().nullish(),
 });
 
-/** The items in slot order: exactly one per slot, a planned category, and a template only if it exists and fits the slot. */
+const CATEGORY_BY_KEY = new Map(PLAN_CATEGORIES.map((c) => [c.toLowerCase(), c]));
+
+/**
+ * The items in slot order: exactly one per slot and a planned category (its letter case may differ). A suggested template is
+ * only a suggestion: one that does not exist or does not fit the slot becomes null (the person can still pick one), as in a revision.
+ */
 export function parseItems(raw: string, slots: Array<{ platform: string }>, templates: ContextTemplate[]): GeneratedItem[] {
   const { items } = parseWith(raw, z.object({ items: z.array(itemShape) }));
   if (items.length === 0) throw new AiProviderError("empty_result");
@@ -122,13 +130,10 @@ export function parseItems(raw: string, slots: Array<{ platform: string }>, temp
     bySlot[at] = it;
   });
   return bySlot.map((it, at) => {
-    if (!it || !(PLAN_CATEGORIES as string[]).includes(it.category)) throw new AiProviderError("invalid_response");
-    const category = it.category as (typeof PLAN_CATEGORIES)[number];
-    const id = it.suggestedTemplateId || null;
-    if (id) {
-      const t = templates.find((x) => x.id === id);
-      if (!t || !templateFits(t, { platform: slots[at].platform, category, format: it.format })) throw new AiProviderError("invalid_response");
-    }
+    const category = it && CATEGORY_BY_KEY.get(it.category.trim().toLowerCase());
+    if (!it || !category) throw new AiProviderError("invalid_response");
+    const t = it.suggestedTemplateId ? templates.find((x) => x.id === it.suggestedTemplateId) : undefined;
+    const id = t && templateFits(t, { platform: slots[at].platform, category, format: it.format }) ? t.id : null;
     return { category, pillar: pillarOfCategory(category), title: it.title, format: it.format, keyMessage: it.keyMessage, suggestedTemplateId: id };
   });
 }

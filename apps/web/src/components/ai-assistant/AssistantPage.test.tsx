@@ -388,10 +388,95 @@ describe("the proposed plan", () => {
     expect(within(dialog).queryByRole("button", { name: "Save changes" })).toBeNull();
   });
 
-  it("shows an empty state for a plan with no items", async () => {
+  it("an active plan with no items is a warning, never an apparently successful empty result", async () => {
     serve({ "GET /context": () => context(), "GET /plans": () => listOf(active([])), "GET /plans/p1": () => ({ plan: active([]) }) });
     render(<AssistantPage />);
-    expect(await screen.findByText("No items in this plan")).toBeTruthy();
+    const warning = await screen.findByText("This plan has no content items");
+    expect(warning.closest("[data-tone]")?.getAttribute("data-tone")).toBe("warning");
+    expect(screen.queryByText("No items in this plan")).toBeNull();
+    expect(screen.queryByRole("table", { name: "Proposed plan items" })).toBeNull();
+    expect((screen.getByRole("button", { name: "Create drafts (0)" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("a plan answer with no items list at all reads as no items (warning), without crashing", async () => {
+    const { items: _items, ...noItems } = active([]);
+    serve({ "GET /context": () => context(), "GET /plans": () => listOf(active([])), "GET /plans/p1": () => ({ plan: noItems }) });
+    render(<AssistantPage />);
+    expect(await screen.findByText("This plan has no content items")).toBeTruthy();
+  });
+});
+
+describe("generated items reach the screen and stay", () => {
+  const generated = () => active([item("i1"), item("i2", { plannedDate: "2027-02-10", title: "Post i2" })]);
+
+  it("Confirm & Create Plan shows the generated rows at once, and a reload (new page load) still lists them", async () => {
+    let plan = collecting({ frequencyScope: "per_platform", objective: "Grow", suggestedFields: [] });
+    const api = serve({
+      "GET /context": () => context(),
+      "GET /plans": () => listOf(plan),
+      "GET /plans/p1": () => ({ plan }),
+      "POST /plans/p1/confirm": () => ({ plan: (plan = generated()) }),
+    });
+    const user = userEvent.setup();
+    const first = render(<AssistantPage />);
+    await user.click(await screen.findByRole("button", { name: "Confirm & Create Plan" }));
+    const table = await screen.findByRole("table", { name: "Proposed plan items" });
+    expect(within(table).getByText("Post i1")).toBeTruthy();
+    expect(within(table).getByText("Post i2")).toBeTruthy();
+    // nothing but the confirm was needed: no manual reload, no PostJob/draft call
+    expect(api.calls.some((c) => c.key === "POST /plans/p1/drafts")).toBe(false);
+    expect(screen.queryByText("This plan has no content items")).toBeNull();
+
+    first.unmount();
+    render(<AssistantPage />);
+    const again = await screen.findByRole("table", { name: "Proposed plan items" });
+    expect(within(again).getByText("Post i1")).toBeTruthy();
+    expect(within(again).getByText("Post i2")).toBeTruthy();
+    expect(api.calls.filter((c) => c.key === "POST /plans/p1/confirm")).toHaveLength(1);
+  });
+
+  it("a confirm that answers an active plan with no items shows the warning, not an empty success", async () => {
+    let plan = collecting({ frequencyScope: "per_platform", objective: "Grow", suggestedFields: [] });
+    serve({
+      "GET /context": () => context(),
+      "GET /plans": () => listOf(plan),
+      "GET /plans/p1": () => ({ plan }),
+      "POST /plans/p1/confirm": () => ({ plan: (plan = active([])) }),
+    });
+    render(<AssistantPage />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Confirm & Create Plan" }));
+    expect(await screen.findByText("This plan has no content items")).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Proposed plan items" })).toBeNull();
+  });
+
+  it("a failed generation shows the error and keeps Retry plan generation; a failed retry keeps it too, and a later one lists the items", async () => {
+    let plan = collecting({ frequencyScope: "per_platform", objective: "Grow", suggestedFields: [] });
+    const confirmed: PlanDetail = { ...plan, status: "confirmed", confirmedSettings: active([]).confirmedSettings };
+    let tries = 0;
+    serve({
+      "GET /context": () => context(),
+      "GET /plans": () => listOf(plan),
+      "GET /plans/p1": () => ({ plan }),
+      "POST /plans/p1/confirm": () => {
+        plan = confirmed;
+        return fail(502, { error: "bad", code: "AI_INVALID_RESPONSE" });
+      },
+      "POST /plans/p1/generate": () => (tries++ === 0 ? fail(502, { error: "bad", code: "AI_INVALID_RESPONSE" }) : { plan: (plan = generated()) }),
+    });
+    const user = userEvent.setup();
+    render(<AssistantPage />);
+    await user.click(await screen.findByRole("button", { name: "Confirm & Create Plan" }));
+    expect(await screen.findByText(/sent back something we couldn't use/)).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Proposed plan items" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Retry plan generation" }));
+    await waitFor(() => expect(tries).toBe(1));
+    expect(await screen.findByText(/sent back something we couldn't use/)).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Proposed plan items" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Retry plan generation" }));
+    const table = await screen.findByRole("table", { name: "Proposed plan items" });
+    expect(within(table).getByText("Post i2")).toBeTruthy();
   });
 });
 

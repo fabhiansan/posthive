@@ -22,7 +22,7 @@ export function toItemView(i: QuarterPlanItem) {
     id: i.id,
     plannedDate: i.plannedDate,
     platform: i.platform,
-    accountIds: i.accountIds,
+    accountIds: Array.isArray(i.accountIds) ? i.accountIds : [], // a column added with NULLs must not break the plan
     pillar: i.pillar,
     category: i.category,
     title: i.title,
@@ -33,7 +33,7 @@ export function toItemView(i: QuarterPlanItem) {
     lifecycleStatus: i.lifecycleStatus,
     draftPostJobId: i.draftPostJobId,
     draftError: i.lifecycleStatus === "draft_creation_failed" && i.draftErrorCode ? { code: i.draftErrorCode, message: i.draftErrorMessage ?? "" } : null,
-    manualFields: i.manualFields,
+    manualFields: Array.isArray(i.manualFields) ? i.manualFields : [],
     orderIndex: i.orderIndex,
     createdAt: i.createdAt.toISOString(),
     updatedAt: i.updatedAt.toISOString(),

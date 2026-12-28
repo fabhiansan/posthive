@@ -314,7 +314,7 @@ export async function patchItem(env: Env, plan: QuarterPlan, itemId: string, pat
       data: {
         ...next,
         suggestedTemplateSnapshot: snapshotColumn(next.suggestedTemplateId, templates),
-        manualFields: [...new Set([...item.manualFields, ...changed])],
+        manualFields: [...new Set([...(item.manualFields ?? []), ...changed])],
         manualEdits: manualEdits as Prisma.InputJsonValue,
       },
     });

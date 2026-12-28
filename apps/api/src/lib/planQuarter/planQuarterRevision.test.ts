@@ -4,6 +4,7 @@ import { AiProviderError } from "../ai/provider.js";
 import { parseCopy, parseItems, parseRevision } from "../ai/planQuarter.js";
 import { buildProposal, conflictsOf, planMutations, type Proposal, type RevisionItem } from "./revision.js";
 import type { ContextTemplate } from "./core.js";
+import { toItemView } from "./view.js";
 
 const item = (over: Partial<RevisionItem> = {}): RevisionItem => ({
   id: "i1", plannedDate: "2027-01-10", platform: "instagram", accountIds: ["a1"], pillar: "Educational", category: "Tips/How To", title: "Old title", format: "single",
@@ -123,15 +124,33 @@ describe("the AI's answers are parsed strictly", () => {
     ["an unknown category", JSON.stringify({ items: [row({ category: "Nope" }), row()] })],
     ["Ask Me Anything (it has no pillar)", JSON.stringify({ items: [row({ category: "Ask Me Anything" }), row()] })],
     ["a bad format", JSON.stringify({ items: [row({ format: "video" }), row()] })],
-    ["an invented template id", JSON.stringify({ items: [row({ suggestedTemplateId: "t9" }), row()] })],
-    ["a template that does not fit the slot's format", JSON.stringify({ items: [row({ suggestedTemplateId: "t1" }), row()] })],
+    ["an empty list", JSON.stringify({ items: [] })],
+    ["an empty title", JSON.stringify({ items: [row({ title: "  " }), row()] })],
+    ["a truncated answer", JSON.stringify({ items: [row(), row()] }).slice(0, 60)],
     ["a repeated slot", JSON.stringify({ items: [row({ slot: 0 }), row({ slot: 0 })] })],
   ])("refuses %s", (_n, body) => {
     expect(() => parseItems(body, slots, templates)).toThrow(AiProviderError);
   });
+  it("drops a suggested template that is invented or does not fit the slot, but keeps the item", () => {
+    for (const suggestedTemplateId of ["t9", "t1"]) { // t1 is a carousel template, the items are single
+      const out = parseItems(JSON.stringify({ items: [row({ suggestedTemplateId }), row()] }), slots, templates);
+      expect(out).toHaveLength(2);
+      expect(out[0]).toMatchObject({ title: "T", suggestedTemplateId: null });
+    }
+  });
+  it("normalizes the letter case of a category and a format, and cuts an over-long text to its limit", () => {
+    const out = parseItems(JSON.stringify({ items: [row({ category: " tips/how to ", format: "Single", title: "x".repeat(500), keyMessage: "y".repeat(2000) }), row()] }), slots, templates);
+    expect(out[0]).toMatchObject({ category: "Tips/How To", pillar: "Educational", format: "single" });
+    expect(out[0].title).toHaveLength(200);
+    expect(out[0].keyMessage).toHaveLength(1000);
+  });
   it("accepts a template that fits", () => {
     const out = parseItems(JSON.stringify({ items: [row({ format: "carousel", suggestedTemplateId: "t1" }), row()] }), slots, templates);
     expect(out[0].suggestedTemplateId).toBe("t1");
+  });
+  it("reads a stored item with NULL array columns as empty lists instead of crashing the plan", () => {
+    const stored = { ...item(), accountIds: null, manualFields: null, suggestedTemplateSnapshot: null, draftPostJobId: null, draftErrorCode: null, createdAt: new Date(0), updatedAt: new Date(0), orderIndex: 0 };
+    expect(toItemView(stored as never)).toMatchObject({ accountIds: [], manualFields: [], suggestedTemplate: null });
   });
   it("cleans the hashtags of a draft's copy", () => {
     expect(parseCopy('{"caption":" Hi ","cta":"","hashtags":["#One","two words"]}')).toEqual({ caption: "Hi", cta: null, hashtags: ["One", "twowords"] });

@@ -183,27 +183,31 @@ export type Resolution = { itemId: string; field: string; resolution: "keep" | "
 const BASE = "/plan-quarter";
 const json = (body: unknown) => JSON.stringify(body);
 
+/** A plan whose `items` is missing or not a list (an older server, a bad answer) reads as having no items, so no screen has to guard it. */
+export const planOf = (plan: PlanDetail): PlanDetail => (Array.isArray(plan?.items) ? plan : { ...plan, items: [] });
+const withPlan = <T extends { plan: PlanDetail }>(r: T): T => ({ ...r, plan: planOf(r.plan) });
+
 export const getContext = () => apiFetch<PlanContext>(`${BASE}/context`);
 export const listPlans = () => apiFetch<{ plans: PlanSummary[] }>(`${BASE}/plans`).then((r) => r.plans);
-export const createPlan = () => apiFetch<{ plan: PlanDetail }>(`${BASE}/plans`, { method: "POST" }).then((r) => r.plan);
-export const getPlan = (id: string) => apiFetch<{ plan: PlanDetail }>(`${BASE}/plans/${id}`).then((r) => r.plan);
+export const createPlan = () => apiFetch<{ plan: PlanDetail }>(`${BASE}/plans`, { method: "POST" }).then((r) => planOf(r.plan));
+export const getPlan = (id: string) => apiFetch<{ plan: PlanDetail }>(`${BASE}/plans/${id}`).then((r) => planOf(r.plan));
 export const patchSettings = (id: string, patch: SettingsPatch) =>
-  apiFetch<{ plan: PlanDetail }>(`${BASE}/plans/${id}/settings`, { method: "PATCH", body: json(patch) }).then((r) => r.plan);
+  apiFetch<{ plan: PlanDetail }>(`${BASE}/plans/${id}/settings`, { method: "PATCH", body: json(patch) }).then((r) => planOf(r.plan));
 export const sendChat = (id: string, message: string) =>
-  apiFetch<{ plan: PlanDetail }>(`${BASE}/plans/${id}/chat`, { method: "POST", body: json({ message }) }).then((r) => r.plan);
+  apiFetch<{ plan: PlanDetail }>(`${BASE}/plans/${id}/chat`, { method: "POST", body: json({ message }) }).then((r) => planOf(r.plan));
 export const confirmPlan = (id: string, settings?: SettingsPatch) =>
-  apiFetch<{ plan: PlanDetail }>(`${BASE}/plans/${id}/confirm`, { method: "POST", body: json(settings ? { settings } : {}) }).then((r) => r.plan);
-export const generatePlan = (id: string) => apiFetch<{ plan: PlanDetail }>(`${BASE}/plans/${id}/generate`, { method: "POST" }).then((r) => r.plan);
+  apiFetch<{ plan: PlanDetail }>(`${BASE}/plans/${id}/confirm`, { method: "POST", body: json(settings ? { settings } : {}) }).then((r) => planOf(r.plan));
+export const generatePlan = (id: string) => apiFetch<{ plan: PlanDetail }>(`${BASE}/plans/${id}/generate`, { method: "POST" }).then((r) => planOf(r.plan));
 export const patchItem = (id: string, itemId: string, patch: ItemPatch) =>
-  apiFetch<{ plan: PlanDetail }>(`${BASE}/plans/${id}/items/${itemId}`, { method: "PATCH", body: json(patch) }).then((r) => r.plan);
+  apiFetch<{ plan: PlanDetail }>(`${BASE}/plans/${id}/items/${itemId}`, { method: "PATCH", body: json(patch) }).then((r) => planOf(r.plan));
 export const requestRevision = (id: string, instruction: string) =>
-  apiFetch<{ plan: PlanDetail; revision: RevisionView | null }>(`${BASE}/plans/${id}/revisions`, { method: "POST", body: json({ instruction }) });
+  apiFetch<{ plan: PlanDetail; revision: RevisionView | null }>(`${BASE}/plans/${id}/revisions`, { method: "POST", body: json({ instruction }) }).then(withPlan);
 export const applyRevision = (id: string, revisionId: string, resolutions: Resolution[]) =>
-  apiFetch<{ plan: PlanDetail; revision: RevisionView }>(`${BASE}/plans/${id}/revisions/${revisionId}/apply`, { method: "POST", body: json({ resolutions }) });
+  apiFetch<{ plan: PlanDetail; revision: RevisionView }>(`${BASE}/plans/${id}/revisions/${revisionId}/apply`, { method: "POST", body: json({ resolutions }) }).then(withPlan);
 export const rejectRevision = (id: string, revisionId: string) =>
-  apiFetch<{ plan: PlanDetail; revision: RevisionView }>(`${BASE}/plans/${id}/revisions/${revisionId}/reject`, { method: "POST" });
+  apiFetch<{ plan: PlanDetail; revision: RevisionView }>(`${BASE}/plans/${id}/revisions/${revisionId}/reject`, { method: "POST" }).then(withPlan);
 export const createDrafts = (id: string, itemIds: string[]) =>
-  apiFetch<{ plan: PlanDetail; results: DraftCreationResult[] }>(`${BASE}/plans/${id}/drafts`, { method: "POST", body: json({ itemIds }) });
+  apiFetch<{ plan: PlanDetail; results: DraftCreationResult[] }>(`${BASE}/plans/${id}/drafts`, { method: "POST", body: json({ itemIds }) }).then(withPlan);
 
 // ── Errors ──────────────────────────────────────────────────────────────────
 

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  confirmPlan, createPlan, generatePlan, getContext, getPlan, listPlans, patchSettings, planQuarterErrorMessage, requestRevision, sendChat,
+  confirmPlan, createPlan, generatePlan, getContext, getPlan, listPlans, patchSettings, planOf, planQuarterErrorMessage, requestRevision, sendChat,
   settingsOf, type PlanContext, type PlanDetail, type PlanSummary, type RevisionView, type SettingsPatch,
 } from "@/lib/planQuarter";
 
@@ -36,7 +36,8 @@ export function usePlanQuarter() {
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const boot = useRef<Promise<{ context: PlanContext; plans: PlanSummary[]; plan: PlanDetail | null }> | null>(null);
 
-  const commit = useCallback((next: PlanDetail) => {
+  const commit = useCallback((plan: PlanDetail) => {
+    const next = planOf(plan);
     planRef.current = next;
     setPlanState(next);
     // the plan that was just worked on moves to the top, like the server's order (updatedAt, then createdAt, newest first)
