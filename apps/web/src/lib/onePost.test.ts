@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ContextTemplate } from "./planQuarter";
 
 const h = vi.hoisted(() => ({ apiFetch: vi.fn() }));
-vi.mock("@/lib/api", () => ({ apiFetch: h.apiFetch }));
+vi.mock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), apiFetch: h.apiFetch }));
 
 import {
-  chooseTemplate, compatibleOnePostTemplates, createOnePostDraft, getOnePostContext, onePostErrorMessage,
+  chooseTemplate, compatibleOnePostTemplates, createOnePostDraft, getOnePostContext, onePostDraftProblem, onePostErrorMessage,
   platformsForAccounts, proposalInputOf, sendOnePostChat, type OnePostProposal,
 } from "./onePost";
 
@@ -89,7 +89,45 @@ describe("template and account rules", () => {
   });
 });
 
+describe("onePostDraftProblem", () => {
+  const ids = ["a1"];
+  const long = (n: number) => "x".repeat(n);
+
+  it("is null for a complete proposal and names the first missing piece otherwise", () => {
+    expect(onePostDraftProblem(proposal(), ids)).toBeNull();
+    expect(onePostDraftProblem(proposal(), [])).toBe("Select at least one account to create the draft.");
+    expect(onePostDraftProblem(proposal({ title: "  " }), ids)).toMatch(/Add a title/);
+    expect(onePostDraftProblem(proposal({ caption: "" }), ids)).toMatch(/Add a caption/);
+    expect(onePostDraftProblem(proposal({ category: "Nope" as never }), ids)).toMatch(/category/);
+    expect(onePostDraftProblem(proposal({ format: "reel" as never }), ids)).toMatch(/format/);
+  });
+
+  it("mirrors the server bounds on the trimmed values", () => {
+    expect(onePostDraftProblem(proposal({ title: ` ${long(200)} ` }), ids)).toBeNull();
+    expect(onePostDraftProblem(proposal({ title: long(201) }), ids)).toMatch(/title to 200/);
+    expect(onePostDraftProblem(proposal({ caption: long(5000) }), ids)).toBeNull();
+    expect(onePostDraftProblem(proposal({ caption: long(5001) }), ids)).toMatch(/caption to 5000.*5001/);
+    expect(onePostDraftProblem(proposal({ keyPoints: Array.from({ length: 20 }, () => "k") }), ids)).toBeNull();
+    expect(onePostDraftProblem(proposal({ keyPoints: Array.from({ length: 21 }, () => "k") }), ids)).toMatch(/Key Points.*20.*21/);
+    expect(onePostDraftProblem(proposal({ keyPoints: ["", " ", ...Array.from({ length: 20 }, () => "k")] }), ids)).toBeNull();
+    expect(onePostDraftProblem(proposal({ keyPoints: [long(501)] }), ids)).toMatch(/Key Points.*500/);
+    expect(onePostDraftProblem(proposal({ photoSuggestions: Array.from({ length: 21 }, () => "p") }), ids)).toMatch(/Photos to add/);
+    expect(onePostDraftProblem(proposal({ photoSuggestions: [long(501)] }), ids)).toMatch(/Photos to add.*500/);
+  });
+});
+
 describe("onePostErrorMessage", () => {
+  it("shows the first issue of a flattened validation answer instead of the fallback", () => {
+    const flat = fail(400, { error: { formErrors: [], fieldErrors: { caption: ["Too long"] } } });
+    expect(onePostErrorMessage(flat, "Couldn't create the draft. Try again.")).toBe("caption: Too long");
+    expect(onePostErrorMessage(fail(400, { error: { formErrors: ["Bad body"], fieldErrors: {} } }))).toBe("Bad body");
+    expect(onePostErrorMessage(fail(400, { error: { formErrors: [], fieldErrors: {} } }), "Custom")).toBe("Custom");
+  });
+
+  it("maps a refused workspace to its own sentence", () => {
+    expect(onePostErrorMessage(message("WORKSPACE_FORBIDDEN", 403))).toMatch(/access to this workspace/);
+  });
+
   it("maps server codes and statuses to safe sentences, never provider text", () => {
     for (const code of ["AI_DISABLED", "AI_NOT_CONFIGURED", "AI_TIMEOUT", "AI_RATE_LIMITED", "AI_PROVIDER_UNAVAILABLE", "AI_INVALID_RESPONSE", "AI_EMPTY_RESULT", "AI_GENERATION_FAILED", "ACCOUNT_NOT_ALLOWED", "TEMPLATE_UNAVAILABLE", "INVALID_ACCOUNTS"]) {
       expect(onePostErrorMessage(message(code))).not.toBe("Something went wrong. Try again.");

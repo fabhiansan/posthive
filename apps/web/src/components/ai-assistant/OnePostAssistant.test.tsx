@@ -6,7 +6,7 @@ import type { OnePostChatResponse, OnePostContext, OnePostProposal } from "@/lib
 
 const h = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 
-vi.mock("@/lib/api", () => ({ apiFetch: h.apiFetch, assetUrl: (u: string) => u, API_BASE: "https://api.test" }));
+vi.mock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), apiFetch: h.apiFetch, assetUrl: (u: string) => u, API_BASE: "https://api.test" }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 
 import { OnePostAssistant } from "./OnePostAssistant";
@@ -402,6 +402,109 @@ describe("proposed draft panel", () => {
     expect(await screen.findByText(/Draft created/)).toBeTruthy();
     fireEvent.click(create);
     expect(api.bodies("POST /one-post/drafts")).toHaveLength(1);
+  });
+});
+
+describe("Create draft: reason, Enter and errors", () => {
+  const created = { "POST /one-post/drafts": () => ({ draft: { id: "job20", editUrl: "/jobs/job20/edit" } }) };
+  const pickFirstAccount = (panel: HTMLElement, user: ReturnType<typeof userEvent.setup>) =>
+    user.click(within(within(panel).getByRole("group", { name: "Channels" })).getByRole("button", { name: /Bhumi Warih/ }));
+  const createButton = (panel: HTMLElement) => within(panel).getByRole("button", { name: "Create draft" }) as HTMLButtonElement;
+  const reasonOf = (button: HTMLElement) => document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent ?? null;
+
+  it("explains next to the button why it is off and enables it once the draft is valid", async () => {
+    const { user, panel } = await openProposal(created);
+    const create = createButton(panel);
+    expect(create.disabled).toBe(true);
+    expect(reasonOf(create)).toBe("Select at least one account to create the draft.");
+
+    await pickFirstAccount(panel, user);
+    expect(create.disabled).toBe(false);
+    expect(create.getAttribute("aria-describedby")).toBeNull();
+
+    const title = within(panel).getByLabelText("Title");
+    await user.clear(title);
+    expect(create.disabled).toBe(true);
+    expect(reasonOf(create)).toMatch(/Add a title/);
+    await user.type(title, "Back");
+    expect(create.disabled).toBe(false);
+
+    await user.clear(within(panel).getByLabelText("Caption draft"));
+    expect(create.disabled).toBe(true);
+    expect(reasonOf(create)).toMatch(/Add a caption/);
+  });
+
+  it("explains an over-limit caption and too many key points", async () => {
+    const { user, panel } = await openProposal(created);
+    await pickFirstAccount(panel, user);
+    const create = createButton(panel);
+
+    fireEvent.change(within(panel).getByLabelText("Caption draft"), { target: { value: "x".repeat(5001) } });
+    expect(create.disabled).toBe(true);
+    expect(reasonOf(create)).toMatch(/Shorten the caption to 5000/);
+    fireEvent.change(within(panel).getByLabelText("Caption draft"), { target: { value: "ok" } });
+    expect(create.disabled).toBe(false);
+
+    fireEvent.change(within(panel).getByLabelText("Key Points"), { target: { value: Array.from({ length: 21 }, (_, i) => `p${i}`).join("\n") } });
+    expect(create.disabled).toBe(true);
+    expect(reasonOf(create)).toMatch(/Key Points can have at most 20/);
+  });
+
+  it("says when the assistant is answering", async () => {
+    let n = 0;
+    let resolveChat: (v: unknown) => void = () => {};
+    const later = new Promise((resolve) => { resolveChat = resolve; });
+    const { user, panel } = await openProposal({ "POST /one-post/chat": () => (n++ === 0 ? proposed() : later) });
+    await pickFirstAccount(panel, user);
+    await user.type(screen.getByLabelText("Message to the AI Assistant"), "Shorter");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(reasonOf(createButton(panel))).toMatch(/assistant is answering/));
+    resolveChat(proposed());
+    await waitFor(() => expect(createButton(panel).disabled).toBe(false));
+  });
+
+  it("sends exactly one request when Enter is pressed in a field, then shows the draft link", async () => {
+    const { api, user, panel } = await openProposal(created);
+    await pickFirstAccount(panel, user);
+    await user.type(within(panel).getByLabelText("Title"), "{enter}");
+    expect(await screen.findByText(/Draft created/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open draft" }).getAttribute("href")).toBe("/jobs/job20/edit");
+    expect(api.bodies("POST /one-post/drafts")).toEqual([{
+      title: "Port safety", category: "Tips/How To", format: "single", caption: "Wear PPE on the dock.",
+      keyPoints: ["PPE first", "Check weather"], photoSuggestions: ["Dock at dawn"], suggestedTemplateId: "t1", accountIds: ["a1"],
+    }]);
+  });
+
+  it("does nothing on Enter or submit while the draft is not valid", async () => {
+    const { api, user, panel } = await openProposal(created);
+    await user.type(within(panel).getByLabelText("Title"), "{enter}");
+    fireEvent.submit(screen.getByRole("form", { name: "Proposed draft" }));
+    expect(api.bodies("POST /one-post/drafts")).toHaveLength(0);
+    expect(screen.queryByText(/Draft created/)).toBeNull();
+  });
+
+  it("shows the first issue of a flattened validation answer", async () => {
+    const { user, panel } = await openProposal({
+      "POST /one-post/drafts": () => fail(400, { error: { formErrors: [], fieldErrors: { caption: ["String must contain at most 5000 character(s)"] } } }),
+    });
+    await pickFirstAccount(panel, user);
+    await user.click(createButton(panel));
+    expect(await within(panel).findByText("caption: String must contain at most 5000 character(s)")).toBeTruthy();
+    expect(within(panel).queryByText("Couldn't create the draft. Try again.")).toBeNull();
+    expect(createButton(panel).disabled).toBe(false);
+  });
+
+  it.each([
+    ["INVALID_ACCOUNTS", 400, /not available in this workspace/],
+    ["TEMPLATE_UNAVAILABLE", 409, /Choose another template or none/],
+    ["WORKSPACE_FORBIDDEN", 403, /access to this workspace/],
+    ["FORBIDDEN", 403, /managed by Marketing/],
+  ])("keeps the known %s message", async (code, status, text) => {
+    const { user, panel } = await openProposal({ "POST /one-post/drafts": () => fail(status, { error: "server words", code }) });
+    await pickFirstAccount(panel, user);
+    await user.click(createButton(panel));
+    expect(await within(panel).findByText(text)).toBeTruthy();
+    expect(within(panel).queryByText("server words")).toBeNull();
   });
 });
 

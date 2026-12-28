@@ -59,6 +59,17 @@ describe("schemas and snapshot", () => {
     expect(onePostChatSchema.parse({ messages: [{ role: "user", content: "hi" }], accountIds: ["a1"], extra: true })).not.toHaveProperty("extra");
   });
 
+  it("accepts the exact bounds the web checks before enabling Create draft, and rejects one past them", () => {
+    const ok = {
+      ...proposal, accountIds: ["a1"], title: "t".repeat(200), caption: "c".repeat(5000),
+      keyPoints: Array(20).fill("k".repeat(500)), photoSuggestions: Array(20).fill("p"),
+    };
+    expect(onePostDraftBodySchema.safeParse(ok).success).toBe(true);
+    for (const bad of [{ title: "t".repeat(201) }, { caption: "c".repeat(5001) }, { keyPoints: Array(21).fill("k") }, { photoSuggestions: ["p".repeat(501)] }]) {
+      expect(onePostDraftBodySchema.safeParse({ ...ok, ...bad }).success).toBe(false);
+    }
+  });
+
   it("snapshots the template fields the client shows", () => {
     expect(snapshotTemplate(tpl({ previewUrl: "/p.png" }))).toEqual({
       id: "t1", name: "Tips single", previewUrl: "/p.png", format: "single",

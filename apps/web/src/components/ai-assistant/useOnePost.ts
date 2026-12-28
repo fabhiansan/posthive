@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pillarFor, type Category } from "@/lib/contentTypes";
 import {
-  chooseTemplate, compatibleOnePostTemplates, createOnePostDraft, getOnePostContext, onePostErrorMessage, platformsForAccounts, proposalInputOf, sendOnePostChat,
+  chooseTemplate, compatibleOnePostTemplates, createOnePostDraft, getOnePostContext, onePostDraftProblem, onePostErrorMessage, platformsForAccounts, proposalInputOf, sendOnePostChat,
   type OnePostAccount, type OnePostContext, type OnePostField, type OnePostFormat, type OnePostProposal,
 } from "@/lib/onePost";
 
@@ -177,12 +177,9 @@ export function useOnePost() {
   const createDraft = useCallback(async (): Promise<void> => {
     if (creatingRef.current || draft) return;
     if (!proposal) return;
-    if (accountIds.length === 0) {
-      setDraftError("Choose at least one account before creating the draft.");
-      return;
-    }
-    if (!proposal.title.trim() || !proposal.caption.trim()) {
-      setDraftError("Add a title and caption before creating the draft.");
+    const problem = onePostDraftProblem(proposal, accountIds);
+    if (problem) {
+      setDraftError(problem);
       return;
     }
     creatingRef.current = true;

@@ -15,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/cn";
 import { CATEGORIES, PILLARS, pillarFor, type Category } from "@/lib/contentTypes";
 import {
-  compatibleOnePostTemplates, manualFieldLabel, ONE_POST_FORMAT_OPTIONS, platformsForAccounts,
+  compatibleOnePostTemplates, manualFieldLabel, ONE_POST_CAPTION_MAX, ONE_POST_FORMAT_OPTIONS, onePostDraftProblem, platformsForAccounts,
   type OnePostContext, type OnePostField, type OnePostFormat, type OnePostProposal,
 } from "@/lib/onePost";
 
@@ -157,7 +157,19 @@ export function OnePostDraftPanel({ context, proposal, accountIds, preservedFiel
       ? "Showing templates for this category and format. Select accounts to check every channel."
       : "Only templates that fit the category, format and every selected account are shown.";
 
-  const canCreate = canManage && !busy && !draft && accountIds.length > 0 && !!proposal.title.trim() && !!proposal.caption.trim() && !!proposal.category;
+  const problem = onePostDraftProblem(proposal, accountIds);
+  const canCreate = canManage && !busy && !draft && !problem;
+  // Why the button is off, shown right above it and linked with aria-describedby.
+  const reason = !canManage || draft
+    ? null
+    : creating
+      ? "Creating the draft…"
+      : busy
+        ? "The assistant is answering. Create draft is available when it finishes."
+        : problem && context.accounts.length === 0 && accountIds.length === 0
+          ? "No account is available to you in this workspace, so a draft can't be created."
+          : problem;
+  const reasonId = `${uid}-create-reason`;
   const titleId = `${uid}-title`;
   const formatLabelId = `${uid}-pillar-format`;
   const templateId = `${uid}-template`;
@@ -246,7 +258,6 @@ export function OnePostDraftPanel({ context, proposal, accountIds, preservedFiel
               disabled={locked}
               empty={<span>No accounts are available to you in this workspace.</span>}
             />
-            {context.accounts.length > 0 && accountIds.length === 0 && <p className="mt-1.5 type-body-r-xs text-muted">Select at least one account to create the draft.</p>}
           </Row>
 
           <Row label="Suggested template" htmlFor={templateId}>
@@ -272,6 +283,7 @@ export function OnePostDraftPanel({ context, proposal, accountIds, preservedFiel
             aria-label="Caption draft"
             className="mt-1.5 resize-y"
             rows={6}
+            maxLength={ONE_POST_CAPTION_MAX}
             value={proposal.caption}
             disabled={locked}
             onChange={(e) => onEdit("caption", e.target.value)}
@@ -293,7 +305,8 @@ export function OnePostDraftPanel({ context, proposal, accountIds, preservedFiel
         )}
         {error && <InlineAlert tone="danger">{error}</InlineAlert>}
 
-        <Button type="submit" disabled={!canCreate} aria-busy={creating}>
+        {reason && <p id={reasonId} className="type-body-r-xs text-muted">{reason}</p>}
+        <Button type="submit" disabled={!canCreate} aria-busy={creating} aria-describedby={reason ? reasonId : undefined}>
           {creating && <LoaderCircleIcon className="animate-spin" aria-hidden />}
           Create draft
         </Button>

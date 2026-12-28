@@ -1,7 +1,7 @@
 // One post from scratch (AI Assistant): the browser only talks to the Posthive API (/one-post). The conversation and the
 // uncreated proposal live in the page session; the server owns every rule and persists a draft only when Create draft is clicked.
-import { apiFetch } from "@/lib/api";
-import type { Category } from "@/lib/contentTypes";
+import { apiFetch, errorText } from "@/lib/api";
+import { CATEGORIES, type Category } from "@/lib/contentTypes";
 import { errorCode, type ContextTemplate } from "@/lib/planQuarter";
 
 export type OnePostFormat = "single" | "carousel";
@@ -114,6 +114,29 @@ export function proposalInputOf(p: OnePostProposal): OnePostProposalInput {
   };
 }
 
+/** The server's bounds (apps/api/src/lib/onePost/core.ts); the server checks them again. */
+export const ONE_POST_TITLE_MAX = 200;
+export const ONE_POST_CAPTION_MAX = 5000;
+export const ONE_POST_LIST_MAX = 20;
+export const ONE_POST_LIST_ITEM_MAX = 500;
+
+/** Why Create draft cannot be used yet, as one sentence for the person, or null when the draft may be sent. */
+export function onePostDraftProblem(p: OnePostProposal, accountIds: readonly string[]): string | null {
+  if (accountIds.length === 0) return "Select at least one account to create the draft.";
+  const input = proposalInputOf(p);
+  if (!input.title) return "Add a title to create the draft.";
+  if (input.title.length > ONE_POST_TITLE_MAX) return `Shorten the title to ${ONE_POST_TITLE_MAX} characters or fewer.`;
+  if (!CATEGORIES.includes(input.category)) return "Choose a content category to create the draft.";
+  if (!ONE_POST_FORMAT_OPTIONS.some((f) => f.value === input.format)) return "Choose a format to create the draft.";
+  if (!input.caption) return "Add a caption to create the draft.";
+  if (input.caption.length > ONE_POST_CAPTION_MAX) return `Shorten the caption to ${ONE_POST_CAPTION_MAX} characters or fewer (now ${input.caption.length}).`;
+  for (const [label, list] of [["Key Points", input.keyPoints], ["Photos to add", input.photoSuggestions]] as const) {
+    if (list.length > ONE_POST_LIST_MAX) return `${label} can have at most ${ONE_POST_LIST_MAX} items (now ${list.length}).`;
+    if (list.some((item) => item.length > ONE_POST_LIST_ITEM_MAX)) return `Each item in ${label} must be ${ONE_POST_LIST_ITEM_MAX} characters or fewer.`;
+  }
+  return null;
+}
+
 /** The distinct platforms of the selected accounts. */
 export function platformsForAccounts(accounts: readonly OnePostAccount[], accountIds: readonly string[]): string[] {
   const selected = new Set(accountIds);
@@ -174,6 +197,7 @@ const MESSAGES: Record<string, string> = {
   TEMPLATE_UNAVAILABLE: "The suggested template is no longer available for these accounts. Choose another template or none.",
   INVALID_ACCOUNTS: "One or more selected accounts are not available in this workspace.",
   FORBIDDEN: "One post from scratch is managed by Marketing in Team Mode.",
+  WORKSPACE_FORBIDDEN: "You don't have access to this workspace. Switch to a workspace you belong to and try again.",
 };
 const GENERIC = "Something went wrong. Try again.";
 
@@ -188,6 +212,7 @@ export function onePostErrorMessage(err: unknown, fallback = GENERIC): string {
   if (status === 403) return MESSAGES.FORBIDDEN;
   if (status === 429) return MESSAGES.AI_RATE_LIMITED;
   // An unknown code: the server's own sentence when it is a short one, else the fallback.
-  const safe = e?.data?.error;
-  return typeof safe === "string" && safe.trim() && safe.length <= 200 ? safe.trim() : fallback;
+  // A validation answer may be the flattened issues ({ formErrors, fieldErrors }) rather than a sentence.
+  const safe = errorText(e?.data?.error);
+  return safe && safe.trim() && safe.length <= 200 ? safe.trim() : fallback;
 }

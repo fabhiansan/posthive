@@ -6,7 +6,7 @@ import type { DraftCreationResult, PlanContext, PlanDetail, PlanItem, RevisionVi
 
 const h = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 
-vi.mock("@/lib/api", () => ({ apiFetch: h.apiFetch, assetUrl: (u: string) => u, API_BASE: "https://api.test" }));
+vi.mock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), apiFetch: h.apiFetch, assetUrl: (u: string) => u, API_BASE: "https://api.test" }));
 vi.mock("@/context/AuthContext", () => ({ useAuth: () => ({ user: { id: "u1", name: "Putri Anggraini", avatarUrl: null, role: "member" } }) }));
 vi.mock("@/components/dashboard/Topbar", () => ({ TopbarActions: () => null }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
