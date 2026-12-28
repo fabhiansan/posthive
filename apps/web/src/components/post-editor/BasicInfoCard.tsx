@@ -18,7 +18,6 @@ import { approvalLabel, captionLimit } from "@/lib/content-list";
 import { wibDateKey } from "@/lib/datetime";
 import {
   FORMAT_OPTIONS,
-  designLinkProblem,
   formatLine,
   isVideoUrl,
   legacyNotes,
@@ -61,18 +60,6 @@ function SuggestionNote({ label, value, differs }: { label: string; value: strin
 const Req = () => <span className="text-red-600" aria-hidden="true"> *</span>;
 
 const LABEL = "type-body-sb-xs text-muted";
-
-/** A link the designer is given. A plan import may have left plain text here: it shows as it is, and only a change to it has to be a link. */
-function LinkField({ label, value, was, onChange, placeholder, id, marked }: { label: string; value: string; was: string; onChange: (v: string) => void; placeholder: string; id: string; marked?: true }) {
-  const problem = value !== was ? designLinkProblem(value) : null;
-  return (
-    <label className="block">
-      <span className={LABEL}>{label}</span>
-      <Input id={id} value={value} maxLength={500} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="mt-1.5" aria-invalid={problem ? true : marked} />
-      {problem && <span role="alert" className="mt-1.5 block type-body-r-xs text-red-600">{problem}</span>}
-    </label>
-  );
-}
 
 /** Card A of the Edit Content page: what the post says, what it is, when it goes out and where. */
 export function BasicInfoCard({ form, set, stored, post, accounts, canConnect, locked, approvalFlow = true, suggestions }: Props) {
@@ -161,12 +148,6 @@ export function BasicInfoCard({ form, set, stored, post, accounts, canConnect, l
             <TimeInput24 value={form.time} onChange={(time) => set({ time })} className="mt-1.5" label="Publishing" />
           </div>
         </div>
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <LinkField id={domId("designCopy")} marked={invalid("designCopy")} label="Copywriting link (optional)" value={form.designCopy} was={stored.designCopy ?? ""} onChange={(designCopy) => set({ designCopy })} placeholder="https://docs.google.com/…" />
-          <LinkField id={domId("assetNotes")} marked={invalid("assetNotes")} label="Supporting assets link (optional)" value={form.assetNotes} was={stored.assetNotes ?? ""} onChange={(assetNotes) => set({ assetNotes })} placeholder="https://drive.google.com/…" />
-        </div>
-        <p className="-mt-3 type-body-r-xs text-muted">The designer opens these from their task. A plan import fills them in.</p>
 
         <div id={domId("accounts")} tabIndex={-1} className={cn("rounded-xl outline-none", invalid("accounts") && "ring-2 ring-red-400 ring-offset-4 ring-offset-surface")}>
         <PlatformCards accounts={accounts} accountIds={form.accountIds} onChange={(accountIds) => set({ accountIds })} canConnect={canConnect} disabled={locked} />

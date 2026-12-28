@@ -129,9 +129,17 @@ export interface GroupNode extends NodeBase {
   clip?: ClipShape;
 }
 
+/** The Marketing copy fields a text layer may be bound to (Generate Design). Binding is the designer's: Marketing never changes it. */
+export const MARKETING_BINDINGS = ["field_headline", "field_body", "field_desc"] as const;
+export type MarketingBinding = (typeof MARKETING_BINDINGS)[number];
+
 export interface TextNode extends NodeBase {
   type: "text";
   text: string;
+  /** Which Copywriting field fills this layer. Unset = none. Metadata only: never changes how the layer is drawn. */
+  marketingBinding?: MarketingBinding | null;
+  /** The designer's character limit for the text (UTF-16 `.length`, 1..LIMITS.text.length). Unset = no limit of its own. */
+  maxChars?: number | null;
   fontFamily: string;
   fontSize: number;
   fontStyle: string; // a CSS font-weight
@@ -306,6 +314,10 @@ const sameValue = (a: unknown, b: unknown): boolean => {
 /** Paints and blend mode are the design team's: a whole-layer override of Marketing must leave them exactly as published. */
 const samePaints = (a: CanvasNode, b: CanvasNode): boolean => a.blendMode === b.blendMode && sameValue(a.fills, b.fills) && sameValue(a.strokes, b.strokes);
 
+/** The binding and the character limit are the design team's too (null and absent are the same). Callers have checked both are the same type. */
+const sameMeta = (a: CanvasNode, b: CanvasNode): boolean =>
+  a.type !== "text" || b.type !== "text" || ((a.marketingBinding ?? null) === (b.marketingBinding ?? null) && (a.maxChars ?? null) === (b.maxChars ?? null));
+
 const sameEntry = (a: OverrideEntry, b: OverrideEntry): boolean =>
   a.nodeId === b.nodeId &&
   ("text" in a ? "text" in b && a.text === b.text : "assetId" in a ? "assetId" in b && a.assetId === b.assetId : "node" in b && sameValue(a.node, b.node));
@@ -338,7 +350,7 @@ export function applyOverrides(base: CanvasDocument, manifest: FieldManifest, ov
       changed = true;
       return { ...n, assetId: o.assetId };
     }
-    if ("node" in o && o.node.id === n.id && o.node.type === n.type && samePaints(o.node, n)) {
+    if ("node" in o && o.node.id === n.id && o.node.type === n.type && samePaints(o.node, n) && sameMeta(o.node, n)) {
       changed = true;
       return o.node;
     }
@@ -364,7 +376,7 @@ export function normalizeOverrides(base: CanvasDocument, manifest: FieldManifest
       if (n.type === "text" && o.text !== n.text) out.push({ nodeId: n.id, text: o.text });
     } else if ("assetId" in o) {
       if (n.type === "image" && o.assetId !== n.assetId) out.push({ nodeId: n.id, assetId: o.assetId });
-    } else if (o.node.id === n.id && o.node.type === n.type && samePaints(o.node, n) && !sameValue(o.node, n)) out.push(o);
+    } else if (o.node.id === n.id && o.node.type === n.type && samePaints(o.node, n) && sameMeta(o.node, n) && !sameValue(o.node, n)) out.push(o);
   }
   return out;
 }
@@ -608,8 +620,19 @@ const COMMON = new Map<string, Rule>(
     shadow: optional(shadow),
   }),
 );
+// null or undefined clears; anything else must pass the rule (an invalid value is dropped, never clamped).
+const clearable =
+  (rule: Rule): Rule =>
+  (v) =>
+    v === undefined || v === null ? undefined : rule(v);
+const wholeNumber =
+  ({ min, max }: { min: number; max: number }): Rule =>
+  (v) =>
+    typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? v : SKIP;
 const TEXT_ONLY = new Map<string, Rule>(
   Object.entries({
+    marketingBinding: clearable(oneOf(MARKETING_BINDINGS)),
+    maxChars: clearable(wholeNumber({ min: 1, max: LIMITS.text.length })),
     fontFamily: oneOf(LIMITS.text.fonts),
     fontSize: range(LIMITS.text.fontSize),
     fontStyle: oneOf(LIMITS.text.weights),

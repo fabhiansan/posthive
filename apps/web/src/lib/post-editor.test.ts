@@ -573,11 +573,11 @@ describe("actionProblems: every reason a button cannot go on, with the field it 
     expect(out.filter((p) => p.text === "Pick a publishing date.")).toHaveLength(1);
   });
 
-  it("a copywriting or assets link changed into a non-link marks its own field; one left as imported text does not", () => {
+  it("an assets link changed into a non-link marks its own field; one left as imported text does not; the old copywriting link is never checked", () => {
     const text = { ...complete, designCopy: "ask Rina", assetNotes: "ask Rina" };
     expect(actionProblems({ ...base, form: text, initial: text })).toEqual([]);
     expect(actionProblems({ ...base, form: { ...text, assetNotes: "still not a link" }, initial: text })).toEqual([{ field: "assetNotes", text: expect.stringMatching(/^Fix the supporting assets link first\./) }]);
-    expect(actionProblems({ ...base, form: { ...text, designCopy: "nope" }, initial: text })).toEqual([{ field: "designCopy", text: expect.stringMatching(/^Fix the copywriting link first\./) }]);
+    expect(actionProblems({ ...base, form: { ...text, designCopy: "nope" }, initial: text })).toEqual([]);
   });
 
   it("a design link that is not a link marks its own field", () => {
@@ -617,5 +617,28 @@ describe("firstField: the page scrolls to the first marked field, in the order o
   it("is null when no problem belongs to a field", () => {
     expect(firstField([{ field: null, text: "x" }])).toBeNull();
     expect(firstField([])).toBeNull();
+  });
+});
+
+describe("Copywriting in the form", () => {
+  const written = { version: 1 as const, slides: [{ headline: "H", body: "B", description: "D" }, { headline: "", body: "", description: "" }] };
+  const content = (form: PostForm) => (createBody(form, true) as { content: Record<string, unknown> }).content;
+
+  it("a post with none (or a damaged one) loads as one empty slide; a stored one loads exactly", () => {
+    expect(loaded().copywriting.slides).toHaveLength(1);
+    expect(formFromJob(job({ content: JSON.stringify({ ...STORED, copywriting: { version: 9, slides: [] } }) })).copywriting.slides).toHaveLength(1);
+    expect(formFromJob(job({ content: JSON.stringify({ ...STORED, copywriting: written }) })).copywriting).toEqual(written);
+  });
+
+  it("a save sends the whole value only when it changed, and never the old copywriting link", () => {
+    const form = loaded();
+    expect(changedFields(form, form)).not.toHaveProperty("copywriting");
+    expect(changedFields(form, { ...form, copywriting: written })).toEqual({ copywriting: written });
+    expect(changedFields(form, { ...form, copywriting: written })).not.toHaveProperty("designCopy");
+  });
+
+  it("a new post sends it only when something was written (one empty slide is what none reads as)", () => {
+    expect(content(EMPTY_FORM)).not.toHaveProperty("copywriting");
+    expect(content({ ...EMPTY_FORM, copywriting: written })).toHaveProperty("copywriting", written);
   });
 });

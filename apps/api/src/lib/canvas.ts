@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { MARKETING_BINDINGS } from "./copywriting.js";
 
 /**
  * The strict schema of a saved Canvas design (CanvasDocument v1), and the rules for a design's name.
@@ -221,6 +222,9 @@ const textNode = z
     align: z.enum(LIMITS.text.aligns),
     lineHeight: number(LIMITS.text.lineHeight),
     letterSpacing: number(LIMITS.text.letterSpacing),
+    // Generate Design metadata (the designer's): which Copywriting field fills this layer, and its character limit. null = none.
+    marketingBinding: z.enum(MARKETING_BINDINGS).nullable().optional(),
+    maxChars: z.number().int().min(1).max(LIMITS.text.length).nullable().optional(),
   })
   .strict();
 const imageNode = z
@@ -524,7 +528,8 @@ const overrideList = z.array(overrideEntry).max(LIMITS.nodes);
  */
 const addedNode = node
   .refine((n) => n.permission === "protected" && n.parentId === null, "A layer added to a design is a plain top-level layer, never an editable field.")
-  .refine((n) => !hasPaintStyle(n), "A layer added to a design cannot carry fills, strokes or a blend mode.");
+  .refine((n) => !hasPaintStyle(n), "A layer added to a design cannot carry fills, strokes or a blend mode.")
+  .refine((n) => n.type !== "text" || (n.marketingBinding == null && n.maxChars == null), "A layer added to a design cannot carry a copy binding or a character limit.");
 export type AddedLayer = z.infer<typeof addedNode>;
 const addedLayers = z.array(addedNode).max(LIMITS.nodes);
 
@@ -736,6 +741,10 @@ export function validateOverrides(
       }
       for (const key of ["fills", "strokes", "blendMode"] as const) {
         if (!isDeepStrictEqual(next[key], was.node[key])) return { ok: false, code: "INVALID_LAYER", error: `overrides.${at}: fills, strokes and blend mode belong to the design team.` };
+      }
+      // The copy binding and the character limit are the design team's too; null and absent are the same.
+      for (const key of ["marketingBinding", "maxChars"] as const) {
+        if (((next as Record<string, unknown>)[key] ?? null) !== (was.node[key] ?? null)) return { ok: false, code: "INVALID_LAYER", error: `overrides.${at}: the copy binding and character limit belong to the design team.` };
       }
       if (!isDeepStrictEqual(next, was.node)) kept.push({ entry, i: field.i, was });
       continue;
@@ -1073,12 +1082,31 @@ export const saveBody = z
  * document, manifest, revision or kind. (After designName, which it uses.) `backgroundApply` is the optional, request-only
  * intent of a Marketing background replacement (validateBackgroundApply); it is never stored.
  */
+/**
+ * `copyApply` is the optional, request-only intent of applying a Generate Design candidate (never stored): the post whose saved
+ * copywriting it was made from, that copywriting's version, and the text change of every bound layer (slide is 1-based).
+ * The route re-derives every target from the pinned revision and the post, and refuses anything that does not match.
+ */
+export const COPY_APPLY_MAX_TARGETS = 1000;
+const copyApply = z
+  .object({
+    postId: z.string().min(1).max(64),
+    copywritingVersion: z.string().min(1).max(128),
+    targets: z
+      .array(z.object({ slide: z.number().int().min(1).max(MAX_SLIDES), nodeId: identifier, fromText: z.string().max(LIMITS.text.length), toText: z.string().max(LIMITS.text.length) }).strict())
+      .min(1)
+      .max(COPY_APPLY_MAX_TARGETS),
+  })
+  .strict();
+export type CopyApply = z.infer<typeof copyApply>;
+
 export const saveInstanceBody = z
   .object({
     version: z.number().int().min(1).max(2_000_000_000),
     overrides: z.union([overrideList, instanceOverridesSchema]),
     name: designName.optional(),
     backgroundApply: z.object({ slide: z.number().int().min(1).max(MAX_SLIDES), nodeId: identifier }).strict().optional(),
+    copyApply: copyApply.optional(),
   })
   .strict();
 

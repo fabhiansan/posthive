@@ -47,6 +47,7 @@ import { editEntry, logActivity, logActivityFor } from "../lib/postActivity.js";
 import { rejectWithComments, submitterOf, hasNul, NUL_REFUSAL, INVALID_ANCHOR, codePoints, NOTE_MAX } from "../lib/reviewReject.js";
 import { ALREADY_ANSWERED, SUBMISSION_MISSING, TARGET_SELECT, approvePost, contentFields, incompatible, isNoRow } from "../lib/approvePost.js";
 
+import { postCopywritingSchema } from "../lib/copywriting.js";
 import { createPostJob, canvasDesignsBody, contentType, designLink, designSourceBody, designSourceInvalid, hasCanvasLink, hasMedia, perAccountOverrideSchema, videoPostersBody } from "../lib/createPostJob.js";
 
 /**
@@ -119,7 +120,7 @@ const CONTENT_KEYS = [
   "text", "mediaUrls", "mediaType", "youtubeType", "youtubeVideoMode", "youtubeVideoUrl", "youtubeThumbnailUrl",
   "pixelfedSensitive", "pixelfedVisibility", "youtubeVisibility", "youtubeTags", "youtubeMadeForKids",
   "linkedinVisibility", "blueskyLanguage", "blueskyContentWarning", "perAccount",
-  "format", "designFigmaUrl", "designCopy", "assetNotes", "canvasInstanceId", "canvasTemplateId", "videoPosters",
+  "format", "designFigmaUrl", "designCopy", "assetNotes", "canvasInstanceId", "canvasTemplateId", "videoPosters", "copywriting",
 ] as const;
 
 /** Send a post waiting in review back to its author with a note: shared by the single route and the bulk one. */
@@ -383,6 +384,8 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       designFigmaUrl: designLink.nullable().optional(),
       designCopy: designLink.optional(),
       assetNotes: designLink.optional(),
+      // Structured Copywriting (Generate Design): replaces the whole value; the legacy designCopy above stays as it is
+      copywriting: postCopywritingSchema.optional(),
       // The Canvas design the post opened from its template; saved when the Studio is opened
       canvasInstanceId: z.string().cuid().nullable().optional(),
       canvasTemplateId: z.string().cuid().nullable().optional(),

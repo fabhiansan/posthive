@@ -20,6 +20,7 @@ import { resolveDesigns } from "./canvasDesigns.js";
 import { canvasDesignMetadataProblem } from "./designImage.js";
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "./accountAccess.js";
 import { logActivity } from "./postActivity.js";
+import { postCopywritingSchema } from "./copywriting.js";
 import { TARGET_SELECT, incompatible } from "./approvePost.js";
 
 // The approved Canvas designs on a post (T7): only the id of the approved submission and the picture's address are read from the client.
@@ -93,6 +94,8 @@ export const createJobBody = z.object({
     videoPosters: videoPostersBody.optional(),
     designCopy: designLink.optional(),
     assetNotes: designLink.optional(),
+    // Structured Copywriting (Generate Design); the legacy designCopy above is kept as it is
+    copywriting: postCopywritingSchema.optional(),
   }),
   commentText: z.string().optional(),
   designSource: designSourceBody,

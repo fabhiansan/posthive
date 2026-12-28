@@ -12,6 +12,7 @@ import { platformLabel } from "./platforms";
 import { isPastQuarter, pastQuarterReason } from "./quarter";
 import { missingForReview, type MissingField } from "./submitReadiness";
 import { designsOf, pruneDesigns, type PostDesign } from "./designImage";
+import { EMPTY_COPYWRITING, readCopywritingFromContent, sameCopywriting, type PostCopywriting } from "./copywriting";
 
 /** The channels the page is made for (docs/content-types.md). Any other channel a post has is kept and only named. */
 export const EDITOR_PLATFORMS = ["linkedin", "instagram"] as const;
@@ -54,9 +55,14 @@ export interface PostForm {
   /** A still image for each uploaded video, by the video's address (made in the browser at upload; notifications show it). */
   videoPosters: Record<string, string>;
   designFigmaUrl: string;
-  /** The copywriting link and the supporting-assets link: what the designer is given to work from. A plan import may hold plain text here. */
+  /**
+   * The old copywriting link: kept as stored and sent only if it changed, but the page has no field for it any more (the structured
+   * `copywriting` below replaces it). The supporting-assets link: what the designer is given to work from. A plan import may hold plain text in both.
+   */
   designCopy: string;
   assetNotes: string;
+  /** The text ON the design, one entry per slide (a single image uses the first). Absent or damaged on the post reads as one empty slide. */
+  copywriting: PostCopywriting;
   perAccount: PerAccount;
 }
 
@@ -73,6 +79,8 @@ export interface StoredContent {
   designFigmaUrl?: string;
   designCopy?: string;
   assetNotes?: string;
+  /** Structured Copywriting (read with readCopywritingFromContent: it may be absent or damaged). */
+  copywriting?: unknown;
   canvasInstanceId?: string | null;
   canvasTemplateId?: string | null;
   /** The Studio's generated export (lib/designExport); the server writes it, the form never sends it. */
@@ -95,7 +103,7 @@ export function parseContent(content: string): StoredContent {
 
 export const EMPTY_FORM: PostForm = {
   title: "", text: "", pillar: null, category: null, format: "", date: "", time: "09:00",
-  accountIds: [], mediaUrls: [], canvasDesigns: [], videoPosters: {}, designFigmaUrl: "", designCopy: "", assetNotes: "", perAccount: {},
+  accountIds: [], mediaUrls: [], canvasDesigns: [], videoPosters: {}, designFigmaUrl: "", designCopy: "", assetNotes: "", copywriting: EMPTY_COPYWRITING, perAccount: {},
 };
 
 /** The posters of the videos the post still has: strings only, keyed by an address in `mediaUrls`. */
@@ -124,6 +132,7 @@ export function formFromJob(job: Pick<Job, "scheduledFor" | "content" | "targets
     designFigmaUrl: c.designFigmaUrl ?? "",
     designCopy: typeof c.designCopy === "string" ? c.designCopy : "",
     assetNotes: typeof c.assetNotes === "string" ? c.assetNotes : "",
+    copywriting: readCopywritingFromContent(c),
     perAccount: c.perAccount ?? {},
   };
 }
@@ -166,6 +175,8 @@ export function changedFields(initial: PostForm, form: PostForm): Record<string,
   if (form.designFigmaUrl !== initial.designFigmaUrl) out.designFigmaUrl = form.designFigmaUrl;
   if (form.designCopy !== initial.designCopy) out.designCopy = form.designCopy;
   if (form.assetNotes !== initial.assetNotes) out.assetNotes = form.assetNotes;
+  // the WHOLE value, like the designs: the server replaces its copy (every slide is kept, also those a single image does not show)
+  if (!sameCopywriting(form.copywriting, initial.copywriting)) out.copywriting = form.copywriting;
   if (JSON.stringify(form.perAccount) !== JSON.stringify(initial.perAccount)) out.perAccount = form.perAccount;
   return out;
 }
@@ -193,6 +204,8 @@ export function createBody(form: PostForm, draft: boolean): Record<string, unkno
       ...(form.designFigmaUrl ? { designFigmaUrl: form.designFigmaUrl } : {}),
       ...(form.designCopy ? { designCopy: form.designCopy } : {}),
       ...(form.assetNotes ? { assetNotes: form.assetNotes } : {}),
+      // one empty slide is what a post with none reads as, so it is not sent
+      ...(sameCopywriting(form.copywriting, EMPTY_COPYWRITING) ? {} : { copywriting: form.copywriting }),
       ...(Object.keys(form.perAccount).length > 0 ? { perAccount: form.perAccount } : {}),
     },
   };
@@ -310,11 +323,10 @@ export function submitBlock(args: {
 export function saveBlock(form: PostForm, initial: PostForm = EMPTY_FORM): string | null {
   const link = designLinkProblem(form.designFigmaUrl);
   if (link) return `Fix the design link first. ${link}`;
-  // a plan import may leave plain text in these two ("ask Rina"): it is only refused when the person changed it into something that is not a link
-  for (const [name, value, was] of [["copywriting", form.designCopy, initial.designCopy], ["supporting assets", form.assetNotes, initial.assetNotes]] as const) {
-    const problem = value !== was ? designLinkProblem(value) : null;
-    if (problem) return `Fix the ${name} link first. ${problem}`;
-  }
+  // a plan import may leave plain text in the assets field ("ask Rina"): it is only refused when the person changed it into something that is not a link
+  // (the old copywriting link has no field any more: it is kept as stored and never edited or sent)
+  const problem = form.assetNotes !== initial.assetNotes ? designLinkProblem(form.assetNotes) : null;
+  if (problem) return `Fix the supporting assets link first. ${problem}`;
   return null;
 }
 
@@ -337,7 +349,7 @@ export function scheduleBlock(form: PostForm, request: DesignRequestView | null 
 // A button is never silently off: pressing it lists every reason, and a reason that belongs to a field marks that field and scrolls to it.
 
 /** The fields of the form a problem can belong to; the order is the order of the page, top to bottom. */
-export const FIELD_ORDER = ["title", "caption", "category", "format", "date", "accounts", "designPath", "media", "designFigmaUrl", "designCopy", "assetNotes"] as const;
+export const FIELD_ORDER = ["title", "caption", "category", "format", "date", "accounts", "designPath", "media", "designFigmaUrl", "assetNotes"] as const;
 export type EditorField = (typeof FIELD_ORDER)[number];
 
 export interface ActionProblem {
@@ -360,7 +372,6 @@ const FIELD_TEXT: Record<MissingField, { field: EditorField; text: string }> = {
 function fieldOfBlock(text: string): EditorField | null {
   if (/design path/i.test(text)) return "designPath";
   if (/design link/i.test(text)) return "designFigmaUrl";
-  if (/copywriting link/i.test(text)) return "designCopy";
   if (/supporting assets link/i.test(text)) return "assetNotes";
   if (/publishing (date|time)/i.test(text)) return "date";
   if (/\bchannel\b/i.test(text)) return "accounts";
@@ -385,7 +396,6 @@ export const FIELD_DOM_ID: Record<EditorField, string> = {
   designPath: "field-designPath",
   media: "field-media",
   designFigmaUrl: "field-designFigmaUrl",
-  designCopy: "field-designCopy",
   assetNotes: "field-assetNotes",
 };
 
@@ -405,7 +415,7 @@ export function actionProblems(a: { form: PostForm; initial?: PostForm; missing:
     seen.add(key);
     out.push(p);
   };
-  // what saveBlock refuses (the same rule the server applies): the design link, and a copywriting or assets link that was changed into a non-link
+  // what saveBlock refuses (the same rule the server applies): the design link, and an assets link that was changed into a non-link
   const save = saveBlock(a.form, a.initial);
   if (a.kind !== "draft") for (const m of a.missing) add(FIELD_TEXT[m]);
   for (const b of [...a.blocks, save]) if (b) add({ field: fieldOfBlock(b), text: b });

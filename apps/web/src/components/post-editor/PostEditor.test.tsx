@@ -376,13 +376,13 @@ describe("Edit Content: a button that cannot go on says why when it is pressed",
     expect(category().getAttribute("aria-invalid")).toBe("true");
   });
 
-  it("a copywriting link changed into something that is not a link is marked on its own field", async () => {
+  it("a supporting-assets link changed into something that is not a link is marked on its own field", async () => {
     render(<PostEditor jobId="p1" />);
     await ready();
-    await userEvent.type(screen.getByLabelText(/Copywriting link/), "not a link");
+    await userEvent.type(screen.getByLabelText(/Supporting assets link/), "not a link");
     await userEvent.click(button("Save as Draft"));
-    expect(screen.getByLabelText(/Copywriting link/).getAttribute("aria-invalid")).toBe("true");
-    expect(problemsBox()!.textContent).toContain("Fix the copywriting link first.");
+    expect(screen.getByLabelText(/Supporting assets link/).getAttribute("aria-invalid")).toBe("true");
+    expect(problemsBox()!.textContent).toContain("Fix the supporting assets link first.");
   });
 
   it("a mark is only on the field that is still wrong: filling the caption clears its mark, not the others", async () => {
@@ -1090,21 +1090,51 @@ describe("Edit Content: Path B, the design request", () => {
     expect(button("Send for Approval").disabled).toBe(false);
   });
 
-  it("the copywriting and the supporting-assets links are in the basics, filled from the post; changing one sends that key alone", async () => {
+  it("the supporting-assets link has its own card, filled from the post; the old copywriting link has no field and is left as stored", async () => {
     current = job({ content: JSON.stringify({ ...STORED, designCopy: "https://docs.google.com/doc", assetNotes: "ask Rina on Slack" }) });
     render(<PostEditor jobId="p1" />);
     await ready();
-    const copy = screen.getByLabelText(/Copywriting link/) as HTMLInputElement;
+    expect(screen.queryByLabelText(/Copywriting link/)).toBeNull();
     const assets = screen.getByLabelText(/Supporting assets link/) as HTMLInputElement;
-    expect(copy.value).toBe("https://docs.google.com/doc");
     expect(assets.value).toBe("ask Rina on Slack"); // plain text from a plan stays as it is, and is not an error until it is changed
     expect(screen.queryByRole("alert")).toBeNull();
 
-    await userEvent.clear(copy);
-    await userEvent.type(copy, "https://docs.google.com/new");
+    await userEvent.clear(assets);
+    await userEvent.type(assets, "https://drive.google.com/new");
     await userEvent.click(button("Save as Draft"));
     await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
-    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ designCopy: "https://docs.google.com/new" });
+    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ assetNotes: "https://drive.google.com/new" }); // designCopy is never sent
+  });
+
+  it("Copywriting per slide: a single image has one slide; text is saved exactly (nothing trimmed) as the whole value, and nothing unsaved leaves the page", async () => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect((screen.getByRole("button", { name: "Add Slide" }) as HTMLButtonElement).disabled).toBe(true); // STORED is a single image
+    expect(screen.getByLabelText("Body").tagName).toBe("TEXTAREA");
+    expect(screen.getByLabelText("Description").tagName).toBe("TEXTAREA");
+    expect(screen.getByRole("group", { name: "Slide 1" })).toBeTruthy();
+    await userEvent.type(screen.getByLabelText("Headline"), "x");
+    expect(screen.getByText("1 character")).toBeTruthy();
+    await userEvent.clear(screen.getByLabelText("Headline"));
+    await userEvent.type(screen.getByLabelText("Headline"), " Big ");
+    await userEvent.click(button("Save as Draft"));
+    await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
+    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ copywriting: { version: 1, slides: [{ headline: " Big ", body: "", description: "" }] } });
+  });
+
+  it("Copywriting per slide: a carousel adds slides one by one and keeps what was written on each", async () => {
+    current = job({ content: JSON.stringify({ ...STORED, format: "carousel", copywriting: { version: 1, slides: [{ headline: "One", body: "", description: "" }] } }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect((screen.getByLabelText("Headline") as HTMLInputElement).value).toBe("One");
+    await userEvent.click(screen.getByRole("button", { name: "Add Slide" }));
+    expect((screen.getByLabelText("Headline") as HTMLInputElement).value).toBe(""); // the new slide is shown, empty
+    await userEvent.type(screen.getByLabelText("Description"), "Second");
+    await userEvent.click(button("Save as Draft"));
+    await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
+    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({
+      copywriting: { version: 1, slides: [{ headline: "One", body: "", description: "" }, { headline: "", body: "", description: "Second" }] },
+    });
   });
 
   it("a link that is changed into something that is not an https link is refused before it is sent", async () => {
@@ -1470,8 +1500,8 @@ describe("the Studio's generated export on the draft", () => {
     expect(screen.getByRole("link", { name: /PDF/ }).getAttribute("href")).toBe("/uploads/d.pdf");
     expect(screen.getByAltText("Saved slide 1")).toBeTruthy();
     expect(screen.getByAltText("Saved slide 2")).toBeTruthy();
-    expect(screen.getByText("Slide 1")).toBeTruthy();
-    expect(screen.getByText("Slide 2")).toBeTruthy();
+    expect(screen.getAllByText("Slide 1").length).toBeGreaterThan(0); // also the Copywriting card's slide chip
+    expect(screen.getAllByText("Slide 2").length).toBeGreaterThan(0);
     // one action for the whole saved design: no slide carries its own removal control
     expect(screen.getByRole("button", { name: "Detach Preview" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Remove saved slide/ })).toBeNull();
@@ -1751,10 +1781,10 @@ describe("Edit Content: Send for Approval needs exactly one Design Path", () => 
   it("a draft that is stopped for its own reason (a bad link) never lists the Design Path", async () => {
     render(<PostEditor jobId="p1" />);
     await ready();
-    await userEvent.type(screen.getByLabelText(/Copywriting link/), "not a link");
+    await userEvent.type(screen.getByLabelText(/Supporting assets link/), "not a link");
     await userEvent.click(button("Save as Draft"));
     const dialog = screen.getByRole("dialog", { name: "Finish these first" });
-    expect(within(dialog).getByText(/copywriting link/i)).toBeTruthy();
+    expect(within(dialog).getByText(/supporting assets link/i)).toBeTruthy();
     expect(within(dialog).queryByText(MISSING)).toBeNull();
   });
 

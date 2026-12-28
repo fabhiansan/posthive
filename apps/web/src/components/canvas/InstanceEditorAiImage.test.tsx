@@ -19,6 +19,11 @@ const h = vi.hoisted(() => ({
   upload: vi.fn(),
   load: vi.fn(),
   ai: null as null | Bridge,
+  copyHost: null as null | {
+    activeSlide: number;
+    design: { format: string; slides: number; pages: unknown[]; canonicalIds: string[] | null };
+    applyCopy(i: { deck: unknown; apply: unknown; variant: number }): Promise<{ ok: boolean; message?: string; stale?: boolean }>;
+  },
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
@@ -57,6 +62,9 @@ vi.mock("./CanvasShell", () => ({
   ),
 }));
 vi.mock("./AiChatPanel", () => ({ AiChatPanel: () => null }));
+// Generate Design's page logic has its own tests; here only the host the editor gives it is exercised.
+vi.mock("./GenerateDesignPanel", () => ({ GenerateDesignPanel: () => null }));
+vi.mock("./useGenerateDesign", () => ({ useGenerateDesign: (host: unknown) => ((h.copyHost = host as typeof h.copyHost), {}) }));
 vi.mock("./CanvasEditor", () => ({ download: vi.fn(), isTyping: () => false, slugOf: (s: string) => s }));
 vi.mock("./SlideRasterizer", () => ({ SlideRasterizer: () => null }));
 vi.mock("./SlideNavigator", () => ({ SlideNavigator: () => null }));
@@ -98,6 +106,7 @@ beforeEach(async () => {
   engine = { ...real, CanvasStage: FakeStage } as unknown as CanvasEngine;
   h.autosave = null;
   h.ai = null;
+  h.copyHost = null;
   h.flush.mockReset().mockResolvedValue(true);
   h.info = { state: "saved", dirty: false, savedAt: 1 };
   h.saveNow.mockReset().mockResolvedValue({ status: "saved", version: 2 } satisfies SaveNowOutcome);
@@ -305,6 +314,57 @@ describe("InstanceEditor, Use as background: saves", () => {
     expect(bodies[1]).not.toHaveProperty("backgroundApply");
     expect(bodies[2].backgroundApply).toEqual({ slide: 1, nodeId: "bg" });
     expect(bodies[0]).toMatchObject({ version: 1, name: "Spring" });
+  });
+});
+
+describe("InstanceEditor, Generate Design: Keep", () => {
+  const apply = (toText: string) => ({ postId: "p1", copywritingVersion: "v1", targets: [{ slide: 1, nodeId: "t1", fromText: "Hello", toText }] });
+  const keep = async (toText: string, variant = 2) => {
+    let out!: { ok: boolean; message?: string; stale?: boolean };
+    await act(async () => { out = await h.copyHost!.applyCopy({ deck: h.autosave!.value, apply: apply(toText), variant }); });
+    return out;
+  };
+
+  it("gives the hook the design's pages and the slide on the stage (1-based)", () => {
+    open();
+    expect(h.copyHost).toMatchObject({ activeSlide: 1, design: { format: "single", slides: 1, canonicalIds: null } });
+    expect(h.copyHost!.design.pages).toHaveLength(1);
+  });
+
+  it("sets only the bound layer's text (an empty text too), as one save that carries copyApply, and reports success", async () => {
+    open();
+    expect(await keep("New title")).toEqual({ ok: true });
+    expect(fields()).toEqual([{ nodeId: "t1", text: "New title" }]);
+    expect(h.saveNow).toHaveBeenCalledWith(h.autosave!.value, "Spring", { copyApply: apply("New title") });
+    expect(await keep("")).toEqual({ ok: true });
+    expect(fields()).toEqual([{ nodeId: "t1", text: "" }]);
+  });
+
+  it("a save that did not happen puts the exact pre-apply History back; the server's stale code tells the hook to discard the variants", async () => {
+    open();
+    const before = h.autosave!.value;
+    h.saveInstance.mockRejectedValueOnce(Object.assign(new Error("x"), { status: 409, data: { code: "COPYWRITING_CHANGED" } }));
+    h.saveNow.mockImplementationOnce(async (deck: unknown, name: string, meta: unknown) => {
+      await h.autosave!.save("i1", 1, { doc: deck, name }, meta as never).catch(() => {});
+      return { status: "failed", state: "saved", message: "Conflict" };
+    });
+    const out = await keep("New title");
+    expect(out).toMatchObject({ ok: false, stale: true });
+    expect(out.message).toContain("Generate again");
+    expect(h.autosave!.value).toBe(before);
+
+    h.saveNow.mockResolvedValueOnce({ status: "failed", state: "saved", message: "Could not save." });
+    expect(await keep("Another")).toEqual({ ok: false, message: "Could not save." });
+  });
+
+  it("only a Keep save carries copyApply (the body is the post, its Copywriting version and every target); a normal autosave does not", async () => {
+    open();
+    const { save } = h.autosave!;
+    await save("i1", 1, { doc: h.autosave!.value, name: "Spring" });
+    await save("i1", 2, { doc: h.autosave!.value, name: "Spring" }, { copyApply: apply("New title") } as never);
+    const bodies = h.saveInstance.mock.calls.map((c) => c[1]);
+    expect(bodies[0]).not.toHaveProperty("copyApply");
+    expect(bodies[1].copyApply).toEqual({ postId: "p1", copywritingVersion: "v1", targets: [{ slide: 1, nodeId: "t1", fromText: "Hello", toText: "New title" }] });
   });
 });
 

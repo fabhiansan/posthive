@@ -1,6 +1,7 @@
 // Canvas client helpers: editor fonts, image assets (upload and private download), and saved designs.
 
 import type { CanvasDocument, CanvasNode, OverrideEntry as EngineOverrideEntry } from "posthive-canvas"; // types only: Konva must stay out of server rendering
+import type { CopyApply } from "./generateDesign";
 import { CANVAS_FONTS, googleFontQuery, type CanvasFont } from "posthive-canvas/fonts"; // the data-only entry point: no Konva on the server
 
 // Paints and blend modes are the engine's own types (apps/canvas/src/document.ts), so the two can never drift. A node's `fills`,
@@ -837,7 +838,7 @@ export async function getInstance(id: string): Promise<{ instance: InstanceDetai
  * Saves the COMPLETE set of changes (not a patch): a field left out goes back to the revision's value, and [] resets
  * everything. Answers with the new version, or 409 when `version` is no longer the stored one.
  */
-export const saveInstance = (id: string, body: { version: number; overrides: InstanceOverrides; name?: string; backgroundApply?: { slide: number; nodeId: string } }) =>
+export const saveInstance = (id: string, body: { version: number; overrides: InstanceOverrides; name?: string; backgroundApply?: { slide: number; nodeId: string }; copyApply?: CopyApply }) =>
   apiFetch<{ version: number }>(instancePath(id), { method: "PUT", body: JSON.stringify(body) });
 /**
  * Removes one of my designs. One that was never submitted is deleted for good; one that has been submitted is ARCHIVED

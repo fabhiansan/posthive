@@ -32,6 +32,10 @@ import { aiTargetCheck, buildAiCapture, replaceRange, type AiApplyResult, type A
 import { marketingFromSnapshot, snapshotFromJob, subscribeBasicInfo, type BasicInfoSnapshot } from "@/lib/basicInfoContext";
 import { findEligibleMarketingBackground, withBackgroundOverride } from "@/lib/aiBackground";
 import { packExport, type ExportChoice } from "@/lib/exportFiles";
+import { pagesOf, type DesignShape } from "@/lib/copyMapping";
+import { copyEntry, generateProblem, isStaleError, type CopyApply } from "@/lib/generateDesign";
+import { GenerateDesignPanel } from "./GenerateDesignPanel";
+import { useGenerateDesign } from "./useGenerateDesign";
 import type { CanvasEngine, LoadedImages } from "./useCanvasBootstrap";
 import { download, isTyping, slugOf } from "./CanvasEditor";
 import { packSubmission, reviewPlatforms, submissionRender, submitContent, type SubmissionArtifact } from "@/lib/submissions";
@@ -59,7 +63,7 @@ const ZOOM_STEP = 1.25;
 /** What the person has changed, as the stored deck. Read only: every edit makes a new deck (or returns this one). */
 type Deck = InstanceOverrides;
 /** What a "Use as background" save adds to the request (the server re-checks the target against the pinned revision). */
-type SaveMeta = { backgroundApply?: { slide: number; nodeId: string } };
+type SaveMeta = { backgroundApply?: { slide: number; nodeId: string }; /** What "Keep" of Generate Design adds: the server makes the text change itself. */ copyApply?: CopyApply };
 
 /**
  * The editor for a Marketing design: a published revision plus a deck of changes. A Single Image has one slide; a
@@ -105,6 +109,8 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   const [leaving, setLeaving] = useState<((leave: boolean) => void) | null>(null);
   // "Use as background" holds the editor still until its save settles (Â§7.2). The ref is the lock (set before anything async); the state redraws.
   const applyingRef = useRef(false);
+  /** The error the server gave the last Generate Design save (its code tells whether the variants are out of date). */
+  const copyRefusal = useRef<unknown>(null);
   const [applying, setApplying] = useState(false);
   const stage = useRef<CanvasStageHandle>(null);
   const rasterizer = useRef<RasterHandle>(null);
@@ -205,8 +211,15 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
     name,
     // The WHOLE deck, every time (not a patch): what the server stores is exactly this, and a field left out is back to the revision's value.
     // `backgroundApply` rides only on the one save that "Use as background" asks for; every other save omits it.
-    save: (id, version, snapshot, meta) =>
-      saveInstance(id, { version, overrides: snapshot.doc, name: snapshot.name, ...(meta?.backgroundApply && { backgroundApply: meta.backgroundApply }) }),
+    save: async (id, version, snapshot, meta) => {
+      try {
+        return await saveInstance(id, { version, overrides: snapshot.doc, name: snapshot.name, ...(meta?.backgroundApply && { backgroundApply: meta.backgroundApply }), ...(meta?.copyApply && { copyApply: meta.copyApply }) });
+      } catch (err) {
+        // The autosave turns a refusal into a message; Generate Design also needs the API's code to know the candidates are out of date.
+        if (meta?.copyApply) copyRefusal.current = err;
+        throw err;
+      }
+    },
     fetchLatest: async (id) => {
       const { instance: latest } = await getInstance(id);
       return { version: latest.version, doc: latest.overrides, name: latest.name };
@@ -309,7 +322,8 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
    */
   const onPatch = (patch: NodePatch, key: string) => {
     if (!selectedId) return;
-    const { permission: _permission, ...allowed } = patch;
+    // The design team's metadata (access, Marketing variable, character limit) is never Marketing's to set; the server refuses it too.
+    const { permission: _permission, marketingBinding: _binding, maxChars: _max, ...allowed } = patch;
     if (Object.keys(allowed).length === 0) return;
     patchLayer(selectedId, allowed, key);
   };
@@ -430,6 +444,94 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
       setApplying(false);
     }
   };
+
+  /**
+   * Generate Design, Keep: the same lock, flush, one keyless history step and save as applyBackground. The step sets ONLY the text of the
+   * bound layers (exact values, an empty one included); the save carries `copyApply`, and the server re-checks the post's current
+   * Copywriting, the template's layers and every layer's text before it writes. A save that did not happen puts the exact pre-apply History back.
+   */
+  const applyCopy = async ({ deck: expected, apply, variant }: { deck: unknown; apply: CopyApply; variant: number }): Promise<{ ok: true } | { ok: false; message: string; stale?: boolean }> => {
+    if (applyingRef.current) return { ok: false, message: "A change is being saved. Try again in a moment." };
+    if (uploading) return { ok: false, message: "An image is still uploading. Try again in a moment." };
+    applyingRef.current = true;
+    setApplying(true);
+    try {
+      const before = historyRef.current;
+      copyRefusal.current = null;
+      if (before.present !== expected) return { ok: false, message: "The design changed after these candidates were made. Generate again." };
+      let flushed = false;
+      try {
+        flushed = await autosave.flush();
+      } catch {
+        flushed = false;
+      }
+      if (!flushed) return { ok: false, message: "Your pending changes couldn't be saved, so the text wasn't applied. Check the save message and try again." };
+
+      let fields = before.present.fields;
+      for (const t of apply.targets) {
+        const page = slideBasesOf[t.slide - 1] ?? slideBasesOf[0];
+        if (!page || !fields[t.slide - 1]) return { ok: false, message: "A slide of this design could not be found. Generate again." };
+        const list = fields[t.slide - 1];
+        const next = setOverride(page.document, page.manifest, list, copyEntry(list.find((o) => o.nodeId === t.nodeId), t.nodeId, t.toText));
+        fields = fields.map((f, i) => (i === t.slide - 1 ? next : f));
+      }
+      const nextDeck: Deck = { ...before.present, fields };
+      if (sameDeck(nextDeck, before.present)) return { ok: true }; // the layers already show this text
+      const next = commit(before, nextDeck, null);
+      historyRef.current = next;
+      setHistory(next);
+
+      const outcome = await autosave.saveNow(nextDeck, live.current.name, { copyApply: apply });
+      if (outcome.status === "saved") {
+        toast.success(`Variant ${variant} was applied to the design.`);
+        return { ok: true };
+      }
+      if (outcome.status === "failed") {
+        historyRef.current = before;
+        setHistory(before);
+        const refusal = copyRefusal.current;
+        return isStaleError(refusal) ? { ok: false, message: generateProblem(refusal, outcome.message), stale: true } : { ok: false, message: outcome.message };
+      }
+      // unknown: the server may hold it, so nothing is rolled back or claimed; the autosave keeps trying.
+      return { ok: false, message: "The text was applied here but couldn't be confirmed. Check your connection, then reload the latest version." };
+    } finally {
+      applyingRef.current = false;
+      setApplying(false);
+    }
+  };
+
+  // What Generate Design checks the saved Copywriting against: the template's pages and how this design's slides map onto them.
+  const copyDesign = useMemo<DesignShape>(
+    () => ({ format: deck.format, slides: deck.slides, baseSlideIds: deck.baseSlideIds, ...pagesOf(instance, deck.slides) }),
+    [instance, deck],
+  );
+  const generateDesign = useGenerateDesign({
+    instanceId: instance.id,
+    postId,
+    design: copyDesign,
+    activeSlide: at + 1,
+    currentDeck: () => historyRef.current.present,
+    prepare: async () => {
+      if (applyingRef.current) return { ok: false, message: "A change is being saved. Try again in a moment." };
+      let flushed = false;
+      try {
+        flushed = await autosave.flush();
+      } catch {
+        flushed = false;
+      }
+      if (!flushed) return { ok: false, message: "Your pending changes couldn't be saved, so no text was generated. Check the save message and try again." };
+      return { ok: true, version: autosave.currentVersion() ?? instance.version, deck: historyRef.current.present };
+    },
+    textOf: (slide, nodeId) => {
+      const n = nodeById(slideDocs[slide - 1] ?? effective, nodeId);
+      return n?.type === "text" ? n.text : undefined;
+    },
+    basicInfo: () => {
+      const { instanceId: _i, postId: _p, ...rest } = postWords();
+      return Object.keys(rest).length > 0 ? rest : undefined;
+    },
+    applyCopy,
+  });
 
   const aiBridge: AiEditorBridge = {
     capture: () => {
@@ -805,6 +907,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
         onBeforeLeave={beforeLeave}
         propertiesSignal={textSignal}
         aiGenerate={aiBridge}
+        assistant={<GenerateDesignPanel state={generateDesign} />}
         panel={panel}
         onPanelChange={setPanel}
         openRightPanelSignal={openRightPanelSignal}

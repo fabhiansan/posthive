@@ -70,6 +70,23 @@ describe("toTaskDetail", () => {
     expect(d.assets).toEqual({ link: null, text: "javascript:alert(1)" });
   });
 
+  it("Path B: structured copywriting is read safely, a post with none (or a damaged one) is one empty slide, and the legacy link is untouched", () => {
+    const slides = [{ headline: "H", body: "B", description: "D" }, { headline: "", body: "", description: "" }];
+    const withCopy = (copywriting: unknown, format: unknown = "carousel") => row({ postJob: { ...row().postJob, content: JSON.stringify({ designCopy: "ask Rina on Slack", format, copywriting }) } });
+    expect(toTaskDetail(withCopy({ version: 1, slides })).copywritingSlides).toEqual(slides);
+    expect(toTaskDetail(withCopy({ version: 1, slides: [] })).copywritingSlides).toEqual([{ headline: "", body: "", description: "" }]);
+    expect(toTaskDetail(row()).copywritingSlides).toEqual([{ headline: "", body: "", description: "" }]);
+    expect(toTaskDetail(withCopy({ version: 1, slides })).copywriting).toEqual({ link: null, text: "ask Rina on Slack" });
+  });
+
+  it("Path B: a single post shows only Slide 1 (the other saved slides are inactive); a post with no valid format never shows more than Slide 1", () => {
+    const slides = [{ headline: "H1", body: "", description: "" }, { headline: "H2", body: "", description: "" }, { headline: "H3", body: "", description: "" }];
+    const withFormat = (format: unknown) => row({ postJob: { ...row().postJob, content: JSON.stringify({ format, copywriting: { version: 1, slides } }) } });
+    expect(toTaskDetail(withFormat("single")).copywritingSlides).toEqual([slides[0]]);
+    expect(toTaskDetail(withFormat("carousel")).copywritingSlides).toEqual(slides);
+    for (const bad of [undefined, null, "", "video"]) expect(toTaskDetail(withFormat(bad)).copywritingSlides).toEqual([slides[0]]);
+  });
+
   it("the history is the send, the last saved draft while the task is open, and the answer", () => {
     expect(toTaskDetail(row()).history.map((e) => e.kind)).toEqual(["sent"]);
     expect(toTaskDetail(row({ figmaUrl: "https://www.figma.com/design/a/b" })).history.map((e) => e.kind)).toEqual(["sent", "draft"]);

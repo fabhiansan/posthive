@@ -1,15 +1,17 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ImagePlusIcon, MousePointerClickIcon, PlusIcon, RotateCcwIcon, Trash2Icon, XIcon } from "lucide-react";
 import type { BlendMode, CanvasDocument, CanvasNode, Limits, NodePatch, Permission, TextNode } from "posthive-canvas";
 import { fontWeights } from "posthive-canvas/fonts";
 import { Spinner } from "@/components/Spinner";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { BINDING_LABELS, MARKETING_BINDINGS, type MarketingBinding } from "@/lib/copywriting";
 import { ColorField, NumberField } from "./InspectorFields";
 import { PaintsSection } from "./PaintsSection";
 
@@ -59,6 +61,42 @@ interface InspectorProps {
    * highlighted. A blur does not report: the person is on their way to the AI tab, and the highlight is what they mean.
    */
   onTextSelection?(range: { layerId: string; start: number; end: number; text: string } | null): void;
+}
+
+/** The designer's character limit for a bound layer: blank = none. Typing is kept as typed; only a whole number from 1 to `max` is sent, anything else is ignored. */
+function MaxCharsField({ value, max, onChange, onSeal }: { value: number | null; max: number; onChange(next: number | null): void; onSeal(): void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const hintId = useId();
+  const raw = (draft ?? "").trim();
+  const invalid = draft !== null && raw !== "" && !(/^\d{1,6}$/.test(raw) && Number(raw) >= 1 && Number(raw) <= max);
+  return (
+    <div className="flex flex-col gap-1">
+      <Label>Max characters</Label>
+      <Input
+        inputMode="numeric"
+        aria-label="Max characters"
+        placeholder="No limit"
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? hintId : undefined}
+        value={draft ?? (value === null ? "" : String(value))}
+        onChange={(e) => {
+          const next = e.target.value.trim();
+          setDraft(e.target.value);
+          if (next === "") onChange(null);
+          else if (/^\d{1,6}$/.test(next) && Number(next) >= 1 && Number(next) <= max) onChange(Number(next));
+        }}
+        onBlur={() => {
+          setDraft(null); // an invalid draft falls back to the saved value
+          onSeal();
+        }}
+      />
+      {invalid && (
+        <p id={hintId} role="alert" className="type-body-r-xs text-red-600">
+          Whole number from 1 to {max}
+        </p>
+      )}
+    </div>
+  );
 }
 
 const blendLabel = (mode: string) => mode.charAt(0).toUpperCase() + mode.slice(1).replace(/-/g, " ");
@@ -210,6 +248,37 @@ export function Inspector({
           ) : (
             <p className="type-body-r-xs text-muted">Shapes are always protected: Marketing cannot change them.</p>
           )}
+        </section>
+      )}
+
+      {/* The design team's metadata for Generate Design (Marketing never sees or changes it). */}
+      {text && showPermission && (
+        <section className="flex flex-col gap-2">
+          <h3 className="section-label">Generate Design</h3>
+          <div className="flex flex-col gap-1">
+            <Label>Marketing variable</Label>
+            <NativeSelect
+              size="sm"
+              aria-label="Marketing variable"
+              value={text.marketingBinding ?? ""}
+              onChange={(e) => {
+                const value = e.target.value as MarketingBinding | "";
+                // A bound layer must be one Marketing can edit, so choosing a variable also sets the access, in the SAME patch (one undo step).
+                // Clearing the variable changes nothing else: the access stays as the designer left it.
+                onPatch(value ? { marketingBinding: value, permission: "text" } : { marketingBinding: undefined }, key("marketingBinding"));
+                onSeal();
+              }}
+            >
+              <NativeSelectOption value="">None</NativeSelectOption>
+              {MARKETING_BINDINGS.map((b) => (
+                <NativeSelectOption key={b} value={b}>{BINDING_LABELS[b]}</NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </div>
+          <MaxCharsField key={n.id} value={text.maxChars ?? null} max={limits.text.length} onChange={(v) => onPatch({ maxChars: v ?? undefined }, key("maxChars"))} onSeal={onSeal} />
+          <p className="type-body-r-xs text-muted">
+            A layer with a Marketing variable is filled from the post&apos;s Copywriting, so choosing one sets this layer&apos;s Marketing access to Text. The limit is optional: with none, its text is never shortened.
+          </p>
         </section>
       )}
 

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Prisma } from "@prisma/client";
-import { getUser, getWorkspaceId, getWorkspaceRole } from "../lib/auth/withAuth.js";
+import { getUser, getWorkspaceAccess, getWorkspaceId, getWorkspaceRole } from "../lib/auth/withAuth.js";
+import { resolveCopyApply } from "../lib/canvasCopyApply.js";
 // `withAuth` here is the gated one: the same authentication, plus the Canvas auth gate's outcome recording (lib/canvasAuthGate.ts).
 import { canvasWithAuth as withAuth, registerCanvasAuthGate, type CanvasAuthGate } from "../lib/canvasAuthGate.js";
 import { prisma } from "../lib/prisma.js";
@@ -1240,7 +1241,8 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
 
     const parsed = saveInstanceBody.safeParse(req.body);
     if (!parsed.success) return reply.status(400).send(invalidBody(parsed.error));
-    const { version, name, backgroundApply } = parsed.data;
+    const { version, name, backgroundApply, copyApply } = parsed.data;
+    if (copyApply && backgroundApply) return reply.status(422).send({ error: "A save cannot apply Copywriting and a background together.", code: "COPY_APPLY_INVALID" });
     // Older clients (and the single-image tests) send the flat v1 list; the route stores the v2 one-slide deck.
     const overrides: InstanceOverrides = Array.isArray(parsed.data.overrides)
       ? { schemaVersion: 2, format: "single", slides: 1, fields: [parsed.data.overrides] }
@@ -1295,44 +1297,70 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     // The background target must be eligible in the pinned base before the version check: an ineligible apply writes nothing.
     if (background && !background.ok) return reply.status(400).send({ error: background.error, code: background.code, slide: background.slide });
     // A deck saved before slide ids existed gets them once, derived; the client's own ids are kept when it sent them.
-    const confirmed: InstanceOverrides = checked.overrides.slideIds ? checked.overrides : { ...checked.overrides, slideIds: deriveSlideIds(checked.overrides, clone?.slideIds) };
+    let confirmed: InstanceOverrides = checked.overrides.slideIds ? checked.overrides : { ...checked.overrides, slideIds: deriveSlideIds(checked.overrides, clone?.slideIds) };
 
     if (row.version !== version) return reply.status(409).send({ error: "This design was changed somewhere else.", code: "VERSION_CONFLICT" });
-    // Only against the current version does the stored deck mean anything: the "only the image changes" delta is checked now.
-    if (background?.ok) {
-      const delta = validateBackgroundDelta(background.target, storedDeck, checked.overrides);
-      if (!delta.ok) return reply.status(400).send({ error: delta.error, code: delta.code, slide: delta.slide });
-    }
-    // Nothing to write: the same deck (already normalized and checked when it was stored) under the same name. R3: no version bump.
-    if (sameInstanceOverrides(confirmed, storedDeck) && (name === undefined || name === row.name)) return reply.send({ version });
+    // Generate Design: the server makes the change itself, from the stored deck and the post's CURRENT saved Copywriting (the body's
+    // overrides are only checked to be the stored ones, or the same result). Nothing is written unless every target checks out.
+    // The rest is one function so a copyApply runs it in ONE transaction: the post's row lock (taken by resolveCopyApply, first), the
+    // fresh read of its Copywriting, every check and the design write. A plain save runs it without a transaction, as before.
+    const access = copyApply ? await getWorkspaceAccess(userId, workspaceId) : null;
+    const finish = async (db: Prisma.TransactionClient): Promise<{ status: number; body: unknown }> => {
+      if (copyApply && access) {
+        let applied;
+        try {
+          applied = await resolveCopyApply(db, { who: { workspaceId, userId, ...access }, instanceId: id, row, stored: storedDeck, apply: copyApply });
+        } catch (err) {
+          if (err instanceof RevisionUnreadable) throw new Error(`The revision behind design ${id} cannot be read: ${err.message}`);
+          throw err;
+        }
+        // Every copyApply refusal is a 422 with its own safe code: the editor's autosave reads 409 as a version conflict, 404 as a deleted
+        // design and 403 as lost access, and would stop saving. Only VERSION_CONFLICT (above and below) is a 409.
+        if (!applied.ok) return { status: 422, body: applied.refusal.body };
+        const built: InstanceOverrides = applied.overrides.slideIds ? applied.overrides : { ...applied.overrides, slideIds: deriveSlideIds(applied.overrides, clone?.slideIds) };
+        if (!sameInstanceOverrides(confirmed, storedDeck) && !sameInstanceOverrides(confirmed, built)) {
+          return { status: 422, body: { error: "Save your other changes before applying the Copywriting.", code: "COPY_APPLY_INVALID" } };
+        }
+        confirmed = built;
+      }
+      // Only against the current version does the stored deck mean anything: the "only the image changes" delta is checked now.
+      if (background?.ok) {
+        const delta = validateBackgroundDelta(background.target, storedDeck, checked.overrides);
+        if (!delta.ok) return { status: 400, body: { error: delta.error, code: delta.code, slide: delta.slide } };
+      }
+      // Nothing to write: the same deck (already normalized and checked when it was stored) under the same name. R3: no version bump.
+      if (sameInstanceOverrides(confirmed, storedDeck) && (name === undefined || name === row.name)) return { status: 200, body: { version } };
 
-    // Images: each one must be an asset of this workspace, like a designer's. Every image in the deck is asked about, not only
-    // the new ones: one query, and an image that was valid when it was stored is still valid. A layer the person added and a
-    // whole-layer override are checked here too, since both name their image the same way.
-    const assetIds = [...new Set([...overrideAssetIds(confirmed.fields), ...(confirmed.added ?? []).flat().flatMap((n) => (n.type === "image" ? [n.assetId] : []))])];
-    if (assetIds.length > 0 && (await prisma.designAsset.count({ where: { id: { in: assetIds }, workspaceId } })) !== assetIds.length) {
-      return reply.status(400).send({ error: "An image in this design is not available in this workspace.", code: "UNKNOWN_ASSET" });
-    }
+      // Images: each one must be an asset of this workspace, like a designer's. Every image in the deck is asked about, not only
+      // the new ones: one query, and an image that was valid when it was stored is still valid. A layer the person added and a
+      // whole-layer override are checked here too, since both name their image the same way.
+      const assetIds = [...new Set([...overrideAssetIds(confirmed.fields), ...(confirmed.added ?? []).flat().flatMap((n) => (n.type === "image" ? [n.assetId] : []))])];
+      if (assetIds.length > 0 && (await db.designAsset.count({ where: { id: { in: assetIds }, workspaceId } })) !== assetIds.length) {
+        return { status: 400, body: { error: "An image in this design is not available in this workspace.", code: "UNKNOWN_ASSET" } };
+      }
 
-    // Only overrides, the name and the version are ever written; the pinned revision, the kind, the owner and the dates never are.
-    const { count } = await prisma.design.updateMany({
-      where: { ...YOURS(id, workspaceId, userId), version, archivedAt: null }, // archived between the read and here: no row, not an edit
-      // A single image keeps the old flat JSON, unless it carries a layer of the person's own (the flat shape cannot hold one).
-      data: {
-        overrides: (confirmed.format === "single" && confirmed.slides === 1 && !hasAdded(confirmed)
-          ? { schemaVersion: 1, fields: confirmed.fields[0] }
-          : overridesJson(confirmed)) as unknown as Prisma.InputJsonObject,
-        ...(name === undefined ? {} : { name }),
-        version: { increment: 1 },
-      },
-    });
-    if (count === 0) {
-      const exists = await prisma.design.findFirst({ where: YOURS(id, workspaceId, userId), select: { archivedAt: true } });
-      if (!exists) return notFound(reply);
-      if (exists.archivedAt) return reply.status(ARCHIVED.status).send(ARCHIVED.body);
-      return reply.status(409).send({ error: "This design was changed somewhere else.", code: "VERSION_CONFLICT" });
-    }
-    return reply.send({ version: version + 1 });
+      // Only overrides, the name and the version are ever written; the pinned revision, the kind, the owner and the dates never are.
+      const { count } = await db.design.updateMany({
+        where: { ...YOURS(id, workspaceId, userId), version, archivedAt: null }, // archived between the read and here: no row, not an edit
+        // A single image keeps the old flat JSON, unless it carries a layer of the person's own (the flat shape cannot hold one).
+        data: {
+          overrides: (confirmed.format === "single" && confirmed.slides === 1 && !hasAdded(confirmed)
+            ? { schemaVersion: 1, fields: confirmed.fields[0] }
+            : overridesJson(confirmed)) as unknown as Prisma.InputJsonObject,
+          ...(name === undefined ? {} : { name }),
+          version: { increment: 1 },
+        },
+      });
+      if (count === 0) {
+        const exists = await db.design.findFirst({ where: YOURS(id, workspaceId, userId), select: { archivedAt: true } });
+        if (!exists) return { status: 404, body: { error: "Design not found" } };
+        if (exists.archivedAt) return ARCHIVED;
+        return { status: 409, body: { error: "This design was changed somewhere else.", code: "VERSION_CONFLICT" } };
+      }
+      return { status: 200, body: { version: version + 1 } };
+    };
+    const done = copyApply ? await prisma.$transaction((tx) => finish(tx)) : await finish(prisma);
+    return reply.status(done.status).send(done.body);
   });
 
   // Deleting one of my designs. A design that was NEVER submitted is deleted for good. One that has at least one submission,

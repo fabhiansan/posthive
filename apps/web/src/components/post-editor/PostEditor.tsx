@@ -18,6 +18,8 @@ import { isPastQuarter } from "@/lib/quarter";
 import { ActionBar } from "./ActionBar";
 import { BasicInfoCard } from "./BasicInfoCard";
 import { CanvasSubmitter } from "@/components/canvas/CanvasSubmitter";
+import { CopywritingCard } from "./CopywritingCard";
+import { SupportingAssetsCard } from "./SupportingAssetsCard";
 import { DesignPathCard } from "./DesignPathCard";
 import { EditorMarksProvider } from "./editorMarks";
 import { DesignRequestForm } from "./DesignRequestForm";
@@ -108,6 +110,11 @@ export function PostEditor({ jobId = null, startedNew = false, revision = false 
                 {feedback && <GeneralNoteCard note={feedback.generalNote} />}
 
                 <BasicInfoCard form={form} set={set} stored={stored} post={post} accounts={accounts} canConnect={canConnect} locked={locked} approvalFlow={editor.approvalFlow} suggestions={feedback?.suggestions} />
+
+                <CopywritingCard copywriting={form.copywriting} format={form.format} locked={locked} onChange={(copywriting) => set({ copywriting })} />
+
+                <SupportingAssetsCard value={form.assetNotes} was={stored.assetNotes ?? ""} onChange={(assetNotes) => set({ assetNotes })} locked={locked} />
+
 
                 {!editor.revision && <DesignPathCard
                   picked={pickedPath}

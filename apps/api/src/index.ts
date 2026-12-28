@@ -74,6 +74,7 @@ import { trackRoutes } from "./routes/track.js";
 import { feedbackRoutes } from "./routes/feedback.js";
 import { aiRoutes } from "./routes/ai.js";
 import { aiImageRoutes } from "./routes/aiImage.js";
+import { aiDesignRoutes } from "./routes/aiDesign.js";
 import { accountGroupRoutes } from "./routes/accountGroups.js";
 import { planQuarterRoutes } from "./routes/planQuarter.js";
 import { onePostRoutes } from "./routes/onePost.js";
@@ -247,6 +248,7 @@ async function main() {
   await app.register(onePostRoutes, { storage });
   await app.register(canvasRoutes, { storage });
   await app.register(aiImageRoutes, { storage });
+  await app.register(aiDesignRoutes);
 
   app.get("/health", async () => ({ ok: true, build: process.env.GIT_SHA ?? null, paintWrite: paintWriteEnabled(), deckWrite: deckWriteEnabled(), ...linkedinHealth() }));
 

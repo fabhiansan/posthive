@@ -1091,6 +1091,26 @@ describe("saveNow: save exactly this snapshot, now, and learn what became of it"
   });
 
   it.each([
+    ["COPYWRITING_CHANGED", "The post's Copywriting changed. Generate again."],
+    ["COPY_APPLY_INVALID", "Those texts do not fit this design."],
+  ])("a 422 %s refusal of Keep is rejected with the server's words: no conflict, no halt, and the next save goes through", async (code, words) => {
+    const { a, save, requests } = setup();
+    const out = a.saveNow(doc(1), "A", { copyApply: { postId: "p1" } });
+    requests[0].fail(http(422, words, code));
+    await expect(out).resolves.toEqual({ status: "failed", state: "rejected", message: words });
+    expect(a.conflict).toBeNull();
+    expect(a.info.state).not.toMatch(/conflict|deleted|forbidden|archived|session/);
+    expect(a.info.message).not.toMatch(/changed somewhere else|deleted|managed by/);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(save).toHaveBeenCalledTimes(1); // nothing retries a refusal
+    const again = a.saveNow(doc(2), "A");
+    expect(save).toHaveBeenCalledTimes(2); // not halted: the person can fix it and save again
+    expect(save).toHaveBeenLastCalledWith(1, { doc: doc(2), name: "A" }, undefined); // same version: the refused Keep changed nothing
+    requests[1].ok(2);
+    await expect(again).resolves.toEqual({ status: "saved", version: 2 });
+  });
+
+  it.each([
     [403, "forbidden"],
     [404, "deleted"],
     [401, "session"],

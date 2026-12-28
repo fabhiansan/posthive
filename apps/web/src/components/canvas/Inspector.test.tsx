@@ -76,3 +76,52 @@ describe("Inspector Text box: reporting the highlight", () => {
     expect(onTextSelection).not.toHaveBeenCalled();
   });
 });
+
+describe("Inspector Generate Design metadata (the design team's)", () => {
+  it("choosing a Marketing variable sets Text access in the SAME patch, as one step", () => {
+    const { onPatch } = setup();
+    fireEvent.change(screen.getByLabelText("Marketing variable"), { target: { value: "field_headline" } });
+    expect(onPatch).toHaveBeenCalledTimes(1);
+    expect(onPatch).toHaveBeenCalledWith({ marketingBinding: "field_headline", permission: "text" }, "t1:marketingBinding");
+  });
+
+  it("clearing the variable clears only the binding: the access is not touched", () => {
+    const bound = { ...node, marketingBinding: "field_body" as const, permission: "text" as const };
+    const view = render(<Inspector {...{ doc, selected: bound, onPatch: vi.fn(), onSeal: vi.fn(), focusTextSignal: 0, fonts: ["Inter"], limits: LIMITS, textRoom: 5000 }} />);
+    expect((screen.getByLabelText("Marketing variable") as HTMLSelectElement).value).toBe("field_body");
+    view.unmount();
+    const onPatch = vi.fn();
+    render(<Inspector {...{ doc, selected: bound, onPatch, onSeal: vi.fn(), focusTextSignal: 0, fonts: ["Inter"], limits: LIMITS, textRoom: 5000 }} />);
+    fireEvent.change(screen.getByLabelText("Marketing variable"), { target: { value: "" } });
+    expect(onPatch).toHaveBeenCalledWith({ marketingBinding: undefined }, "t1:marketingBinding");
+  });
+
+  it("Max characters takes a whole number from 1 to 5000, and blank means no limit", () => {
+    const { onPatch } = setup();
+    const field = screen.getByLabelText("Max characters");
+    fireEvent.change(field, { target: { value: "120" } });
+    expect(onPatch).toHaveBeenLastCalledWith({ maxChars: 120 }, "t1:maxChars");
+    onPatch.mockClear();
+    for (const bad of ["0", "5001", "12.5", "-3", "abc"]) fireEvent.change(field, { target: { value: bad } });
+    expect(onPatch).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: "" } });
+    expect(onPatch).toHaveBeenLastCalledWith({ maxChars: undefined }, "t1:maxChars");
+  });
+
+  it("an invalid Max characters draft is marked invalid with the allowed range, and clears when it is valid again", () => {
+    setup();
+    const field = screen.getByLabelText("Max characters");
+    fireEvent.change(field, { target: { value: "5001" } });
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("Whole number from 1 to 5000")).toBeTruthy();
+    fireEvent.change(field, { target: { value: "50" } });
+    expect(field.getAttribute("aria-invalid")).toBeNull();
+    expect(screen.queryByText(/Whole number from 1/)).toBeNull();
+  });
+
+  it("is not offered to Marketing (showPermission off)", () => {
+    render(<Inspector {...{ doc, selected: node, onPatch: vi.fn(), onSeal: vi.fn(), focusTextSignal: 0, fonts: ["Inter"], limits: LIMITS, textRoom: 5000, showPermission: false }} />);
+    expect(screen.queryByLabelText("Marketing variable")).toBeNull();
+    expect(screen.queryByLabelText("Max characters")).toBeNull();
+  });
+});

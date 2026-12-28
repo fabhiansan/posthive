@@ -50,6 +50,7 @@ describe("getAiConfig", () => {
     expect(featureModelKey("caption")).toBe("AI_MODEL_CAPTION");
     expect(featureModelKey("plan_quarter")).toBe("AI_MODEL_PLAN_QUARTER");
     expect(featureModelKey("one_post")).toBe("AI_MODEL_ONE_POST");
+    expect(featureModelKey("generate_design")).toBe("AI_MODEL_GENERATE_DESIGN");
     expect(getAiConfig({ ...READY, AI_MODEL_PLAN_QUARTER: "plan-model" }, "plan_quarter")).toMatchObject({ config: { model: "plan-model" } });
     expect(getAiConfig({ ...READY, AI_MODEL_ONE_POST: "one-post-model" }, "one_post")).toMatchObject({ config: { model: "one-post-model" } });
   });

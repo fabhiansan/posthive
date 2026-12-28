@@ -73,6 +73,8 @@ export interface TaskDetail extends TaskItem {
   approvalStatus: string | null;
   accounts: { platform: string; displayName: string }[];
   copywriting: TaskLink;
+  /** The structured Copywriting, one entry per slide (absent from an older API: then only the legacy `copywriting` link is shown). */
+  copywritingSlides?: { headline: string; body: string; description: string }[];
   assets: TaskLink;
   figmaUrl: string | null;
   designerNote: string | null;
