@@ -8,6 +8,7 @@ import { Wordmark } from "../../components/Wordmark";
 import { DateTimePicker } from "../../components/DateTimePicker";
 import { fromWibInput, toWibInput, wibDateKey } from "../../lib/datetime";
 import { cn } from "../../lib/cn";
+import { MONTHLY_PRICE_UNIT, PAID_PLANS, formatUsd, pricingBenefits } from "../../lib/pricing-plans";
 import { CONNECT, PLATFORM_META, VISIBLE_PLATFORMS, type PlatformId } from "../../lib/platform-connect";
 import { LinkedInConnectDialog, oauthErrorText } from "../../components/accounts/ConnectDialogs";
 import { LinkedInPagesDialog, useLinkedInPick } from "../../components/accounts/LinkedInPagesDialog";
@@ -20,76 +21,6 @@ interface Account {
   displayName: string;
   avatarUrl?: string | null;
 }
-
-// ── Plans ──────────────────────────────────────────────────────────────────────
-const PLANS = [
-  {
-    id: "creator",
-    name: "Creator",
-    priceInr: "₹550",
-    priceUsd: "$9",
-    period: "/mo",
-    maxAccounts: 5,
-    maxPosts: "400 posts/mo",
-    trialAccounts: 3,
-    trialPosts: 30,
-    features: [
-      "5 connected accounts",
-      "400 posts / month",
-      "All platforms",
-      "Bulk CSV scheduling",
-      "Post templates",
-      "Calendar & drag-reschedule",
-      "First comment automation",
-      "Reels & Stories",
-      "Per-platform overrides",
-      "API access",
-    ],
-  },
-  {
-    id: "pro",
-    name: "Pro",
-    priceInr: "₹1,700",
-    priceUsd: "$29",
-    period: "/mo",
-    maxAccounts: 15,
-    maxPosts: "Unlimited",
-    popular: true,
-    features: [
-      "15 connected accounts",
-      "Unlimited posts",
-      "All platforms",
-      "Bulk CSV scheduling",
-      "Post templates",
-      "Calendar & drag-reschedule",
-      "First comment automation",
-      "Reels & Stories",
-      "Per-platform overrides",
-      "API access & MCP",
-    ],
-  },
-  {
-    id: "team",
-    name: "Team",
-    priceInr: "₹2,600",
-    priceUsd: "$49",
-    period: "/mo",
-    maxAccounts: 50,
-    maxPosts: "Unlimited",
-    features: [
-      "50 connected accounts",
-      "Unlimited posts",
-      "All platforms",
-      "Bulk CSV scheduling",
-      "Post templates",
-      "Calendar & drag-reschedule",
-      "First comment automation",
-      "Reels & Stories",
-      "Per-platform overrides",
-      "Priority support",
-    ],
-  },
-];
 
 /** What onboarding offers to connect: every OAuth platform of VISIBLE_PLATFORMS (one list decides here and in Settings). */
 const CONNECT_SUB: Record<string, string> = { instagram: "Business or Creator account" };
@@ -171,7 +102,6 @@ function OnboardingContent() {
   const stepParam = parseInt(searchParams.get("step") ?? "1");
   const step = Math.min(Math.max(stepParam, 1), billingEnabled ? 4 : 3);
 
-  const [isIndia, setIsIndia] = useState(true);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(true);
 
@@ -186,11 +116,6 @@ function OnboardingContent() {
   // Several LinkedIn Pages: the API sends the person back here to choose which ones to connect
   const { linkedinPick, closeLinkedInPick } = useLinkedInPick("/onboarding?step=2");
   const [linkedinDialog, setLinkedinDialog] = useState(false);
-
-  useEffect(() => {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    setIsIndia(tz === "Asia/Kolkata");
-  }, []);
 
   useEffect(() => {
     if (step === 4 && billingEnabled) {
@@ -251,8 +176,6 @@ function OnboardingContent() {
       setScheduling(false);
     }
   }
-
-  const planPrice = (p: (typeof PLANS)[number]) => (isIndia ? p.priceInr : p.priceUsd);
 
   return (
     <div className="min-h-screen flex flex-col items-center px-4 py-12 bg-bg">
@@ -583,7 +506,7 @@ function OnboardingContent() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-            {PLANS.map((plan) => (
+            {PAID_PLANS.map((plan) => (
               <div
                 key={plan.id}
                 className={cn("card relative flex flex-col overflow-hidden", plan.popular && "border-brand-300")}
@@ -603,11 +526,10 @@ function OnboardingContent() {
 
                   <p className="type-body-sb-m mb-0.5 text-fg">{plan.name}</p>
 
-                  <div className="flex items-baseline gap-1 mt-2 mb-1">
-                    <span className="type-head-sb-4 tracking-tight text-fg">{planPrice(plan)}</span>
-                    <span className="type-body-r-s text-muted">{plan.period}</span>
+                  <div className="flex flex-wrap items-baseline gap-x-1 mt-2 mb-4">
+                    <span className="type-head-sb-4 tracking-tight text-fg">{formatUsd(plan.monthlyCents)}</span>
+                    <span className="type-body-r-xs text-muted">{MONTHLY_PRICE_UNIT}</span>
                   </div>
-                  <p className="type-body-r-xs mb-4 text-muted">{isIndia ? "billed in INR" : "billed in USD"}</p>
 
                   <div className="flex gap-1.5 mb-4 flex-wrap">
                     <span
@@ -618,17 +540,17 @@ function OnboardingContent() {
                     <span
                       className="type-body-sb-xs px-2 py-0.5 rounded-lg border border-brand-300 bg-brand-100 text-brand-800"
                     >
-                      {plan.maxPosts}
+                      {plan.maxPostsPerMonth === null ? "Unlimited posts" : `${plan.maxPostsPerMonth} posts/mo`}
                     </span>
                   </div>
 
                   <ul className="space-y-2 flex-1 mb-5">
-                    {plan.features.map((f) => (
-                      <li key={f} className="flex items-start gap-2">
+                    {pricingBenefits(plan).slice(2).map((benefit) => (
+                      <li key={benefit} className="flex items-start gap-2">
                         <svg className="w-3.5 h-3.5 shrink-0 mt-0.5 text-brand-800" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                         </svg>
-                        <span className="type-body-r-xs text-muted">{f}</span>
+                        <span className="type-body-r-xs text-muted">{benefit}</span>
                       </li>
                     ))}
                   </ul>

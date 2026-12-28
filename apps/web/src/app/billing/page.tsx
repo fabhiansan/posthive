@@ -8,6 +8,7 @@ import { useToast } from "../../components/Toast";
 import { isOwnerRole } from "../../lib/permissions";
 import { trackEvent } from "../../lib/track";
 import { useAuth } from "../../context/AuthContext";
+import { MONTHLY_PRICE_UNIT, PAID_PLANS, TRIAL_PLAN, formatUsd, pricingBenefits } from "../../lib/pricing-plans";
 
 interface BillingStatus {
   plan: string;
@@ -25,85 +26,6 @@ interface BillingStatus {
   workspaceId: string;
   workspaceName: string;
 }
-
-const PLANS = [
-  {
-    id: "creator",
-    name: "Creator",
-    priceInr: "₹550",
-    priceUsd: "$9",
-    period: "/mo",
-    description: "For solo creators building their audience",
-    maxAccounts: 5,
-    maxPostsPerMonth: 400,
-    features: [
-      { text: "5 connected accounts", included: true },
-      { text: "400 posts / month", included: true },
-      { text: "Multi platforms", included: true },
-      { text: "Bulk CSV scheduling", included: true },
-      { text: "Post templates", included: true },
-      { text: "Calendar & drag-reschedule", included: true },
-      { text: "First comment automation", included: true },
-      { text: "1 team member", included: true },
-      { text: "Reels & Stories", included: true },
-      { text: "Per-platform overrides", included: true },
-      { text: "X/Twitter posting", included: false },
-      { text: "API access & MCP", included: false },
-      { text: "Webhook outbound", included: false },
-    ],
-  },
-  {
-    id: "pro",
-    name: "Pro",
-    priceInr: "₹1,700",
-    priceUsd: "$29",
-    period: "/mo",
-    description: "For power users who post without limits",
-    maxAccounts: 15,
-    maxPostsPerMonth: null,
-    popular: true,
-    features: [
-      { text: "15 connected accounts", included: true },
-      { text: "Unlimited posts", included: true },
-      { text: "Multi platforms", included: true },
-      { text: "Bulk CSV scheduling", included: true },
-      { text: "Post templates", included: true },
-      { text: "Calendar & drag-reschedule", included: true },
-      { text: "First comment automation", included: true },
-      { text: "2 team members", included: true },
-      { text: "Reels & Stories", included: true },
-      { text: "Per-platform overrides", included: true },
-      { text: "X/Twitter posting (100/mo)", included: true },
-      { text: "API access & MCP", included: true },
-      { text: "Webhook outbound", included: true },
-    ],
-  },
-  {
-    id: "team",
-    name: "Team",
-    priceInr: "₹2,600",
-    priceUsd: "$49",
-    period: "/mo",
-    description: "For agencies & small teams",
-    maxAccounts: 50,
-    maxPostsPerMonth: null,
-    features: [
-      { text: "50 connected accounts", included: true },
-      { text: "Unlimited posts", included: true },
-      { text: "Multi platforms", included: true },
-      { text: "Bulk CSV scheduling", included: true },
-      { text: "Post templates", included: true },
-      { text: "Calendar & drag-reschedule", included: true },
-      { text: "First comment automation", included: true },
-      { text: "4 team members", included: true },
-      { text: "Reels & Stories", included: true },
-      { text: "Per-platform overrides", included: true },
-      { text: "X/Twitter posting (100/mo)", included: true },
-      { text: "API access & MCP", included: true },
-      { text: "Webhook outbound", included: true },
-    ],
-  },
-];
 
 function StatusBadge({ status, trialDaysLeft, trialEndsAt }: { status: string; trialDaysLeft: number; trialEndsAt?: string | null }) {
   if (status === "active") {
@@ -275,22 +197,15 @@ function CancelModal({ onConfirm, onClose, loading }: {
 function BillingContent() {
   const searchParams = useSearchParams();
   const { user } = useAuth();
-  // Session role; shown while the session loads (the API still refuses a non-owner)
-  const isOwner = !user || isOwnerRole(user.role);
+  const isOwner = isOwnerRole(user?.role);
   const [status, setStatus] = useState<BillingStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [checkingOut, setCheckingOut] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [cancelDone, setCancelDone] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
-  const [isIndia, setIsIndia] = useState(true);
   const { success: toastSuccess, error: toastError } = useToast();
   const success = searchParams.get("success");
-
-  useEffect(() => {
-    const tz = user?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-    setIsIndia(tz === "Asia/Kolkata");
-  }, [user?.timezone]);
 
   useEffect(() => {
     if (process.env.NEXT_PUBLIC_ENABLE_BILLING !== "true") { setLoading(false); return; }
@@ -360,7 +275,7 @@ function BillingContent() {
 
   const now = new Date();
   const monthName = now.toLocaleString("default", { month: "long" });
-  const planPrice = (plan: typeof PLANS[number]) => isIndia ? plan.priceInr : plan.priceUsd;
+  const currentPlanIndex = PAID_PLANS.findIndex((plan) => plan.id === status?.plan);
 
   if (!billingEnabled) {
     return (
@@ -430,7 +345,7 @@ function BillingContent() {
               ) : (
                 <>
                   <p className="type-body-sb-s text-green-700">Trial started — you&apos;re all set!</p>
-                  <p className="type-body-r-xs mt-0.5 text-muted">Your 14-day free trial is now active. No charge until it ends.</p>
+                  <p className="type-body-r-xs mt-0.5 text-muted">Your {TRIAL_PLAN.days}-day free trial is now active. No charge until it ends.</p>
                 </>
               )}
             </div>
@@ -570,43 +485,23 @@ function BillingContent() {
 
         {/* Plan cards */}
         <div>
-          <div className="mb-5 flex items-start justify-between gap-4">
-            <div>
-              <h3 className="type-body-sb-s text-fg">
-                {isActive ? "Switch plan" : isTrialing ? "Upgrade your plan" : isCancelling ? "Resubscribe" : "Choose a plan"}
-              </h3>
-              <p className="type-body-r-xs mt-1 text-muted">
-                {isActive
-                  ? "Switch plans changes take effect immediately"
-                  : isCancelling
-                  ? "Pick a plan to continue your current access stays until the billing period ends"
-                  : "Subscribe to keep access after your trial ends"}
-              </p>
-            </div>
-            {/* Currency toggle */}
-            <div className="flex shrink-0 p-0.5 rounded-lg border border-border bg-surface">
-              {([{ label: "INR ₹", india: true }, { label: "USD $", india: false }] as const).map(({ label, india }) => (
-                <button
-                  key={label}
-                  onClick={() => setIsIndia(india)}
-                  className={cn(
-                    "px-3 py-1 rounded-md type-body-m-xs cursor-pointer transition-all duration-150",
-                    isIndia === india ? "bg-accent text-accent-fg" : "text-muted hover:text-fg",
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+          <div className="mb-5">
+            <h3 className="type-body-sb-s text-fg">
+              {isActive ? "Switch plan" : isTrialing ? "Upgrade your plan" : isCancelling ? "Resubscribe" : "Choose a plan"}
+            </h3>
+            <p className="type-body-r-xs mt-1 text-muted">
+              {isActive
+                ? "Switch plans changes take effect immediately"
+                : isCancelling
+                ? "Pick a plan to continue your current access stays until the billing period ends"
+                : "Subscribe to keep access after your trial ends"}
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {PLANS.map((plan) => {
+            {PAID_PLANS.map((plan, index) => {
               const isCurrent = status?.plan === plan.id && (isActive || isTrialing);
-              const planOrder = ["creator", "pro", "team"];
-              const currentIdx = planOrder.indexOf(status?.plan ?? "");
-              const thisIdx = planOrder.indexOf(plan.id);
-              const isUpgrade = thisIdx > currentIdx;
+              const isUpgrade = index > currentPlanIndex;
               const changeLabel = isUpgrade ? `Upgrade to ${plan.name}` : `Downgrade to ${plan.name}`;
 
               return (
@@ -635,11 +530,10 @@ function BillingContent() {
                     <p className="type-body-sb-m text-fg">{plan.name}</p>
                     <p className="type-body-r-xs mt-1 mb-4 text-muted">{plan.description}</p>
 
-                    <div className="flex items-baseline gap-1 mb-1">
-                      <span className="type-head-sb-4 tracking-tight text-fg">{planPrice(plan)}</span>
-                      <span className="type-body-r-s text-muted">{plan.period}</span>
+                    <div className="flex flex-wrap items-baseline gap-x-1 mb-4">
+                      <span className="type-head-sb-4 tracking-tight text-fg">{formatUsd(plan.monthlyCents)}</span>
+                      <span className="type-body-r-xs text-muted">{MONTHLY_PRICE_UNIT}</span>
                     </div>
-                    <p className="type-body-r-xs mb-4 text-muted">{isIndia ? "billed in INR" : "billed in USD"}</p>
 
                     <div className="flex gap-2 mb-5 flex-wrap">
                       <span className="type-body-sb-xs px-2 py-1 rounded-lg border border-brand-300 bg-brand-100 text-brand-800">
@@ -651,18 +545,12 @@ function BillingContent() {
                     </div>
 
                     <ul className="space-y-2.5 flex-1 mb-6">
-                      {plan.features.map((f) => (
-                        <li key={f.text} className="flex items-start gap-2.5">
-                          {f.included ? (
-                            <svg className="w-4 h-4 shrink-0 mt-0.5 text-brand-800" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                            </svg>
-                          ) : (
-                            <svg className="w-4 h-4 shrink-0 mt-0.5 text-neutral-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
-                            </svg>
-                          )}
-                          <span className={cn("type-body-r-s", f.included ? "text-fg" : "text-neutral-500")}>{f.text}</span>
+                      {pricingBenefits(plan).slice(2).map((benefit) => (
+                        <li key={benefit} className="flex items-start gap-2.5">
+                          <svg aria-hidden="true" className="w-4 h-4 shrink-0 mt-0.5 text-brand-800" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                          </svg>
+                          <span className="type-body-r-s text-fg">{benefit}</span>
                         </li>
                       ))}
                     </ul>
@@ -676,7 +564,7 @@ function BillingContent() {
                       </div>
                     ) : (() => {
                       const cancellingOtherPlan = isCancelling && status?.plan !== plan.id;
-                      const btnDisabled = !!checkingOut || !isOwner || cancellingOtherPlan;
+                      const btnDisabled = loading || !!checkingOut || !isOwner || cancellingOtherPlan;
                       const btnTitle = !isOwner
                         ? "Only the workspace owner can manage billing"
                         : cancellingOtherPlan
@@ -707,9 +595,7 @@ function BillingContent() {
             })}
           </div>
 
-          <p className="mt-4 text-center type-body-r-xs text-muted">
-            {isIndia ? "Prices in Indian Rupees (INR)" : "Prices in US Dollars (USD)"} · billed monthly
-          </p>
+          <p className="mt-4 text-center type-body-r-xs text-muted">Workspace member limits include the owner. Your checkout shows the final price and currency.</p>
         </div>
 
         {/* Footer */}

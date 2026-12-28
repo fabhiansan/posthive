@@ -43,8 +43,29 @@ beforeEach(() => {
   h.apiFetch.mockReset();
   h.replace.mockReset();
   h.push.mockReset();
+  h.search.set("step", "3");
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
+it("shows monthly USD plan previews in step 4 for an India timezone", async () => {
+  vi.stubEnv("NEXT_PUBLIC_ENABLE_BILLING", "true");
+  h.search.set("step", "4");
+  const options = Intl.DateTimeFormat().resolvedOptions();
+  vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ ...options, timeZone: "Asia/Kolkata" });
+  serve(() => ({ id: "p1" }));
+  render(<OnboardingPage />);
+
+  for (const price of ["$9", "$29", "$49"]) expect(screen.getByText(price)).toBeTruthy();
+  expect(screen.queryByText(/₹/)).toBeNull();
+  expect(screen.getAllByText("per workspace / month")).toHaveLength(3);
+  await userEvent.click(screen.getByRole("button", { name: /Start posting/ }));
+  expect(h.replace).toHaveBeenCalledWith("/dashboard");
+  expect(h.apiFetch.mock.calls.some(([path]) => String(path).startsWith("/billing/"))).toBe(false);
+});
 
 describe("onboarding: the first post", () => {
   it("is scheduled when the workspace lets the person schedule", async () => {

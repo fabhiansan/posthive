@@ -1,13 +1,15 @@
 import type { Metadata } from "next";
+import { PAID_PLANS, TRIAL_PLAN, formatUsd } from "../../lib/pricing-plans";
+
+const monthlyPrices = PAID_PLANS.map((plan) => `${plan.name} ${formatUsd(plan.monthlyCents)}`).join(", ");
+const description = `Start with a ${TRIAL_PLAN.days}-day free trial. Monthly prices in USD per workspace are ${monthlyPrices}.`;
 
 export const metadata: Metadata = {
   title: "Pricing",
-  description:
-    "Simple, transparent pricing. Start free with a 14-day trial. Creator from $9/mo, Pro from $29/mo, Team from $49/mo. No hidden fees.",
+  description,
   openGraph: {
     title: "Lilt Pricing — Simple & Transparent",
-    description:
-      "Start free. Upgrade when you're ready. Creator $9, Pro $29, Team $49. All plans including multiple platforms.",
+    description,
     url: "https://posthive.co/pricing",
     images: [
       {
@@ -21,8 +23,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "Lilt Pricing — Simple & Transparent",
-    description:
-      "Start free. Upgrade when you're ready. Creator $9, Pro $29, Team $49. All plans including multiple platforms.",
+    description,
     images: ["/api/og?layout=pricing&title=Lilt%20Pricing&desc=Simple%20plans%20for%20every%20team."],
   },
 };

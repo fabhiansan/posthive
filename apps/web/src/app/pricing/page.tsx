@@ -3,9 +3,12 @@
 import Link from "next/link";
 import { useState, useEffect } from "react";
 import { NavBar } from "../../components/LandingNav";
+import { PricingPeriodToggle } from "../../components/PricingPeriodToggle";
 import { useAuth } from "../../context/AuthContext";
 import { apiFetch } from "../../lib/api";
 import { cn } from "../../lib/cn";
+import { MAX_FILES } from "../../lib/post-editor";
+import { MONTHLY_PRICE_UNIT, PAID_PLANS, TRIAL_PLAN, YEARLY_PREVIEW_NOTICE, formatUsd, pricingAmounts, pricingBenefits, pricingPlanLink, type BillingPeriod } from "../../lib/pricing-plans";
 
 interface BillingStatus {
   plan: string;
@@ -13,115 +16,36 @@ interface BillingStatus {
   planName: string;
 }
 
-const PLANS = [
-  {
-    id: "creator",
-    name: "Creator",
-    desc: "For solo creators finding their rhythm.",
-    inr: "₹550",
-    usd: "$9",
-    popular: false,
-    features: [
-      { text: "5 connected accounts", included: true },
-      { text: "400 posts / month", included: true },
-      { text: "All platforms", included: true },
-      { text: "Bulk CSV scheduling", included: true },
-      { text: "Post templates", included: true },
-      { text: "Repeat post scheduling", included: true },
-      { text: "Calendar & drag-reschedule", included: true },
-      { text: "First comment automation", included: true },
-      { text: "1 team member", included: true },
-      { text: "Reels & Stories", included: true },
-      { text: "Per-platform overrides", included: true },
-      { text: "X/Twitter posting", included: false },
-      { text: "API access & MCP", included: false },
-      { text: "Webhook outbound", included: false },
-    ],
-  },
-  {
-    id: "pro",
-    name: "Pro",
-    desc: "For creators who are serious about growth.",
-    inr: "₹1,700",
-    usd: "$29",
-    popular: true,
-    features: [
-      { text: "15 connected accounts", included: true },
-      { text: "Unlimited posts", included: true },
-      { text: "All platforms", included: true },
-      { text: "Bulk CSV scheduling", included: true },
-      { text: "Post templates", included: true },
-      { text: "Repeat post scheduling", included: true },
-      { text: "Calendar & drag-reschedule", included: true },
-      { text: "First comment automation", included: true },
-      { text: "2 team members", included: true },
-      { text: "Reels & Stories", included: true },
-      { text: "Per-platform overrides", included: true },
-      { text: "X/Twitter posting (100/mo, no links)", included: true },
-      { text: "API access & MCP", included: true },
-      { text: "Webhook outbound", included: true },
-    ],
-  },
-  {
-    id: "team",
-    name: "Team",
-    desc: "For agencies and fast-moving teams.",
-    inr: "₹2,600",
-    usd: "$49",
-    popular: false,
-    features: [
-      { text: "50 connected accounts", included: true },
-      { text: "Unlimited posts", included: true },
-      { text: "All platforms", included: true },
-      { text: "Bulk CSV scheduling", included: true },
-      { text: "Post templates", included: true },
-      { text: "Repeat post scheduling", included: true },
-      { text: "Calendar & drag-reschedule", included: true },
-      { text: "First comment automation", included: true },
-      { text: "4 team members", included: true },
-      { text: "Reels & Stories", included: true },
-      { text: "Per-platform overrides", included: true },
-      { text: "X/Twitter posting (100/mo, no links)", included: true },
-      { text: "API access & MCP", included: true },
-      { text: "Webhook outbound", included: true },
-    ],
-  },
-];
+const COMPARED_PLANS = [TRIAL_PLAN, ...PAID_PLANS];
 
 const COMPARISON = [
-  { feature: "Connected accounts",      trial: "3",       creator: "5",        pro: "15",       team: "50" },
-  { feature: "Posts per month",         trial: "30",      creator: "400",      pro: "Unlimited", team: "Unlimited" },
-  { feature: "Team members",            trial: "1",       creator: "1",        pro: "2",        team: "4" },
-  { feature: "All platforms",           trial: "✓",       creator: "✓",        pro: "✓",        team: "✓" },
-  { feature: "Bulk CSV scheduling",     trial: "✓",       creator: "✓",        pro: "✓",        team: "✓" },
-  { feature: "Post templates",          trial: "✓",       creator: "✓",        pro: "✓",        team: "✓" },
-  { feature: "Repeat post scheduling", trial: "✓",       creator: "✓",        pro: "✓",        team: "✓" },
-  { feature: "Calendar view",           trial: "✓",       creator: "✓",        pro: "✓",        team: "✓" },
-  { feature: "First comment",           trial: "✓",       creator: "✓",        pro: "✓",        team: "✓" },
-  { feature: "Images per carousel",     trial: "4",       creator: "4",        pro: "10",       team: "10" },
-  { feature: "Reels & Stories",         trial: "✓",       creator: "✓",        pro: "✓",        team: "✓" },
-  { feature: "Per-platform overrides",  trial: "✓",       creator: "✓",        pro: "✓",        team: "✓" },
-  { feature: "X/Twitter posting",       trial: "—",       creator: "—",        pro: "100/mo",   team: "100/mo" },
-  { feature: "API access & MCP",        trial: "—",       creator: "—",        pro: "✓",        team: "✓" },
-  { feature: "Webhook outbound",        trial: "—",       creator: "—",        pro: "✓",        team: "✓" },
+  { feature: "Connected accounts", values: COMPARED_PLANS.map((plan) => String(plan.maxAccounts)) },
+  { feature: "Posts per month", values: COMPARED_PLANS.map((plan) => String(plan.maxPostsPerMonth ?? "Unlimited")) },
+  { feature: "Workspace members (including owner)", values: COMPARED_PLANS.map((plan) => String(plan.maxSeats)) },
+  { feature: "Bulk CSV scheduling", values: ["✓", "✓", "✓", "✓"] },
+  { feature: "Post templates", values: ["✓", "✓", "✓", "✓"] },
+  { feature: "Content calendar", values: ["✓", "✓", "✓", "✓"] },
+  { feature: "Files per post", values: COMPARED_PLANS.map(() => String(MAX_FILES)) },
+  { feature: "API access & MCP", values: ["—", "—", "✓", "✓"] },
+  { feature: "Outbound webhooks", values: ["—", "—", "✓", "✓"] },
 ];
 
 const FAQ = [
   {
     q: "Is there a free trial?",
-    a: "Yes. Every new account starts with a 14-day trial with access to 3 accounts and 30 posts.",
+    a: `Start with a ${TRIAL_PLAN.days}-day free trial. Connect up to ${TRIAL_PLAN.maxAccounts} social accounts and schedule up to ${TRIAL_PLAN.maxPostsPerMonth} posts per month. No credit card is required to start.`,
   },
   {
     q: "Can I switch plans at any time?",
-    a: "Yes. Upgrade or downgrade whenever you like. Upgrades take effect immediately; downgrades apply at the end of the billing period.",
+    a: "The workspace owner can change plans in Billing. Changes to an active subscription take effect immediately. Cancelling keeps access until the current billing period ends.",
   },
   {
     q: "What platforms are supported?",
-    a: "Bluesky, Threads, Instagram (Posts, Reels, Stories), LinkedIn, Mastodon, YouTube (Shorts & video), and Facebook Pages and more. All plans include all platforms.",
+    a: "You can connect and schedule posts for Instagram and LinkedIn in the web editor. Threads, TikTok and YouTube are planned for the web editor.",
   },
   {
     q: "Can I self-host Lilt?",
-    a: "Yes. Lilt is open-source (AGPL-3.0). You can run your own instance billing is disabled by default for self-hosted deployments.",
+    a: "Yes. Lilt is open-source (AGPL-3.0). Billing is off by default on self-hosted instances.",
   },
   {
     q: "What is the API & MCP used for?",
@@ -144,29 +68,30 @@ const faqSchema = {
 };
 
 export default function PricingPage() {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const ctaHref = user ? "/dashboard" : "/register";
   const navCtaLabel = user ? "Go to scheduler" : "Get started free";
-  const [isIndia, setIsIndia] = useState(false);
+  const [period, setPeriod] = useState<BillingPeriod>("monthly");
+  const yearly = period === "yearly";
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [billingStatus, setBillingStatus] = useState<BillingStatus | null>(null);
+  const planLink = pricingPlanLink(user, period);
 
   useEffect(() => {
-    try {
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      if (tz === "Asia/Kolkata" || tz === "Asia/Calcutta") setIsIndia(true);
-    } catch { /* ignore */ }
-  }, []);
-
-  useEffect(() => {
-    if (!user) { setBillingStatus(null); return; }
-    apiFetch<BillingStatus>("/billing/status").then(setBillingStatus).catch(() => {});
+    let ignore = false;
+    setBillingStatus(null);
+    if (user) {
+      apiFetch<BillingStatus>("/billing/status").then((status) => {
+        if (!ignore) setBillingStatus(status);
+      }).catch(() => {});
+    }
+    return () => { ignore = true; };
   }, [user]);
 
   return (
     <div className="min-h-screen bg-bg text-fg">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }} />
-      <NavBar user={!!user} ctaHref={ctaHref} navCtaLabel={navCtaLabel} />
+      <NavBar user={!!user} loading={loading} ctaHref={ctaHref} navCtaLabel={navCtaLabel} />
 
       <div className="mx-auto max-w-6xl px-5 pt-30 pb-24 md:px-12">
 
@@ -179,30 +104,20 @@ export default function PricingPage() {
             Simple, transparent pricing
           </h1>
           <p className="mx-auto mb-8 max-w-130 type-body-r-l text-muted">
-            Start free. Upgrade when you&apos;re ready. No hidden fees, no per-seat nonsense.
+            Start with a {TRIAL_PLAN.days}-day free trial. Compare prices in USD per workspace.
           </p>
 
-          {/* Currency toggle */}
-          <div className="inline-flex gap-0.5 rounded-xl border border-border bg-surface p-1">
-            {[{ label: "INR ₹", val: true }, { label: "USD $", val: false }].map(({ label, val }) => (
-              <button
-                key={label}
-                onClick={() => setIsIndia(val)}
-                className={cn(
-                  "cursor-pointer rounded-md px-5 py-2 type-body-sb-s transition-all duration-150",
-                  isIndia === val ? "bg-accent text-accent-fg" : "text-muted hover:text-fg",
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <PricingPeriodToggle value={period} onChange={setPeriod} />
+          <p role="status" className="mt-2 min-h-11 type-body-r-s text-muted sm:min-h-5.5">
+            {yearly ? YEARLY_PREVIEW_NOTICE : ""}
+          </p>
         </div>
 
         {/* Plan cards */}
         <div className="mb-20 grid grid-cols-1 gap-5 md:grid-cols-3">
-          {PLANS.map((plan) => {
-            const isCurrent = billingStatus?.planStatus === "active" && billingStatus?.plan === plan.id;
+          {PAID_PLANS.map((plan) => {
+            const isCurrent = !yearly && billingStatus?.planStatus === "active" && billingStatus?.plan === plan.id;
+            const { monthlyCents, billedCents } = pricingAmounts(plan, period);
             return (
             <div
               key={plan.id}
@@ -222,67 +137,72 @@ export default function PricingPage() {
               )}
 
               <div className="mb-6">
-                <div className="mb-1.5 type-body-sb-l text-fg">{plan.name}</div>
-                <div className="type-body-r-s text-muted">{plan.desc}</div>
+                <h2 className="mb-1.5 type-body-sb-l text-fg">{plan.name}</h2>
+                <div className="type-body-r-s text-muted">{plan.description}</div>
               </div>
 
               <div className="mb-7">
-                <span className="type-head-sb-1 tracking-tight text-fg">
-                  {isIndia ? plan.inr : plan.usd}
-                </span>
-                <span className="ml-1.5 type-body-r-s text-muted">
-                  /mo · {isIndia ? `≈ ${plan.usd}` : `≈ ${plan.inr}`}
-                </span>
+                <div className="flex h-14.5 items-end gap-1.5">
+                  <span key={period} className="shrink-0 type-head-sb-1 tracking-tight text-fg tabular-nums motion-safe:transition-opacity motion-safe:starting:opacity-60">
+                    {formatUsd(monthlyCents)}
+                  </span>
+                  <span className="min-w-0 pb-2 wrap-break-word type-body-r-xs text-muted">
+                    {MONTHLY_PRICE_UNIT}
+                  </span>
+                </div>
+                <p className="min-h-5 type-body-r-xs text-muted">
+                  {yearly ? `${formatUsd(billedCents)} / year` : ""}
+                </p>
               </div>
 
-              <Link
-                href={isCurrent ? "/billing" : user ? "/billing" : "/register"}
-                className={cn(
-                  "mb-7 w-full py-2.5",
-                  isCurrent ? "btn-secondary bg-bg text-muted" : "btn-primary",
-                )}
-              >
-                {isCurrent ? "Current plan" : user ? "Manage plan" : "Get started"}
-              </Link>
+              {!loading && (
+                <Link
+                  href={planLink.href}
+                  className={cn(
+                    "mb-7 w-full py-2.5 focus-visible:ring-2 focus-visible:ring-neutral-700 focus-visible:ring-offset-2",
+                    isCurrent ? "btn-secondary bg-bg text-muted" : "btn-primary",
+                  )}
+                >
+                  {planLink.label}
+                </Link>
+              )}
 
-              <div className="flex flex-1 flex-col gap-2.5">
-                {plan.features.map((f) => (
-                  <div key={f.text} className="flex items-center gap-2.5">
-                    <span className={cn("shrink-0 type-body-r-s", f.included ? "text-green-700" : "text-neutral-400")}>
-                      {f.included ? "✓" : "—"}
-                    </span>
-                    <span className={cn("type-body-r-s", f.included ? "text-fg" : "text-muted")}>{f.text}</span>
-                  </div>
+              <ul role="list" className="flex flex-1 flex-col gap-2.5">
+                {pricingBenefits(plan).map((benefit) => (
+                  <li key={benefit} className="flex items-center gap-2.5 type-body-r-s text-fg">
+                    <span aria-hidden="true" className="shrink-0 text-green-700">✓</span>
+                    {benefit}
+                  </li>
                 ))}
-              </div>
+              </ul>
             </div>
             );
           })}
         </div>
 
         {/* Trial callout */}
-        <div className="mb-20 flex flex-wrap items-center justify-center gap-5 rounded-2xl border border-brand-300 bg-brand-100 px-6 py-6 text-center md:px-8">
+        {!user && !loading && <div className="mb-20 flex flex-wrap items-center justify-center gap-5 rounded-2xl border border-brand-300 bg-brand-100 px-6 py-6 text-center md:px-8">
           <div>
             <div className="mb-1 type-body-sb-m text-fg">Not sure yet?</div>
-            <div className="type-body-r-s text-muted">Start with a 14-day free trial. 3 accounts, 30 posts.</div>
+            <div className="type-body-r-s text-muted">Try Lilt free for {TRIAL_PLAN.days} days with {TRIAL_PLAN.maxAccounts} social accounts and {TRIAL_PLAN.maxPostsPerMonth} posts per month.</div>
           </div>
           <Link href="/register" className="btn-primary whitespace-nowrap px-6 py-2.5">
             Start free trial
           </Link>
-        </div>
+        </div>}
 
         {/* Comparison table */}
         <div className="mb-20">
-          <h2 className="mb-8 text-center type-head-sb-5 tracking-tight text-fg md:type-head-sb-4">
+          <h2 id="compare-plans-title" className="mb-8 text-center type-head-sb-5 tracking-tight text-fg md:type-head-sb-4">
             Compare plans
           </h2>
-          <div className="overflow-x-auto">
+          <div role="region" aria-labelledby="compare-plans-title" tabIndex={0} className="relative overflow-x-auto focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-neutral-700">
             <table className="w-full min-w-150 border-collapse type-body-r-s">
               <thead>
                 <tr className="border-b border-border">
-                  <th className="px-4 py-3 text-left type-body-sb-s text-muted">Feature</th>
-                  {["Trial", "Creator", "Pro", "Team"].map(h => (
-                    <th key={h} className={cn(
+                  <th scope="col" className="px-4 py-3 text-left type-body-sb-s text-muted">Feature</th>
+                  {["Trial", ...PAID_PLANS.map((plan) => plan.name)].map(h => (
+                    <th key={h} scope="col" className={cn(
                       "px-4 py-3 text-center type-body-sb-s",
                       h === "Pro" ? "text-brand-800" : "text-muted",
                     )}>{h}</th>
@@ -292,14 +212,16 @@ export default function PricingPage() {
               <tbody>
                 {COMPARISON.map((row, i) => (
                   <tr key={row.feature} className={cn("border-b border-border", i % 2 !== 0 && "bg-surface/50")}>
-                    <td className="px-4 py-2.5 text-muted">{row.feature}</td>
-                    {[row.trial, row.creator, row.pro, row.team].map((val, j) => (
+                    <th scope="row" className="px-4 py-2.5 text-left font-normal text-muted">{row.feature}</th>
+                    {row.values.map((val, j) => (
                       <td key={j} className={cn(
                         "px-4 py-2.5 text-center",
                         val === "✓" || val === "—" ? "type-body-sb-s" : "type-body-r-s",
                         val === "✓" ? "text-green-700" : val === "—" ? "text-neutral-400" : j === 2 ? "text-brand-800" : "text-muted",
                       )}>
-                        {val}
+                        {val === "✓" || val === "—" ? (
+                          <><span aria-hidden="true">{val}</span><span className="sr-only">{val === "✓" ? "Included" : "Unavailable"}</span></>
+                        ) : val}
                       </td>
                     ))}
                   </tr>
@@ -318,20 +240,21 @@ export default function PricingPage() {
             {FAQ.map((item, i) => (
               <div key={i} className="overflow-hidden rounded-xl border border-border">
                 <button
+                  type="button"
+                  aria-expanded={openFaq === i}
+                  aria-controls={`pricing-faq-${i}`}
                   onClick={() => setOpenFaq(openFaq === i ? null : i)}
-                  className="flex w-full cursor-pointer items-center justify-between gap-3 px-5 py-4 text-left"
+                  className="flex w-full cursor-pointer items-center justify-between gap-3 px-5 py-4 text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-neutral-700"
                 >
                   <span className="type-body-sb-s text-fg">{item.q}</span>
-                  <span className={cn(
-                    "shrink-0 type-body-r-m text-muted transition-transform duration-150",
+                  <span aria-hidden="true" className={cn(
+                    "shrink-0 type-body-r-m text-muted motion-safe:transition-transform motion-safe:duration-150",
                     openFaq === i && "rotate-45",
                   )}>+</span>
                 </button>
-                {openFaq === i && (
-                  <div className="px-5 pb-4 type-body-r-s text-muted">
-                    {item.a}
-                  </div>
-                )}
+                <div id={`pricing-faq-${i}`} hidden={openFaq !== i} className="px-5 pb-4 type-body-r-s text-muted">
+                  {item.a}
+                </div>
               </div>
             ))}
           </div>
@@ -343,9 +266,11 @@ export default function PricingPage() {
             Open-source · Self-hostable · AGPL-3.0
           </p>
           <div className="flex flex-wrap justify-center gap-3">
-            <Link href="/register" className="btn-primary px-7 py-3 type-body-sb-m">
-              Start free trial
-            </Link>
+            {!loading && (
+              <Link href={ctaHref} className="btn-primary px-7 py-3 type-body-sb-m">
+                {user ? "Go to scheduler" : "Start free trial"}
+              </Link>
+            )}
             <Link href="/docs" className="btn-secondary px-7 py-3 type-body-sb-m">
               Read the docs
             </Link>

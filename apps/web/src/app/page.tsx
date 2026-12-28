@@ -10,216 +10,12 @@ import { StoryIntro, StorySection } from "@/components/landing/StorySection";
 import { RolesSection } from "@/components/landing/RolesSection";
 import { FeaturesSection } from "@/components/landing/FeaturesSection";
 import { AssistantSection } from "@/components/landing/AssistantSection";
-import { PlatformIcon } from "../components/PlatformIcon";
+import { PlatformsSection } from "@/components/landing/PlatformsSection";
+import { PricingSection } from "@/components/landing/PricingSection";
 import { LandingFooter } from "@/components/LandingFooter";
 import { cn } from "../lib/cn";
 
 const GITHUB_URL = "https://github.com/AstaBlackClove/posthive";
-
-const PLATFORMS_GRID = [
-  {
-    name: "Bluesky",
-    domain: "bsky.app",
-    meta: "300 chars · AT Protocol",
-    accent: "#0085ff",
-    platform: "bluesky",
-  },
-  {
-    name: "Threads",
-    domain: "threads.net",
-    meta: "500 chars · Meta OAuth",
-    accent: "#000000",
-    platform: "threads",
-  },
-  {
-    name: "Instagram",
-    domain: "instagram.com",
-    meta: "Posts, Reels & Stories",
-    accent: "#e1306c",
-    platform: "instagram",
-  },
-  {
-    name: "TikTok",
-    domain: "tiktok.com",
-    meta: "Videos · Content Posting API",
-    accent: "#010101",
-    platform: "tiktok",
-  },
-  {
-    name: "Facebook Pages",
-    domain: "facebook.com",
-    meta: "Pages · Graph API",
-    accent: "#1877f2",
-    platform: "facebook",
-  },
-  {
-    name: "LinkedIn",
-    domain: "linkedin.com",
-    meta: "3,000 chars · Professional",
-    accent: "#0a66c2",
-    platform: "linkedin",
-  },
-  {
-    name: "X (Twitter)",
-    domain: "x.com",
-    meta: "100 tweets/mo · Pro & Team",
-    accent: "#0f1419",
-    platform: "twitter",
-  },
-  {
-    name: "Mastodon",
-    domain: "mastodon.social",
-    meta: "500 chars · Federated",
-    accent: "#6364ff",
-    platform: "mastodon",
-  },
-  {
-    name: "Pixelfed",
-    domain: "pixelfed.social",
-    meta: "2,001 chars · Photo-first · Fediverse",
-    accent: "#ff8c00",
-    platform: "pixelfed",
-  },
-  {
-    name: "YouTube",
-    domain: "youtube.com",
-    meta: "Shorts & video · Google OAuth",
-    accent: "#ff0000",
-    platform: "youtube",
-  },
-  {
-    name: "Pinterest",
-    domain: "pinterest.com",
-    meta: "Pins · image required",
-    accent: "#e60023",
-    platform: "pinterest",
-  },
-  {
-    name: "Telegram",
-    domain: "telegram.org",
-    meta: "4,096 chars · Bot API",
-    accent: "#229ED9",
-    platform: "telegram",
-  },
-  {
-    name: "Nostr",
-    domain: "nostr.com",
-    meta: "Keypair · decentralized · no approval",
-    accent: "#8B5CF6",
-    platform: "nostr",
-    iconUrl: "/Nostr.svg",
-  },
-  {
-    name: "Discord",
-    domain: "discord.com",
-    meta: "2,000 chars · Bot + webhook",
-    accent: "#5865F2",
-    platform: "discord",
-  },
-  {
-    name: "Tumblr",
-    domain: "tumblr.com",
-    meta: "4,096 chars · OAuth 1.0a",
-    accent: "#35465c",
-    platform: "tumblr",
-  },
-  {
-    name: "Lemmy",
-    domain: "join-lemmy.org",
-    meta: "Federated · username + password",
-    accent: "#ff6314",
-    platform: "lemmy",
-  },
-];
-
-// Hero card cycling data — one array per card slot
-const PLANS = [
-  {
-    id: "creator",
-    name: "Creator",
-    desc: "For solo creators finding their rhythm.",
-    inr: "₹550",
-    usd: "$9",
-    features: [
-      { text: "5 connected accounts", included: true },
-      { text: "400 posts / month", included: true },
-      { text: "All core platforms", included: true },
-      { text: "Bulk CSV scheduling", included: true },
-      { text: "Post templates", included: true },
-      { text: "Repeat post scheduling", included: true },
-      { text: "Calendar & drag-reschedule", included: true },
-      { text: "First comment automation", included: true },
-      { text: "1 team member", included: true },
-      { text: "Reels & Stories", included: true },
-      { text: "Per-platform overrides", included: true },
-      { text: "X/Twitter posting", included: false },
-      { text: "API access & MCP", included: false },
-      { text: "Webhook outbound", included: false },
-    ],
-    popular: false,
-  },
-  {
-    id: "pro",
-    name: "Pro",
-    desc: "For creators who are serious about growth.",
-    inr: "₹1,700",
-    usd: "$29",
-    features: [
-      { text: "15 connected accounts", included: true },
-      { text: "Unlimited posts", included: true },
-      { text: "All core platforms", included: true },
-      { text: "Bulk CSV scheduling", included: true },
-      { text: "Post templates", included: true },
-      { text: "Repeat post scheduling", included: true },
-      { text: "Calendar & drag-reschedule", included: true },
-      { text: "First comment automation", included: true },
-      { text: "2 team members", included: true },
-      { text: "Reels & Stories", included: true },
-      { text: "Per-platform overrides", included: true },
-      { text: "X/Twitter posting (100/mo, no links)*", included: true },
-      { text: "API access & MCP", included: true },
-      { text: "Webhook outbound", included: true },
-    ],
-    popular: true,
-  },
-  {
-    id: "team",
-    name: "Team",
-    desc: "For agencies and fast-moving teams.",
-    inr: "₹2,600",
-    usd: "$49",
-    features: [
-      { text: "50 connected accounts", included: true },
-      { text: "Unlimited posts", included: true },
-      { text: "All core platforms", included: true },
-      { text: "Bulk CSV scheduling", included: true },
-      { text: "Post templates", included: true },
-      { text: "Repeat post scheduling", included: true },
-      { text: "Calendar & drag-reschedule", included: true },
-      { text: "First comment automation", included: true },
-      { text: "4 team members", included: true },
-      { text: "Reels & Stories", included: true },
-      { text: "Per-platform overrides", included: true },
-      { text: "X/Twitter posting (100/mo, no links)*", included: true },
-      { text: "API access & MCP", included: true },
-      { text: "Webhook outbound", included: true },
-    ],
-    popular: false,
-  },
-];
-
-function useIsIndia(): [boolean, (v: boolean) => void] {
-  const [india, setIndia] = useState(false);
-  useEffect(() => {
-    try {
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      setIndia(tz === "Asia/Calcutta" || tz === "Asia/Kolkata");
-    } catch {
-      setIndia(false);
-    }
-  }, []);
-  return [india, setIndia];
-}
 
 function useScrollReveal() {
   useEffect(() => {
@@ -242,7 +38,6 @@ function useScrollReveal() {
 
 export default function RootPage() {
   const { user, loading: authLoading } = useAuth();
-  const [isIndia, setIsIndia] = useIsIndia();
   useScrollReveal();
   const ctaHref = user ? "/dashboard" : "/register";
   const ctaLabel = user ? "Go to scheduler" : "Get started free";
@@ -281,6 +76,8 @@ export default function RootPage() {
 
         <FeaturesSection />
         <AssistantSection />
+        <PlatformsSection />
+        <PricingSection user={user} loading={authLoading} />
 
         {/* ── FEATURE DEEP-DIVE: 1 MULTI-PLATFORM ── */}
         <section className="border-t border-border bg-surface/40">
@@ -294,34 +91,12 @@ export default function RootPage() {
               <h2 className="mb-4 type-head-sb-4 tracking-tight text-fg md:type-head-sb-2">
                 Write once,
                 <br />
-                post everywhere
+                schedule for both
               </h2>
               <p className="mb-7 type-body-r-m text-muted">
-                Compose your post in a single editor and publish to every
-                connected account simultaneously. Each platform renders its own
-                preview character limits, hashtags, and link handling all
-                accounted for.
+                Create a post once and schedule it for your connected Instagram
+                and LinkedIn accounts from the same editor.
               </p>
-              <div className="flex flex-wrap gap-2">
-                {PLATFORMS_GRID.map((p) => (
-                  <span
-                    key={p.domain}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 type-body-r-s text-fg"
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={
-                        p.iconUrl ??
-                        `https://www.google.com/s2/favicons?domain=${p.domain}&sz=32`
-                      }
-                      alt={p.name}
-                      width={14}
-                      height={14}
-                    />
-                    {p.name}
-                  </span>
-                ))}
-              </div>
             </div>
             <ComposeTypingMockup />
           </div>
@@ -641,61 +416,6 @@ export default function RootPage() {
           </div>
         </section>
 
-        {/* ── PLATFORMS ── */}
-        <section className="border-t border-border bg-surface/40">
-          <div className="mx-auto max-w-6xl px-5 py-16 md:px-12 md:py-24">
-            <div className="mb-14 text-center">
-              <span className="type-body-sb-xs uppercase tracking-wider text-brand-800">SUPPORTED PLATFORMS</span>
-              <h2 className="mt-4 mb-3.5 type-head-sb-3 tracking-tight text-fg md:type-head-sb-1">
-                Multiple networks. One workflow.
-              </h2>
-              <p className="mx-auto max-w-130 type-body-r-l text-muted">
-                Native support for the platforms creators and indie builders
-                actually use.
-              </p>
-            </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-              {PLATFORMS_GRID.map((p) => (
-                <Link
-                  key={p.platform}
-                  href={`/platforms/${p.platform}`}
-                  className="card relative flex flex-col gap-3.5 overflow-hidden p-5.5 transition-colors hover:border-neutral-300"
-                >
-                  <span
-                    className="absolute inset-x-0 top-0 h-0.5 bg-(--c)"
-                    style={{ "--c": p.accent } as React.CSSProperties}
-                  />
-                  <span className="flex size-10.5 items-center justify-center rounded-xl border border-border bg-bg">
-                    <PlatformIcon platform={p.platform} size={22} />
-                  </span>
-                  <div>
-                    <h3 className="mb-1 type-body-sb-m text-fg">
-                      {p.name}
-                    </h3>
-                    <p className="type-body-r-xs text-muted">
-                      {p.meta}
-                    </p>
-                  </div>
-                </Link>
-              ))}
-              <a
-                href="mailto:guna@posthive.co?subject=Platform%20Request"
-                className="flex cursor-pointer flex-col justify-center gap-2 rounded-2xl border border-dashed border-brand-300 bg-brand-100/60 p-5.5 transition hover:border-brand-400 hover:shadow-lg"
-              >
-                <span className="mb-0.5 flex size-9 items-center justify-center rounded-xl border border-brand-300 bg-brand-100 type-body-r-xl text-brand-800">
-                  +
-                </span>
-                <span className="type-body-sb-m text-fg">
-                  More coming
-                </span>
-                <span className="type-body-r-xs text-muted">
-                  Request a platform →
-                </span>
-              </a>
-            </div>
-          </div>
-        </section>
-
         {/* ── FOUNDER ── */}
         <section className="mx-auto max-w-170 px-5 pb-20 md:px-10">
           <div className="card rounded-3xl px-6 py-10 text-center md:px-9">
@@ -748,134 +468,6 @@ export default function RootPage() {
               </svg>
               @gunaa_dev
             </a>
-          </div>
-        </section>
-
-        {/* ── PRICING ── */}
-        <section
-          id="pricing"
-          className="border-t border-border bg-surface/40"
-        >
-          <div className="mx-auto max-w-6xl px-5 py-16 md:px-12 md:py-24">
-            <div className="mb-15 text-center">
-              <span className="type-body-sb-xs uppercase tracking-wider text-brand-800">PRICING</span>
-              <h2 className="mt-4 mb-3.5 type-head-sb-3 tracking-tight text-fg md:type-head-sb-1">
-                Simple, transparent pricing
-              </h2>
-              <p className="mb-5 type-body-r-l text-muted">
-                Start free. Upgrade when you&apos;re ready. No hidden fees, no
-                per-channel tax.
-              </p>
-              {/* Currency toggle */}
-              <div className="mb-7 flex justify-center">
-                <div className="inline-flex rounded-xl border border-border bg-surface p-0.5">
-                  {(
-                    [
-                      { label: "INR ₹", val: true },
-                      { label: "USD $", val: false },
-                    ] as const
-                  ).map(({ label, val }) => (
-                    <button
-                      key={label}
-                      onClick={() => setIsIndia(val)}
-                      className={cn(
-                        "cursor-pointer rounded-lg px-4 py-1 type-body-m-s transition-all duration-150",
-                        isIndia === val
-                          ? "bg-accent text-accent-fg"
-                          : "text-muted hover:text-fg",
-                      )}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="inline-flex flex-col overflow-hidden rounded-xl border border-border type-body-r-s sm:flex-row sm:items-center">
-                <span className="bg-surface px-5 py-2.5 text-muted">
-                  7 channels on Buffer:{" "}
-                  <span className="type-body-sb-s text-red-600">
-                    $42/mo
-                  </span>
-                </span>
-                <span className="border-y border-border bg-brand-100 px-5 py-2.5 type-body-sb-s text-brand-800 sm:border-x sm:border-y-0">
-                  Lilt: $9/mo
-                </span>
-                <span className="bg-surface px-5 py-2.5 text-muted">
-                  Same channels.
-                </span>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 items-start gap-4.5 lg:grid-cols-3">
-              {PLANS.map((plan) => (
-                <div
-                  key={plan.id}
-                  className={cn(
-                    "card relative flex flex-col gap-4.5 p-7.5",
-                    plan.popular && "border-brand-400 shadow-lg ring-1 ring-brand-400",
-                  )}
-                >
-                  {plan.popular && (
-                    <div className="absolute -top-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-accent px-3 py-1 type-body-sb-xxs tracking-widest text-accent-fg">
-                      MOST POPULAR
-                    </div>
-                  )}
-                  <div>
-                    <h3 className="mb-1.5 type-body-sb-l text-fg">
-                      {plan.name}
-                    </h3>
-                    <p className="type-body-r-s text-muted">
-                      {plan.desc}
-                    </p>
-                  </div>
-                  <div className="flex items-baseline gap-2">
-                    <span className="type-head-sb-1 tracking-tight text-fg">
-                      {isIndia ? plan.inr : plan.usd}
-                    </span>
-                    <span className="ml-1 type-body-r-s text-muted">
-                      /mo · {isIndia ? `≈ ${plan.usd}` : `≈ ${plan.inr}`}
-                    </span>
-                  </div>
-                  <Link
-                    href={ctaHref}
-                    className={cn(
-                      "w-full py-3",
-                      plan.popular ? "btn-primary" : "btn-secondary",
-                    )}
-                  >
-                    {user ? "Go to scheduler" : "Get started"}
-                  </Link>
-                  <div className="flex flex-col gap-2.5">
-                    {plan.features.map((f) => (
-                      <div
-                        key={f.text}
-                        className="flex items-center gap-2.5"
-                      >
-                        <span
-                          className={cn(
-                            "shrink-0 type-body-r-s",
-                            f.included ? "text-green-700" : "text-neutral-400",
-                          )}
-                        >
-                          {f.included ? "✓" : "—"}
-                        </span>
-                        <span
-                          className={cn(
-                            "type-body-r-s",
-                            f.included ? "text-fg" : "text-neutral-500",
-                          )}
-                        >
-                          {f.text}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-            <p className="mt-7 text-center type-body-r-xs text-muted">
-              * The 100/mo cap and no-link restriction are X API limitations,
-              not Lilt limitations.
-            </p>
           </div>
         </section>
 
@@ -1587,24 +1179,11 @@ function InstagramMediaMockup() {
 
 function ComposeTypingMockup() {
   const TEXT =
-    "Just shipped a new feature 🚀 Thread-safe scheduling across all your favorite platforms. No more copy-paste marathons.";
-  const MAX = 300;
+    "Our spring collection is here. See what the team has been working on.";
+  const MAX = 2200;
   const PLATFORMS = [
-    {
-      domain: "bsky.app",
-      label: "bsky",
-      iconUrl: undefined as string | undefined,
-    },
-    {
-      domain: "threads.net",
-      label: "threads",
-      iconUrl: undefined as string | undefined,
-    },
-    {
-      domain: "instagram.com",
-      label: "instagram",
-      iconUrl: undefined as string | undefined,
-    },
+    { id: "instagram", label: "Instagram" },
+    { id: "linkedin", label: "LinkedIn" },
   ];
 
   const [displayed, setDisplayed] = useState("");
@@ -1664,7 +1243,7 @@ function ComposeTypingMockup() {
       <div className="mb-4 flex min-h-7.5 flex-wrap gap-2">
         {PLATFORMS.map((p, i) => (
           <div
-            key={p.domain}
+            key={p.id}
             className={cn(
               "flex items-center gap-1.5 rounded-md border border-brand-300 bg-brand-100 px-2.5 py-1 type-body-r-xs transition duration-200",
               pillsVisible > i ? "translate-y-0 opacity-100" : "translate-y-1 opacity-0",
@@ -1672,11 +1251,8 @@ function ComposeTypingMockup() {
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={
-                p.iconUrl ??
-                `https://www.google.com/s2/favicons?domain=${p.domain}&sz=32`
-              }
-              alt={p.label}
+              src={`/landing/platforms/${p.id}.svg`}
+              alt=""
               width={12}
               height={12}
             />
