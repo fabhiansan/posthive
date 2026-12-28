@@ -29,7 +29,7 @@ const bar = () => document.querySelector<HTMLElement>("[data-assistant-progress]
 const ANIMATION_END = typeof AnimationEvent === "undefined" ? "webkitAnimationEnd" : "animationend";
 const finish = () => act(() => { bar()!.dispatchEvent(new Event(ANIMATION_END, { bubbles: true })); });
 const onScreen = (v = true) => act(() => observed?.(v));
-const running = () => !bar()!.className.includes("paused");
+const pausedOffScreen = () => bar()!.classList.contains("[animation-play-state:paused]");
 
 beforeEach(() => stub());
 
@@ -60,18 +60,34 @@ describe("AssistantSection", () => {
     expect(current()).toBe(0);
   });
 
-  it("holds the bar off screen and under the pointer", () => {
+  it("pauses outside the viewport and keeps the same bar when it comes back", () => {
     render(<AssistantSection />);
-    expect(running()).toBe(false);
+    const progress = bar();
+    expect(pausedOffScreen()).toBe(true);
     onScreen();
-    expect(running()).toBe(true);
-    const region = screen.getByRole("region", { name: /assistant/i });
-    fireEvent.mouseEnter(region);
-    expect(running()).toBe(false);
-    fireEvent.mouseLeave(region);
-    expect(running()).toBe(true);
+    expect(pausedOffScreen()).toBe(false);
     onScreen(false);
-    expect(running()).toBe(false);
+    expect(pausedOffScreen()).toBe(true);
+    onScreen();
+    expect(pausedOffScreen()).toBe(false);
+    expect(bar()).toBe(progress);
+  });
+
+  it("keeps the bar running and advances while the pointer stays over the section", () => {
+    render(<AssistantSection />);
+    onScreen();
+    const region = screen.getByRole("region", { name: /assistant/i });
+    const progress = bar();
+    fireEvent.mouseEnter(region);
+    expect(pausedOffScreen()).toBe(false);
+    expect(bar()).toBe(progress);
+    fireEvent.mouseLeave(region);
+    expect(pausedOffScreen()).toBe(false);
+    expect(bar()).toBe(progress);
+    fireEvent.mouseEnter(region);
+    finish();
+    expect(current()).toBe(1);
+    expect(pausedOffScreen()).toBe(false);
   });
 
   it("opens a clicked item with a fresh bar and keeps going from there", () => {
@@ -81,9 +97,10 @@ describe("AssistantSection", () => {
     fireEvent.click(items()[0]);
     expect(current()).toBe(0);
     expect(bar()).not.toBe(first);
+    act(() => items()[2].focus());
     fireEvent.click(items()[2]);
     expect(current()).toBe(2);
-    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect(pausedOffScreen()).toBe(false);
     finish();
     expect(current()).toBe(3);
   });

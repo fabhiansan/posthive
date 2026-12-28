@@ -10,8 +10,9 @@ import { CaptionPicture, IdeasPicture, ImagesPicture, PlannerPicture } from "./a
 /*
  * "AI Marketing Assistant": four items, one open at a time, with the matching picture beside them.
  * A bar under the open item fills in 6 s and the next item opens when it is full (animationend),
- * so pausing the bar pauses the rotation: off screen, under the pointer or with focus inside.
- * A click opens that item with a fresh bar and the rotation carries on; reduced motion has no bar.
+ * The bar pauses off screen or when keyboard focus is visible in the list.
+ * Hover leaves the rotation running, and clicking an item starts its bar again.
+ * Reduced motion disables the bar and the rotation.
  */
 
 const PICTURE_W = 580;
@@ -35,7 +36,6 @@ export function AssistantSection() {
   const [index, setIndex] = useState(0);
   const [cycle, setCycle] = useState(0);
   const [onScreen, setOnScreen] = useState(false);
-  const [paused, setPaused] = useState(false);
   const [scale, setScale] = useState(1);
   const reducedMotion = usePrefersReducedMotion();
   const ref = useRef<HTMLElement>(null);
@@ -62,17 +62,12 @@ export function AssistantSection() {
     setIndex(i);
     setCycle((c) => c + 1);
   };
-  const running = onScreen && !paused;
 
   return (
     <section
       ref={ref}
       aria-labelledby="assistant-title"
       className="mx-auto grid max-w-312 px-5 py-24 sm:px-6 xl:grid-cols-[580px_540px] xl:justify-between xl:py-32.5"
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onFocus={() => setPaused(true)}
-      onBlur={() => setPaused(false)}
     >
       <div className="xl:col-start-2 xl:row-start-1 xl:pt-7.25">
         <p className="scroll-hidden d1 flex items-center gap-2.5 type-body-sb-s text-neutral-900">
@@ -104,7 +99,7 @@ export function AssistantSection() {
         </div>
       </div>
 
-      <ul className="scroll-hidden d3 mt-10 xl:col-start-2 xl:row-start-2 xl:mt-3.25">
+      <ul className="group/assistant scroll-hidden d3 mt-10 xl:col-start-2 xl:row-start-2 xl:mt-3.25">
         {ITEMS.map((it, i) => {
           const active = i === index;
           const Icon = it.icon;
@@ -144,7 +139,8 @@ export function AssistantSection() {
                   onAnimationEnd={() => setIndex((n) => (n + 1) % ITEMS.length)}
                   className={cn(
                     "absolute inset-x-0 -bottom-0.5 h-0.5 origin-left bg-[#F2B900] animate-[landingProgress_6s_linear_forwards]",
-                    !running && "[animation-play-state:paused]",
+                    "group-has-[:focus-visible]/assistant:[animation-play-state:paused]",
+                    !onScreen && "[animation-play-state:paused]",
                   )}
                 />
               )}
