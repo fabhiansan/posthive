@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AiProviderError, type AiErrorKind, type AiTextProvider } from "./provider.js";
+import { marketingContextSchema, marketingTextLines, selectionSchema, selectionTextLines } from "./marketingContext.js";
 
 /** Canvas text layers hold at most this many characters. */
 export const SUGGESTION_MAX = 5000;
@@ -24,8 +25,11 @@ export const generateTextSchema = z
         slide: z.object({ id: str(64), texts: z.array(str(2000)).max(20) }).strict().optional(),
         designTitle: str(200).optional(),
         post: z.object({ platform: str(120).optional(), caption: str(2000).optional(), campaign: str(200).optional() }).strict().optional(),
+        marketing: marketingContextSchema.optional(),
+        selection: selectionSchema.optional(),
       })
       .strict()
+      .refine((c) => !c.selection || !c.selectedLayer || c.selection.layerId === c.selectedLayer.id, { message: "Invalid selection." })
       .optional(),
   })
   .strict();
@@ -48,7 +52,7 @@ const LENGTH_HINT = {
 } as const;
 
 export function buildInstructions(req: GenerateTextRequest, brand?: { workspaceName?: string } | null): { system: string; user: string } {
-  const system = [
+  const base = [
     "You write social media copy for a design tool.",
     'Reply with JSON only, exactly in this shape: {"suggestions":["...","...","..."]}.',
     "Give exactly 3 distinct suggestions, each a plain string. No markdown, no explanation, no extra keys.",
@@ -57,6 +61,18 @@ export function buildInstructions(req: GenerateTextRequest, brand?: { workspaceN
   ].join("\n");
 
   const c = req.context;
+  const marketing = c?.marketing;
+  const selection = c?.selection;
+  const system = [
+    base,
+    ...(marketing ? ["The post details in the user message are supporting background only: the Request is the main instruction."] : []),
+    ...(selection
+      ? [
+          "The person selected part of a text layer. Each suggestion is replacement text for ONLY the selected portion, not for the whole layer.",
+          "Keep the meaning of the original text and make the replacement continue naturally from the text before it and into the text after it. Do not repeat the surrounding text.",
+        ]
+      : []),
+  ].join("\n");
   const lines = [
     `Type: ${TYPE_LABEL[req.type]}`,
     `Tone: ${req.tone}`,
@@ -65,13 +81,18 @@ export function buildInstructions(req: GenerateTextRequest, brand?: { workspaceN
   ];
   if (brand?.workspaceName) lines.push(`Brand / workspace: ${brand.workspaceName}`);
   if (c?.designTitle) lines.push(`Design title: ${c.designTitle}`);
-  if (c?.post?.platform) lines.push(`Post platform: ${c.post.platform}`);
-  if (c?.post?.campaign) lines.push(`Post campaign: ${c.post.campaign}`);
-  if (c?.post?.caption) lines.push(`Post caption: ${c.post.caption}`);
+  if (marketing) {
+    lines.push(...marketingTextLines(marketing)); // replaces the older post.* words, so nothing is said twice
+  } else {
+    if (c?.post?.platform) lines.push(`Post platform: ${c.post.platform}`);
+    if (c?.post?.campaign) lines.push(`Post campaign: ${c.post.campaign}`);
+    if (c?.post?.caption) lines.push(`Post caption: ${c.post.caption}`);
+  }
   if (c?.selectedLayer) {
     lines.push(`Selected layer: id ${c.selectedLayer.id}, type ${c.selectedLayer.type}`);
-    if (c.selectedLayer.text) lines.push(`Selected layer text: ${c.selectedLayer.text}`);
+    if (c.selectedLayer.text && !selection) lines.push(`Selected layer text: ${c.selectedLayer.text}`);
   }
+  if (selection) lines.push(...selectionTextLines(selection));
   if (c?.slide) {
     lines.push(`Active slide: id ${c.slide.id}`);
     c.slide.texts.forEach((t, i) => lines.push(`Slide text ${i + 1}: ${t}`));

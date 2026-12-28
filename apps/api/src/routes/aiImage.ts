@@ -6,6 +6,8 @@ import type { StorageAdapter } from "../lib/storage.js";
 import { getImageConfig, type ImageConfig } from "../lib/ai/imageConfig.js";
 import { createImageProvider, type ImageProvider } from "../lib/ai/imageProvider.js";
 import { generateImagePreviews, generateImageSchema, mapImageError, requestProblem } from "../lib/ai/imageGeneration.js";
+import { MARKETING_FORBIDDEN, imagePromptWithContext } from "../lib/ai/marketingContext.js";
+import { authorizeMarketingContext } from "../lib/ai/marketingAccess.js";
 
 const STORAGE_UNSUPPORTED = {
   error: "Canvas image assets need local storage (STORAGE_PROVIDER=local). R2 and Supabase private storage is not supported yet.",
@@ -49,6 +51,16 @@ export async function aiImageRoutes(
     // Before any provider work (and cost): a result nobody can later store is not worth generating.
     if (!isPrivateAssetStorage(opts.storage)) return reply.status(501).send(STORAGE_UNSUPPORTED);
 
+    // Marketing context is only for the owner of an active Marketing design: checked before any provider work, never from a client flag.
+    const marketing = parsed.data.context?.marketing;
+    if (marketing && !(await authorizeMarketingContext(userId, workspaceId, marketing))) {
+      req.log.warn({ code: MARKETING_FORBIDDEN.code }, "AI marketing context refused"); // never the context itself
+      return reply.status(403).send(MARKETING_FORBIDDEN);
+    }
+    // The explicit prompt stays first and whole; the post's words are appended as bounded background. No context: the prompt as sent.
+    const { prompt, style, aspectRatio } = parsed.data;
+    const input = { prompt: imagePromptWithContext(prompt, marketing), style, aspectRatio };
+
     const clientGone = new AbortController();
     const onRequestAborted = () => clientGone.abort();
     const onResponseClose = () => {
@@ -57,7 +69,7 @@ export async function aiImageRoutes(
     req.raw.once("aborted", onRequestAborted);
     reply.raw.once("close", onResponseClose);
     try {
-      const payload = await generateImagePreviews(createProvider(state.config), parsed.data, { signal: clientGone.signal });
+      const payload = await generateImagePreviews(createProvider(state.config), input, { signal: clientGone.signal });
       return reply.header("Cache-Control", "no-store").send(payload);
     } catch (err) {
       const mapped = mapImageError(err);

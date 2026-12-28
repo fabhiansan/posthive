@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { CanvasDocument, CanvasNode, CanvasStageHandle, CanvasStageView, ExportOptions, History, NodePatch, OverrideEntry } from "posthive-canvas";
 import { CheckIcon, DownloadIcon, EyeIcon, EyeOffIcon, SaveIcon } from "lucide-react";
@@ -27,8 +27,9 @@ import {
 } from "@/lib/canvas";
 import { attachDesignExport, designExportOf, discardDesignFile, formatFromMime, notifyDesignExportSaved, previewPlan, slideHash, uploadDesignFile, type DesignExportFile } from "@/lib/designExport";
 import { fetchJob } from "@/lib/jobActions";
-import { SENT_FOR_APPROVAL, parseContent } from "@/lib/post-editor";
-import { aiTargetCheck, buildAiCapture, type AiApplyResult, type AiTarget } from "@/lib/aiGenerate";
+import { SENT_FOR_APPROVAL } from "@/lib/post-editor";
+import { aiTargetCheck, buildAiCapture, replaceRange, type AiApplyResult, type AiTarget, type MarketingAiContext } from "@/lib/aiGenerate";
+import { marketingFromSnapshot, snapshotFromJob, subscribeBasicInfo, type BasicInfoSnapshot } from "@/lib/basicInfoContext";
 import { findEligibleMarketingBackground, withBackgroundOverride } from "@/lib/aiBackground";
 import { packExport, type ExportChoice } from "@/lib/exportFiles";
 import type { CanvasEngine, LoadedImages } from "./useCanvasBootstrap";
@@ -100,7 +101,6 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   const [saveDone, setSaveDone] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [platforms, setPlatforms] = useState<string[]>([]);
-  const [postCaption, setPostCaption] = useState("");
   const [textSignal, setTextSignal] = useState(0);
   const [leaving, setLeaving] = useState<((leave: boolean) => void) | null>(null);
   // "Use as background" holds the editor still until its save settles (Â§7.2). The ref is the lock (set before anything async); the state redraws.
@@ -138,13 +138,16 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
 
   // The post's channels, for the Export dialog and the Save defaults.
   useEffect(() => {
+    // Another post (or none): nothing of the previous one may survive, and a late answer for it is ignored (`live`).
+    savedInfo.current = null;
+    setPlatforms([]);
     if (!postId) return;
     let live = true;
     fetchJob(postId).then(
       (job) => {
         if (!live) return;
         setPlatforms(job.targets.map((t) => t.account?.platform).filter((p): p is string => Boolean(p)));
-        setPostCaption(parseContent(job.content).text ?? "");
+        savedInfo.current = snapshotFromJob(postId, job);
       },
       () => {},
     );
@@ -152,6 +155,36 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
       live = false;
     };
   }, [postId]);
+
+  // The post's Basic Information for AI Generate: the Edit Content tab's UNSAVED form when it is open (it answers at once and then pushes
+  // every change), else the saved post. A live snapshot always wins over the saved one, so a stale saved value never overrides what
+  // the person has typed.
+  const savedInfo = useRef<BasicInfoSnapshot | null>(null);
+  const liveInfo = useRef<BasicInfoSnapshot | null>(null);
+  useEffect(() => {
+    liveInfo.current = null;
+    if (!postId) return;
+    // A closed Edit Content tab (its unsaved edits may be discarded) takes its snapshot back: the saved post speaks again.
+    return subscribeBasicInfo(
+      postId,
+      (s) => {
+        liveInfo.current = s;
+      },
+      () => {
+        liveInfo.current = null;
+      },
+    );
+  }, [postId]);
+  // Only a snapshot OF this post is ever used (marketingFromSnapshot refuses any other), the live one first, the saved one behind it.
+  const postWords = (): MarketingAiContext =>
+    marketingFromSnapshot(instance.id, postId, liveInfo.current?.postId === postId ? liveInfo.current : savedInfo.current);
+  const hasWords = (m: MarketingAiContext) => Object.keys(m).some((k) => k !== "instanceId" && k !== "postId");
+  // The highlighted part of the selected text layer (Inspector reports it). Cleared when the layer or the slide changes; the layout effect
+  // runs before the Inspector's own effect, so a new text layer's "select all" is not lost.
+  const textRange = useRef<{ layerId: string; start: number; end: number; text: string } | null>(null);
+  useLayoutEffect(() => {
+    textRange.current = null;
+  }, [selectedId, at]);
 
   // â”€â”€ Saving â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   /** Reload latest after a conflict: the server's deck replaces everything here, history included. */
@@ -329,6 +362,10 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
     const node = nodeById(effective, t.layerId ?? null);
     return { slideId, node, editable: !!node && (isAdded(node.id) || selectable.has(node.id) || movable.has(node.id)) };
   };
+  const textOf = (id: string) => {
+    const n = nodeById(effective, id);
+    return n?.type === "text" ? n.text : undefined;
+  };
   const BUSY: AiApplyResult = { ok: false, message: "A background change is being saved. Try again in a moment." };
   const NO_BACKGROUND = "This template has no replaceable background image layer.";
 
@@ -395,7 +432,18 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   };
 
   const aiBridge: AiEditorBridge = {
-    capture: () => buildAiCapture({ slideId, nodes: effective.nodes, selectedId, designTitle: name, post: { platform: platforms.join(", "), caption: postCaption } }),
+    capture: () => {
+      // The highlight counts only for the text it was made on (a layer's text may have changed since).
+      const r = textRange.current;
+      const selection = r && r.layerId === selectedId && r.text === textOf(r.layerId) ? { start: r.start, end: r.end } : null;
+      const words = postWords();
+      // Always sent with a selection too: the server only takes a selection from the owner of this design.
+      return buildAiCapture({ slideId, nodes: effective.nodes, selectedId, designTitle: name, marketing: hasWords(words) || selection ? words : undefined, selection });
+    },
+    imageContext: () => {
+      const words = postWords();
+      return hasWords(words) ? words : undefined;
+    },
     checkTarget: (t) => aiTargetCheck(t, aiCurrent(t)),
     checkImageBackground: () => (findEligibleMarketingBackground(base, manifest) ? { valid: true } : { valid: false, reason: NO_BACKGROUND }),
     onApplyImageBackground: async (png) => {
@@ -407,7 +455,12 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
       if (applyingRef.current) return BUSY;
       const check = aiTargetCheck(t, aiCurrent(t));
       if (!check.valid || !t.layerId) return { ok: false, message: check.reason ?? "This layer can't be changed." };
-      const clean = cleanText(text);
+      // A selection replaces only its range of the layer's text (aiTargetCheck just proved the text is still the one it was made on).
+      const current = textOf(t.layerId) ?? "";
+      const raw = t.selection ? replaceRange(current, t.selection, text) : null;
+      // The whole composed text is measured BEFORE cleanText, which cuts at 5000: it would silently drop the text after the selection.
+      if (raw !== null && raw.length > textRoom(effective, t.layerId)) return { ok: false, message: "This design has reached its text limit." };
+      const clean = cleanText(raw ?? text);
       if (clean.length > textRoom(effective, t.layerId)) return { ok: false, message: "This design has reached its text limit." };
       patchLayer(t.layerId, { text: clean }); // one undo step, wherever the layer lives; the selection is left as it is
       return { ok: true };
@@ -856,6 +909,9 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
             fonts={fontNames}
             limits={LIMITS}
             textRoom={selectedId ? textRoom(effective, selectedId) : 0}
+            onTextSelection={(r) => {
+              textRange.current = r;
+            }}
             showPermission={false}
           />
         }

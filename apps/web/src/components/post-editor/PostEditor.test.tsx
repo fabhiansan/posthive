@@ -2,7 +2,7 @@
 // The Edit Content page, driven as a person would: what a save SENDS (only what changed), what is blocked while a design
 // request is with the designer, and who sees which buttons. The API is faked by path; the canvas and the toast are stubbed.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { DesignRequestView } from "@/lib/jobTypes";
 import { permissionsFor } from "@/lib/permissions";
@@ -122,6 +122,47 @@ beforeEach(() => {
   serve();
 });
 afterEach(cleanup);
+
+describe("Edit Content: the live form for the Studio's AI Generate", () => {
+  class Tab {
+    static all: Tab[] = [];
+    onmessage: ((e: { data: unknown }) => void) | null = null;
+    constructor(public name: string) { Tab.all.push(this); }
+    postMessage(data: unknown) { for (const c of Tab.all) if (c !== this && c.name === this.name) c.onmessage?.({ data }); }
+    close() { Tab.all = Tab.all.filter((c) => c !== this); }
+    addEventListener() {} // the page's own design-export channel listens this way
+    removeEventListener() {}
+  }
+  beforeEach(() => { Tab.all = []; vi.stubGlobal("BroadcastChannel", Tab); });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("answers the Studio with the UNSAVED title and pushes every change; nothing is saved by it", async () => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    const studio = new Tab("ph:basic-info");
+    const heard: string[] = [];
+    studio.onmessage = (e) => { const m = e.data as { type: string; snapshot?: { postId: string; title: string } }; if (m.type === "snapshot") heard.push(`${m.snapshot!.postId}:${m.snapshot!.title}`); };
+    fireEvent.change(screen.getByLabelText(/Content title/), { target: { value: "Typed, not saved" } });
+    heard.length = 0;
+    studio.postMessage({ type: "request", postId: "p1" });
+    expect(heard).toEqual(["p1:Typed, not saved"]);
+    fireEvent.change(screen.getByLabelText(/Content title/), { target: { value: "Typed, not saved!" } });
+    expect(heard.at(-1)).toBe("p1:Typed, not saved!");
+    studio.postMessage({ type: "request", postId: "other" });
+    expect(heard.at(-1)).toBe("p1:Typed, not saved!"); // another post's request is not answered
+    expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+  });
+
+  it("says closed when the page goes away, once, so the Studio drops the unsaved title", async () => {
+    const view = render(<PostEditor jobId="p1" />);
+    await ready();
+    const studio = new Tab("ph:basic-info");
+    const heard: string[] = [];
+    studio.onmessage = (e) => heard.push((e.data as { type: string }).type);
+    view.unmount();
+    expect(heard).toEqual(["closed"]);
+  });
+});
 
 describe("Edit Content: what a save sends", () => {
   it("only what the person changed: a new title sends the title and nothing else, so the old settings stay as stored", async () => {

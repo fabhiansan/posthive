@@ -9,6 +9,7 @@ import { apiFetch } from "@/lib/api";
 import { normalizeCategory } from "@/lib/contentTypes";
 import { clearDesignExport, designExportOf, designPreviewsOf, DESIGN_EXPORT_CHANNEL } from "@/lib/designExport";
 import { fetchJob, submitForReview } from "@/lib/jobActions";
+import { buildBasicInfoSnapshot, publishBasicInfo } from "@/lib/basicInfoContext";
 import { shownPath } from "./DesignPathCard";
 import type { DesignRequestView, Job } from "@/lib/jobTypes";
 import {
@@ -163,6 +164,28 @@ export function usePostEditor(jobId: string | null, revision = false) {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [postId, refreshDesignExport]);
+
+  // The unsaved Basic Information goes to the Studio tab (AI Generate reads it). Nothing before the post and the accounts have loaded:
+  // an empty form must never pass for the person's words. When this page is closed the Studio uses the saved post.
+  const info = useMemo(
+    () => (postId && load === "ready" && (accounts.length > 0 || form.accountIds.length === 0) ? buildBasicInfoSnapshot({ postId, form, accounts }) : null),
+    [postId, load, form, accounts],
+  );
+  const infoRef = useRef(info);
+  infoRef.current = info;
+  const publisher = useRef<ReturnType<typeof publishBasicInfo> | null>(null);
+  useEffect(() => {
+    if (!postId) return;
+    const p = publishBasicInfo(postId, () => infoRef.current);
+    publisher.current = p;
+    return () => {
+      p.stop();
+      publisher.current = null;
+    };
+  }, [postId]);
+  useEffect(() => {
+    if (info) publisher.current?.push(info);
+  }, [info]);
 
   // Opened from the Template Library (/compose?template=<id>): the template's pillar and category are filled in, and only
   // those. The parameter is taken out of the address, and any other one (?design=) stays.

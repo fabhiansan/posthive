@@ -270,6 +270,13 @@ describe("CanvasEditor, AI Generate", () => {
     expect(context).toEqual({ slide: { id: "slide-1", texts: ["Old title"] }, designTitle: "Imported" });
   });
 
+  it("the designer's editor never carries Marketing's context or a text selection", () => {
+    render(<CanvasEditor engine={aiEngine} design={loaded(withTitle())} />);
+    expect(h.ai!.imageContext).toBeUndefined();
+    const { context, target: t } = h.ai!.capture();
+    expect("marketing" in context || "selection" in context || "selection" in t).toBe(false);
+  });
+
   it("Apply to layer changes only the text, as one undo step", () => {
     render(<CanvasEditor engine={aiEngine} design={loaded(withTitle())} />);
     const before = nodes()[0];

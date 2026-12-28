@@ -30,11 +30,39 @@ export type AiType = (typeof AI_TYPES)[number]["value"];
 export type AiTone = (typeof AI_TONES)[number]["value"];
 export type AiLength = (typeof AI_LENGTHS)[number]["value"];
 
+/** The words of the post's "A. Basic Content Information" (Marketing's editor only). The server checks the instance and the post. */
+export interface MarketingAiContext {
+  instanceId: string;
+  postId?: string;
+  title?: string;
+  caption?: string;
+  cta?: string;
+  pillar?: string;
+  category?: string;
+  format?: "single" | "carousel";
+  platforms?: string[];
+  designCopy?: string;
+  assetNotes?: string;
+}
+
+/** The selected part of a text layer: UTF-16 offsets into its full text, and the exact pieces (nothing trimmed). */
+export interface AiSelection {
+  layerId: string;
+  start: number;
+  end: number;
+  originalText: string;
+  selectedText: string;
+  beforeText: string;
+  afterText: string;
+}
+
 export interface AiContext {
   selectedLayer?: { id: string; type: string; text?: string };
   slide?: { id: string; texts: string[] };
   designTitle?: string;
   post?: { platform?: string; caption?: string; campaign?: string };
+  marketing?: MarketingAiContext;
+  selection?: AiSelection;
 }
 
 export interface AiGenerateRequest {
@@ -61,6 +89,8 @@ export interface AiTarget {
   layerType?: string;
   layerName?: string;
   layerText?: string;
+  /** Only when part of the layer's text was selected at Generate: Apply replaces just that range of `layerText`. */
+  selection?: { start: number; end: number };
 }
 
 export interface AiCapture {
@@ -101,14 +131,64 @@ export interface AiCaptureInput {
   selectedId: string | null;
   designTitle?: string;
   post?: { platform?: string; caption?: string; campaign?: string };
+  /** Marketing's editor only (never the designer's). Used instead of `post`. */
+  marketing?: MarketingAiContext;
+  /** Offsets of the highlighted text inside the selected text layer, when there is one. */
+  selection?: { start: number; end: number } | null;
 }
+
+const MARKETING_LIMITS = { title: 200, caption: 5000, cta: 500, pillar: 120, category: 120, designCopy: 500, assetNotes: 500 } as const;
+const SELECTION_MAX = 5000;
+
+/** Cuts to `max` UTF-16 units without leaving half an emoji at the end, and keeps the text as it is (no trim). */
+function cut(raw: string, max: number): string {
+  if (raw.length <= max) return raw;
+  const last = raw.charCodeAt(max - 1);
+  return raw.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+}
+
+/** The server's shape for Marketing context: empty values are left out and every one is bounded. `null` when there is no instance. */
+export function cleanMarketing(m: MarketingAiContext | null | undefined): MarketingAiContext | undefined {
+  if (!m?.instanceId) return undefined;
+  const out: MarketingAiContext = { instanceId: cut(m.instanceId, 64) };
+  if (m.postId) out.postId = cut(m.postId, 64);
+  for (const k of Object.keys(MARKETING_LIMITS) as Array<keyof typeof MARKETING_LIMITS>) {
+    const v = m[k];
+    if (typeof v === "string" && v.trim()) out[k] = cut(v, MARKETING_LIMITS[k]);
+  }
+  if (m.format === "single" || m.format === "carousel") out.format = m.format;
+  const platforms = [...new Set((m.platforms ?? []).map((p) => cut(p.trim(), 64)).filter(Boolean))].slice(0, 20);
+  if (platforms.length) out.platforms = platforms;
+  return out;
+}
+
+/** A selection is usable when it covers at least one character inside the text and the text fits what the server takes. */
+export const validSelection = (text: string, s: { start: number; end: number } | null | undefined): s is { start: number; end: number } =>
+  !!s && Number.isInteger(s.start) && Number.isInteger(s.end) && s.start >= 0 && s.end > s.start && s.end <= text.length && text.length <= SELECTION_MAX;
+
+/**
+ * The range the AI is asked about. A PARTIAL highlight loses its leading/trailing whitespace (a double-click often takes the space after
+ * the word): the spaces stay in before/after, so a replacement never glues two words. The whole text keeps every character (a full
+ * selection replaces everything exactly), and a highlight of only whitespace stays as it is (a real selection: only those spaces change).
+ */
+export function trimmedRange(text: string, s: { start: number; end: number } | null | undefined): { start: number; end: number } | null {
+  if (!validSelection(text, s)) return null;
+  if (s.start === 0 && s.end === text.length) return { start: 0, end: text.length };
+  let { start, end } = s;
+  while (start < end && /\s/.test(text[start])) start++;
+  while (end > start && /\s/.test(text[end - 1])) end--;
+  return end > start ? { start, end } : { start: s.start, end: s.end };
+}
+
+/** The text with only the selected range replaced; everything before and after stays exactly as it was. */
+export const replaceRange = (text: string, s: { start: number; end: number }, replacement: string): string => text.slice(0, s.start) + replacement + text.slice(s.end);
 
 /**
  * The focused context of one Generate click: the selected layer (its text only when it is a text layer), the OTHER visible text of
  * the same slide (bounded), the design title and the post's own words. A missing piece is left out; no document, image, fill, role
  * or brand data is ever included.
  */
-export function buildAiCapture({ slideId, nodes, selectedId, designTitle, post }: AiCaptureInput): AiCapture {
+export function buildAiCapture({ slideId, nodes, selectedId, designTitle, post, marketing, selection }: AiCaptureInput): AiCapture {
   const selected = selectedId ? nodes.find((n) => n.id === selectedId) : undefined;
   const isText = selected?.type === "text";
   const context: AiContext = {};
@@ -133,10 +213,21 @@ export function buildAiCapture({ slideId, nodes, selectedId, designTitle, post }
   };
   const kept = Object.entries(p).filter(([, v]) => v);
   if (kept.length) context.post = Object.fromEntries(kept);
+  const mk = cleanMarketing(marketing);
+  if (mk) context.marketing = mk;
+
+  const layerText = selected && isText && typeof selected.text === "string" ? selected.text : "";
+  const range = selected && isText ? trimmedRange(layerText, selection) : null;
+  if (selected && range) {
+    context.selection = {
+      layerId: selected.id, ...range, originalText: layerText,
+      selectedText: layerText.slice(range.start, range.end), beforeText: layerText.slice(0, range.start), afterText: layerText.slice(range.end),
+    };
+  }
 
   const target: AiTarget =
     selected && isText
-      ? { mode: "layer", slideId, layerId: selected.id, layerType: "text", layerName: selected.name, layerText: typeof selected.text === "string" ? selected.text : "" }
+      ? { mode: "layer", slideId, layerId: selected.id, layerType: "text", layerName: selected.name, layerText, ...(range ? { selection: range } : {}) }
       : { mode: "new", slideId, ...(selected ? { layerId: selected.id, layerType: selected.type, layerName: selected.name } : {}) };
   return { target, context };
 }
@@ -153,6 +244,8 @@ export function aiTargetCheck(target: AiTarget, current: { slideId: string; node
     : !current.node ? `${name} was deleted, so there is nothing to replace.`
     : current.node.type !== "text" ? `${name} is no longer a text layer.`
     : !current.editable ? `You can't change ${name} any more.`
+    // A partial replace only makes sense for the exact text it was generated from.
+    : target.selection && (current.node.text !== target.layerText || !validSelection(current.node.text ?? "", target.selection)) ? `${name} changed since this was generated. Select the text and generate again.`
     : null;
   return reason ? { valid: false, reason } : { valid: true };
 }
@@ -169,6 +262,7 @@ const MESSAGES: Record<string, string> = {
   AI_EMPTY_RESULT: "The AI service didn't return any text. Try rewording your prompt.",
   INVALID_REQUEST: "The request wasn't valid. Check your prompt and try again.",
   WORKSPACE_FORBIDDEN: "You don't have access to AI generation in this workspace.",
+  MARKETING_CONTEXT_FORBIDDEN: "AI can't use this post's details for this design. Reopen the design from the post and try again.",
   AI_GENERATION_FAILED: "Something went wrong while generating text. Try again.",
 };
 const GENERIC = "Something went wrong while generating text. Try again.";
@@ -202,6 +296,8 @@ export interface ImageGenerateRequest {
   prompt: string;
   style: ImageStyle;
   aspectRatio: ImageAspectRatio;
+  /** Marketing's post words, only from Marketing's editor; absent otherwise. */
+  context?: { marketing: MarketingAiContext };
 }
 
 export interface ImagePreview {
@@ -266,6 +362,7 @@ const IMAGE_MESSAGES: Record<string, string> = {
   AI_EMPTY_RESULT: "The AI service didn't return any images. Try again or reword your description.",
   INVALID_REQUEST: "The request wasn't valid. Check your description and try again.",
   WORKSPACE_FORBIDDEN: "You don't have access to AI generation in this workspace.",
+  MARKETING_CONTEXT_FORBIDDEN: "AI can't use this post's details for this design. Reopen the design from the post and try again.",
   AI_CANCELLED: "Image generation was cancelled. Try again.",
   AI_GENERATION_FAILED: "Something went wrong while creating images. Try again.",
 };

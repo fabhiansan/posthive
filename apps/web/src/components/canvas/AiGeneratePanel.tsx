@@ -7,8 +7,8 @@ import { useToast } from "@/components/Toast";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Progress } from "@/components/ui/progress";
 import {
-  AI_LENGTHS, AI_TONES, AI_TYPES, IMAGE_ASPECTS, IMAGE_STYLES, PROMPT_MAX, aiErrorMessage, aiImageError, dataUrlToPngBlob, generateImage, generateText, isAbortError,
-  type AiApplyResult, type AiCapture, type AiLength, type AiSuggestion, type AiTarget, type AiTargetCheck, type AiTone, type AiType,
+  AI_LENGTHS, AI_TONES, AI_TYPES, cleanMarketing, IMAGE_ASPECTS, IMAGE_STYLES, PROMPT_MAX, aiErrorMessage, aiImageError, dataUrlToPngBlob, generateImage, generateText, isAbortError,
+  type AiApplyResult, type AiCapture, type AiLength, type AiSuggestion, type MarketingAiContext, type AiTarget, type AiTargetCheck, type AiTone, type AiType,
   type ImageAspectRatio, type ImageStyle,
 } from "@/lib/aiGenerate";
 import { TONE } from "@/lib/tone";
@@ -28,6 +28,8 @@ export interface AiEditorBridge {
   checkImageBackground?(): AiTargetCheck;
   /** Puts the PNG in as the design's background and saves it. Resolves `ok` only once the change is real (applied and saved). */
   onApplyImageBackground?(png: Blob): Promise<AiApplyResult>;
+  /** Marketing's post words for an image request, read at the click. Only Marketing's editor has it; absent: the request carries no context. */
+  imageContext?(): MarketingAiContext | undefined;
 }
 
 /** Used when a shell has no editor behind it: it can write a prompt but cannot place anything. */
@@ -131,7 +133,8 @@ function useImageSession() {
     };
   }, [revoke]);
 
-  const generate = useCallback(async () => {
+  /** `context` is read from the editor at each click (Generate, Regenerate, Try again), so it is never older than the form. */
+  const generate = useCallback(async (context?: MarketingAiContext) => {
     const text = prompt.trim();
     if (!text || applyBusy.current) return;
     ctrl.current?.abort();
@@ -144,7 +147,7 @@ function useImageSession() {
     setError(null);
     setLoading(true);
     try {
-      const previews = await generateImage({ prompt: text, style, aspectRatio: aspect }, ac.signal);
+      const previews = await generateImage({ prompt: text, style, aspectRatio: aspect, ...(context ? { context: { marketing: context } } : {}) }, ac.signal);
       if (mine !== token.current) return;
       const created: string[] = [];
       let items: ImageVariation[];
@@ -420,7 +423,7 @@ function ImagePane({ s, bridge }: { s: AiGenerateSession["image"]; bridge: AiEdi
   const check: AiTargetCheck = bridge.checkImageBackground?.() ?? { valid: false, reason: "Replacing the background isn't available here." };
   const canApply = hasResults && !loading && !applying && check.valid && s.selectedId !== null;
   const note = hasResults && !check.valid ? (check.reason ?? "This design's background can't be replaced.") : null;
-  const retry = () => void s.generate();
+  const retry = () => void s.generate(cleanMarketing(bridge.imageContext?.()));
 
   const useAsBackground = async () => {
     const result = await s.apply(bridge);

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiFetch: h.apiFetch }));
 
-import { CONTEXT_TEXT_MAX, OTHER_TEXTS_MAX, aiErrorMessage, aiImageError, aiTargetCheck, buildAiCapture, dataUrlToPngBlob, generateImage, generateText, isAbortError } from "./aiGenerate";
+import { CONTEXT_TEXT_MAX, OTHER_TEXTS_MAX, aiErrorMessage, aiImageError, aiTargetCheck, buildAiCapture, dataUrlToPngBlob, replaceRange, generateImage, generateText, isAbortError } from "./aiGenerate";
 
 const text = (id: string, t: string, extra: Record<string, unknown> = {}) => ({ id, type: "text", name: `Name ${id}`, text: t, ...extra });
 const rect = (id: string) => ({ id, type: "rect", name: "Box", fill: "#fff", brand: "x" });
@@ -52,6 +52,94 @@ describe("buildAiCapture", () => {
   it("does not cut a surrogate pair in half", () => {
     const { context } = buildAiCapture({ slideId: "s1", nodes: [text("a", `a${"😀".repeat(1500)}`)], selectedId: null });
     expect(context.slide!.texts[0]).toBe(`a${"😀".repeat(999)}`);
+  });
+});
+
+describe("buildAiCapture: marketing context and selection", () => {
+  const MK: import("./aiGenerate").MarketingAiContext = { instanceId: "i1", postId: "p1", title: "Spring", caption: "Fresh\n deals ", cta: "", pillar: "  ", category: "Offer", format: "carousel", platforms: ["linkedin", "linkedin", " ", "instagram"], designCopy: "x".repeat(600), assetNotes: "notes" };
+
+  it("keeps raw values, drops empty ones, dedupes platforms and bounds every field", () => {
+    const { context } = buildAiCapture({ slideId: "s1", nodes: [], selectedId: null, marketing: MK });
+    expect(context.marketing).toEqual({ instanceId: "i1", postId: "p1", title: "Spring", caption: "Fresh\n deals ", category: "Offer", format: "carousel", platforms: ["linkedin", "instagram"], designCopy: "x".repeat(500), assetNotes: "notes" });
+    const big = buildAiCapture({ slideId: "s1", nodes: [], selectedId: null, marketing: { instanceId: "i", caption: `a${"😀".repeat(3000)}`, title: "t".repeat(300), platforms: Array.from({ length: 30 }, (_, i) => `p${i}`) } }).context.marketing!;
+    expect(big.caption!.length).toBeLessThanOrEqual(5000);
+    expect(big.caption!.charCodeAt(big.caption!.length - 1)).not.toBeLessThan(0xdc00); // no half emoji at the end
+    expect(big.title).toHaveLength(200);
+    expect(big.platforms).toHaveLength(20);
+  });
+
+  it("sends none without an instance and no key at all when absent (the old shape)", () => {
+    expect("marketing" in buildAiCapture({ slideId: "s1", nodes: [], selectedId: null }).context).toBe(false);
+    expect("marketing" in buildAiCapture({ slideId: "s1", nodes: [], selectedId: null, marketing: { instanceId: "" } }).context).toBe(false);
+  });
+
+  const sel = (t: string, start: number, end: number) => buildAiCapture({ slideId: "s1", nodes: [text("a", t)], selectedId: "a", selection: { start, end } });
+  it("a selection carries the exact full text and pieces, never trimmed, and the target keeps the range", () => {
+    const { context, target } = sel("  Hello big\nworld  ", 2, 11);
+    expect(context.selection).toEqual({ layerId: "a", start: 2, end: 11, originalText: "  Hello big\nworld  ", selectedText: "Hello big", beforeText: "  ", afterText: "\nworld  " });
+    expect(target).toEqual({ mode: "layer", slideId: "s1", layerId: "a", layerType: "text", layerName: "Name a", layerText: "  Hello big\nworld  ", selection: { start: 2, end: 11 } });
+  });
+  it("trims the highlight's edge whitespace into before/after, so applying never glues words", () => {
+    const { context, target } = sel("Old title here", 4, 10); // "title " (a double-click takes the space)
+    expect(context.selection).toEqual({ layerId: "a", start: 4, end: 9, originalText: "Old title here", selectedText: "title", beforeText: "Old ", afterText: " here" });
+    expect(target.selection).toEqual({ start: 4, end: 9 });
+    expect(replaceRange("Old title here", target.selection!, "New")).toBe("Old New here");
+    expect(sel("A \n title\t B", 1, 11).context.selection).toMatchObject({ start: 4, end: 9, selectedText: "title", beforeText: "A \n ", afterText: "\t B" });
+  });
+  it("a partial highlight of only whitespace stays a real selection: only those spaces are replaced", () => {
+    const { context, target } = sel("Old   here", 3, 6);
+    expect(context.selection).toEqual({ layerId: "a", start: 3, end: 6, originalText: "Old   here", selectedText: "   ", beforeText: "Old", afterText: "here" });
+    expect(target.selection).toEqual({ start: 3, end: 6 });
+    expect(replaceRange("Old   here", target.selection!, " and ")).toBe("Old and here");
+  });
+  it("the whole text keeps its edge spaces: a full selection replaces everything exactly", () => {
+    const { context, target } = sel(" hello ", 0, 7);
+    expect(context.selection).toMatchObject({ start: 0, end: 7, selectedText: " hello ", beforeText: "", afterText: "" });
+    expect(replaceRange(" hello ", target.selection!, "New")).toBe("New");
+    expect(sel("   ", 0, 3).context.selection).toMatchObject({ start: 0, end: 3, selectedText: "   " });
+  });
+  it("a full selection of a 5000-character text is allowed and sent whole", () => {
+    const t = "x".repeat(5000);
+    expect(sel(t, 0, 5000).context.selection).toMatchObject({ start: 0, end: 5000, selectedText: t, beforeText: "", afterText: "" });
+  });
+  it.each([["empty", 3, 3], ["reversed", 5, 2], ["past the end", 2, 99], ["negative", -1, 2], ["fraction", 0.5, 2]])("ignores an invalid range (%s): the old shape, no empty keys", (_n, a, b) => {
+    const { context, target } = sel("Hello", a, b);
+    expect("selection" in context).toBe(false);
+    expect("selection" in target).toBe(false);
+  });
+  it("ignores a selection on a non-text layer and without a selected layer", () => {
+    expect("selection" in buildAiCapture({ slideId: "s1", nodes: [rect("r")], selectedId: "r", selection: { start: 0, end: 1 } }).context).toBe(false);
+    expect("selection" in buildAiCapture({ slideId: "s1", nodes: [text("a", "Hello")], selectedId: null, selection: { start: 0, end: 1 } }).context).toBe(false);
+  });
+});
+
+describe("MARKETING_CONTEXT_FORBIDDEN", () => {
+  it("has its own safe sentence for text and image", () => {
+    const err = { status: 403, data: { code: "MARKETING_CONTEXT_FORBIDDEN", error: "server words" } };
+    expect(aiErrorMessage(err)).toMatch(/Reopen the design from the post/);
+    expect(aiImageError(err)).toEqual({ promptRejected: false, message: aiErrorMessage(err) });
+  });
+});
+
+describe("replaceRange", () => {
+  it("replaces only the range and keeps the rest exactly", () => {
+    expect(replaceRange("  Hello big\nworld  ", { start: 2, end: 11 }, "Hi")).toBe("  Hi\nworld  ");
+    expect(replaceRange("Hello", { start: 0, end: 5 }, "Bye")).toBe("Bye");
+    expect(replaceRange("a😀b", { start: 1, end: 3 }, "")).toBe("ab");
+  });
+});
+
+describe("aiTargetCheck: selection", () => {
+  const target = { mode: "layer", slideId: "s1", layerId: "a", layerName: "Title", layerText: "Hello world", selection: { start: 0, end: 5 } } as const;
+  const node = (t: string) => ({ id: "a", type: "text", name: "Title", text: t });
+  it("is valid only for the exact text the range was made on", () => {
+    expect(aiTargetCheck(target, { slideId: "s1", node: node("Hello world"), editable: true })).toEqual({ valid: true });
+    expect(aiTargetCheck(target, { slideId: "s1", node: node("Hello world!"), editable: true }).reason).toMatch(/changed since/);
+    expect(aiTargetCheck(target, { slideId: "s1", node: node("Hi"), editable: true }).valid).toBe(false);
+  });
+  it("a layer target without a selection never goes stale because of its text", () => {
+    const { selection: _s, ...plain } = target;
+    expect(aiTargetCheck(plain, { slideId: "s1", node: node("anything else"), editable: true })).toEqual({ valid: true });
   });
 });
 

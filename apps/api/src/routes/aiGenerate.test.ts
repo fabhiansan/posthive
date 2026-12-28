@@ -33,6 +33,9 @@ vi.mock("../lib/auth/withAuth.js", () => ({
     h.roleCalls.push(a);
     return h.role;
   },
+  // Only the legacy `context.post` reaches these: it needs a content editor (a solo owner here, no Marketing, approval off).
+  getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: false }),
+  isContentEditorRole: (role: string | null, approvalRequired: boolean) => role === "member" || ((role === "owner" || role === "admin") && !approvalRequired),
 }));
 vi.mock("@anthropic-ai/sdk", () => ({ default: class {} }));
 

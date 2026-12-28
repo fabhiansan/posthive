@@ -18,6 +18,8 @@ const h = vi.hoisted(() => ({
   submit: vi.fn(),
   draw: vi.fn(),
   generate: vi.fn(),
+  genImage: vi.fn(),
+  inspector: null as null | { onTextSelection?(r: { layerId: string; start: number; end: number; text: string } | null): void },
   toast: { error: vi.fn(), warning: vi.fn(), success: vi.fn() },
 }));
 
@@ -26,7 +28,7 @@ vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: str
 vi.mock("@/components/Toast", () => ({ useToast: () => h.toast }));
 vi.mock("@/lib/canvas", async (orig) => ({ ...(await orig<typeof import("@/lib/canvas")>()), editorFonts: () => ({}), ensureFonts: async () => {} }));
 vi.mock("@/lib/jobActions", async (orig) => ({ ...(await orig<typeof import("@/lib/jobActions")>()), fetchJob: h.fetchJob }));
-vi.mock("@/lib/aiGenerate", async (orig) => ({ ...(await orig<typeof import("@/lib/aiGenerate")>()), generateText: h.generate }));
+vi.mock("@/lib/aiGenerate", async (orig) => ({ ...(await orig<typeof import("@/lib/aiGenerate")>()), generateText: h.generate, generateImage: h.genImage }));
 vi.mock("@/lib/review", async (orig) => ({ ...(await orig<typeof import("@/lib/review")>()), fetchSubmissionReview: h.review }));
 vi.mock("@/lib/submissions", () => ({ packSubmission: vi.fn(), reviewPlatforms: () => [], submissionRender: () => "png", submitContent: h.submit }));
 vi.mock("@/lib/designExport", () => ({
@@ -54,7 +56,7 @@ vi.mock("./SlideNavigator", () => ({
   ),
 }));
 vi.mock("./Toolbar", () => ({ Toolbar: () => null }));
-vi.mock("./Inspector", () => ({ Inspector: () => null }));
+vi.mock("./Inspector", () => ({ Inspector: (p: unknown) => { h.inspector = p as typeof h.inspector; return null; } }));
 vi.mock("./FieldsPanel", () => ({ FieldsPanel: () => null }));
 vi.mock("./ReviewAction", () => ({ ReviewAction: () => null }));
 vi.mock("./SaveDraftAction", () => ({ SaveDraftAction: () => null }));
@@ -863,20 +865,293 @@ describe("AI Generate", () => {
     expect((screen.getAllByRole("button", { name: "Apply to layer" })[0] as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("sends the post's platform and caption when the post loads, and nothing when it does not", async () => {
+  it("sends the saved post's words as marketing context when the post loads, and nothing when it does not", async () => {
     const user = userEvent.setup();
-    h.fetchJob.mockResolvedValue(job({ content: JSON.stringify({ text: "Launch caption" }), targets: [{ account: { platform: "linkedin" } }] }));
+    h.fetchJob.mockResolvedValue(job({ content: JSON.stringify({ text: "Launch caption" }), targets: [{ accountId: "a1", account: { platform: "linkedin" } }] }));
     openAi("post=p1");
     await waitFor(() => expect(h.fetchJob).toHaveBeenCalled());
     await act(async () => {});
     await generate(user);
-    expect(h.generate.mock.calls[0][0].context.post).toEqual({ platform: "linkedin", caption: "Launch caption" });
+    const ctx = h.generate.mock.calls[0][0].context;
+    expect(ctx.marketing).toEqual({ instanceId: "i1", postId: "p1", caption: "Launch caption", platforms: ["linkedin"] });
+    expect(ctx.post).toBeUndefined(); // replaced by marketing: nothing is said twice
     cleanup();
     h.generate.mockClear();
     h.fetchJob.mockRejectedValue(new Error("down"));
     openAi("post=p1");
     await act(async () => {});
     await generate(userEvent.setup());
-    expect(h.generate.mock.calls[0][0].context.post).toBeUndefined();
+    expect(h.generate.mock.calls[0][0].context.marketing).toBeUndefined();
+  });
+});
+
+// Marketing's AI context: the Edit Content tab's UNSAVED form (BroadcastChannel) wins over the saved post, and a highlighted part of a
+// text layer is the only thing an applied suggestion replaces. A stand-in channel, so two "tabs" talk inside one test.
+describe("AI Generate: marketing context and text selection", () => {
+  let real!: typeof import("posthive-canvas");
+  let aiEngine!: CanvasEngine;
+  class FakeChannel {
+    static all: FakeChannel[] = [];
+    onmessage: ((e: { data: unknown }) => void) | null = null;
+    constructor(public name: string) { FakeChannel.all.push(this); }
+    postMessage(data: unknown) { for (const c of FakeChannel.all) if (c !== this && c.name === this.name) c.onmessage?.({ data }); }
+    close() { FakeChannel.all = FakeChannel.all.filter((c) => c !== this); }
+  }
+  const SNAP = { postId: "p1", title: "Live title", caption: "Live caption", pillar: "Promo", category: "", format: "carousel", platforms: ["instagram", "linkedin"], designCopy: "", assetNotes: "use blue" };
+  const live = (over: Record<string, unknown> = {}) => new FakeChannel("ph:basic-info").postMessage({ type: "snapshot", snapshot: { ...SNAP, ...over } });
+
+  beforeAll(async () => {
+    real = await vi.importActual<typeof import("posthive-canvas")>("posthive-canvas");
+    function SelectStage({ onSelect }: { onSelect(id: string | null): void }) {
+      return (
+        <div>
+          <button onClick={() => onSelect("t1")}>select title</button>
+          <button onClick={() => onSelect(null)}>select none</button>
+        </div>
+      );
+    }
+    aiEngine = { ...real, CanvasStage: SelectStage } as unknown as CanvasEngine;
+  });
+  beforeEach(() => {
+    FakeChannel.all = [];
+    vi.stubGlobal("BroadcastChannel", FakeChannel);
+    h.inspector = null;
+    h.generate.mockReset().mockResolvedValue([{ id: "s1", text: "One" }, { id: "s2", text: "Two" }, { id: "s3", text: "Three" }]);
+    h.fetchJob.mockResolvedValue(job({ content: JSON.stringify({ title: "Saved title", text: "Saved caption" }), targets: [{ accountId: "a1", account: { platform: "linkedin" } }] }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const openAi = async (search = "post=p1") => {
+    h.search = new URLSearchParams(search);
+    const d = real.createDocument();
+    const document = real.addNode(d, { ...real.createText(d), id: "t1", name: "Title", text: "Old title", permission: "text" });
+    const overrides = { schemaVersion: 2, format: "single", slides: 1, fields: [[]], slideIds: ["sa"] };
+    const inst = { ...instance, document, manifest: { schemaVersion: 1, fields: [{ nodeId: "t1", kind: "text" }] }, overrides } as unknown as React.ComponentProps<typeof InstanceEditor>["instance"];
+    const view = render(<InstanceEditor engine={aiEngine} instance={inst} />);
+    if (search) await waitFor(() => expect(h.fetchJob).toHaveBeenCalled());
+    await act(async () => {});
+    return { rerender: () => view.rerender(<InstanceEditor engine={aiEngine} instance={inst} />) };
+  };
+  const select = (r: { start: number; end: number; text?: string } | null) => act(() => h.inspector!.onTextSelection!(r && { layerId: "t1", text: "Old title", ...r }));
+  async function generate(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("tab", { name: "AI Generate" }));
+    await user.type(screen.getByLabelText("What should it say?"), "Spring");
+    await user.click(screen.getByRole("button", { name: "Generate text" }));
+    await screen.findByText("3 suggestions");
+  }
+  const sent = () => h.generate.mock.calls.at(-1)![0].context;
+  const applyOption = async (user: ReturnType<typeof userEvent.setup>, n: number, name = "Apply to layer") =>
+    user.click(within(within(screen.getByRole("region", { name: "Suggestions" })).getByText(`Option ${n}`).closest("li")!).getByRole("button", { name }));
+
+  it("a live form of the same post wins over the saved one: raw values, empty ones left out, no stale saved value", async () => {
+    await openAi();
+    live({ caption: "" }); // the person cleared the description; the saved post still has one
+    await generate(userEvent.setup());
+    expect(sent().marketing).toEqual({ instanceId: "i1", postId: "p1", title: "Live title", pillar: "Promo", format: "carousel", platforms: ["instagram", "linkedin"], assetNotes: "use blue" });
+  });
+
+  it("answers Edit Content's live form when it is already open, and follows every later change", async () => {
+    const tab = new FakeChannel("ph:basic-info"); // the Edit Content tab: answers a request at once
+    tab.onmessage = (e) => { if ((e.data as { type: string }).type === "request") tab.postMessage({ type: "snapshot", snapshot: SNAP }); };
+    await openAi();
+    const user = userEvent.setup();
+    await generate(user);
+    expect(sent().marketing.title).toBe("Live title");
+    live({ title: "Newer title" });
+    await user.click(screen.getByRole("button", { name: "Regenerate" }));
+    await waitFor(() => expect(h.generate).toHaveBeenCalledTimes(2));
+    expect(sent().marketing.title).toBe("Newer title");
+  });
+
+  it("when the Edit Content tab closes, its unsaved snapshot is dropped and the saved post speaks again (another post's close is ignored)", async () => {
+    await openAi();
+    const user = userEvent.setup();
+    live();
+    await generate(user);
+    expect(sent().marketing.title).toBe("Live title");
+    new FakeChannel("ph:basic-info").postMessage({ type: "closed", postId: "other" });
+    await user.click(screen.getByRole("button", { name: "Regenerate" }));
+    await waitFor(() => expect(h.generate).toHaveBeenCalledTimes(2));
+    expect(sent().marketing.title).toBe("Live title");
+    new FakeChannel("ph:basic-info").postMessage({ type: "closed", postId: "p1" });
+    await user.click(screen.getByRole("button", { name: "Regenerate" }));
+    await waitFor(() => expect(h.generate).toHaveBeenCalledTimes(3));
+    expect(sent().marketing).toEqual({ instanceId: "i1", postId: "p1", title: "Saved title", caption: "Saved caption", platforms: ["linkedin"] });
+  });
+
+  it("another post: the previous post's saved and live words never leak, and a late answer for the old post is ignored", async () => {
+    const user = userEvent.setup();
+    let p1!: (j: unknown) => void;
+    let p2!: (j: unknown) => void;
+    // Each post's saved copy is slow, and whoever asks for a post (more than one part of the page does) gets the same answer.
+    const slow = { p1: new Promise((r) => { p1 = r; }), p2: new Promise((r) => { p2 = r; }) };
+    h.fetchJob.mockClear().mockImplementation((id: "p1" | "p2") => slow[id]);
+    const { rerender } = await openAi();
+    live(); // p1's Edit Content tab is open
+    h.search = new URLSearchParams("post=p2");
+    rerender();
+    await act(async () => {});
+    await waitFor(() => expect(h.fetchJob).toHaveBeenCalledWith("p2"));
+    await generate(user);
+    expect(sent().marketing).toBeUndefined(); // no live p1 form, no saved p1 post: p2 has no words yet
+    p1(job({ content: JSON.stringify({ title: "P1 title" }), targets: [{ accountId: "a1", account: { platform: "linkedin" } }] })); // superseded
+    await act(async () => {});
+    await user.click(screen.getByRole("button", { name: "Regenerate" }));
+    await waitFor(() => expect(h.generate).toHaveBeenCalledTimes(2));
+    expect(sent().marketing).toBeUndefined(); // the superseded p1 answer changed nothing
+    p2(job({ content: JSON.stringify({ title: "P2 title" }), targets: [{ accountId: "a9", account: { platform: "mastodon" } }] }));
+    await act(async () => {});
+    await user.click(screen.getByRole("button", { name: "Regenerate" }));
+    await waitFor(() => expect(h.generate).toHaveBeenCalledTimes(3));
+    expect(sent().marketing).toEqual({ instanceId: "i1", postId: "p2", title: "P2 title", platforms: ["mastodon"] });
+  });
+
+  it("a post removed from the address leaves no words behind", async () => {
+    const user = userEvent.setup();
+    const { rerender } = await openAi();
+    live();
+    h.search = new URLSearchParams("");
+    rerender();
+    await act(async () => {});
+    await generate(user);
+    expect(sent().marketing).toBeUndefined();
+  });
+
+  it("ignores a live form of another post, and the saved post is used", async () => {
+    await openAi();
+    live({ postId: "other", title: "Other post" });
+    await generate(userEvent.setup());
+    expect(sent().marketing).toEqual({ instanceId: "i1", postId: "p1", title: "Saved title", caption: "Saved caption", platforms: ["linkedin"] });
+  });
+
+  it("a highlighted part is sent exactly; Apply replaces only that range and a second Apply is refused as stale", async () => {
+    const user = userEvent.setup();
+    await openAi();
+    await user.click(screen.getByText("select title"));
+    select({ start: 4, end: 9 }); // "title"
+    await generate(user);
+    expect(sent().selection).toEqual({ layerId: "t1", start: 4, end: 9, originalText: "Old title", selectedText: "title", beforeText: "Old ", afterText: "" });
+    await applyOption(user, 1);
+    expect(h.toast.success).toHaveBeenCalledWith("Title updated");
+    // the layer's text is now "Old One": the other suggestions were written for a text that no longer exists
+    expect(screen.getByText(/changed since this was generated/)).toBeTruthy();
+    for (const b of screen.getAllByRole("button", { name: "Apply to layer" })) expect((b as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("the replaced text is exactly the suggestion between the untouched text before and after", async () => {
+    const user = userEvent.setup();
+    await openAi();
+    await user.click(screen.getByText("select title"));
+    select({ start: 0, end: 3 }); // "Old"
+    await generate(user);
+    await applyOption(user, 2);
+    // "Two" + " title": read it back through a second generate, whose layer text is the new text
+    await user.click(screen.getByRole("button", { name: "Regenerate" }));
+    await waitFor(() => expect(h.generate).toHaveBeenCalledTimes(2));
+    expect(sent().selectedLayer.text).toBe("Two title");
+    expect(sent().selection).toBeUndefined(); // the highlight was typed over/applied: nothing is highlighted any more
+  });
+
+  it("a partial replacement that would not fit is refused whole: the text after the selection is never cut off, and the layer stays", async () => {
+    const user = userEvent.setup();
+    await openAi();
+    await user.click(screen.getByText("select title"));
+    select({ start: 0, end: 3 }); // "Old" + " title" (6 characters) stay outside
+    h.generate.mockResolvedValue([{ id: "s1", text: "x".repeat(5000) }, { id: "s2", text: "x".repeat(4995) }, { id: "s3", text: "x".repeat(4994) }]);
+    await generate(user);
+    await applyOption(user, 1); // 5006 characters: over the 5000 a layer may hold
+    expect(h.toast.error).toHaveBeenCalledWith("This design has reached its text limit.");
+    expect(h.toast.success).not.toHaveBeenCalledWith("Title updated");
+    await applyOption(user, 2); // 5001: still over
+    expect(h.toast.error).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole("button", { name: "Regenerate" }));
+    await waitFor(() => expect(h.generate).toHaveBeenCalledTimes(2));
+    expect(sent().selectedLayer.text).toBe("Old title"); // nothing was patched
+    expect(sent().selection).toMatchObject({ start: 0, end: 3, afterText: " title" }); // and the highlight is still good
+    await applyOption(user, 3); // 4994 + 6 = 5000: exactly the room
+    expect(h.toast.success).toHaveBeenCalledWith("Title updated");
+  });
+
+  it("a selection is sent with marketing even when the post has no words yet, and a full selection has no before/after", async () => {
+    const user = userEvent.setup();
+    h.fetchJob.mockRejectedValue(new Error("down"));
+    await openAi();
+    await user.click(screen.getByText("select title"));
+    select({ start: 0, end: 9 });
+    await generate(user);
+    expect(sent().marketing).toEqual({ instanceId: "i1", postId: "p1" });
+    expect(sent().selection).toMatchObject({ start: 0, end: 9, selectedText: "Old title", beforeText: "", afterText: "" });
+    await applyOption(user, 3);
+    expect(h.toast.success).toHaveBeenCalledWith("Title updated");
+    await user.click(screen.getByRole("button", { name: "Regenerate" }));
+    await waitFor(() => expect(h.generate).toHaveBeenCalledTimes(2));
+    expect(sent().selectedLayer.text).toBe("Three"); // everything was replaced
+  });
+
+  it("no highlight: the old shape (no selection key anywhere) and the whole layer is replaced", async () => {
+    const user = userEvent.setup();
+    await openAi();
+    await user.click(screen.getByText("select title"));
+    await generate(user);
+    expect("selection" in sent()).toBe(false);
+    await applyOption(user, 1);
+    await user.click(screen.getByRole("button", { name: "Regenerate" }));
+    await waitFor(() => expect(h.generate).toHaveBeenCalledTimes(2));
+    expect(sent().selectedLayer.text).toBe("One");
+  });
+
+  it("a highlight is forgotten when the layer is deselected, and a collapsed one never counts", async () => {
+    const user = userEvent.setup();
+    await openAi();
+    await user.click(screen.getByText("select title"));
+    select({ start: 4, end: 9 });
+    await user.click(screen.getByText("select none"));
+    await user.click(screen.getByText("select title"));
+    await generate(user);
+    expect("selection" in sent()).toBe(false);
+    select(null);
+    await user.click(screen.getByRole("button", { name: "Regenerate" }));
+    await waitFor(() => expect(h.generate).toHaveBeenCalledTimes(2));
+    expect("selection" in sent()).toBe(false);
+  });
+
+  it("Image: the live post words go with every request (text-independent), and nothing without a post", async () => {
+    const user = userEvent.setup();
+    h.genImage.mockReset().mockRejectedValue(new Error("stop")); // the request is what is under test
+    await openAi();
+    live();
+    const request = async () => {
+      await user.click(screen.getByRole("tab", { name: "AI Generate" }));
+      await user.click(screen.getByRole("button", { name: "Image" }));
+      const box = screen.getByLabelText("Describe the image");
+      await user.clear(box);
+      await user.type(box, "A red fox");
+      await user.click(screen.getByRole("button", { name: "Generate images" }));
+      await waitFor(() => expect(h.genImage).toHaveBeenCalled());
+      return h.genImage.mock.calls.at(-1)![0];
+    };
+    expect(await request()).toEqual({
+      prompt: "A red fox", style: "Photo", aspectRatio: "1:1",
+      context: { marketing: { instanceId: "i1", postId: "p1", title: "Live title", caption: "Live caption", pillar: "Promo", format: "carousel", platforms: ["instagram", "linkedin"], assetNotes: "use blue" } },
+    });
+    expect(h.generate).not.toHaveBeenCalled(); // the text side was never involved
+    live({ title: "Newer" });
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(h.genImage).toHaveBeenCalledTimes(2));
+    expect(h.genImage.mock.calls[1][0].context.marketing.title).toBe("Newer");
+
+    cleanup();
+    h.genImage.mockClear();
+    await openAi(""); // opened from /canvas: no post, so no snapshot and no saved words
+    expect(await request()).toEqual({ prompt: "A red fox", style: "Photo", aspectRatio: "1:1" });
+  });
+
+  it("a highlight made on text that has since changed is not used", async () => {
+    const user = userEvent.setup();
+    await openAi();
+    await user.click(screen.getByText("select title"));
+    select({ start: 4, end: 9, text: "Some other text" });
+    await generate(user);
+    expect("selection" in sent()).toBe(false);
   });
 });

@@ -6,6 +6,8 @@ import { userLimit } from "../lib/userRateLimit.js";
 import { getAiConfig } from "../lib/ai/config.js";
 import { createAiProvider } from "../lib/ai/provider.js";
 import { generateSuggestions, generateTextSchema, mapAiError, requestProblem } from "../lib/ai/generateText.js";
+import { MARKETING_FORBIDDEN } from "../lib/ai/marketingContext.js";
+import { authorizeMarketingContext, mayEditContent } from "../lib/ai/marketingAccess.js";
 
 const ACTIONS = {
   fix_grammar:        "Fix any grammar, spelling, and punctuation errors in this social media caption. Do not use em dashes. Return only the corrected caption with no explanation.",
@@ -76,6 +78,22 @@ export async function aiRoutes(app: FastifyInstance) {
     }
     if (state.status === "not_configured") {
       return reply.status(503).send({ error: "AI text generation is not configured yet.", code: "AI_NOT_CONFIGURED" });
+    }
+
+    // Marketing context and a text selection are only for the owner of an active Marketing design: checked here, before any
+    // lookup or provider call, and never from a role the client sends. A selection without its context is refused the same way.
+    // The legacy `context.post` (the post's platform and caption) is the same kind of data: it needs a content editor, and no more
+    // than that (it names no design). Valid `marketing` replaces it in the prompt, so it is the one that is checked then.
+    const marketing = parsed.data.context?.marketing;
+    const legacyPost = !marketing && parsed.data.context?.post;
+    if (marketing || parsed.data.context?.selection || legacyPost) {
+      const allowed = marketing
+        ? await authorizeMarketingContext(userId, workspaceId, marketing)
+        : !parsed.data.context?.selection && (await mayEditContent(userId, workspaceId));
+      if (!allowed) {
+        req.log.warn({ code: MARKETING_FORBIDDEN.code }, "AI marketing context refused"); // never the context itself
+        return reply.status(403).send(MARKETING_FORBIDDEN);
+      }
     }
 
     // Brand context comes from the authorized workspace only, never from the request; optional, so a failure just drops it.

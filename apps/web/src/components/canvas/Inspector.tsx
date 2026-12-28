@@ -54,6 +54,11 @@ interface InspectorProps {
   limits: Limits;
   /** How long the selected text layer's text may be (engine textRoom): what it holds plus what is left of the design's budget. */
   textRoom: number;
+  /**
+   * Marketing's editor only: the highlighted part of the Text box (UTF-16 offsets and the text they are about), or null when nothing is
+   * highlighted. A blur does not report: the person is on their way to the AI tab, and the highlight is what they mean.
+   */
+  onTextSelection?(range: { layerId: string; start: number; end: number; text: string } | null): void;
 }
 
 const blendLabel = (mode: string) => mode.charAt(0).toUpperCase() + mode.slice(1).replace(/-/g, " ");
@@ -75,14 +80,24 @@ export function Inspector({
   fonts,
   limits,
   textRoom,
+  onTextSelection,
 }: InspectorProps) {
   const textBox = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
+  const reportSelection = (el: HTMLTextAreaElement) =>
+    onTextSelection?.(el.selectionEnd > el.selectionStart && selected ? { layerId: selected.id, start: el.selectionStart, end: el.selectionEnd, text: el.value } : null);
+  // The signal the box last answered. A remount (the narrow-screen sheet closing and opening) starts with the current value, so only an
+  // actual double-click selects all: it must never overwrite what the person had highlighted.
+  const handledSignal = useRef(focusTextSignal);
   useEffect(() => {
-    if (focusTextSignal > 0) {
-      textBox.current?.focus();
-      textBox.current?.select();
+    if (handledSignal.current === focusTextSignal) return;
+    handledSignal.current = focusTextSignal;
+    if (focusTextSignal > 0 && textBox.current) {
+      textBox.current.focus();
+      textBox.current.select();
+      reportSelection(textBox.current); // select() is a full selection too
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs only when the signal changes
   }, [focusTextSignal]);
 
   if (!selected) {
@@ -207,7 +222,11 @@ export function Inspector({
             rows={4}
             maxLength={textRoom}
             aria-label="Text"
-            onChange={(e) => onPatch({ text: e.target.value }, key("text"))}
+            onChange={(e) => {
+              onTextSelection?.(null); // typing replaces the highlight
+              onPatch({ text: e.target.value }, key("text"));
+            }}
+            onSelect={(e) => reportSelection(e.currentTarget)}
             onBlur={onSeal}
           />
           <div className="grid grid-cols-2 gap-2">

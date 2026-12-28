@@ -11,6 +11,7 @@ import {
   type ImageGenerationInput,
   type ImageProvider,
 } from "./imageProvider.js";
+import { marketingContextSchema } from "./marketingContext.js";
 
 export const IMAGE_PROMPT_MAX = 300;
 /** One normalized PNG preview. */
@@ -29,6 +30,8 @@ export const generateImageSchema = z
       .min(1, "Prompt is required."),
     style: z.enum(["Photo", "Illustration", "3D", "Minimal"]),
     aspectRatio: z.enum(["1:1", "4:5", "9:16", "16:9"]),
+    // Marketing's post words (never a text selection: an image has none). Authorized by the route before any provider work.
+    context: z.object({ marketing: marketingContextSchema.optional() }).strict().optional(),
   })
   .strict();
 
