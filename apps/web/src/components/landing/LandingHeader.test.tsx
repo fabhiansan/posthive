@@ -18,7 +18,7 @@ describe("LandingHeader", () => {
       Features: "#features",
       "AI Assistant": "/features/ai-caption-assist",
       Pricing: "#pricing",
-      FAQ: "/pricing#faq",
+      FAQ: "#faq",
       "Log in": "/login",
       "Start free": "/register",
     });
@@ -49,7 +49,7 @@ describe("LandingHeader", () => {
       Features: "#features",
       "AI Assistant": "/features/ai-caption-assist",
       Pricing: "#pricing",
-      FAQ: "/pricing#faq",
+      FAQ: "#faq",
       "Log in": "/login",
     });
     fireEvent.keyDown(document, { key: "Escape" });
@@ -57,10 +57,10 @@ describe("LandingHeader", () => {
     expect(menuButton().getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("closes the mobile menu when a link is picked", () => {
+  it("closes the mobile menu when FAQ is picked", () => {
     render(<LandingHeader user={false} loading={false} />);
     fireEvent.click(menuButton());
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Mobile" })).getByRole("link", { name: "Pricing" }));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Mobile" })).getByRole("link", { name: "FAQ" }));
     expect(screen.queryByRole("navigation", { name: "Mobile" })).toBeNull();
   });
 

@@ -1,0 +1,38 @@
+.backdrop {
+  background-image: url("/landing/closing-cta/base.svg");
+  background-size: 100% 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .backdrop [data-ring] {
+    --ring-turn: 6deg;
+
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: tilt 4s ease-in-out infinite alternate paused;
+  }
+
+  .backdrop [data-ring="middle"] {
+    --ring-turn: -6deg;
+  }
+
+  .backdrop[data-running="true"] [data-ring] {
+    animation-play-state: running;
+  }
+}
+
+@keyframes tilt {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(var(--ring-turn)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motionControl {
+    display: none;
+  }
+}
+
+.light {
+  background-image: url("/landing/closing-cta/light.svg");
+  background-size: 100% 100%;
+}

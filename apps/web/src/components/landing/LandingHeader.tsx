@@ -10,7 +10,7 @@ const LINKS = [
   { label: "Features", href: "#features" },
   { label: "AI Assistant", href: "/features/ai-caption-assist" },
   { label: "Pricing", href: "#pricing" },
-  { label: "FAQ", href: "/pricing#faq" },
+  { label: "FAQ", href: "#faq" },
 ];
 
 const LINK =

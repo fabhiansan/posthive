@@ -1,0 +1,62 @@
+.marketerPattern,
+.socialPattern,
+.designerRing,
+.designerInnerRing {
+  animation-duration: 4s;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  animation-play-state: paused;
+}
+
+.marketerPattern {
+  animation-name: slideDown;
+}
+
+.socialPattern {
+  animation-name: slideUpRight;
+}
+
+.designerRing,
+.designerInnerRing {
+  transform-origin: 0 0;
+  transform: scale(var(--start-scale));
+  animation-name: expandRing;
+}
+
+.designerInnerRing {
+  animation-name: startRingAtMidpoint;
+}
+
+.playing .marketerPattern,
+.playing .socialPattern,
+.playing .designerRing,
+.playing .designerInnerRing {
+  animation-play-state: running;
+}
+
+/* Both stripe colors repeat after two steps in the source pattern. */
+@keyframes slideDown {
+  to { transform: translateY(160px); }
+}
+
+@keyframes slideUpRight {
+  to { transform: translate(144px, -144px); }
+}
+
+@keyframes expandRing {
+  to { transform: scale(1); }
+}
+
+@keyframes startRingAtMidpoint {
+  0%, 50% { transform: scale(0); }
+  100% { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marketerPattern,
+  .socialPattern,
+  .designerRing,
+  .designerInnerRing {
+    animation-name: none;
+  }
+}

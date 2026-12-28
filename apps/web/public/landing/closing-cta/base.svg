@@ -1,0 +1,18 @@
+<svg viewBox="20 60 1340 680" preserveAspectRatio="none" fill="none" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<clipPath id="paint0_diamond_2_1274_clip_path"><path d="M20 108C20 81.4903 41.4903 60 68 60H1312C1338.51 60 1360 81.4903 1360 108V692C1360 718.51 1338.51 740 1312 740H68C41.4903 740 20 718.51 20 692V108Z"/></clipPath>
+<linearGradient id="paint0_diamond_2_1274" x1="0" y1="0" x2="500" y2="500" gradientUnits="userSpaceOnUse">
+<stop stop-color="#FFF6D1"/>
+<stop offset="1" stop-color="#FFD43B"/>
+</linearGradient>
+<filter id="filter0_f_2_1274" x="-290" y="-100" width="960" height="1060" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+<feGaussianBlur stdDeviation="110" result="effect1_foregroundBlur_2_1274"/>
+</filter>
+</defs>
+<g clip-path="url(#paint0_diamond_2_1274_clip_path)" data-figma-skip-parse="true"><g transform="matrix(0.011 0.629063 -2.47925 0.0430083 679 110.937)"><rect x="0" y="0" width="1020.09" height="275.366" fill="url(#paint0_diamond_2_1274)" opacity="1" shape-rendering="crispEdges"/><rect x="0" y="0" width="1020.09" height="275.366" transform="scale(1 -1)" fill="url(#paint0_diamond_2_1274)" opacity="1" shape-rendering="crispEdges"/><rect x="0" y="0" width="1020.09" height="275.366" transform="scale(-1 1)" fill="url(#paint0_diamond_2_1274)" opacity="1" shape-rendering="crispEdges"/><rect x="0" y="0" width="1020.09" height="275.366" transform="scale(-1)" fill="url(#paint0_diamond_2_1274)" opacity="1" shape-rendering="crispEdges"/></g></g><path d="M20 108C20 81.4903 41.4903 60 68 60H1312C1338.51 60 1360 81.4903 1360 108V692C1360 718.51 1338.51 740 1312 740H68C41.4903 740 20 718.51 20 692V108Z" data-figma-gradient-fill="{&#34;type&#34;:&#34;GRADIENT_DIAMOND&#34;,&#34;stops&#34;:[{&#34;color&#34;:{&#34;r&#34;:1.0,&#34;g&#34;:0.96470588445663452,&#34;b&#34;:0.81960785388946533,&#34;a&#34;:1.0},&#34;position&#34;:0.0},{&#34;color&#34;:{&#34;r&#34;:1.0,&#34;g&#34;:0.83137255907058716,&#34;b&#34;:0.23137255012989044,&#34;a&#34;:1.0},&#34;position&#34;:1.0}],&#34;transform&#34;:{&#34;m00&#34;:22.0,&#34;m01&#34;:-4958.496582031250,&#34;m02&#34;:3147.2482910156250,&#34;m10&#34;:1258.1260986328125,&#34;m11&#34;:86.016693115234375,&#34;m12&#34;:-561.13439941406250},&#34;opacity&#34;:1.0,&#34;blendMode&#34;:&#34;NORMAL&#34;,&#34;stopsVar&#34;:[{&#34;color&#34;:{&#34;r&#34;:1.0,&#34;g&#34;:0.96470588445663452,&#34;b&#34;:0.81960785388946533,&#34;a&#34;:1.0},&#34;position&#34;:0.0},{&#34;color&#34;:{&#34;r&#34;:1.0,&#34;g&#34;:0.83137255907058716,&#34;b&#34;:0.23137255012989044,&#34;a&#34;:1.0},&#34;position&#34;:1.0}],&#34;visible&#34;:true}"/>
+<g opacity="0.55" filter="url(#filter0_f_2_1274)">
+<ellipse cx="190" cy="430" rx="260" ry="310" fill="#E3D37A"/>
+</g>
+</svg>

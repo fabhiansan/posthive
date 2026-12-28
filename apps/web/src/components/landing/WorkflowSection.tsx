@@ -121,7 +121,7 @@ const PILL = "mt-3.5 grid h-9 place-items-center rounded-[10px] text-sm font-sem
 
 export function WorkflowSection() {
   return (
-    <section aria-labelledby="workflow-title" className="relative overflow-hidden pt-20 xl:h-225 xl:pt-0">
+    <section id="about" aria-labelledby="workflow-title" className="relative overflow-hidden pt-20 xl:h-225 xl:pt-0">
       <div className="relative z-10 mx-auto max-w-152 px-6 text-center xl:absolute xl:inset-x-0 xl:top-88">
         <h2 id="workflow-title" className="text-balance type-display-m-6 tracking-tight text-neutral-700 sm:type-display-m-4 lg:type-display-m-2">
           Unify your <br className="hidden sm:inline" />
