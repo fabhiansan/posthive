@@ -47,6 +47,7 @@ vi.mock("../lib/prisma.js", () => ({
       fn({
         postJob: { update: vi.fn(async (args: { data: Record<string, any> }) => { h.updates.push(args); return { ...h.job, ...args.data }; }) },
         contentSubmission: { findMany: vi.fn(async () => (h.sub ? [h.sub] : [])), updateMany: vi.fn(async () => ({ count: 1 })) },
+        reviewCommentDraft: { deleteMany: vi.fn(async () => ({ count: 0 })) },
       })),
   },
 }));

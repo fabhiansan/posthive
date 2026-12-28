@@ -1,4 +1,4 @@
-﻿// The Admin's full-page review (/review?job=<id>, docs/comments): the page payload, the two decisions and the pure rules the page
+// The Admin's full-page review (/review?job=<id>, docs/comments): the page payload, the two decisions and the pure rules the page
 // needs (subtitle, meta line, caption, feedback drafts, the 2,000-code-point limit). Drafts are never sent until Reject.
 import { apiFetch } from "./api";
 import { shortName } from "./dashboard-format";
@@ -106,6 +106,18 @@ export interface ReviewPage {
   previousRejection: { submissionId: string; number: number; text: string } | null;
   comments: ReviewComment[];
   canDecide: boolean;
+  /** The reviewers' saved Design comments of the pending submission (only the pending page read; never the history read). */
+  drafts?: ServerDraft[];
+}
+
+/** One saved Design comment (ReviewCommentDraft) as the server sends it. */
+export interface ServerDraft {
+  id: string;
+  targetId: string;
+  body: string;
+  anchorX: number | null;
+  anchorY: number | null;
+  version: number;
 }
 
 // ── The calls ───────────────────────────────────────────────────────────────
@@ -123,6 +135,8 @@ export interface RejectComment {
   /** Present only on a spatial comment, normalized [0,1]; a plain comment omits both keys. */
   anchorX?: number | null;
   anchorY?: number | null;
+  /** The saved draft this is the latest text of: the server turns it into the comment once. */
+  draftId?: string;
 }
 
 export interface RejectBody {
@@ -136,6 +150,14 @@ export interface RejectBody {
 /** Reject with feedback: the categories, suggestions, general note and slide comments are saved together in one transaction. Target ids, never positions. */
 export const rejectJobWithComments = (jobId: string, body: RejectBody) =>
   apiFetch<Job>(`/jobs/${encodeURIComponent(jobId)}/reject`, { method: "POST", body: JSON.stringify(body) });
+
+/** The saved Design comments: a new one (the clientKey makes a retry return the stored one), a change with the version it was read at, a delete. */
+export const createReviewDraft = (jobId: string, body: { submissionId: string; targetId: string; clientKey: string; body: string; anchorX: number | null; anchorY: number | null }) =>
+  apiFetch<{ draft: ServerDraft }>(`/jobs/${encodeURIComponent(jobId)}/review/drafts`, { method: "POST", body: JSON.stringify(body) });
+export const updateReviewDraft = (jobId: string, draftId: string, body: { submissionId: string; version: number; body: string; anchorX: number | null; anchorY: number | null }) =>
+  apiFetch<{ draft: ServerDraft }>(`/jobs/${encodeURIComponent(jobId)}/review/drafts/${encodeURIComponent(draftId)}`, { method: "PATCH", body: JSON.stringify(body) });
+export const deleteReviewDraft = (jobId: string, draftId: string, submissionId: string) =>
+  apiFetch<{ deleted: true }>(`/jobs/${encodeURIComponent(jobId)}/review/drafts/${encodeURIComponent(draftId)}?submissionId=${encodeURIComponent(submissionId)}`, { method: "DELETE" });
 
 /** The legacy reject (a submission with no slide targets): one note, no comments array. */
 export const rejectJobWithNote = (jobId: string, note: string) =>
@@ -270,7 +292,19 @@ export interface CommentDraft {
   body: string;
   anchorX: number | null;
   anchorY: number | null;
+  /** Sent once with the first save, so a retried save returns the stored comment, never a second one. Absent on a comment loaded from the server. */
+  clientKey?: string;
+  /** The server's id and version once the comment is saved. */
+  serverId?: string;
+  version?: number;
+  /** What the server holds: the comment is "saved" only while it equals this. */
+  saved?: { body: string; anchorX: number | null; anchorY: number | null };
+  /** A save is running, or the last one failed (with the server's words). */
+  save?: "saving" | "failed";
+  error?: string;
 }
+
+export type DraftSaveState = "unsaved" | "saving" | "saved" | "failed";
 
 /** A persisted comment or an unsent draft in the one shape the comment list and the spatial viewer share. */
 export interface ReviewCommentItem {
@@ -282,7 +316,32 @@ export interface ReviewCommentItem {
   draft: boolean;
   authorName: string | null;
   createdAt: string | null;
+  /** Drafts only. */
+  saveState?: DraftSaveState;
+  saveError?: string;
 }
+
+const newClientKey = (): string => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `k-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
+
+/** A new comment of the Admin: a key for its first save, nothing saved yet. */
+export const newDraft = (id: string, targetId: string, anchorX: number | null, anchorY: number | null): CommentDraft => ({ id, targetId, body: "", anchorX, anchorY, clientKey: newClientKey() });
+
+/** A comment read from the server (its own id is the local id), already saved. */
+export const draftFromServer = (s: ServerDraft): CommentDraft => ({
+  id: s.id, targetId: s.targetId, body: s.body, anchorX: s.anchorX, anchorY: s.anchorY, serverId: s.id, version: s.version, saved: { body: s.body, anchorX: s.anchorX, anchorY: s.anchorY },
+});
+
+/** The draft after the server stored it: its identity changes, what the Admin typed meanwhile does not. */
+export const withSaved = (d: CommentDraft, s: ServerDraft): CommentDraft => {
+  const { save: _save, error: _error, ...rest } = d;
+  return { ...rest, serverId: s.id, version: s.version, saved: { body: s.body, anchorX: s.anchorX, anchorY: s.anchorY } };
+};
+
+/** Worth saving: a slide comment (not the legacy note) with text that differs from what the server holds. A blank one is not saved (the server refuses it). */
+export const draftNeedsSave = (d: CommentDraft): boolean =>
+  d.targetId !== NOTE_DRAFT && d.body.trim() !== "" && (!d.saved || d.saved.body !== d.body.trim() || d.saved.anchorX !== d.anchorX || d.saved.anchorY !== d.anchorY);
+
+export const draftSaveState = (d: CommentDraft): DraftSaveState => (d.save === "saving" ? "saving" : d.save === "failed" ? "failed" : d.serverId && !draftNeedsSave(d) ? "saved" : "unsaved");
 
 /** Persisted comments first (API order), then the unsent drafts in creation order: numbered pins match in list and viewer. */
 export function reviewCommentItems(persisted: readonly ReviewComment[], drafts: readonly CommentDraft[]): ReviewCommentItem[] {
@@ -290,7 +349,7 @@ export function reviewCommentItems(persisted: readonly ReviewComment[], drafts: 
     ...persisted.map((c) => ({
       id: c.id, targetId: c.targetId, body: c.body, anchorX: c.anchorX ?? null, anchorY: c.anchorY ?? null, draft: false, authorName: c.authorName, createdAt: c.createdAt,
     })),
-    ...drafts.map((d) => ({ id: d.id, targetId: d.targetId, body: d.body, anchorX: d.anchorX, anchorY: d.anchorY, draft: true, authorName: null, createdAt: null })),
+    ...drafts.map((d) => ({ id: d.id, targetId: d.targetId, body: d.body, anchorX: d.anchorX, anchorY: d.anchorY, draft: true, authorName: null, createdAt: null, saveState: draftSaveState(d), saveError: d.error })),
   ];
 }
 
@@ -332,10 +391,11 @@ export function commentPayload(slides: readonly ReviewSlide[], drafts: readonly 
       const body = d.body.trim();
       if (!body) return [];
       const { anchorX, anchorY } = d;
+      const ref = d.serverId ? { draftId: d.serverId } : {};
       if (typeof anchorX === "number" && typeof anchorY === "number" && isValidAnchor(anchorX, anchorY)) {
-        return [{ targetId: s.targetId, body, anchorX, anchorY }];
+        return [{ targetId: s.targetId, body, anchorX, anchorY, ...ref }];
       }
-      return [{ targetId: s.targetId, body }];
+      return [{ targetId: s.targetId, body, ...ref }];
     }),
   );
 }

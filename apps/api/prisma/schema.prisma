@@ -435,6 +435,7 @@ model ContentSubmission {
   textSuggestions   Json?
   reviewTargets     ReviewSlideTarget[] @relation("SubmissionReviewTargets")
   reviewComments    ReviewComment[]     @relation("SubmissionReviewComments")
+  reviewDrafts      ReviewCommentDraft[] @relation("SubmissionReviewDrafts")
 
   @@unique([postJobId, number])
   @@index([workspaceId, status])
@@ -460,6 +461,7 @@ model ReviewSlideTarget {
   height       Int?
   createdAt    DateTime          @default(now())
   comments     ReviewComment[]
+  drafts       ReviewCommentDraft[]
 
   @@unique([submissionId, position])
   @@unique([id, submissionId]) // lets ReviewComment prove its target belongs to the same submission
@@ -486,6 +488,33 @@ model ReviewComment {
   @@index([targetId, submissionId, createdAt]) // queued by target in creation order + covers the composite FK
   @@index([submissionId, createdAt]) // submission-level listing in creation order
   @@index([workspaceId, createdAt])
+}
+
+// The Admin's saved Design comments on a PENDING submission, before Reject (migration 20261228100000). Unlike ReviewComment a draft is mutable and
+// deletable: Reject converts every draft of the submission into ReviewComment rows in its own transaction and deletes them; Approve and a newer
+// submission delete them too. Shared by the workspace's owners and admins. `clientKey` makes the first save idempotent (unique per submission),
+// `version` is the optimistic lock. The author id has no FK. Same body / anchor CHECKs as ReviewComment, plus a scope trigger and RLS.
+model ReviewCommentDraft {
+  id           String            @id @default(cuid())
+  workspaceId  String
+  postJobId    String
+  submissionId String
+  submission   ContentSubmission @relation("SubmissionReviewDrafts", fields: [submissionId], references: [id], onDelete: Cascade)
+  targetId     String
+  target       ReviewSlideTarget @relation(fields: [targetId, submissionId], references: [id, submissionId], onDelete: Cascade)
+  authorId     String // who saved it last; no FK
+  clientKey    String
+  body         String // trimmed, 1..2000 code points (CHECK in the migration)
+  anchorX      Float? // normalized 0..1; both null or both present (CHECK)
+  anchorY      Float?
+  version      Int               @default(1)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@unique([submissionId, clientKey])
+  @@index([targetId, submissionId])
+  @@index([workspaceId, postJobId])
+  @@index([authorId])
 }
 
 // Cached engagement stats per PostJobTarget - synced every 6h by statsCron.

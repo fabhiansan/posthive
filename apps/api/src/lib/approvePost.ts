@@ -20,6 +20,7 @@ import type { StorageAdapter } from "./storage.js";
 import { CLEARED_REVIEW, hasStaleReview } from "./jobEditRules.js";
 import { SnapshotRefused, artifactsRefusal, contentFields, createSnapshot, resolveDeck, type Deck } from "./canvasSnapshot.js";
 import { canvasInstanceOf, isCanvasPost, selectArtifactMedia } from "../runner/submissionMedia.js";
+import { dropPostDrafts } from "./reviewDraftsTx.js";
 
 export { contentFields };
 
@@ -177,6 +178,8 @@ export async function approvePost(userId: string, workspaceId: string, role: str
       });
       if (marked.count !== 1) throw new Refused(ALREADY_ANSWERED);
     }
+    // The Admin's saved Design comment drafts end with the submission that was waiting: only after the guarded writes above succeeded
+    if (bound || plainNoReview) await dropPostDrafts(tx, workspaceId, id);
     return updated;
   }, { timeout: 30_000 }).catch((err) => {
     if (isNoRow(err)) return null;

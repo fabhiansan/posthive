@@ -35,6 +35,7 @@ import { accountRoutes } from "./routes/accounts.js";
 import { authRoutes } from "./routes/auth.js";
 import { jobRoutes } from "./routes/jobs.js";
 import { reviewPageRoutes } from "./routes/reviewPage.js";
+import { reviewDraftRoutes } from "./routes/reviewDrafts.js";
 import { jobsListRoutes } from "./routes/jobsList.js";
 import { planRoutes } from "./routes/plans.js";
 import { designRequestRoutes } from "./routes/designRequests.js";
@@ -217,6 +218,7 @@ async function main() {
   await app.register(accountRoutes, { storage });
   await app.register(jobRoutes, { storage });
   await app.register(reviewPageRoutes);
+  await app.register(reviewDraftRoutes);
   await app.register(designExportRoutes, { storage });
   await app.register(jobsListRoutes);
   await app.register(planRoutes);

@@ -40,6 +40,7 @@ vi.mock("../lib/prisma.js", () => ({
       return fn({
         postJob: { update: vi.fn(async (args: { data: Record<string, unknown> }) => { h.updates.push(args); return { id: "p1", status: "pending", scheduledFor: new Date("2030-01-01T00:00:00Z") }; }) },
         contentSubmission: { findMany: vi.fn(async () => []), updateMany: vi.fn(async () => ({ count: 1 })) },
+        reviewCommentDraft: { deleteMany: vi.fn(async () => ({ count: 0 })) },
       });
     }),
   },

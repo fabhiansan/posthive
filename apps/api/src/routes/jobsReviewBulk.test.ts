@@ -28,6 +28,7 @@ vi.mock("../lib/prisma.js", () => {
       return result(args);
     });
   const tx = {
+    reviewCommentDraft: { findMany: async () => [], deleteMany: async () => ({ count: 0 }) }, // the Admin's saved slide comment drafts: none here
     postJob: {
       update: record("update", (args) => {
         // the write's WHERE no longer matches: someone answered the post a moment ago (Prisma's P2025)

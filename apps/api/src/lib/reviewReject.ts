@@ -7,13 +7,17 @@
  *   revisionCategories  what Marketing must revise: text_data, design or both (required, stored canonically on the submission)
  *   generalNote         free note, any category, never a replacement for Design comments
  *   textSuggestions     { title?, text? }: only fields that differ from the submitted snapshot are kept; need text_data
- *   comments            [{ targetId, body, anchorX?, anchorY? }]: per-slide Design feedback (many per target all allowed; optional normalized
+ *   comments            [{ targetId, body, anchorX?, anchorY?, draftId? }]: per-slide Design feedback (many per target all allowed; optional normalized
  *                        anchor in [0,1], both present or both absent; stored with the legacy categories ["design"])
+ * Saved drafts (ReviewCommentDraft, written by the review page before Reject): in the same transaction EVERY draft of the submission becomes a
+ * comment exactly once (one named by a `draftId` takes that comment's text, the others their stored text; a named one whose text is blank is
+ * dropped) and all of them are deleted. A refusal rolls everything back, so the drafts stay for the next try.
  */
 import { prisma } from "./prisma.js";
 import { ALREADY_ANSWERED, TARGET_SELECT, isNoRow } from "./approvePost.js";
 import { logActivity } from "./postActivity.js";
 import { notify } from "./notifications.js";
+import { draftsOf, lockPost } from "./reviewDraftsTx.js";
 import type { Refusal } from "./canvasHttp.js";
 import type { Prisma } from "@prisma/client";
 
@@ -37,7 +41,8 @@ export interface RejectInput {
   revisionCategories?: unknown;
   generalNote?: string | null;
   textSuggestions?: { title?: string; text?: string } | null;
-  comments?: { targetId: string; body: string; anchorX?: number | null; anchorY?: number | null }[];
+  /** `draftId`: the saved draft (ReviewCommentDraft) this comment is the latest text of; it becomes the comment once, not twice. */
+  comments?: { targetId: string; body: string; anchorX?: number | null; anchorY?: number | null; draftId?: string }[];
 }
 
 const refuse = (status: number, code: string, error: string): Refusal => ({ status, body: { error, code } });
@@ -111,6 +116,8 @@ export async function rejectWithComments(userId: string, workspaceId: string, id
   let outcome: { updated: unknown; effective: string; recipient: string | null; entry: { fields: string[]; changes: Record<string, { from: unknown; to: unknown }> } };
   try {
     outcome = await prisma.$transaction(async (tx) => {
+      // The post first (then the submission), like every decision: a draft save arriving now waits, and its draft is read below
+      await lockPost(tx, id);
       const sub = await tx.contentSubmission.findFirst({
         where: { postJobId: id, workspaceId, status: "pending" },
         orderBy: { number: "desc" },
@@ -127,10 +134,21 @@ export async function rejectWithComments(userId: string, workspaceId: string, id
       // Every id is checked first, empty bodies included: unknown or foreign (other submission or workspace) ids look the same.
       // Many comments may name the same target: only membership matters.
       const positionOf = new Map(targets.map((t) => [t.id, t.position]));
-      const sent = input.comments ?? [];
-      for (const c of sent) {
+      const requested = input.comments ?? [];
+      for (const c of requested) {
         if (!positionOf.has(c.targetId)) throw new Refused(refuse(400, "INVALID_TARGET", "One of the comments does not belong to this submission."));
       }
+      // The saved drafts: a named one must be of this submission (once, on its own slide); every other one is added as it is stored
+      const drafts = await draftsOf(tx, { workspaceId, postJobId: id, submissionId: sub.id });
+      const draftById = new Map(drafts.map((d) => [d.id, d]));
+      const named = new Set<string>();
+      for (const c of requested) {
+        if (c.draftId === undefined) continue;
+        const d = draftById.get(c.draftId);
+        if (!d || named.has(d.id) || d.targetId !== c.targetId) throw new Refused(refuse(400, "INVALID_DRAFT", "One of the saved comments does not belong to this submission."));
+        named.add(d.id);
+      }
+      const sent = [...requested, ...drafts.filter((d) => !named.has(d.id)).map((d) => ({ targetId: d.targetId, body: d.body, anchorX: d.anchorX, anchorY: d.anchorY }))];
 
       // What to revise: required, then every text is checked (NUL, length), then what each category needs
       if (input.revisionCategories === undefined || input.revisionCategories === null) throw new Refused(CATEGORY_REQUIRED);
@@ -190,6 +208,8 @@ export async function rejectWithComments(userId: string, workspaceId: string, id
         data: { status: "changes_requested", note: effective, revisionCategories: categories, generalNote: generalNote || null, textSuggestions, reviewedByUserId: userId, reviewedAt: at },
       });
       if (marked.count !== 1) throw new Refused(ALREADY_ANSWERED);
+      // every saved draft is consumed here, whether it became a comment or was cleared: none may outlive the answer
+      await tx.reviewCommentDraft.deleteMany({ where: { workspaceId, postJobId: id, submissionId: sub.id } });
       if (anchored.length > 0) {
         await tx.reviewComment.createMany({ data: anchored.map((c) => ({ workspaceId, submissionId: sub.id, targetId: c.targetId, authorId: userId, body: c.body, categories: ["design"], anchorX: c.anchorX, anchorY: c.anchorY })) });
       }

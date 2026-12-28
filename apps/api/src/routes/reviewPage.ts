@@ -12,7 +12,8 @@
  *   targets: [{ id, position, kind, mediaUrl, posterUrl, width, height, slideId }],
  *   previousRejection: { submissionId, number, text } | null,
  *   comments: [{ id, targetId, position, body, categories, authorName, createdAt, anchorX, anchorY }],   // categories: ["text_data"] | ["design"] | ["text_data","design"] (a comment from before categories existed has both); anchorX/anchorY: 0..1 or null; many per target, slide order then creation order; always [] for the pending page
- *   canDecide
+ *   canDecide,
+ *   drafts: [{ id, targetId, body, anchorX, anchorY, version, createdAt, updatedAt }]   // ONLY GET /jobs/:id/review (the pending page, owner/admin): the saved Design comment drafts (routes/reviewDrafts.ts), creation order; never in the history read
  * }
  */
 import type { FastifyInstance } from "fastify";
@@ -23,6 +24,7 @@ import { contentOf, realDate } from "../lib/dashboardData.js";
 import { ensureReviewTargets, publicReviewTarget, reviewOriginOf } from "../lib/reviewTargets.js";
 import { reviewPathOf } from "../lib/reviewTasks.js";
 import { REVIEW_CATEGORIES } from "../lib/reviewReject.js";
+import { DRAFT_SELECT, publicDraft } from "../lib/reviewDraftsTx.js";
 
 /** A stored choice in canonical order (the CHECK allows nothing else, so this only guards a fake or a bad row). */
 const canonicalCategories = (stored: readonly string[]) => REVIEW_CATEGORIES.filter((c) => stored.includes(c));
@@ -137,7 +139,11 @@ export async function reviewPageRoutes(app: FastifyInstance): Promise<void> {
       ready = false;
       req.log.error({ err, id, submissionId: sub.id }, "review page: slide targets could not be created");
     }
-    return reply.send(await pagePayload(post, sub, workspaceId, ready));
+    // The reviewers' saved Design comment drafts of this pending submission: only here, never in the history read below or for Marketing
+    const drafts = await prisma.reviewCommentDraft.findMany({
+      where: { submissionId: sub.id, workspaceId, postJobId: id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: DRAFT_SELECT,
+    });
+    return reply.send({ ...(await pagePayload(post, sub, workspaceId, ready)), drafts: drafts.map(publicDraft) });
   });
 
   // Any submission of a visible post, read-only, with its saved comments: Admin, and Marketing for the posts it may see. Never the designer.

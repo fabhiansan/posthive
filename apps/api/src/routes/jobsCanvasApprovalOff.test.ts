@@ -27,6 +27,7 @@ vi.mock("../lib/prisma.js", () => {
       return result(args);
     });
   const tx = {
+    reviewCommentDraft: { findMany: async () => [], deleteMany: async () => ({ count: 0 }) }, // the Admin's saved slide comment drafts: none here
     postJob: {
       update: record("update", (args) => ({ ...h.job, ...args.data })),
       // the PATCH's guarded write and the re-read of the post; the retry's status move

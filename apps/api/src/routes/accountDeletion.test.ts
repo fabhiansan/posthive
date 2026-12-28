@@ -275,6 +275,8 @@ describe("DELETE /user: other people's workspaces", () => {
     expect(sqls).toContain('UPDATE "ContentSubmission" SET "submittedByUserId" = ?');
     expect(sqls).toContain('UPDATE "ReviewComment" SET "authorId" = ? WHERE "authorId"');
     expect(rawWith('UPDATE "ReviewComment"')!.values).toEqual(["deleted-user", "me"]);
+    expect(sqls).toContain('UPDATE "ReviewCommentDraft" SET "authorId" = ? WHERE "authorId"');
+    expect(rawWith('UPDATE "ReviewCommentDraft"')!.values).toEqual(["deleted-user", "me"]);
     expect(sqls).toContain('UPDATE "Design" SET "createdByUserId" = NULL');
     expect(sqls).toContain('UPDATE "DesignRevision" SET "createdByUserId" = NULL');
     expect(sqls).toContain('UPDATE "PostJob" SET "reviewNote" = NULL WHERE "reviewedByUserId"');

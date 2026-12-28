@@ -161,8 +161,8 @@ describe("drafts and the limit", () => {
     expect(reviewCommentItems(persisted, [draft("d1", "t1", "Draft pin", 0.5, 0.6), draft("d2", "t1", "", null, null)])).toEqual([
       { id: "c1", targetId: "t1", body: "Pinned", anchorX: 0.2, anchorY: 0.3, draft: false, authorName: "Dirga", createdAt: "2026-03-05T02:14:00.000Z" },
       { id: "c2", targetId: "t1", body: "Plain", anchorX: null, anchorY: null, draft: false, authorName: "Dirga", createdAt: "2026-03-05T02:15:00.000Z" },
-      { id: "d1", targetId: "t1", body: "Draft pin", anchorX: 0.5, anchorY: 0.6, draft: true, authorName: null, createdAt: null },
-      { id: "d2", targetId: "t1", body: "", anchorX: null, anchorY: null, draft: true, authorName: null, createdAt: null },
+      { id: "d1", targetId: "t1", body: "Draft pin", anchorX: 0.5, anchorY: 0.6, draft: true, authorName: null, createdAt: null, saveState: "unsaved" },
+      { id: "d2", targetId: "t1", body: "", anchorX: null, anchorY: null, draft: true, authorName: null, createdAt: null, saveState: "unsaved" },
     ]);
   });
 

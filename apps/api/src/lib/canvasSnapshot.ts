@@ -17,6 +17,7 @@ import { POST_CHANGED } from "./jobEditRules.js";
 import { refuse, type Refusal } from "./canvasHttp.js";
 import { canvasInstanceIdOf } from "./canvasInstanceId.js";
 import { buildSlideTargets, reviewOriginOf, targetCreateInput, type ReviewOrigin } from "./reviewTargets.js";
+import { dropPostDrafts } from "./reviewDraftsTx.js";
 
 /** The post's content JSON as an object; empty when it is missing or broken. */
 export function contentFields(content: string): Record<string, unknown> {
@@ -142,6 +143,8 @@ export async function createSnapshot(
   }
   // A snapshot still waiting is replaced by either kind (a post scheduled without review leaves no stale one waiting). One sent back keeps its "changes_requested" and its note.
   await tx.contentSubmission.updateMany({ where: { postJobId, status: "pending" }, data: { status: "superseded" } });
+  // ...and so are the Admin's saved Design comment drafts on it: they never pass into the next round
+  await dropPostDrafts(tx, workspaceId, postJobId);
   const last = await tx.contentSubmission.findFirst({ where: { postJobId }, orderBy: { number: "desc" }, select: { number: true } });
   // Only a snapshot waiting for review gets slide targets (a publish_ready one is never commented on). They come from the snapshot being written (the same content, artifacts and deck), never from the live design. A nested
   // create: the rows are written by the same statement chain as the submission, so a failure rolls both back with the caller's transaction.

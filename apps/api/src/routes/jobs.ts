@@ -45,6 +45,7 @@ import { DELETE_REASON_MAX, deletionRows, notify, notifyAdmins } from "../lib/no
 import { emailAdminsReviewSubmitted } from "../lib/reviewEmail.js";
 import { editEntry, logActivity, logActivityFor } from "../lib/postActivity.js";
 import { rejectWithComments, submitterOf, hasNul, NUL_REFUSAL, INVALID_ANCHOR, codePoints, NOTE_MAX } from "../lib/reviewReject.js";
+import { convertPostDrafts } from "../lib/reviewDraftsTx.js";
 import { ALREADY_ANSWERED, SUBMISSION_MISSING, TARGET_SELECT, approvePost, contentFields, incompatible, isNoRow } from "../lib/approvePost.js";
 
 import { postCopywritingSchema } from "../lib/copywriting.js";
@@ -145,7 +146,9 @@ async function rejectPost(userId: string, workspaceId: string, id: string, note:
       include: { targets: { select: TARGET_SELECT } },
     });
     // The person who sent the snapshot that is waiting (read after the post's lock, before it is answered)
-    const waiting = await tx.contentSubmission.findFirst({ where: { postJobId: id, status: "pending" }, orderBy: { number: "desc" }, select: { submittedByUserId: true } });
+    const waiting = await tx.contentSubmission.findFirst({ where: { postJobId: id, status: "pending" }, orderBy: { number: "desc" }, select: { id: true, submittedByUserId: true } });
+    // Design comments the Admin saved on that snapshot are not lost by a note-only reject: they become its comments in this transaction
+    if (waiting) await convertPostDrafts(tx, { workspaceId, postJobId: id, submissionId: waiting.id, userId });
     // Only the snapshot that was waiting is answered. An older one keeps the note it was sent back with.
     await tx.contentSubmission.updateMany({
       where: { postJobId: id, status: "pending" },
@@ -701,6 +704,8 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
           body: z.string(),
           anchorX: z.number().finite().nullish(),
           anchorY: z.number().finite().nullish(),
+          // the saved draft this comment is the latest text of (checked in the transaction: INVALID_DRAFT)
+          draftId: z.string().optional(),
         }).strict()).max(200).optional(),
       }).strict().safeParse(req.body);
       if (!withComments.success) {

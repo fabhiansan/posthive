@@ -28,6 +28,8 @@ export const fakeReview = {
   subs: [] as Row[],
   targets: [] as Row[],
   comments: [] as Row[],
+  /** the Admin's saved Design comment drafts (ReviewCommentDraft) */
+  drafts: [] as Row[],
   users: [] as Row[],
   /** every write, in order: "post.update", "contentSubmission.updateMany", "reviewComment.createMany", ... */
   writes: [] as string[],
@@ -39,7 +41,7 @@ export const fakeReview = {
   stalePost: false,
   seq: 0,
   reset() {
-    Object.assign(fakeReview, { posts: [], subs: [], targets: [], comments: [], users: [], writes: [], failComments: false, failTargets: false, stalePost: false, seq: 0 });
+    Object.assign(fakeReview, { posts: [], subs: [], targets: [], comments: [], drafts: [], users: [], writes: [], failComments: false, failTargets: false, stalePost: false, seq: 0 });
   },
   tables() {
     const f = fakeReview;
@@ -74,6 +76,7 @@ export const fakeReview = {
         },
       },
       reviewSlideTarget: {
+        findFirst: async ({ where }: any) => f.targets.find((t) => match(t, where)) ?? null,
         findMany: async ({ where, orderBy }: any) => sorted(f.targets.filter((t) => match(t, where)), orderBy).map(withTarget),
         count: async ({ where }: any) => f.targets.filter((t) => match(t, where)).length,
         createMany: async ({ data }: any) => {
@@ -94,13 +97,47 @@ export const fakeReview = {
           return { count: (data as Row[]).length };
         },
       },
-      user: { findMany: async ({ where }: any) => f.users.filter((u) => match(u, where)) },
+      reviewCommentDraft: {
+        findMany: async ({ where, orderBy }: any) => [...f.drafts.filter((d) => match(d, where))].sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0) || (a.id < b.id ? -1 : 1)),
+        findFirst: async ({ where }: any) => f.drafts.find((d) => match(d, where)) ?? null,
+        findFirstOrThrow: async ({ where }: any) => {
+          const row = f.drafts.find((d) => match(d, where));
+          if (!row) throw new Error("No ReviewCommentDraft found");
+          return { ...row };
+        },
+        findUnique: async ({ where }: any) => {
+          const k = where.submissionId_clientKey;
+          return f.drafts.find((d) => d.submissionId === k.submissionId && d.clientKey === k.clientKey) ?? null;
+        },
+        count: async ({ where }: any) => f.drafts.filter((d) => match(d, where)).length,
+        create: async ({ data }: any) => {
+          f.writes.push("reviewCommentDraft.create");
+          const now = new Date(`2030-01-01T00:00:${String(++f.seq % 60).padStart(2, "0")}Z`);
+          const row = { id: `dr-${f.seq}`, anchorX: null, anchorY: null, version: 1, createdAt: now, updatedAt: now, ...data };
+          f.drafts.push(row);
+          return { ...row };
+        },
+        updateMany: async ({ where, data }: any) => {
+          f.writes.push("reviewCommentDraft.updateMany");
+          const rows = f.drafts.filter((d) => match(d, where));
+          for (const r of rows) Object.assign(r, Object.fromEntries(Object.entries(data).filter(([k]) => k !== "version")), { version: r.version + 1 });
+          return { count: rows.length };
+        },
+        deleteMany: async ({ where }: any) => {
+          const keep = f.drafts.filter((d) => !match(d, where));
+          const count = f.drafts.length - keep.length;
+          if (count > 0) f.writes.push("reviewCommentDraft.deleteMany"); // an empty delete is not a write worth asserting
+          f.drafts.splice(0, f.drafts.length, ...keep);
+          return { count };
+        },
+      },
+      $queryRaw: async () => [],      user: { findMany: async ({ where }: any) => f.users.filter((u) => match(u, where)) },
     };
   },
   /** Runs `fn` against the tables; a throw puts every row back as it was. */
   async transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
     const f = fakeReview;
-    const before = structuredClone({ posts: f.posts, subs: f.subs, targets: f.targets, comments: f.comments });
+    const before = structuredClone({ posts: f.posts, subs: f.subs, targets: f.targets, comments: f.comments, drafts: f.drafts });
     try {
       return await fn(f.tables());
     } catch (err) {

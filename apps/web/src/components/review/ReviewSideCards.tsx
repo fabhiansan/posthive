@@ -279,7 +279,7 @@ export interface CommentFocusRequest {
  * both selected. Distinct from Canvas Studio.
  */
 export function ReviewDesignCommentsCard({
-  targetId, comments, selectedCommentId, onSelectComment, onDraftChange, onRemoveDraft, onAddPlain, error, errorCommentId, disabled, slideLabel, focusRequest,
+  targetId, comments, selectedCommentId, onSelectComment, onDraftChange, onRemoveDraft, onSaveDraft, onAddPlain, error, errorCommentId, disabled, slideLabel, focusRequest,
 }: {
   targetId: string;
   /** All unified comments (persisted + drafts) of the submission; only this target's are listed and numbered. */
@@ -288,6 +288,8 @@ export function ReviewDesignCommentsCard({
   onSelectComment: (commentId: string) => void;
   onDraftChange: (draftId: string, body: string) => void;
   onRemoveDraft: (draftId: string) => void;
+  /** Stores the comment on the server so a reload or another reviewer sees it. */
+  onSaveDraft: (draftId: string) => void;
   onAddPlain: () => void;
   error: string | null;
   errorCommentId?: string | null;
@@ -375,6 +377,22 @@ export function ReviewDesignCommentsCard({
                     </button>
                   )}
                 </div>
+                {c.draft && (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <p role="status" className={cn("type-body-r-xs", c.saveState === "failed" ? "text-red-600" : "text-muted")}>
+                      {c.saveState === "saved" ? "Saved" : c.saveState === "saving" ? "Saving\u2026" : c.saveState === "failed" ? `Save failed: ${c.saveError ?? "try again."}` : "Not saved yet"}
+                    </p>
+                    <button
+                      type="button"
+                      aria-label={`${c.saveState === "failed" ? "Retry save" : "Save"} comment${pin ? ` (pin ${pin})` : ""}`}
+                      disabled={disabled || c.saveState === "saved" || c.saveState === "saving" || c.body.trim() === ""}
+                      onClick={() => onSaveDraft(c.id)}
+                      className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-1 type-body-sb-xs text-fg outline-none hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-neutral-950 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {c.saveState === "failed" ? "Retry" : "Save"}
+                    </button>
+                  </div>
+                )}
                 {c.draft ? (
                   <Textarea
                     ref={(el) => {

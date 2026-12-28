@@ -54,6 +54,16 @@ const payload = (patch: Partial<ReviewPageData> = {}): ReviewPageData => ({
 });
 
 let answer: () => Promise<unknown>;
+let draftSeq = 0;
+type Init = { method?: string; body?: string };
+/** The saved Design comments' routes: the server stores what it is sent and answers its id and version (null = not a draft route). */
+const draftApi = (path: string, init?: Init): unknown => {
+  if (path === "/jobs/p1/review/drafts") return { draft: { id: `srv-${++draftSeq}`, version: 1, ...JSON.parse(init!.body!) } };
+  const one = /^\/jobs\/p1\/review\/drafts\/([^/?]+)/.exec(path);
+  if (!one) return null;
+  if (init?.method === "PATCH") { const sent = JSON.parse(init.body!); return { draft: { id: one[1], targetId: "t1", anchorX: null, anchorY: null, ...sent, version: sent.version + 1 } }; }
+  return { deleted: true };
+};
 const calls = (path: string) => h.apiFetch.mock.calls.filter((c) => c[0] === path);
 const bodyOf = (path: string) => JSON.parse(calls(path).at(-1)![1].body);
 const failure = (status: number, message: string, code?: string) => Object.assign(new Error(message), { status, data: { error: message, ...(code ? { code } : {}) } });
@@ -77,9 +87,10 @@ beforeEach(() => {
     if (this.hasAttribute("data-spatial-stage")) return stageRect;
     return domRect(0, 0, 0, 0);
   });
-  h.apiFetch.mockImplementation(async (path: string) => {
+  draftSeq = 0;
+  h.apiFetch.mockImplementation(async (path: string, init?: Init) => {
     if (path === "/jobs/p1/review") return answer();
-    return {};
+    return draftApi(path, init) ?? {};
   });
 });
 afterEach(() => {
@@ -429,6 +440,99 @@ describe("per-slide Design comments", () => {
   });
 });
 
+describe("saved Design comments (shared drafts)", () => {
+  const draftCalls = () => h.apiFetch.mock.calls.filter((c) => String(c[0]).startsWith("/jobs/p1/review/drafts"));
+  const saveBtn = () => screen.getByRole("button", { name: /^(Save|Retry save) comment/ }) as HTMLButtonElement;
+  const stored = { id: "d-1", targetId: "t1", body: "Fix the logo", anchorX: null, anchorY: null, version: 3 };
+
+  it("shows the comments the reviewers already saved, with Design on, as Saved", async () => {
+    await open({ drafts: [stored] });
+    expect(pressed("Design")).toBe("true");
+    expect(comment().value).toBe("Fix the logo");
+    expect(screen.getByRole("status", { name: "" }).textContent).toContain("Saved");
+    expect(saveBtn().disabled).toBe(true);
+  });
+
+  it("Save stores a new comment once (with its key), then a change goes with the version it was read at", async () => {
+    await open();
+    await pick("Design");
+    await addPlain();
+    expect(saveBtn().disabled).toBe(true); // blank: nothing to save
+    await userEvent.type(comment(), "  Fix the logo ");
+    expect(screen.getByText("Not saved yet")).toBeTruthy();
+    await userEvent.click(saveBtn());
+    await screen.findByText("Saved");
+    expect(JSON.parse(draftCalls()[0][1].body)).toEqual({ submissionId: "s1", targetId: "t1", clientKey: expect.any(String), body: "Fix the logo", anchorX: null, anchorY: null });
+    await userEvent.type(comment(), "!");
+    expect(screen.getByText("Not saved yet")).toBeTruthy();
+    await userEvent.click(saveBtn());
+    await screen.findByText("Saved");
+    expect(draftCalls()[1][0]).toBe("/jobs/p1/review/drafts/srv-1");
+    expect(draftCalls()[1][1].method).toBe("PATCH");
+    expect(JSON.parse(draftCalls()[1][1].body)).toMatchObject({ submissionId: "s1", version: 1, body: "Fix the logo !" });
+  });
+
+  it("a failed save says why, keeps the text and can be retried", async () => {
+    let fail = true;
+    h.apiFetch.mockImplementation(async (path: string, init?: Init) => {
+      if (path === "/jobs/p1/review") return payload();
+      if (fail && path === "/jobs/p1/review/drafts") throw failure(409, "This review was already decided.", "NOT_PENDING");
+      return draftApi(path, init) ?? {};
+    });
+    await open();
+    await pick("Design");
+    await addPlain();
+    await userEvent.type(comment(), "Keep me");
+    await userEvent.click(saveBtn());
+    await screen.findByText("Save failed: This review was already decided.");
+    expect(comment().value).toBe("Keep me");
+    fail = false;
+    await userEvent.click(saveBtn());
+    await screen.findByText("Saved");
+  });
+
+  it("Reject saves every comment first and sends their ids; a failed save stops the Reject and keeps the text", async () => {
+    await open();
+    await pick("Design");
+    await addPlain();
+    await userEvent.type(comment(), "Fix the logo");
+    await userEvent.click(reject());
+    await waitFor(() => expect(calls("/jobs/p1/reject")).toHaveLength(1));
+    expect(draftCalls()).toHaveLength(1);
+    expect(h.apiFetch.mock.calls.findIndex((c) => c[0] === "/jobs/p1/review/drafts")).toBeLessThan(h.apiFetch.mock.calls.findIndex((c) => c[0] === "/jobs/p1/reject"));
+    expect(bodyOf("/jobs/p1/reject").comments).toEqual([{ targetId: "t1", body: "Fix the logo", draftId: "srv-1" }]);
+
+    cleanup();
+    h.apiFetch.mockImplementation(async (path: string) => {
+      if (path === "/jobs/p1/review") return payload();
+      throw failure(500, "The server is down.");
+    });
+    await open();
+    await pick("Design");
+    await addPlain();
+    await userEvent.type(comment(), "Keep me");
+    await userEvent.click(reject());
+    await screen.findByText("Save failed: The server is down.");
+    expect(calls("/jobs/p1/reject")).toHaveLength(1); // only the first round's
+    expect(comment().value).toBe("Keep me");
+  });
+
+  it("Remove deletes a saved comment on the server; one already gone (404) is removed too", async () => {
+    await open({ drafts: [stored] });
+    h.apiFetch.mockImplementation(async (path: string) => { if (path.startsWith("/jobs/p1/review/drafts/")) throw failure(404, "Gone", "DRAFT_NOT_FOUND"); return {}; });
+    await userEvent.click(screen.getByRole("button", { name: "Remove draft comment" }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: /Comment for Marketing/ })).toBeNull());
+    expect(draftCalls()[0][0]).toBe("/jobs/p1/review/drafts/d-1?submissionId=s1");
+    expect(draftCalls()[0][1].method).toBe("DELETE");
+  });
+
+  it("Approve never touches the draft routes", async () => {
+    await open({ drafts: [stored] });
+    await userEvent.click(approve());
+    await waitFor(() => expect(calls("/jobs/p1/schedule").length).toBeGreaterThan(0));
+    expect(draftCalls()).toHaveLength(0);
+  });
+});
 describe("What needs revision?", () => {
   it("is the first card of the right column, above Content, with its description and two independent toggles, none picked at first", async () => {
     await open();
@@ -698,10 +802,10 @@ describe("Reject", () => {
       revisionCategories: ["text_data", "design"],
       generalNote: "Overall: tighten it",
       textSuggestions: { title: "When Environmental Data Leads to Enforcemen" },
-      comments: [{ targetId: "t1", body: "Fix the logo" }, { targetId: "t3", body: "Text too small" }],
+      comments: [{ targetId: "t1", body: "Fix the logo", draftId: expect.any(String) }, { targetId: "t3", body: "Text too small", draftId: expect.any(String) }],
     });
     expect(calls("/jobs/p1/schedule")).toHaveLength(0);
-    expect(h.apiFetch.mock.calls.filter((c) => c[1]?.method === "POST")).toHaveLength(1);
+    expect(h.apiFetch.mock.calls.filter((c) => c[1]?.method === "POST" && !String(c[0]).includes("/review/drafts"))).toHaveLength(1); // the reject; the comments were saved first
     expect(h.toast.success).toHaveBeenCalled();
     await waitFor(() => expect(h.push).toHaveBeenCalledWith("/jobs?filter=review"));
     expect(window.sessionStorage.getItem("ph:review-opener")).toBeNull();
@@ -715,7 +819,7 @@ describe("Reject", () => {
     await userEvent.type(comment(), "Logo");
     await userEvent.click(reject());
     await waitFor(() => expect(calls("/jobs/p1/reject")).toHaveLength(1));
-    expect(bodyOf("/jobs/p1/reject")).toEqual({ submissionId: "s1", revisionCategories: ["design"], comments: [{ targetId: "t1", body: "Logo" }] });
+    expect(bodyOf("/jobs/p1/reject")).toEqual({ submissionId: "s1", revisionCategories: ["design"], comments: [{ targetId: "t1", body: "Logo", draftId: expect.any(String) }] });
 
     cleanup();
     h.apiFetch.mockClear();
@@ -729,8 +833,10 @@ describe("Reject", () => {
   });
 
   it("a failed Reject keeps every draft, category and suggestion and the page; an uncoded failure is a toast", async () => {
-    h.apiFetch.mockImplementation(async (path: string) => {
+    h.apiFetch.mockImplementation(async (path: string, init?: Init) => {
       if (path === "/jobs/p1/review") return payload();
+      const saved = draftApi(path, init);
+      if (saved) return saved;
       throw failure(500, "The server is down.");
     });
     render(<ReviewPage jobId="p1" />);
@@ -762,8 +868,10 @@ describe("Reject", () => {
     ["NOTE_TOO_LONG", "general"],
     ["COMMENT_REQUIRED", "comment"], ["COMMENT_TOO_LONG", "comment"], ["INVALID_TARGET", "comment"], ["INVALID_TEXT", "comment"],
   ])("a server %s shows on its field (%s), keeps everything, and is no toast", async (code, field) => {
-    h.apiFetch.mockImplementation(async (path: string) => {
+    h.apiFetch.mockImplementation(async (path: string, init?: Init) => {
       if (path === "/jobs/p1/review") return payload();
+      const saved = draftApi(path, init);
+      if (saved) return saved;
       throw failure(400, `Refused: ${code}`, code);
     });
     render(<ReviewPage jobId="p1" />);
@@ -786,8 +894,10 @@ describe("Reject", () => {
   });
 
   it.each(["NOT_PENDING", "STALE_SUBMISSION", "ALREADY_ANSWERED", "SUBMISSION_REQUIRED", "INVALID_REQUEST"])("a server %s is shown by the buttons, with the drafts kept and no toast", async (code) => {
-    h.apiFetch.mockImplementation(async (path: string) => {
+    h.apiFetch.mockImplementation(async (path: string, init?: Init) => {
       if (path === "/jobs/p1/review") return payload();
+      const saved = draftApi(path, init);
+      if (saved) return saved;
       throw failure(409, `Refused: ${code}`, code);
     });
     render(<ReviewPage jobId="p1" />);
@@ -805,8 +915,10 @@ describe("Reject", () => {
   });
 
   it("INVALID_TEXT with only a general note is shown on the note", async () => {
-    h.apiFetch.mockImplementation(async (path: string) => {
+    h.apiFetch.mockImplementation(async (path: string, init?: Init) => {
       if (path === "/jobs/p1/review") return payload();
+      const saved = draftApi(path, init);
+      if (saved) return saved;
       throw failure(400, "Bad text", "INVALID_TEXT");
     });
     render(<ReviewPage jobId="p1" />);
@@ -909,8 +1021,10 @@ describe("Approve", () => {
   });
 
   it("a failed Approve keeps every local draft and feedback on the page, toasts, and stays usable", async () => {
-    h.apiFetch.mockImplementation(async (path: string) => {
+    h.apiFetch.mockImplementation(async (path: string, init?: Init) => {
       if (path === "/jobs/p1/review") return payload();
+      const saved = draftApi(path, init);
+      if (saved) return saved;
       throw failure(409, "The date has passed.", "DATE_PASSED");
     });
     render(<ReviewPage jobId="p1" />);
@@ -1188,14 +1302,14 @@ describe("Phase 2B: spatial design comments", () => {
       submissionId: "s1",
       revisionCategories: ["design"],
       comments: [
-        { targetId: "t1", body: "First pin", anchorX: 0.5, anchorY: 0.5 },
-        { targetId: "t1", body: "Second pin", anchorX: 0.25, anchorY: 0.75 },
-        { targetId: "t1", body: "Plain note" },
+        { targetId: "t1", body: "First pin", anchorX: 0.5, anchorY: 0.5, draftId: expect.any(String) },
+        { targetId: "t1", body: "Second pin", anchorX: 0.25, anchorY: 0.75, draftId: expect.any(String) },
+        { targetId: "t1", body: "Plain note", draftId: expect.any(String) },
       ],
     });
     expect("anchorX" in body.comments[2]).toBe(false);
     expect("anchorY" in body.comments[2]).toBe(false);
-    expect(h.apiFetch.mock.calls.filter((c) => c[1]?.method === "POST")).toHaveLength(1);
+    expect(h.apiFetch.mock.calls.filter((c) => c[1]?.method === "POST" && !String(c[0]).includes("/review/drafts"))).toHaveLength(1); // the reject; the comments were saved first
   });
 
   it("blocks a blank spatial pin with a clear comment error and keeps it until fixed; whitespace plain comments stay ignored", async () => {
@@ -1215,7 +1329,7 @@ describe("Phase 2B: spatial design comments", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     await userEvent.click(reject());
     await waitFor(() => expect(calls("/jobs/p1/reject")).toHaveLength(1));
-    expect(bodyOf("/jobs/p1/reject").comments).toEqual([{ targetId: "t1", body: "Fix the logo", anchorX: 0.5, anchorY: 0.5 }]);
+    expect(bodyOf("/jobs/p1/reject").comments).toEqual([{ targetId: "t1", body: "Fix the logo", anchorX: 0.5, anchorY: 0.5, draftId: expect.any(String) }]);
 
     cleanup();
     h.apiFetch.mockReset();
@@ -1294,8 +1408,10 @@ describe("Phase 2B: spatial design comments", () => {
   });
 
   it("keeps a spatial draft and its anchor after a failed Reject and sends it again", async () => {
-    h.apiFetch.mockImplementation(async (path: string) => {
+    h.apiFetch.mockImplementation(async (path: string, init?: Init) => {
       if (path === "/jobs/p1/review") return payload();
+      const saved = draftApi(path, init);
+      if (saved) return saved;
       throw failure(500, "The server is down.");
     });
     render(<ReviewPage jobId="p1" />);
@@ -1346,7 +1462,7 @@ describe("Phase 2B: spatial design comments", () => {
     const serialized = JSON.stringify(scheduleBody);
     expect(serialized).not.toMatch(/comments|targetId|anchorX|anchorY|revisionCategories|categories|generalNote|textSuggestions|Plain draft|Anchored draft|General note draft|Historical persisted comment/);
     expect(calls("/jobs/p1/reject")).toHaveLength(0);
-    expect(h.apiFetch.mock.calls.filter((c) => c[1]?.method === "POST")).toHaveLength(1);
+    expect(h.apiFetch.mock.calls.filter((c) => c[1]?.method === "POST" && !String(c[0]).includes("/review/drafts"))).toHaveLength(1); // the reject; the comments were saved first
     expect(h.apiFetch.mock.calls.map((c) => c[0])).toEqual(["/jobs/p1/review", "/jobs/p1/schedule"]);
     await waitFor(() => expect(h.push).toHaveBeenCalledWith("/tasks"));
     expect(screen.getByText("Approved")).toBeTruthy();

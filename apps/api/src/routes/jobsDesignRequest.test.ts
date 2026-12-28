@@ -56,6 +56,7 @@ vi.mock("../lib/prisma.js", () => {
           // the channels, diffed in the PATCH's transaction (an account change)
           postJobTarget: { findMany: async () => [], deleteMany: record("target.deleteMany", () => ({})), createMany: record("target.createMany", () => ({})) },
           $queryRaw: async () => [],
+          reviewCommentDraft: { findMany: async () => [], deleteMany: async () => ({ count: 0 }) }, // the Admin's saved slide comment drafts: none here
           $executeRaw: async () => 0,
           upload: { updateMany: async () => ({ count: 0 }), deleteMany: async () => ({ count: 0 }) },
           contentSubmission: {

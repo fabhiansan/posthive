@@ -40,6 +40,7 @@ const h = vi.hoisted(() => ({
 vi.mock("../lib/prisma.js", () => {
   const gone = () => Object.assign(new Error("Record to update not found"), { code: "P2025" });
   const tx = () => ({
+    reviewCommentDraft: { findMany: async () => [], deleteMany: async () => ({ count: 0 }) }, // the Admin's saved slide comment drafts: none here
     $queryRaw: async (...a: unknown[]) => h.uploads!.$queryRaw(...(a as [TemplateStringsArray, ...unknown[]])),
     $executeRaw: async () => 0,
     upload: {

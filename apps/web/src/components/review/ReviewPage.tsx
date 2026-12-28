@@ -18,8 +18,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  NOTE_DRAFT, REVIEW_CATEGORIES, approveReview, canonicalCategories, changedSuggestions, draftProblem, fetchReviewPage, generalProblem, isSpatialDraft,
-  legacyNote, rejectBody, rejectJobWithComments, rejectJobWithNote, rejectProblem, reviewCommentItems, reviewErrorCode, reviewSubtitle, slidesOf, takeReviewReturn,
+  NOTE_DRAFT, REVIEW_CATEGORIES, approveReview, canonicalCategories, changedSuggestions, createReviewDraft, deleteReviewDraft, draftFromServer, draftNeedsSave, draftProblem, fetchReviewPage,
+  generalProblem, isSpatialDraft, legacyNote, newDraft, updateReviewDraft, withSaved, rejectBody, rejectJobWithComments, rejectJobWithNote, rejectProblem, reviewCommentItems, reviewErrorCode, reviewSubtitle, slidesOf, takeReviewReturn,
   titleProblem, type CommentDraft, type ReviewCategory, type ReviewField, type ReviewPage as ReviewPageData, type ReviewProblem, type TextSuggestions,
 } from "@/lib/review";
 import { hasFiniteAnchor, isValidAnchor } from "@/lib/spatialReview";
@@ -77,6 +77,7 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
   const [focus, setFocus] = useState<{ field: ReviewField; tick: number }>({ field: "comment", tick: 0 });
   const [commentFocus, setCommentFocus] = useState<CommentFocusRequest>({ commentId: null, tick: 0 });
   const draftSeq = useRef(0);
+  const busy = drafts.some((d) => d.save === "saving");
   const categoryRef = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -88,7 +89,14 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
     let live = true;
     setLoad({ kind: "loading" });
     fetchReviewPage(jobId).then(
-      (page) => { if (live) setLoad({ kind: "ready", page }); },
+      (page) => {
+        if (!live) return;
+        // the comments the reviewers already saved on this submission come back with the page
+        const saved = (page.drafts ?? []).map(draftFromServer);
+        setDrafts(saved);
+        if (saved.length > 0) setCategories((now) => canonicalCategories([...now, "design"]));
+        setLoad({ kind: "ready", page });
+      },
       (e: unknown) => {
         if (!live) return;
         const status = (e as { status?: number } | null)?.status;
@@ -174,7 +182,7 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
 
   function addDraft(targetId: string, anchorX: number | null, anchorY: number | null) {
     const id = newDraftId();
-    setDrafts((ds) => [...ds, { id, targetId, body: "", anchorX, anchorY }]);
+    setDrafts((ds) => [...ds, newDraft(id, targetId, anchorX, anchorY)]);
     if (hasFiniteAnchor(anchorX, anchorY)) setCategories((now) => canonicalCategories([...now, "design"]));
     setSelectedCommentId(id);
     setCommentFocus((f) => ({ commentId: id, tick: f.tick + 1 }));
@@ -197,8 +205,45 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
     touch();
   }
 
-  function removeDraft(draftId: string) {
-    const targetIdOf = drafts.find((d) => d.id === draftId)?.targetId ?? null;
+  const patchDraft = (draftId: string, patch: Partial<CommentDraft>) => setDrafts((ds) => ds.map((d) => (d.id === draftId ? { ...d, ...patch } : d)));
+
+  /** Stores one comment on the server (a new one, or a change with the version it was read at). Throws after marking it failed with the server's words. */
+  async function saveDraft(d: CommentDraft): Promise<CommentDraft> {
+    if (!page) return d;
+    patchDraft(d.id, { save: "saving", error: undefined });
+    const text = { body: d.body.trim(), anchorX: d.anchorX, anchorY: d.anchorY };
+    try {
+      const { draft } = d.serverId
+        ? await updateReviewDraft(page.post.id, d.serverId, { submissionId: page.submission.id, version: d.version ?? 1, ...text })
+        : await createReviewDraft(page.post.id, { submissionId: page.submission.id, targetId: d.targetId, clientKey: d.clientKey ?? d.id, ...text });
+      setDrafts((ds) => ds.map((x) => (x.id === d.id ? withSaved(x, draft) : x)));
+      return withSaved(d, draft);
+    } catch (e) {
+      patchDraft(d.id, { save: "failed", error: messageOf(e) });
+      throw e;
+    }
+  }
+
+  /** Deletes a saved comment on the server; one that is already gone (404) counts as deleted. */
+  async function dropSaved(d: CommentDraft): Promise<void> {
+    if (!page || !d.serverId) return;
+    patchDraft(d.id, { save: "saving", error: undefined });
+    try {
+      await deleteReviewDraft(page.post.id, d.serverId, page.submission.id);
+    } catch (e) {
+      if ((e as { status?: number } | null)?.status !== 404) {
+        patchDraft(d.id, { save: "failed", error: messageOf(e) });
+        throw e;
+      }
+    }
+  }
+
+  async function removeDraft(draftId: string) {
+    const gone = drafts.find((d) => d.id === draftId);
+    if (gone?.serverId) {
+      try { await dropSaved(gone); } catch { return; } // it stays, marked failed
+    }
+    const targetIdOf = gone?.targetId ?? null;
     const onTarget = targetIdOf ? drafts.filter((d) => d.targetId === targetIdOf) : [];
     const at = onTarget.findIndex((d) => d.id === draftId);
     const nextDraft = at >= 0 ? onTarget.slice(at + 1)[0] ?? null : null;
@@ -217,7 +262,7 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
     setDrafts((ds) => {
       const found = ds.find((d) => d.targetId === NOTE_DRAFT);
       if (found) return ds.map((d) => (d.id === found.id ? { ...d, body: value } : d));
-      return [...ds, { id, targetId: NOTE_DRAFT, body: value, anchorX: null, anchorY: null }];
+      return [...ds, { ...newDraft(id, NOTE_DRAFT, null, null), body: value }];
     });
     touch();
   }
@@ -290,14 +335,25 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
   }
 
   async function reject() {
-    if (!page || !canDecide || saving) return;
+    if (!page || !canDecide || saving || busy) return;
     const found = rejectProblem(slides, content, feedback);
     if (found) return show(found);
     setSaving("reject");
     setDecisionError(null);
     try {
+      let sending = drafts;
+      if (!legacy) {
+        // Every comment is stored first (each shows its own result); one that fails stops the Reject and nothing typed is lost.
+        const results = await Promise.allSettled(drafts.map(async (d): Promise<CommentDraft | null> => {
+          if (d.serverId && d.targetId !== NOTE_DRAFT && d.body.trim() === "") { await dropSaved(d); return null; } // cleared: nothing to send
+          return draftNeedsSave(d) ? saveDraft(d) : d;
+        }));
+        if (results.some((r) => r.status === "rejected")) return setDecisionError("Some comments could not be saved. Fix them and try again; nothing was rejected.");
+        sending = results.flatMap((r) => (r.status === "fulfilled" && r.value ? [r.value] : []));
+        setDrafts((ds) => ds.filter((d) => !(d.serverId && d.targetId !== NOTE_DRAFT && d.body.trim() === "")));
+      }
       if (legacy) await rejectJobWithNote(page.post.id, legacyNote(drafts));
-      else await rejectJobWithComments(page.post.id, rejectBody(page.submission.id, slides, content, feedback));
+      else await rejectJobWithComments(page.post.id, rejectBody(page.submission.id, slides, content, { ...feedback, drafts: sending }));
       success("Rejected: sent back to the creator with your feedback.");
       finish("rejected");
     } catch (e) {
@@ -383,6 +439,7 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
                     onSelectComment={selectComment}
                     onDraftChange={changeDraftBody}
                     onRemoveDraft={removeDraft}
+                    onSaveDraft={(draftId) => { const d = drafts.find((x) => x.id === draftId); if (d) saveDraft(d).catch(() => {}); }}
                     onAddPlain={addPlainDraft}
                     error={commentError}
                     errorCommentId={errorCommentId}
@@ -438,7 +495,7 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
                 {decisionError && <p role="alert" className="mt-1 type-body-r-xs text-red-600">{decisionError}</p>}
               </div>
               <div className="flex items-center gap-3">
-                <Button type="button" variant="destructive-outline" disabled={!canDecide || saving !== null} onClick={reject}>
+                <Button type="button" variant="destructive-outline" disabled={!canDecide || saving !== null || busy} onClick={reject}>
                   {saving === "reject" ? "Rejecting…" : "Reject"}
                 </Button>
                 <Button type="button" disabled={!canDecide || saving !== null} onClick={approve}>

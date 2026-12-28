@@ -158,6 +158,8 @@ async function deleteAccountData(tx: Tx, userId: string): Promise<Deleted> {
   await tx.$executeRaw`UPDATE "ContentSubmission" SET "submittedByUserId" = ${DELETED_USER} WHERE "submittedByUserId" = ${userId}`;
   // Slide comments (no FK on the author): only the id is anonymized, the guard allows nothing else. The text stays: it is feedback for Marketing.
   await tx.$executeRaw`UPDATE "ReviewComment" SET "authorId" = ${DELETED_USER} WHERE "authorId" = ${userId}`;
+  // Saved (unsent) slide comment drafts are shared with the other reviewers: they stay, with the author's id replaced
+  await tx.$executeRaw`UPDATE "ReviewCommentDraft" SET "authorId" = ${DELETED_USER} WHERE "authorId" = ${userId}`;
 
   // 8. Free text they wrote on rows that stay.
   await tx.$executeRaw`UPDATE "PostJob" SET "reviewNote" = NULL WHERE "reviewedByUserId" = ${userId} AND "reviewNote" IS NOT NULL`;
