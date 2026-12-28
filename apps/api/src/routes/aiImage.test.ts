@@ -364,6 +364,27 @@ describe("cloudflare provider (fake fetch, never the network)", () => {
       await a.close();
     }
   });
+
+  it("works in production only with AI_IMAGE_ALLOW_CLOUDFLARE_PRODUCTION_RUNTIME=true; the mock stays refused", async () => {
+    const respond = await answer();
+    const fetchImpl = vi.fn(async () => respond()) as unknown as typeof fetch;
+    const a = await buildCf(fetchImpl);
+    setEnv(CF_ENV);
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("AI_IMAGE_ALLOW_CLOUDFLARE_PRODUCTION_RUNTIME", "true");
+    try {
+      const res = await post(BODY, a);
+      expect(res.statusCode).toBe(200);
+      expect(fetchImpl).toHaveBeenCalledTimes(4);
+      expect(res.body).not.toContain("cf-secret-token");
+      setEnv(ENV); // provider "mock"
+      expect((await post(BODY, a)).json().code).toBe("AI_NOT_CONFIGURED");
+      expect(fetchImpl).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllEnvs();
+      await a.close();
+    }
+  });
 });
 
 describe("client disconnect", () => {

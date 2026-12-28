@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getImageConfig } from "./imageConfig.js";
+import { getImageConfig, validCloudflareConfig } from "./imageConfig.js";
 
 const READY = {
   AI_IMAGE_GENERATION_ENABLED: "true",
@@ -183,7 +183,57 @@ describe("getImageConfig: cloudflare (temporary, local/testing only)", () => {
     notConfigured({ AI_IMAGE_MODEL: model });
   });
 
-  it.each(["production", " Production "])("is never allowed with NODE_ENV=%j", (NODE_ENV) => {
+  it.each(["production", " Production "])("is refused with NODE_ENV=%j when the production opt-in is missing", (NODE_ENV) => {
     notConfigured({ NODE_ENV });
+  });
+
+  it("stays ready in development and test, with or without the opt-in", () => {
+    for (const NODE_ENV of ["development", "test"]) {
+      expect(getImageConfig({ ...CF, NODE_ENV })).toEqual(READY_CF);
+      expect(getImageConfig({ ...CF, NODE_ENV, AI_IMAGE_ALLOW_CLOUDFLARE_PRODUCTION_RUNTIME: "true" })).toEqual(READY_CF);
+    }
+  });
+
+  describe("production opt-in AI_IMAGE_ALLOW_CLOUDFLARE_PRODUCTION_RUNTIME", () => {
+    const PROD = { NODE_ENV: "production" };
+    it.each(["true", " TRUE ", "True"])("is ready in production when the opt-in is %j", (optIn) => {
+      expect(getImageConfig({ ...CF, ...PROD, AI_IMAGE_ALLOW_CLOUDFLARE_PRODUCTION_RUNTIME: optIn })).toEqual(READY_CF);
+      expect(getImageConfig({ ...CF, NODE_ENV: " Production ", AI_IMAGE_ALLOW_CLOUDFLARE_PRODUCTION_RUNTIME: optIn })).toEqual(READY_CF);
+    });
+
+    it.each([undefined, "false", "", "  ", "1", "yes", "on", "truee"])("is refused in production when the opt-in is %j", (optIn) => {
+      notConfigured({ ...PROD, AI_IMAGE_ALLOW_CLOUDFLARE_PRODUCTION_RUNTIME: optIn });
+    });
+
+    it.each([
+      ["base url", { AI_IMAGE_API_BASE_URL: "https://img.example.test/client/v4/accounts/a/ai/run" }],
+      ["missing base url", { AI_IMAGE_API_BASE_URL: undefined }],
+      ["model", { AI_IMAGE_MODEL: "@cf/other/model" }],
+      ["blank key", { AI_IMAGE_API_KEY: "  " }],
+      ["key with whitespace", { AI_IMAGE_API_KEY: "tok en" }],
+    ])("still validates the %s in production with the opt-in", (_n, patch) => {
+      notConfigured({ ...PROD, AI_IMAGE_ALLOW_CLOUDFLARE_PRODUCTION_RUNTIME: "true", ...patch });
+    });
+
+    it("never opens the mock in production, even with the opt-in", () => {
+      const env = { ...READY, NODE_ENV: "production", AI_IMAGE_ALLOW_CLOUDFLARE_PRODUCTION_RUNTIME: "true" };
+      expect(getImageConfig(env)).toEqual({ status: "not_configured" });
+      expect(getImageConfig({ ...env, AI_IMAGE_PROVIDER: " MOCK ", NODE_ENV: " Production " })).toEqual({ status: "not_configured" });
+    });
+
+    it("does not enable anything by itself", () => {
+      expect(getImageConfig({ ...PROD, AI_IMAGE_ALLOW_CLOUDFLARE_PRODUCTION_RUNTIME: "true" })).toEqual({ status: "disabled" });
+    });
+  });
+
+  describe("validCloudflareConfig", () => {
+    const cfg = { provider: "cloudflare", baseUrl: BASE, apiKey: "cf-secret-token", model: "@cf/black-forest-labs/flux-1-schnell" };
+    it("normalizes a valid config and rejects anything else, including other providers", () => {
+      expect(validCloudflareConfig({ ...cfg, baseUrl: ` ${BASE}/ `, apiKey: " cf-secret-token " })).toEqual(cfg);
+      expect(validCloudflareConfig({ ...cfg, provider: "mock" })).toBeNull();
+      expect(validCloudflareConfig({ ...cfg, baseUrl: "https://evil.test/client/v4/accounts/a/ai/run" })).toBeNull();
+      expect(validCloudflareConfig({ ...cfg, model: "@cf/m" })).toBeNull();
+      expect(validCloudflareConfig({ ...cfg, apiKey: " " })).toBeNull();
+    });
   });
 });

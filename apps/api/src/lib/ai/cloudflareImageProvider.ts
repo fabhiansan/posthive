@@ -1,5 +1,5 @@
 // TEMPORARY Cloudflare Workers AI image adapter (flux-1-schnell), for local/testing use only: the config and the factory both refuse it
-// in production. One request per variation (the model returns a single image, no count/seed parameter), four in parallel.
+// in production unless AI_IMAGE_ALLOW_CLOUDFLARE_PRODUCTION_RUNTIME=true (this low-level factory itself is ungated). One request per variation (the model returns a single image, no count/seed parameter), four in parallel.
 // Never logs and never returns a body, key or URL: every failure is an ImageProviderError with a fixed kind.
 import { MAX_ASSET_BYTES } from "../canvasAssets.js";
 import { MAX_IMAGE_PIXELS, withinImageBounds } from "../canvasImageBounds.js";

@@ -1,8 +1,9 @@
-// AI image provider factory. The deterministic mock uses sharp alone (no network, no key) and is refused in production;
-// the temporary Cloudflare adapter (local/testing only, also refused in production) lives in cloudflareImageProvider.ts.
+// AI image provider factory. The deterministic mock uses sharp alone (no network, no key) and is always refused in production;
+// the temporary Cloudflare adapter (cloudflareImageProvider.ts) is refused in production unless the validated opt-in
+// AI_IMAGE_ALLOW_CLOUDFLARE_PRODUCTION_RUNTIME=true is set (imageConfig.ts), and its config is always re-validated here.
 // Types and shared constants are in imageProviderCore.ts and re-exported here, so existing imports keep working.
 import { createHash } from "node:crypto";
-import type { ImageConfig } from "./imageConfig.js";
+import { allowsCloudflareInProduction, isProductionNodeEnv, validCloudflareConfig, type ImageConfig } from "./imageConfig.js";
 import { createCloudflareImageProvider } from "./cloudflareImageProvider.js";
 import { IMAGE_DIMENSIONS, IMAGE_VARIATIONS, ImageProviderError, type ImageProvider } from "./imageProviderCore.js";
 
@@ -47,8 +48,13 @@ function createMockImageProvider(): ImageProvider {
 }
 
 export function createImageProvider(config: ImageConfig, opts: { nodeEnv?: string; fetchImpl?: typeof fetch } = {}): ImageProvider {
-  const nodeEnv = (opts.nodeEnv ?? process.env.NODE_ENV)?.trim().toLowerCase();
-  if (config.provider === "mock" && nodeEnv !== "production") return createMockImageProvider();
-  if (config.provider === "cloudflare" && nodeEnv !== "production") return createCloudflareImageProvider(config, { fetchImpl: opts.fetchImpl });
+  // Production if either the real process or the caller says so: opts.nodeEnv can tighten, never loosen, the real NODE_ENV.
+  const production = isProductionNodeEnv(process.env.NODE_ENV) || isProductionNodeEnv(opts.nodeEnv);
+  if (config.provider === "mock" && !production) return createMockImageProvider();
+  if (config.provider === "cloudflare" && (!production || allowsCloudflareInProduction(process.env))) {
+    // Re-validated here so a hand-built config can never reach the adapter.
+    const valid = validCloudflareConfig(config);
+    if (valid) return createCloudflareImageProvider(valid, { fetchImpl: opts.fetchImpl });
+  }
   throw new ImageProviderError("unavailable");
 }
