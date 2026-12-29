@@ -201,27 +201,38 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
   }
 
   function changeDraftBody(draftId: string, body: string) {
-    setDrafts((ds) => ds.map((d) => (d.id === draftId ? { ...d, body } : d)));
+    // typing after a failed save is a new unsaved change: the failure is stale
+    setDrafts((ds) => ds.map((d) => (d.id === draftId ? (d.save === "failed" ? { ...d, body, save: undefined, error: undefined } : { ...d, body }) : d)));
     touch();
   }
 
   const patchDraft = (draftId: string, patch: Partial<CommentDraft>) => setDrafts((ds) => ds.map((d) => (d.id === draftId ? { ...d, ...patch } : d)));
 
+  // One request per comment at a time: a second click (or Reject) while one runs shares its result.
+  const inFlight = useRef(new Map<string, Promise<CommentDraft>>());
+
   /** Stores one comment on the server (a new one, or a change with the version it was read at). Throws after marking it failed with the server's words. */
-  async function saveDraft(d: CommentDraft): Promise<CommentDraft> {
-    if (!page) return d;
-    patchDraft(d.id, { save: "saving", error: undefined });
-    const text = { body: d.body.trim(), anchorX: d.anchorX, anchorY: d.anchorY };
-    try {
-      const { draft } = d.serverId
-        ? await updateReviewDraft(page.post.id, d.serverId, { submissionId: page.submission.id, version: d.version ?? 1, ...text })
-        : await createReviewDraft(page.post.id, { submissionId: page.submission.id, targetId: d.targetId, clientKey: d.clientKey ?? d.id, ...text });
-      setDrafts((ds) => ds.map((x) => (x.id === d.id ? withSaved(x, draft) : x)));
-      return withSaved(d, draft);
-    } catch (e) {
-      patchDraft(d.id, { save: "failed", error: messageOf(e) });
-      throw e;
-    }
+  function saveDraft(d: CommentDraft): Promise<CommentDraft> {
+    if (!page) return Promise.resolve(d);
+    const running = inFlight.current.get(d.id);
+    if (running) return running;
+    const send = async () => {
+      patchDraft(d.id, { save: "saving", error: undefined });
+      const text = { body: d.body.trim(), anchorX: d.anchorX, anchorY: d.anchorY };
+      try {
+        const { draft } = d.serverId
+          ? await updateReviewDraft(page.post.id, d.serverId, { submissionId: page.submission.id, version: d.version ?? 1, ...text })
+          : await createReviewDraft(page.post.id, { submissionId: page.submission.id, targetId: d.targetId, clientKey: d.clientKey ?? d.id, ...text });
+        setDrafts((ds) => ds.map((x) => (x.id === d.id ? withSaved(x, draft) : x)));
+        return withSaved(d, draft);
+      } catch (e) {
+        patchDraft(d.id, { save: "failed", error: messageOf(e) });
+        throw e;
+      }
+    };
+    const run = send().finally(() => inFlight.current.delete(d.id)); // finally runs after the set below, even if send fails at once
+    inFlight.current.set(d.id, run);
+    return run;
   }
 
   /** Deletes a saved comment on the server; one that is already gone (404) counts as deleted. */
@@ -236,6 +247,8 @@ export function ReviewPage({ jobId }: { jobId: string | null }) {
         throw e;
       }
     }
+    // the server no longer holds it: back to a plain unsaved comment (matters when a later Reject step fails and it stays)
+    patchDraft(d.id, { save: undefined, error: undefined, serverId: undefined, version: undefined, saved: undefined });
   }
 
   async function removeDraft(draftId: string) {

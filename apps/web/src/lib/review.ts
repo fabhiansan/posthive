@@ -319,6 +319,8 @@ export interface ReviewCommentItem {
   /** Drafts only. */
   saveState?: DraftSaveState;
   saveError?: string;
+  /** Drafts only: the server already holds this comment (a save is "Save changes", a PATCH). */
+  hasServerId?: boolean;
 }
 
 const newClientKey = (): string => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `k-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
@@ -331,17 +333,19 @@ export const draftFromServer = (s: ServerDraft): CommentDraft => ({
   id: s.id, targetId: s.targetId, body: s.body, anchorX: s.anchorX, anchorY: s.anchorY, serverId: s.id, version: s.version, saved: { body: s.body, anchorX: s.anchorX, anchorY: s.anchorY },
 });
 
-/** The draft after the server stored it: its identity changes, what the Admin typed meanwhile does not. */
+/** The draft after the server stored it: its identity changes, what the Admin typed meanwhile (and the pin, which never moves) does not. */
 export const withSaved = (d: CommentDraft, s: ServerDraft): CommentDraft => {
   const { save: _save, error: _error, ...rest } = d;
-  return { ...rest, serverId: s.id, version: s.version, saved: { body: s.body, anchorX: s.anchorX, anchorY: s.anchorY } };
+  return { ...rest, serverId: s.id, version: s.version, saved: { body: s.body.trim(), anchorX: d.anchorX, anchorY: d.anchorY } };
 };
 
-/** Worth saving: a slide comment (not the legacy note) with text that differs from what the server holds. A blank one is not saved (the server refuses it). */
+/** Worth saving: a slide comment (not the legacy note) with text that differs from what the server holds. A blank one is not saved (the server refuses it). The pin is fixed once placed, so only the text is compared. */
 export const draftNeedsSave = (d: CommentDraft): boolean =>
-  d.targetId !== NOTE_DRAFT && d.body.trim() !== "" && (!d.saved || d.saved.body !== d.body.trim() || d.saved.anchorX !== d.anchorX || d.saved.anchorY !== d.anchorY);
+  d.targetId !== NOTE_DRAFT && d.body.trim() !== "" && (!d.saved || d.saved.body !== d.body.trim());
 
-export const draftSaveState = (d: CommentDraft): DraftSaveState => (d.save === "saving" ? "saving" : d.save === "failed" ? "failed" : d.serverId && !draftNeedsSave(d) ? "saved" : "unsaved");
+/** "saved" only while the server holds exactly this (trimmed, non-blank) text; a cleared saved comment is "unsaved". */
+export const draftSaveState = (d: CommentDraft): DraftSaveState =>
+  d.save === "saving" ? "saving" : d.save === "failed" ? "failed" : d.serverId && d.saved && d.body.trim() !== "" && d.saved.body === d.body.trim() ? "saved" : "unsaved";
 
 /** Persisted comments first (API order), then the unsent drafts in creation order: numbered pins match in list and viewer. */
 export function reviewCommentItems(persisted: readonly ReviewComment[], drafts: readonly CommentDraft[]): ReviewCommentItem[] {
@@ -349,7 +353,7 @@ export function reviewCommentItems(persisted: readonly ReviewComment[], drafts: 
     ...persisted.map((c) => ({
       id: c.id, targetId: c.targetId, body: c.body, anchorX: c.anchorX ?? null, anchorY: c.anchorY ?? null, draft: false, authorName: c.authorName, createdAt: c.createdAt,
     })),
-    ...drafts.map((d) => ({ id: d.id, targetId: d.targetId, body: d.body, anchorX: d.anchorX, anchorY: d.anchorY, draft: true, authorName: null, createdAt: null, saveState: draftSaveState(d), saveError: d.error })),
+    ...drafts.map((d) => ({ id: d.id, targetId: d.targetId, body: d.body, anchorX: d.anchorX, anchorY: d.anchorY, draft: true, authorName: null, createdAt: null, saveState: draftSaveState(d), saveError: d.error, hasServerId: Boolean(d.serverId) })),
   ];
 }
 

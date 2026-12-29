@@ -7,10 +7,12 @@ vi.mock("./api", () => ({ apiFetch: h.apiFetch, assetUrl: (u: string) => u }));
 
 import {
   CATEGORY_REQUIRED_TEXT, COMMENT_MAX, COMMENT_REQUIRED_TEXT, DESIGN_OFF_TEXT, NO_FEEDBACK, NOTE_DRAFT, NOTE_REQUIRED_TEXT, REVIEW_FALLBACK, REVIEW_OPENER_KEY, SPATIAL_COMMENT_REQUIRED_TEXT, TEXT_DATA_REQUIRED_TEXT, TEXT_OFF_TEXT,
-  approveReview, changedSuggestions, commentPayload, countCodePoints, draftProblem, fetchReviewPage, fetchSubmissionReview, legacyNote, previewMeta, publishingLine,
+  approveReview, changedSuggestions, commentPayload, countCodePoints, draftFromServer, draftNeedsSave, draftProblem, draftSaveState, withSaved, fetchReviewPage, fetchSubmissionReview, legacyNote, previewMeta, publishingLine,
   rejectBody, rejectJobWithComments, rejectJobWithNote, rejectProblem, rememberReviewOpener, reviewCommentItems, reviewErrorCode, reviewHref, reviewSubtitle, slideCaption, slidesOf, suggestionEmptyText, takeReviewReturn,
-  type CommentDraft, type ReviewCategory, type ReviewComment, type ReviewFeedback, type ReviewSlide, type ReviewTarget,
+  type CommentDraft, type ReviewCategory, type ReviewComment, type ReviewFeedback, type ReviewSlide, type ReviewTarget, type ServerDraft,
 } from "./review";
+
+const server: ServerDraft = { id: "s1", targetId: "t1", body: "Fix the logo", anchorX: 0.25, anchorY: 0.75, version: 3 };
 
 const content = { title: "Original title", text: "Original caption" };
 const target = (n: number, patch: Partial<ReviewTarget> = {}): ReviewTarget => ({ id: `t${n}`, position: n, kind: "image", mediaUrl: `/u/${n}.png`, posterUrl: null, width: null, height: null, ...patch });
@@ -161,9 +163,54 @@ describe("drafts and the limit", () => {
     expect(reviewCommentItems(persisted, [draft("d1", "t1", "Draft pin", 0.5, 0.6), draft("d2", "t1", "", null, null)])).toEqual([
       { id: "c1", targetId: "t1", body: "Pinned", anchorX: 0.2, anchorY: 0.3, draft: false, authorName: "Dirga", createdAt: "2026-03-05T02:14:00.000Z" },
       { id: "c2", targetId: "t1", body: "Plain", anchorX: null, anchorY: null, draft: false, authorName: "Dirga", createdAt: "2026-03-05T02:15:00.000Z" },
-      { id: "d1", targetId: "t1", body: "Draft pin", anchorX: 0.5, anchorY: 0.6, draft: true, authorName: null, createdAt: null, saveState: "unsaved" },
-      { id: "d2", targetId: "t1", body: "", anchorX: null, anchorY: null, draft: true, authorName: null, createdAt: null, saveState: "unsaved" },
+      { id: "d1", targetId: "t1", body: "Draft pin", anchorX: 0.5, anchorY: 0.6, draft: true, authorName: null, createdAt: null, saveState: "unsaved", hasServerId: false },
+      { id: "d2", targetId: "t1", body: "", anchorX: null, anchorY: null, draft: true, authorName: null, createdAt: null, saveState: "unsaved", hasServerId: false },
     ]);
+    expect(reviewCommentItems([], [draftFromServer(server)]).map((c) => [c.saveState, c.hasServerId])).toEqual([["saved", true]]);
+  });
+
+  describe("save state of a comment", () => {
+    const state = (d: CommentDraft) => draftSaveState(d);
+    const pinned = draft("d1", "t1", "Fix it", 0.25, 0.75);
+
+    it("a comment loaded from the server (pinned or plain) is saved", () => {
+      expect(state(draftFromServer(server))).toBe("saved");
+      expect(state(draftFromServer({ ...server, anchorX: null, anchorY: null }))).toBe("saved");
+    });
+
+    it("new → unsaved; saving and failed win over everything else", () => {
+      expect(state(pinned)).toBe("unsaved");
+      expect(draftNeedsSave(pinned)).toBe(true);
+      expect(state({ ...pinned, save: "saving" })).toBe("saving");
+      expect(state({ ...pinned, save: "failed", error: "x" })).toBe("failed");
+    });
+
+    it("withSaved: a pinned comment is saved even when the answer omits or nulls the anchors, and keeps its pin", () => {
+      for (const answer of [{ id: "s1", targetId: "t1", body: "Fix it", version: 1 }, { id: "s1", targetId: "t1", body: "Fix it", version: 1, anchorX: null, anchorY: null }, { id: "s1", targetId: "t1", body: "Fix it", version: 1, anchorX: 0.2500001, anchorY: 0.75 }]) {
+        const done = withSaved({ ...pinned, save: "saving", error: "old" }, answer as ServerDraft);
+        expect(done).toMatchObject({ id: "d1", serverId: "s1", version: 1, anchorX: 0.25, anchorY: 0.75 });
+        expect(done.save).toBeUndefined();
+        expect(done.error).toBeUndefined();
+        expect(draftNeedsSave(done)).toBe(false);
+        expect(state(done)).toBe("saved");
+      }
+    });
+
+    it("withSaved keeps what was typed while the save ran: unsaved again, not saved", () => {
+      const done = withSaved({ ...pinned, body: "Fix it now", save: "saving" }, { ...server, body: "Fix it", version: 2 });
+      expect(done.body).toBe("Fix it now");
+      expect(state(done)).toBe("unsaved");
+      expect(done.version).toBe(2);
+    });
+
+    it("a saved comment edited is unsaved; edited back, whitespace-only changes and cleared ones are judged on the trimmed text", () => {
+      const saved = draftFromServer(server);
+      expect(state({ ...saved, body: "Fix the logo!" })).toBe("unsaved");
+      expect(state({ ...saved, body: `  ${server.body}  ` })).toBe("saved");
+      expect(draftNeedsSave({ ...saved, body: ` ${server.body} ` })).toBe(false);
+      expect(state({ ...saved, body: "   " })).toBe("unsaved"); // cleared: never "saved", and not worth saving
+      expect(draftNeedsSave({ ...saved, body: "" })).toBe(false);
+    });
   });
 
   it("suggestions are only the fields whose trimmed value differs from the actual content; a restored field is left out", () => {

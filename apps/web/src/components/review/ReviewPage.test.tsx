@@ -2,7 +2,7 @@
 // The Admin's full-page review: what it shows (against the two reference screenshots), per-slide drafts, the Reject / Approve requests,
 // every state it can be in, and where it returns to.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   CATEGORY_REQUIRED_TEXT, COMMENT_REQUIRED_TEXT, DESIGN_OFF_TEXT, SPATIAL_COMMENT_REQUIRED_TEXT, TEXT_DATA_REQUIRED_TEXT, TEXT_OFF_TEXT, suggestionEmptyText, titleTooLongText,
@@ -442,8 +442,184 @@ describe("per-slide Design comments", () => {
 
 describe("saved Design comments (shared drafts)", () => {
   const draftCalls = () => h.apiFetch.mock.calls.filter((c) => String(c[0]).startsWith("/jobs/p1/review/drafts"));
-  const saveBtn = () => screen.getByRole("button", { name: /^(Save|Retry save) comment/ }) as HTMLButtonElement;
+  const saveBtn = () => screen.getByRole("button", { name: /^(Save comment|Save changes to comment|Retry save comment)/ }) as HTMLButtonElement;
   const stored = { id: "d-1", targetId: "t1", body: "Fix the logo", anchorX: null, anchorY: null, version: 3 };
+  const storedPin = { id: "d-2", targetId: "t1", body: "Pinned note", anchorX: 0.25, anchorY: 0.75, version: 2 };
+  const pinNew = async () => {
+    await userEvent.click(screen.getByRole("button", { name: "Add Design Comment" }));
+    fireEvent.click(document.querySelector("[data-spatial-overlay]") as HTMLElement, { clientX: 200, clientY: 200 });
+  };
+  const pins = () => screen.queryAllByRole("button", { name: /^Pin \d+ of \d+ on / });
+  /** A request whose answer the test releases by hand. */
+  const hold = () => { let release!: (v: unknown) => void; const promise = new Promise((r) => { release = r; }); return { promise, release }; };
+  const onDrafts = (fn: (path: string, init?: Init) => unknown) =>
+    h.apiFetch.mockImplementation(async (path: string, init?: Init) => (path === "/jobs/p1/review" ? payload() : path.startsWith("/jobs/p1/review/drafts") ? fn(path, init) : {}));
+
+  it("a new pinned comment goes Not saved yet → Saving… → Saved even when the answer has no anchors, keeps its pin, and a change is a PATCH", async () => {
+    const post = hold();
+    onDrafts((path, init) => (init?.method === "POST" ? post.promise : draftApi(path, init)));
+    await open();
+    await pinNew();
+    expect(saveBtn().disabled).toBe(true); // blank
+    await userEvent.type(comment(), "Fix the logo");
+    expect(screen.getByText("Not saved yet")).toBeTruthy();
+    expect(saveBtn().textContent).toBe("Save");
+    await userEvent.click(saveBtn());
+    expect(await screen.findByText("Saving\u2026")).toBeTruthy();
+    expect(saveBtn().disabled).toBe(true);
+    expect(JSON.parse(draftCalls()[0][1].body)).toMatchObject({ body: "Fix the logo", anchorX: 0.5, anchorY: 0.5 });
+    post.release({ draft: { id: "srv-9", targetId: "t1", body: "Fix the logo", version: 1 } }); // no anchors in the answer
+    await screen.findByText("Saved");
+    expect(screen.queryByText("Not saved yet")).toBeNull();
+    expect(pins()).toHaveLength(1);
+    expect(saveBtn().textContent).toBe("Save changes");
+    expect(saveBtn().disabled).toBe(true);
+
+    await userEvent.type(comment(), "!");
+    expect(screen.getByText("Not saved yet")).toBeTruthy();
+    await userEvent.click(saveBtn());
+    await screen.findByText("Saved");
+    expect(draftCalls().map((c) => c[1].method)).toEqual(["POST", "PATCH"]);
+    expect(draftCalls()[1][0]).toBe("/jobs/p1/review/drafts/srv-9");
+    expect(JSON.parse(draftCalls()[1][1].body)).toMatchObject({ version: 1, body: "Fix the logo!", anchorX: 0.5, anchorY: 0.5 });
+    expect(pins()).toHaveLength(1);
+  });
+
+  it("an answer with null anchors for a pinned comment is Saved too", async () => {
+    onDrafts((path, init) => (init?.method === "POST" ? { draft: { id: "srv-9", targetId: "t1", body: "Fix", version: 1, anchorX: null, anchorY: null } } : draftApi(path, init)));
+    await open();
+    await pinNew();
+    await userEvent.type(comment(), "Fix");
+    await userEvent.click(saveBtn());
+    await screen.findByText("Saved");
+    expect(pins()).toHaveLength(1);
+  });
+
+  it("a saved pinned comment loaded from the server is Saved; editing it is Not saved yet / Save changes, and Save PATCHes it with its version and pin", async () => {
+    await open({ drafts: [storedPin, stored] });
+    expect(screen.getAllByText("Saved")).toHaveLength(2); // a pinned and a plain one
+    expect(pressed("Design")).toBe("true");
+    const box = screen.getAllByRole("textbox", { name: /Comment for Marketing/ })[0];
+    setText(box, "Pinned note, edited");
+    expect(screen.getAllByText("Not saved yet")).toHaveLength(1);
+    expect(screen.getAllByText("Saved")).toHaveLength(1);
+    const btn = screen.getByRole("button", { name: "Save changes to comment (pin 1)" }) as HTMLButtonElement;
+    expect(btn.textContent).toBe("Save changes");
+    await userEvent.click(btn);
+    await waitFor(() => expect(screen.getAllByText("Saved")).toHaveLength(2));
+    expect(draftCalls()).toHaveLength(1);
+    expect(draftCalls()[0][0]).toBe("/jobs/p1/review/drafts/d-2");
+    expect(draftCalls()[0][1].method).toBe("PATCH");
+    expect(JSON.parse(draftCalls()[0][1].body)).toMatchObject({ submissionId: "s1", version: 2, body: "Pinned note, edited", anchorX: 0.25, anchorY: 0.75 });
+  });
+
+  it("clicking Save twice in one batch sends one request and ends Saved", async () => {
+    const post = hold();
+    onDrafts((path, init) => (init?.method === "POST" ? post.promise : draftApi(path, init)));
+    await open();
+    await pick("Design");
+    await addPlain();
+    await userEvent.type(comment(), "Once");
+    const btn = saveBtn();
+    act(() => { btn.click(); btn.click(); });
+    post.release({ draft: { id: "srv-1", targetId: "t1", body: "Once", version: 1, anchorX: null, anchorY: null } });
+    await screen.findByText("Saved");
+    expect(draftCalls()).toHaveLength(1);
+
+    const patch = hold();
+    onDrafts((path, init) => (init?.method === "PATCH" ? patch.promise : draftApi(path, init)));
+    await userEvent.type(comment(), "!");
+    const again = saveBtn();
+    act(() => { again.click(); again.click(); });
+    patch.release({ draft: { id: "srv-1", targetId: "t1", body: "Once!", version: 2, anchorX: null, anchorY: null } });
+    await screen.findByText("Saved");
+    expect(draftCalls().filter((c) => c[1].method === "PATCH")).toHaveLength(1);
+    expect(screen.queryByText(/Save failed/)).toBeNull();
+  });
+
+  it("after a failed save, typing makes it Not saved yet again (no stale failure) and the next Save works", async () => {
+    let fail = true;
+    onDrafts((path, init) => { if (fail) throw failure(500, "The server is down."); return draftApi(path, init); });
+    await open();
+    await pick("Design");
+    await addPlain();
+    await userEvent.type(comment(), "Keep");
+    await userEvent.click(saveBtn());
+    await screen.findByText("Save failed: The server is down.");
+    expect(screen.queryByText("Saved")).toBeNull();
+    expect(saveBtn().textContent).toBe("Retry");
+    await userEvent.type(comment(), " me");
+    expect(screen.getByText("Not saved yet")).toBeTruthy();
+    expect(screen.queryByText(/Save failed/)).toBeNull();
+    expect(saveBtn().textContent).toBe("Save");
+    fail = false;
+    await userEvent.click(saveBtn());
+    await screen.findByText("Saved");
+    expect(comment().value).toBe("Keep me");
+  });
+
+  it("a stale version (409) is Save failed with the text kept, never Saved", async () => {
+    await open({ drafts: [stored] });
+    onDrafts(() => { throw failure(409, "This comment changed elsewhere. Reload the page.", "STALE_DRAFT"); });
+    setText(comment(), "Newer text");
+    await userEvent.click(saveBtn());
+    await screen.findByText("Save failed: This comment changed elsewhere. Reload the page.");
+    expect(screen.queryByText("Saved")).toBeNull();
+    expect(comment().value).toBe("Newer text");
+  });
+
+  it("a saved comment that was cleared is Not saved yet (not Saved) with Save disabled, and Remove still works", async () => {
+    await open({ drafts: [stored] });
+    setText(comment(), "   ");
+    expect(screen.getByText("Not saved yet")).toBeTruthy();
+    expect(screen.queryByText("Saved")).toBeNull();
+    expect(saveBtn().disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Remove draft comment" }) as HTMLButtonElement).disabled).toBe(false);
+    setText(comment(), "Fix the logo "); // back to what the server holds
+    expect(screen.getByText("Saved")).toBeTruthy();
+  });
+
+  it("each slide's comment keeps its own save status", async () => {
+    onDrafts((path, init) => {
+      if (init?.method === "POST" && JSON.parse(init.body!).body === "Two") throw failure(500, "Slide two failed.");
+      return draftApi(path, init);
+    });
+    await open();
+    await pick("Design");
+    await addPlain();
+    await userEvent.type(comment(), "One");
+    await userEvent.click(saveBtn());
+    await screen.findByText("Saved");
+    await userEvent.click(slide(2));
+    await addPlain();
+    await userEvent.type(comment(), "Two");
+    expect(screen.getByText("Not saved yet")).toBeTruthy();
+    await userEvent.click(saveBtn());
+    await screen.findByText("Save failed: Slide two failed.");
+    await userEvent.click(slide(1));
+    expect(screen.getByText("Saved")).toBeTruthy();
+    expect(screen.queryByText(/Save failed/)).toBeNull();
+    await userEvent.click(slide(2));
+    expect(screen.getByText("Save failed: Slide two failed.")).toBeTruthy();
+    expect(screen.queryByText("Saved")).toBeNull();
+  });
+
+  it("Reject that deletes a cleared saved comment and then stops on another failed save leaves nothing stuck Saving…", async () => {
+    await open({ drafts: [stored] });
+    setText(comment(), "");
+    await userEvent.click(slide(2));
+    await addPlain();
+    await userEvent.type(comment(), "Two");
+    onDrafts((path, init) => {
+      if (init?.method === "POST") throw failure(500, "The server is down.");
+      return draftApi(path, init);
+    });
+    await userEvent.click(reject());
+    await screen.findByText("Save failed: The server is down.");
+    expect(screen.queryByText("Saving\u2026")).toBeNull();
+    expect(draftCalls().some((c) => c[1].method === "DELETE")).toBe(true);
+    expect((reject() as HTMLButtonElement).disabled).toBe(false);
+  });
 
   it("shows the comments the reviewers already saved, with Design on, as Saved", async () => {
     await open({ drafts: [stored] });

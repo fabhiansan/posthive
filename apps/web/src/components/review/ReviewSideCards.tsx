@@ -384,12 +384,12 @@ export function ReviewDesignCommentsCard({
                     </p>
                     <button
                       type="button"
-                      aria-label={`${c.saveState === "failed" ? "Retry save" : "Save"} comment${pin ? ` (pin ${pin})` : ""}`}
+                      aria-label={`${c.saveState === "failed" ? "Retry save comment" : c.hasServerId ? "Save changes to comment" : "Save comment"}${pin ? ` (pin ${pin})` : ""}`}
                       disabled={disabled || c.saveState === "saved" || c.saveState === "saving" || c.body.trim() === ""}
                       onClick={() => onSaveDraft(c.id)}
                       className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-1 type-body-sb-xs text-fg outline-none hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-neutral-950 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      {c.saveState === "failed" ? "Retry" : "Save"}
+                      {c.saveState === "failed" ? "Retry" : c.hasServerId ? "Save changes" : "Save"}
                     </button>
                   </div>
                 )}
