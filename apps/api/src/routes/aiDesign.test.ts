@@ -1,17 +1,40 @@
 // POST /ai/generate-design: read-only candidates for a design's bound layers. Real role helpers and mapping; prisma is a fake and the
-// provider's fetch is mocked, so nothing is stored or sent anywhere. The mock has no write at all: a write would throw.
+// provider's fetch is mocked, so nothing is sent anywhere. The only writes are the quota's, against an in-memory fake (lib/ai/quotaFake.ts).
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { request as httpRequest } from "node:http";
 import Fastify, { type FastifyInstance } from "fastify";
+import sharp from "sharp";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
+  // Generate Design photos: the Upload rows that exist (by url) and the private Canvas assets made so far.
+  uploads: [] as string[],
+  assets: [] as Array<{ id: string; workspaceId: string; sourceUploadUrl: string; width: number; height: number }>,
   role: "member" as string | null,
   approval: true,
   design: null as null | Record<string, any>,
   post: null as null | Record<string, any>,
+  quota: null as null | ReturnType<typeof import("../lib/ai/quotaFake.js").createQuotaFake>,
+  reply: null as null | { raw: import("node:events").EventEmitter },
 }));
 
 vi.mock("../lib/prisma.js", () => ({
   prisma: {
+    workspace: { findUnique: (a: unknown) => (h.quota!.db as any).workspace.findUnique(a) },
+    $executeRaw: (...a: unknown[]) => (h.quota!.db as any).$executeRaw(...a),
+    $queryRaw: (...a: unknown[]) => (h.quota!.db as any).$queryRaw(...a),
+    $transaction: (...a: unknown[]) => (h.quota!.db as any).$transaction(...a),
+    upload: { findUnique: async ({ where }: { where: { url: string } }) => (h.uploads.includes(where.url) ? { id: "up" } : null) },
+    designAsset: {
+      findFirst: async ({ where }: { where: { workspaceId: string; sourceUploadUrl: string } }) => h.assets.find((a) => a.workspaceId === where.workspaceId && a.sourceUploadUrl === where.sourceUploadUrl) ?? null,
+      create: async ({ data }: { data: Record<string, any> }) => {
+        const row = { id: `asset-${h.assets.length + 1}`, workspaceId: data.workspaceId, sourceUploadUrl: data.sourceUploadUrl, width: data.width, height: data.height };
+        h.assets.push(row);
+        return row;
+      },
+    },
     postJob: { findFirst: async ({ where }: { where: Record<string, any> }) => (h.post && h.post.id === where.id && h.post.workspaceId === where.workspaceId ? h.post : null) },
     design: {
       findFirst: async ({ where }: { where: Record<string, any> }) => {
@@ -30,9 +53,12 @@ vi.mock("../lib/auth/withAuth.js", async (orig) => ({
 }));
 
 import { aiDesignRoutes } from "./aiDesign.js";
-import { addNode, createDocument, createText, updateNode, type NodePatch } from "../../../canvas/src/document";
+import { addNode, createDocument, createImage, createText, updateNode, type NodePatch } from "../../../canvas/src/document";
+import { LocalDiskStorage } from "../lib/storage.js";
 import { buildManifest, canvasDocument } from "../lib/canvas.js";
 import { copywritingVersion, type PostCopywriting } from "../lib/copywriting.js";
+import { createQuotaFake } from "../lib/ai/quotaFake.js";
+import { aiUsagePeriod } from "../lib/ai/usagePeriod.js";
 
 type Layer = { id: string; binding?: string; max?: number; permission?: "text" | "protected" };
 function pageDoc(layers: Layer[]) {
@@ -59,18 +85,27 @@ const ok = (variants: unknown) => new Response(JSON.stringify({ choices: [{ mess
 const slide = (o: Record<string, string> = {}) => ({ headline: "", body: "", description: "", ...o });
 
 let app: FastifyInstance;
+let dir: string;
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeAll(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-design-"));
   app = Fastify();
-  await app.register(aiDesignRoutes);
+  app.addHook("onRequest", async (_req, reply) => {
+    h.reply = reply as never;
+  });
+  await app.register(aiDesignRoutes, { storage: new LocalDiskStorage(dir) });
   await app.ready();
 });
 afterAll(async () => {
   await app.close();
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 beforeEach(() => {
+  h.uploads = [];
+  h.assets = [];
   h.role = "member";
   h.approval = true;
+  h.quota = createQuotaFake();
   h.design = instance();
   h.post = post(copy({ headline: "Hello", body: "" }));
   fetchMock = vi.fn(async () => ok([]));
@@ -346,5 +381,143 @@ describe("POST /ai/generate-design: text that cannot be stored", () => {
     expect(code(await gen({ copyMode: "rewrite", variants: 1 }))).toBe("AI_INVALID_RESPONSE");
     fetchMock.mockResolvedValue(ok([{ slides: [slide({ headline: "Hi 👋" })] }]));
     expect((await gen({ copyMode: "rewrite", variants: 1 })).statusCode).toBe(200);
+  });
+});
+
+describe("AI usage quota", () => {
+  const PERIOD = () => aiUsagePeriod(new Date()).period;
+  const rewrite = { copyMode: "rewrite", variants: 1 };
+  const answer = () => fetchMock.mockImplementation(async () => ok([{ slides: [slide({ headline: "Hi there" })] }])); // a Response body can be read once
+  const row = () => h.quota!.row("ws-1", PERIOD());
+  const usageGet = () => app.inject({ method: "GET", url: "/ai/usage" });
+
+  it("GET /ai/usage answers the real numbers, creates no row, and is for the people who write content only", async () => {
+    const res = await usageGet();
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.json()).toEqual({ usage: { used: 0, limit: 200, period: PERIOD(), periodStart: expect.any(String), periodEnd: expect.any(String) } });
+    expect(h.quota!.state.rows.size).toBe(0);
+    h.quota!.state.limit = 40;
+    h.quota!.state.rows.set(`ws-1|${PERIOD()}`, { used: 7, reserved: 2 });
+    expect((await usageGet()).json()).toMatchObject({ usage: { used: 7, limit: 40 } }); // in flight is not "used"
+    for (const [role, approval] of [["designer", true], ["owner", true], ["admin", true]] as const) {
+      h.role = role;
+      h.approval = approval;
+      expect((await usageGet()).statusCode, role).toBe(403);
+    }
+    h.role = null;
+    expect(code(await usageGet())).toBe("WORKSPACE_FORBIDDEN");
+  });
+
+  it("a successful request counts once, whatever the number of variants, and the answer carries the usage", async () => {
+    answer();
+    const first = await gen(rewrite);
+    expect(first.statusCode).toBe(200);
+    expect((first.json() as any).usage).toMatchObject({ used: 1, limit: 200, period: PERIOD() });
+    fetchMock.mockResolvedValue(ok([1, 2, 3].map((n) => ({ slides: [slide({ headline: `Hi ${n}` })] }))));
+    const three = await gen({ copyMode: "rewrite", variants: 3 });
+    expect((three.json() as any).variants).toHaveLength(3);
+    expect((three.json() as any).usage.used).toBe(2);
+    expect(row()).toEqual({ used: 2, reserved: 0 });
+  });
+
+  it("as written (no provider call) still counts as one request", async () => {
+    const res = await gen();
+    expect(res.statusCode).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(row()).toEqual({ used: 1, reserved: 0 });
+  });
+
+  it("when the limit is reached a new request is refused with 429, the numbers and no provider call", async () => {
+    h.quota!.state.limit = 1;
+    answer();
+    expect((await gen(rewrite)).statusCode).toBe(200);
+    fetchMock.mockClear();
+    const res = await gen(rewrite);
+    expect([res.statusCode, code(res)]).toEqual([429, "AI_QUOTA_EXCEEDED"]);
+    expect(res.json()).toMatchObject({ error: expect.stringContaining("used all its AI requests this month"), usage: { used: 1, limit: 1 } });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(row()).toEqual({ used: 1, reserved: 0 });
+  });
+
+  it("a request already in flight when the limit is reached still finishes and counts", async () => {
+    h.quota!.state.limit = 1;
+    let finish!: (r: Response) => void;
+    fetchMock.mockReturnValue(new Promise<Response>((resolve) => (finish = resolve)));
+    const inFlight = gen(rewrite);
+    await vi.waitFor(() => expect(row()).toEqual({ used: 0, reserved: 1 }));
+    expect(code(await gen(rewrite))).toBe("AI_QUOTA_EXCEEDED");
+    finish(ok([{ slides: [slide({ headline: "Hi there" })] }]));
+    const res = await inFlight;
+    expect(res.statusCode).toBe(200);
+    expect(row()).toEqual({ used: 1, reserved: 0 });
+  });
+
+  it("a failed request is not counted (provider error, bad answer, unreadable answer) and gives its place back", async () => {
+    h.post = post(copy({ headline: LONG }));
+    fetchMock.mockResolvedValue(new Response("down", { status: 500 }));
+    expect(code(await gen())).toBe("AI_PROVIDER_UNAVAILABLE");
+    fetchMock.mockResolvedValue(ok([{ slides: [slide({ headline: LONG })] }, { slides: [slide({ headline: LONG })] }]));
+    expect(code(await gen())).toBe("AI_INVALID_RESPONSE");
+    fetchMock.mockRejectedValue(new Error("socket hang up"));
+    expect((await gen()).statusCode).toBeGreaterThanOrEqual(500);
+    expect(row()).toEqual({ used: 0, reserved: 0 });
+    expect(h.quota!.state.statements.filter((s) => s === "settle")).toHaveLength(0);
+  });
+
+  it("a request whose connection closed before the result is not counted", async () => {
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const port = (app.server.address() as { port: number }).port;
+    const client = httpRequest({ host: "127.0.0.1", port, method: "POST", path: "/ai/generate-design", headers: { "content-type": "application/json" } });
+    client.on("error", () => {});
+    fetchMock.mockImplementation(async () => {
+      client.destroy(); // the person went away while the provider was working
+      await vi.waitFor(() => expect(h.quota!.state.statements).toContain("release"));
+      return ok([{ slides: [slide({ headline: "Hi there" })] }]);
+    });
+    client.end(JSON.stringify({ ...BODY, ...rewrite }));
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await vi.waitFor(() => expect(h.quota!.state.statements).toContain("release"));
+    await new Promise((r) => setTimeout(r, 50)); // the handler goes on to the answer nobody reads
+    expect(h.quota!.state.statements).not.toContain("settle");
+    expect(row()).toEqual({ used: 0, reserved: 0 });
+  });
+  it("a refused request never touches the quota: auth, role, validation, config, design and mapping errors", async () => {
+    h.role = "designer";
+    await gen();
+    h.role = "member";
+    await gen({ variants: 9 });
+    h.design = instance({ createdByUserId: "someone-else" });
+    await gen();
+    h.design = instance();
+    h.post = post(copy({ headline: "Hello" }), { workspaceId: "ws-other" });
+    await gen();
+    const free = pageDoc([{ id: "a" }]);
+    h.post = post(copy({ headline: "Hello" }));
+    h.design = instance({ baseRevision: { document: free, manifest: buildManifest(free).manifest } });
+    expect(code(await gen())).toBe("COPY_MAPPING_INVALID");
+    delete process.env.AI_API_KEY;
+    await gen();
+    expect(h.quota!.state.statements).toEqual([]);
+  });
+
+  it("a reservation abandoned by a dead process holds its place only until it expires", async () => {
+    h.quota!.state.limit = 1;
+    h.quota!.state.rows.set(`ws-1|${PERIOD()}`, { used: 0, reserved: 1 });
+    h.quota!.state.reservations.set("dead", { workspaceId: "ws-1", period: PERIOD(), expiresAt: new Date(Date.now() + 60_000) });
+    answer();
+    expect(code(await gen(rewrite))).toBe("AI_QUOTA_EXCEEDED"); // still inside its TTL: it may be a live request
+    h.quota!.state.reservations.get("dead")!.expiresAt = new Date(Date.now() - 1);
+    const res = await gen(rewrite);
+    expect(res.statusCode).toBe(200);
+    expect(h.quota!.state.reservations.has("dead")).toBe(false);
+    expect(row()).toEqual({ used: 1, reserved: 0 });
+  });
+
+  it("the same route serves Generate and Regenerate: each successful call is one request", async () => {
+    answer();
+    await gen({ ...rewrite, direction: "first" });
+    await gen({ ...rewrite, direction: "second" });
+    expect(row()).toEqual({ used: 2, reserved: 0 });
   });
 });

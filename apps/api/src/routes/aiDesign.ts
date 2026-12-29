@@ -9,13 +9,36 @@ import { DesignResultError, generateDesignSchema, runGenerateDesign } from "../l
 import { ARCHIVED, YOURS } from "../lib/canvasHttp.js";
 import { RevisionUnreadable, deriveSlideIds, isCanvasDeck, readInstanceOverrides } from "../lib/canvas.js";
 import { loadLinkedPost, mapInstance, mappingRefusal } from "../lib/canvasCopyApply.js";
+import type { StorageAdapter } from "../lib/storage.js";
+import { getAiUsage, reserveAiRequest } from "../lib/ai/quota.js";
 
+
+const QUOTA_EXCEEDED = "This workspace has used all its AI requests this month. The limit resets at the start of next month.";
 /**
  * Generate Design: candidate Copywriting for the bound text layers of one of the person's own designs. Read-only: nothing is saved
  * or applied here (Keep is PUT /canvas/instances/:id with `copyApply`). The post's SAVED Copywriting is the source, read fresh;
  * the response carries its version so Keep can tell whether it changed since.
  */
-export async function aiDesignRoutes(app: FastifyInstance) {
+export async function aiDesignRoutes(app: FastifyInstance, opts: { storage: StorageAdapter }) {
+  void opts;
+
+  // The workspace's AI usage this WIB month (real counts, for the Studio's usage indicator). Same people as Generate: those who write content.
+  app.get("/ai/usage", { preHandler: [withAuth], config: userLimit(60) }, async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const userId = getUser(req).id;
+    let workspaceId: string | null = null;
+    try {
+      workspaceId = getWorkspaceId(req);
+    } catch {
+      /* the person has no workspace */
+    }
+    const access = workspaceId ? await getWorkspaceAccess(userId, workspaceId) : null;
+    if (!workspaceId || !access?.role) {
+      return reply.status(403).send({ error: "You don't have access to this workspace.", code: "WORKSPACE_FORBIDDEN" });
+    }
+    if (!isContentEditorRole(access.role, access.approvalRequired)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
+    return reply.send({ usage: await getAiUsage(workspaceId, new Date(), prisma) });
+  });
   app.post("/ai/generate-design", { preHandler: [withAuth], config: userLimit(10) }, async (req, reply) => {
     reply.header("Cache-Control", "no-store");
     const userId = getUser(req).id;
@@ -68,13 +91,42 @@ export async function aiDesignRoutes(app: FastifyInstance) {
       return reply.status(refusal.status).send(refusal.body);
     }
 
+    // One request = one unit of the workspace's monthly quota, whatever the number of variants. Taken after every check that does not need
+    // the provider, and given back on any failure or when the person's connection closes (the result is then never delivered).
+    const reserved = await reserveAiRequest(workspaceId, new Date(), prisma);
+    if (!reserved.ok) return reply.status(429).send({ error: QUOTA_EXCEEDED, code: "AI_QUOTA_EXCEEDED", usage: reserved.usage });
+    const { reservation } = reserved;
+    const release = () => reservation.release().catch((err) => req.log.error({ err }, "AI quota release failed"));
+    let aborted = false;
+    const gone = new AbortController(); // stops the provider call when the person goes away
+    const onClose = () => {
+      if (reply.raw.writableFinished) return;
+      aborted = true;
+      gone.abort();
+      void release();
+    };
+    reply.raw.once("close", onClose);
     try {
-      const variants = await runGenerateDesign(createAiProvider(state.config), mapped.mapping, {
-        copyMode: input.copyMode,
-        variants: input.variants,
-        ...(input.direction ? { direction: input.direction } : {}),
-        basicInfo: input.basicInfo,
-      });
+      let variants;
+      try {
+        variants = await runGenerateDesign(createAiProvider(state.config), mapped.mapping, {
+          copyMode: input.copyMode,
+          variants: input.variants,
+          ...(input.direction ? { direction: input.direction } : {}),
+          basicInfo: input.basicInfo,
+          signal: gone.signal,
+        });
+      } catch (err) {
+        if (err instanceof DesignResultError) {
+          req.log.warn({ code: "AI_INVALID_RESPONSE" }, "AI design generation failed");
+          return reply.status(502).send({ error: err.message, code: "AI_INVALID_RESPONSE" });
+        }
+        const failure = mapAiError(err);
+        req.log.warn({ code: failure.code }, "AI design generation failed"); // never the error object: it could carry provider text
+        return reply.status(failure.status).send({ error: failure.error, code: failure.code });
+      }
+      if (aborted) return reply.status(499).send({ error: "The request was cancelled.", code: "REQUEST_CANCELLED" }); // nobody is waiting for it: not counted
+      const usage = await reservation.settle();
       return reply.send({
         instanceId: input.instanceId,
         postId: input.postId,
@@ -84,15 +136,11 @@ export async function aiDesignRoutes(app: FastifyInstance) {
         copywritingVersion: post.version,
         copywriting: post.copywriting,
         variants,
+        usage,
       });
-    } catch (err) {
-      if (err instanceof DesignResultError) {
-        req.log.warn({ code: "AI_INVALID_RESPONSE" }, "AI design generation failed");
-        return reply.status(502).send({ error: err.message, code: "AI_INVALID_RESPONSE" });
-      }
-      const mapped = mapAiError(err);
-      req.log.warn({ code: mapped.code }, "AI design generation failed"); // never the error object: it could carry provider text
-      return reply.status(mapped.status).send({ error: mapped.error, code: mapped.code });
+    } finally {
+      reply.raw.off("close", onClose);
+      await release(); // a no-op once settled
     }
   });
 }

@@ -86,6 +86,7 @@ model Workspace {
 
   webhookUrl String? // outbound webhook fired on post publish
   pillarTargets Json? // Analytics > Pillar & format: the share of posts wanted per pillar, {"Educational":35,...} adding up to 100; null = no target (lib/analyticsPillars.ts)
+  aiMonthlyRequestLimit Int @default(200) // AI requests per WIB calendar month, shared by the workspace (lib/ai/quota.ts); set in the database, there is no settings screen
   audienceTargets Json? // Analytics > Audience: the target market as LinkedIn codes, {"industries":["urn:li:industry:56"],"seniorities":["urn:li:seniority:5"]}; null = none set
 
   // Per-workspace overrides — set by admin to give a specific workspace higher limits than their plan
@@ -107,6 +108,8 @@ model Workspace {
   notifications        Notification[]
   contentPlans         ContentPlan[]
   canvasImportOperations CanvasImportOperation[]
+  aiUsage              AiUsage[]
+  aiReservations       AiReservation[]
 
   // Back-ref for users whose activeWorkspace points here
   activeForUsers User[] @relation("UserActiveWorkspace")
@@ -517,6 +520,37 @@ model ReviewCommentDraft {
   @@index([authorId])
 }
 
+/// AI requests of one workspace in one WIB calendar month (YYYY-MM). used = settled (successful) requests, reserved = in flight; a
+/// request is reserved before the provider is called and settled (used+1) or released (not charged) after (lib/ai/quota.ts).
+model AiUsage {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  period      String
+  used        Int       @default(0)
+  reserved    Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([workspaceId, period])
+  @@index([workspaceId])
+}
+
+/// One AI request in flight (lib/ai/quota.ts): the source of truth for AiUsage.reserved, which is recounted from these rows under the
+/// AiUsage row lock. A request that dies before it settles or releases leaves its row; the next reserve of that workspace and month
+/// deletes it once expiresAt has passed, so an abandoned reservation can never hold quota until the month ends.
+model AiReservation {
+  id          String    @id
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  period      String
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+
+  @@index([workspaceId, period, expiresAt])
+  @@index([expiresAt])
+}
+
 // Cached engagement stats per PostJobTarget - synced every 6h by statsCron.
 model PostStats {
   id       String @id @default(cuid())
@@ -713,7 +747,11 @@ model DesignAsset {
   sourceFormat    String // png | svg
   createdByUserId String? // no FK: deleting a user must not delete workspace assets
   createdAt       DateTime  @default(now())
+  // Generate Design: the stored /uploads/ address of the supporting photo this asset was made from (null for any other asset), so the same
+  // photo becomes one asset per workspace. Never serialized to the client.
+  sourceUploadUrl String?
 
+  @@unique([workspaceId, sourceUploadUrl])
   @@index([workspaceId])
 }
 
@@ -747,11 +785,7 @@ model Design {
   updatedAt       DateTime  @updatedAt
   revisions       DesignRevision[] @relation("DesignRevisions")
   template        Template?
-  // Generate Design: the stored /uploads/ address of the supporting photo this asset was made from (null for any other asset), so the same
-  // photo becomes one asset per workspace. Never serialized to the client.
-  sourceUploadUrl String?
   submissions     DesignSubmission[] @relation("InstanceSubmissions") // NO ACTION on that side: an instance with a submission cannot be deleted
-  @@unique([workspaceId, sourceUploadUrl])
 
   @@index([workspaceId, kind, updatedAt])
   // "My designs": createdAt (never updatedAt, which every autosave changes) then id, the exact order of the keyset

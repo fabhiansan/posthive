@@ -252,7 +252,7 @@ async function main() {
   await app.register(onePostRoutes, { storage });
   await app.register(canvasRoutes, { storage });
   await app.register(aiImageRoutes, { storage });
-  await app.register(aiDesignRoutes);
+  await app.register(aiDesignRoutes, { storage });
 
   app.get("/health", async () => ({ ok: true, build: process.env.GIT_SHA ?? null, paintWrite: paintWriteEnabled(), deckWrite: deckWriteEnabled(), ...linkedinHealth() }));
 
