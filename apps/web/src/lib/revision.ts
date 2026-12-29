@@ -4,7 +4,7 @@ import { apiFetch } from "./api";
 import { shortName } from "./dashboard-format";
 import { fetchJob } from "./jobActions";
 import type { Job } from "./jobTypes";
-import { isVideoUrl, parseContent } from "./post-editor";
+import { isVideoUrl, parseContent, pruneVideoPosters } from "./post-editor";
 import { REVIEW_CATEGORIES, fetchSubmissionReview, reviewMoment, type ReviewCategory, type ReviewPage, type ReviewSlide, type ReviewTarget, type TextSuggestions } from "./review";
 
 const enc = encodeURIComponent;
@@ -228,14 +228,25 @@ export async function changeDesign(jobId: string, file: File): Promise<void> {
 }
 
 /**
- * Path B: the design Marketing swapped in with Change Design, as slides. The rejected submission's targets hold the post's own media
- * addresses as they were when it was sent, so a post whose media now differs from them carries a newer design. null when it has not changed
- * (the rejected design and its pins are shown as before), or when there is no rejected submission to compare with.
+ * Path A Direct Upload: the new design replaces the rejected one. The files are already uploaded (`POST /upload?keep=1`, by UploadDesignCard);
+ * this saves them on the post in one PATCH, like the editor does: `videoPosters` is the full map (the server prunes and validates it),
+ * `designFigmaUrl` may be "" to clear the link, and `preserveRejection` keeps the post Revision Required. Nothing is submitted.
  */
-export function replacementSlides(data: Pick<RevisionData, "job" | "review" | "path">): ReviewSlide[] | null {
-  if (data.path !== "B" || !data.review) return null;
-  const now = parseContent(data.job.content).mediaUrls?.filter((u): u is string => typeof u === "string") ?? [];
+export const replaceDirectUpload = (jobId: string, design: { mediaUrls: string[]; videoPosters: Record<string, string>; designFigmaUrl: string }) =>
+  apiFetch(`/jobs/${enc(jobId)}`, { method: "PATCH", body: JSON.stringify({ ...design, preserveRejection: true }) });
+
+/**
+ * The design Marketing swapped in (Path B Change Design, Path A Direct Upload), as slides. The rejected submission's targets hold the post's
+ * own media addresses as they were when it was sent, so a post whose media now differs from them carries a newer design. null when it has
+ * not changed (the rejected design and its pins are shown as before), when there is no rejected submission to compare with, or for a Studio design.
+ */
+export function replacementSlides(data: Pick<RevisionData, "job" | "review" | "path"> & { directUpload?: boolean }): ReviewSlide[] | null {
+  if (!(data.path === "B" || (data.path === "A" && data.directUpload)) || !data.review) return null;
+  const content = parseContent(data.job.content);
+  const now = content.mediaUrls?.filter((u): u is string => typeof u === "string") ?? [];
   const was = [...data.review.targets].sort((a, b) => a.position - b.position).map((t) => t.mediaUrl);
   if (now.length === 0 || (now.length === was.length && now.every((u, i) => u === was[i]))) return null;
-  return now.map((mediaUrl, i) => ({ targetId: `replacement-${i}`, slideId: null, position: i + 1, kind: isVideoUrl(mediaUrl) ? "video" : "image", mediaUrl, posterUrl: null, width: null, height: null }));
+  // only a Direct Upload carries stills; Path B's output stays as it was (posterUrl null)
+  const posters = data.path === "A" ? pruneVideoPosters(content.videoPosters, now) : {};
+  return now.map((mediaUrl, i) => ({ targetId: `replacement-${i}`, slideId: null, position: i + 1, kind: isVideoUrl(mediaUrl) ? "video" : "image", mediaUrl, posterUrl: posters[mediaUrl] ?? null, width: null, height: null }));
 }

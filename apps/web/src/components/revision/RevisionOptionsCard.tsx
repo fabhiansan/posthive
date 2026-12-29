@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { ReplaceDesignDialog } from "@/components/revision/ReplaceDesignDialog";
 import { cn } from "@/lib/cn";
 import { shortName } from "@/lib/dashboard-format";
 import { isFigmaDesignUrl } from "@/lib/figmaLink";
@@ -43,6 +44,7 @@ export function RevisionOptionsCard({ data, onAssigned }: { data: RevisionData; 
   const [error, setError] = useState<string | null>(null);
   const [changing, setChanging] = useState(false);
   const [changeError, setChangeError] = useState<string | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const block = path === "B" ? assignBlock(job) : null;
 
   useEffect(() => setPic(request?.assignee?.active ? request.assignee.id : ""), [request?.assignee?.id, request?.assignee?.active]);
@@ -119,6 +121,15 @@ export function RevisionOptionsCard({ data, onAssigned }: { data: RevisionData; 
               <p className="type-body-r-xs text-muted">Reopen the latest design in Studio, edit and Save — it is exported again automatically.</p>
               <Button asChild><Link href={studioHref(canvasInstanceId, job.id)}>Reopen in Studio</Link></Button>
             </>
+          ) : data.directUpload ? (
+            designOn ? (
+              <>
+                <p className="type-body-r-xs text-muted">Upload the revised design. It replaces the rejected one; the post stays Revision Required until you submit it.</p>
+                <Button onClick={() => setUploadOpen(true)}>Upload design</Button>
+              </>
+            ) : (
+              <p className="type-body-r-xs text-muted">The Admin did not ask for a design revision.</p>
+            )
           ) : (
             <p className="type-body-r-xs text-muted">This design was uploaded directly, so there is no Studio design to reopen.</p>
           )}
@@ -185,6 +196,7 @@ export function RevisionOptionsCard({ data, onAssigned }: { data: RevisionData; 
           )}
         </section>
       )}
+      {uploadOpen && <ReplaceDesignDialog job={job} onClose={() => setUploadOpen(false)} onSaved={onAssigned} />}
     </Card>
   );
 }

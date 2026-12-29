@@ -1,11 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+﻿import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewPage } from "./review";
 
 const h = vi.hoisted(() => ({ fetchJob: vi.fn(), fetchReview: vi.fn() }));
 vi.mock("./jobActions", async (orig) => ({ ...(await orig<typeof import("./jobActions")>()), fetchJob: h.fetchJob }));
 vi.mock("./review", async (orig) => ({ ...(await orig<typeof import("./review")>()), fetchSubmissionReview: h.fetchReview }));
 
-import { isGeneratedLegacyRollup, isStructuredRejection, loadRevision, pathBadge, pathName, revisionComments, revisionGeneralNote } from "./revision";
+import { isGeneratedLegacyRollup, isStructuredRejection, loadRevision, pathBadge, pathName, replacementSlides, revisionComments, revisionGeneralNote } from "./revision";
 
 const job = { reviewNote: "Post note", reviewedBy: { name: "Dirga Pratama" } } as Parameters<typeof revisionGeneralNote>[0];
 const none = { comments: 0, suggestions: 0, categories: 0 };
@@ -198,5 +198,45 @@ describe("the origin label of Path A", () => {
     expect([b.directUpload, pathName(b.path, b.directUpload), pathBadge("B", b.directUpload)]).toEqual([false, "Path B (Designer)", "Path B \u00b7 Designer"]);
     const other = await load({ designSource: "canvas" }, "A");
     expect(other.directUpload).toBe(false);
+  });
+});
+
+describe("the replacement design of a revision", () => {
+  const targets = [{ position: 1, mediaUrl: "/u/1.png" }, { position: 2, mediaUrl: "/u/2.png" }];
+  const post = (content: Record<string, unknown>) => ({ content: JSON.stringify(content) }) as Parameters<typeof replacementSlides>[0]["job"];
+  const data = (path: "A" | "B" | null, directUpload: boolean, content: Record<string, unknown>) =>
+    ({ path, directUpload, job: post(content), review: { targets } }) as unknown as Parameters<typeof replacementSlides>[0];
+
+  it("a Direct Upload with other files than the rejected ones shows them as slides, with a video's still", () => {
+    const slides = replacementSlides(data("A", true, { mediaUrls: ["/n/a.png", "/n/b.mp4"], videoPosters: { "/n/b.mp4": "/n/b.jpg", "/gone.mp4": "/x.jpg" } }))!;
+    expect(slides.map((s) => [s.mediaUrl, s.kind, s.posterUrl, s.position])).toEqual([["/n/a.png", "image", null, 1], ["/n/b.mp4", "video", "/n/b.jpg", 2]]);
+  });
+
+  it("null when the files are the rejected ones, when there are none, for a Studio design, and without a rejected submission", () => {
+    expect(replacementSlides(data("A", true, { mediaUrls: ["/u/1.png", "/u/2.png"] }))).toBeNull();
+    expect(replacementSlides(data("A", true, {}))).toBeNull();
+    expect(replacementSlides(data("A", false, { mediaUrls: ["/n/a.png"] }))).toBeNull();
+    expect(replacementSlides({ ...data("A", true, { mediaUrls: ["/n/a.png"] }), review: null })).toBeNull();
+  });
+
+  it("a Path B post still shows its swapped-in picture", () => {
+    expect(replacementSlides(data("B", false, { mediaUrls: ["/n/a.png"] }))!.map((s) => s.mediaUrl)).toEqual(["/n/a.png"]);
+    // stills are a Direct Upload thing: Path B keeps posterUrl null even when the content holds some
+    const b = replacementSlides(data("B", false, { mediaUrls: ["/n/b.mp4"], videoPosters: { "/n/b.mp4": "/n/b.jpg" } }))!;
+    expect(b.map((s) => s.posterUrl)).toEqual([null]);
+  });
+});
+
+describe("replaceDirectUpload", () => {
+  it("is one PATCH of the files, the stills and the link, keeping the post Revision Required", async () => {
+    const api = await import("./api");
+    const spy = vi.spyOn(api, "apiFetch").mockResolvedValue({});
+    const { replaceDirectUpload } = await import("./revision");
+    await replaceDirectUpload("p 1", { mediaUrls: ["/n/a.png"], videoPosters: {}, designFigmaUrl: "" });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]![0]).toBe("/jobs/p%201");
+    expect(spy.mock.calls[0]![1]).toMatchObject({ method: "PATCH" });
+    expect(JSON.parse(spy.mock.calls[0]![1]!.body as string)).toEqual({ mediaUrls: ["/n/a.png"], videoPosters: {}, designFigmaUrl: "", preserveRejection: true });
+    spy.mockRestore();
   });
 });

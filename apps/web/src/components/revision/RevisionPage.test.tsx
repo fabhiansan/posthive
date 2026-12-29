@@ -7,12 +7,18 @@ import userEvent from "@testing-library/user-event";
 import type { ReviewComment, ReviewPage as ReviewPageData } from "@/lib/review";
 
 const h = vi.hoisted(() => ({
+  poster: null as Blob | null,
   apiFetch: vi.fn(),
   push: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
 vi.mock("@/lib/api", () => ({ apiFetch: h.apiFetch, assetUrl: (u: string) => u }));
+// jsdom cannot read a video: the length and the still come from here
+vi.mock("@/lib/post-editor", async () => {
+  const real = await vi.importActual<typeof import("@/lib/post-editor")>("@/lib/post-editor");
+  return { ...real, readVideoSeconds: async () => 30, captureVideoPoster: async () => h.poster };
+});
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: h.push }), useParams: () => ({ id: "p1" }) }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 vi.mock("@/components/Toast", () => ({ useToast: () => h.toast }));
@@ -80,6 +86,7 @@ const writes = () => h.apiFetch.mock.calls.filter((c) => c[1]?.method && c[1].me
 beforeEach(() => {
   h.apiFetch.mockReset();
   h.push.mockReset();
+  h.poster = null;
   Object.values(h.toast).forEach((f) => f.mockReset());
   const box = { left: 0, top: 0, width: 400, height: 400, right: 400, bottom: 400, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
   const zero = { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
@@ -259,7 +266,8 @@ describe("Revision page: Path A (Studio)", () => {
     reviewAnswer = () => review({ path: null });
     await open();
     expect(screen.queryByRole("link", { name: "Reopen in Studio" })).toBeNull();
-    expect(screen.getByText(/uploaded directly/)).toBeTruthy();
+    expect(button("Upload design")).toBeTruthy();
+    expect(screen.queryByText(/no Studio design to reopen/)).toBeNull();
     expect(screen.getByRole("link", { name: "Edit text / data" })).toBeTruthy();
     // the origin is the person's own file, never "Studio"
     expect(screen.getByText(/^Revision required .* Path A \(Direct Upload\)$/)).toBeTruthy();
@@ -638,5 +646,185 @@ describe("Revision page: Save as Draft and Submit for Review", () => {
     expect(screen.queryByTestId("canvas-submitter")).toBeNull();
     expect(button("Submit for Review").disabled).toBe(false);
     expect(h.push).not.toHaveBeenCalled();
+  });
+});
+
+describe("Revision page: Path A Direct Upload, Upload design", () => {
+  const FIGMA = "https://www.figma.com/design/abc/old";
+  const direct = (content: Record<string, unknown> = {}, categories: ("text_data" | "design")[] = ["design"], patch: Record<string, unknown> = {}) => {
+    current = job({ content: JSON.stringify({ title: "Title", format: "carousel", ...content }), designSource: "direct_upload", targets: [{ accountId: "a1", account: { platform: "linkedin", displayName: "L", avatarUrl: null } }], ...patch });
+    reviewAnswer = () => review({ path: null, submission: { ...review().submission, revisionCategories: categories } });
+  };
+  const sections = () => [...document.querySelectorAll("section[data-selected]")].map((s) => [s.querySelector("h3")!.textContent, s.getAttribute("data-selected")]);
+  const file = (name: string, type: string) => new File([new Uint8Array(1000)], name, { type });
+  const choose = (...f: File[]) => userEvent.upload(screen.getByLabelText("Choose design files"), f, { applyAccept: false });
+  const dialog = () => screen.getByRole("dialog");
+  const patches = () => calls("/jobs/p1", "PATCH");
+  const uploads = () => calls("/upload?keep=1", "POST");
+
+  let n: number;
+  let uploadAnswer: (f: File) => string | Error;
+  let patchAnswer: () => unknown;
+  beforeEach(() => {
+    n = 0;
+    uploadAnswer = (f) => `/uploads/n${++n}.${f.name.split(".").pop()}`;
+    patchAnswer = () => ({});
+    const orig = h.apiFetch.getMockImplementation()!;
+    h.apiFetch.mockImplementation(async (path: string, init?: { method?: string; body?: string | FormData }) => {
+      if (path === "/upload?keep=1") {
+        const out = uploadAnswer((init!.body as FormData).get("file") as File);
+        if (out instanceof Error) throw out;
+        return { url: out };
+      }
+      if (path === "/jobs/p1" && init?.method === "PATCH") {
+        const sent = JSON.parse(init.body as string) as { mediaUrls: string[]; videoPosters: Record<string, string>; designFigmaUrl: string };
+        const answer = patchAnswer();
+        // the server keeps the new files on the post; the page reloads them
+        current = job({ ...current, content: JSON.stringify({ ...JSON.parse(current.content), mediaUrls: sent.mediaUrls, videoPosters: sent.videoPosters, designFigmaUrl: sent.designFigmaUrl }) });
+        return answer;
+      }
+      return orig(path, init);
+    });
+  });
+
+  it.each([
+    ["design", ["design"], true],
+    ["text and design", ["text_data", "design"], true],
+    ["an older rejection that picked nothing", [], true],
+    ["text / data only", ["text_data"], false],
+  ] as const)("%s: Upload design is %s", async (_name, categories, shown) => {
+    direct({}, [...categories]);
+    await open();
+    expect(screen.queryByRole("button", { name: "Upload design" }) !== null).toBe(shown);
+    expect(screen.queryByRole("link", { name: "Reopen in Studio" })).toBeNull();
+    expect(screen.queryByText(/no Studio design to reopen/)).toBeNull();
+    expect(sections()[1]).toEqual(["Design · Path A", shown ? "true" : "false"]);
+    expect(screen.getByRole("link", { name: "Edit text / data" })).toBeTruthy(); // Text / Data revision is untouched
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("a Studio design keeps Reopen in Studio, a Path B post keeps its own controls, and a Path A post that is not a direct upload keeps the old note", async () => {
+    current = job({ designSource: "direct_upload" }); // content holds canvasInstanceId
+    await open();
+    expect(screen.getByRole("link", { name: "Reopen in Studio" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Upload design" })).toBeNull();
+    cleanup();
+    current = job({ content: JSON.stringify({ title: "Title" }), designRequest: request() });
+    reviewAnswer = () => review({ path: "B", designer: "Rina Sari" });
+    await open();
+    expect(screen.queryByRole("button", { name: "Upload design" })).toBeNull();
+    expect(button("Assign to Designer again")).toBeTruthy();
+    cleanup();
+    current = job({ content: JSON.stringify({ title: "Title" }), requiresApprovedSubmission: true }); // a template-only Path A: no designSource
+    reviewAnswer = () => review({ path: "A" });
+    await open();
+    expect(screen.queryByRole("button", { name: "Upload design" })).toBeNull();
+    expect(screen.getByText(/no Studio design to reopen/)).toBeTruthy();
+  });
+
+  it("opens the existing upload card with nothing in it: Save is off until a file is uploaded, and Cancel changes nothing", async () => {
+    direct({ mediaUrls: ["/u/1.png", "/u/2.png"] });
+    await open();
+    await userEvent.click(button("Upload design"));
+    const d = within(dialog());
+    expect(d.getByLabelText("Choose design files")).toBeTruthy();
+    expect(d.queryByRole("list", { name: "Uploaded files" })).toBeNull(); // the rejected files are not offered: a replacement, not an append
+    expect((d.getByRole("button", { name: "Save design" }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(d.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("replaces a carousel in the chosen order: uploads, one PATCH with preserveRejection, then the new design is shown and nothing is submitted", async () => {
+    direct({ mediaUrls: ["/u/1.png", "/u/2.png"], designFigmaUrl: FIGMA });
+    await open();
+    await userEvent.click(button("Upload design"));
+    await choose(file("b.png", "image/png"), file("a.jpg", "image/jpeg"), file("c.webp", "image/webp"));
+    await within(dialog()).findByRole("list", { name: "Uploaded files" });
+    await waitFor(() => expect(within(dialog()).getAllByRole("img")).toHaveLength(3));
+    await userEvent.click(within(dialog()).getByRole("button", { name: "Save design" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(uploads()).toHaveLength(3);
+    expect(patches()).toHaveLength(1);
+    expect(JSON.parse(patches()[0][1].body)).toEqual({
+      mediaUrls: ["/uploads/n1.png", "/uploads/n2.jpg", "/uploads/n3.webp"], videoPosters: {}, designFigmaUrl: FIGMA, preserveRejection: true,
+    });
+    expect(h.toast.success).toHaveBeenCalledWith("Design replaced. The post is still Revision Required.");
+    // the page reloaded: the new files are the latest design, the rejected submission is still read
+    expect(await screen.findByText("Your new design replaces the rejected one. It is still Revision Required until you submit for review.")).toBeTruthy();
+    expect(screen.getByText("Uploaded by you")).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Slides" })).getAllByRole("button")).toHaveLength(3);
+    expect(calls("/jobs/p1", "GET").length).toBeGreaterThanOrEqual(2);
+    expect(calls("/jobs/p1/submissions/s1/review").length).toBeGreaterThanOrEqual(2);
+    // never submitted, never scheduled, nothing else written; the Admin's old comments stay as a reference
+    expect(calls("/jobs/p1/submit")).toHaveLength(0);
+    expect(writes().map((c) => `${c[1].method} ${c[0]}`)).toEqual(["POST /upload?keep=1", "POST /upload?keep=1", "POST /upload?keep=1", "PATCH /jobs/p1"]);
+    expect(Object.keys(JSON.parse(patches()[0][1].body)).sort()).toEqual(["designFigmaUrl", "mediaUrls", "preserveRejection", "videoPosters"]);
+    expect(screen.getByText("Admin comments on the previous design")).toBeTruthy();
+    expect(button("Submit for Review").disabled).toBe(false);
+  });
+
+  it("a single video keeps its still, and the Figma link can be cleared", async () => {
+    h.poster = new Blob(["jpeg"], { type: "image/jpeg" });
+    direct({ format: "single", mediaUrls: ["/u/1.png"], designFigmaUrl: FIGMA });
+    await open();
+    await userEvent.click(button("Upload design"));
+    await userEvent.clear(within(dialog()).getByLabelText(/Figma link/));
+    await choose(file("clip.mp4", "video/mp4"));
+    await waitFor(() => expect(within(dialog()).getByLabelText("Video, file 1")).toBeTruthy());
+    await userEvent.click(within(dialog()).getByRole("button", { name: "Save design" }));
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(JSON.parse(patches()[0][1].body)).toEqual({
+      mediaUrls: ["/uploads/n1.mp4"], videoPosters: { "/uploads/n1.mp4": "/uploads/n2.jpg" }, designFigmaUrl: "", preserveRejection: true,
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("an invalid file is refused by the card before any upload; an upload that fails shows why, sends nothing, and can be tried again", async () => {
+    direct({});
+    await open();
+    await userEvent.click(button("Upload design"));
+    await choose(file("notes.txt", "text/plain"));
+    expect((await within(dialog()).findByRole("alert")).textContent).toContain("notes.txt");
+    expect(uploads()).toHaveLength(0);
+
+    uploadAnswer = () => new Error("The upload service is down.");
+    await choose(file("a.png", "image/png"));
+    expect((await within(dialog()).findByRole("alert")).textContent).toContain("a.png: The upload service is down.");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect((within(dialog()).getByRole("button", { name: "Save design" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(patches()).toHaveLength(0);
+    expect(h.toast.success).not.toHaveBeenCalled();
+
+    uploadAnswer = (f) => `/uploads/ok.${f.name.split(".").pop()}`;
+    await choose(file("a.png", "image/png"));
+    await waitFor(() => expect((within(dialog()).getByRole("button", { name: "Save design" }) as HTMLButtonElement).disabled).toBe(false));
+    await userEvent.click(within(dialog()).getByRole("button", { name: "Save design" }));
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(JSON.parse(patches()[0][1].body).mediaUrls).toEqual(["/uploads/ok.png"]);
+  });
+
+  it.each([
+    [403, "This post is in review. You can't change it now."],
+    [409, "This post is in a quarter that is over."],
+    [409, "One of the files is no longer available. Upload it again."],
+    [409, "The post changed. Reload the page and try again."],
+  ])("a refusal (%i: %s) is shown in the dialog, which stays open; no success, no reload, nothing submitted", async (status, message) => {
+    direct({ mediaUrls: ["/u/1.png", "/u/2.png"] });
+    await open();
+    await userEvent.click(button("Upload design"));
+    await choose(file("a.png", "image/png"));
+    await waitFor(() => expect((within(dialog()).getByRole("button", { name: "Save design" }) as HTMLButtonElement).disabled).toBe(false));
+    const reads = calls("/jobs/p1", "GET").length;
+    patchAnswer = () => { throw failure(status, message); };
+    await userEvent.click(within(dialog()).getByRole("button", { name: "Save design" }));
+    expect((await within(dialog()).findByText(message))).toBeTruthy();
+    expect(within(dialog()).getByRole("alert").textContent).toContain(message);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(h.toast.success).not.toHaveBeenCalled();
+    expect(calls("/jobs/p1", "GET")).toHaveLength(reads);
+    expect(calls("/jobs/p1/submit")).toHaveLength(0);
+    expect((within(dialog()).getByRole("button", { name: "Save design" }) as HTMLButtonElement).disabled).toBe(false); // the file stays: it can be saved again
   });
 });
