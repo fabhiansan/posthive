@@ -1273,8 +1273,20 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     const slides = clone && cloneManifest ? clone.slides.map((slide, i) => ({ id: clone.slideIds[i], document: slide, manifest: cloneManifest.slides[i] })) : undefined;
     const document = clone && cloneManifest ? clone.slides[0] : baseRevision.document;
     const manifest = cloneManifest ? cloneManifest.slides[0] : baseRevision.manifest;
+    // Where the instance's images came from when they are the workspace's Supporting Assets (asset id -> stored URL).
+    const assetIds = [...new Set([
+      ...(clone ? clone.slides.flatMap(documentAssetIds) : documentAssetIds(baseRevision.document as CanvasDocumentJson)),
+      ...overrideAssetIds(overrides.fields),
+      ...(overrides.added ?? []).flat().flatMap((n) => (n.type === "image" ? [n.assetId] : [])),
+    ])];
+    const sourceRows = assetIds.length === 0 ? [] : await prisma.designAsset.findMany({
+      where: { workspaceId: getWorkspaceId(req), id: { in: assetIds } },
+      select: { id: true, sourceUploadUrl: true },
+    });
+    const assetSources: Record<string, string> = {};
+    for (const row of sourceRows) if (row.sourceUploadUrl) assetSources[row.id] = row.sourceUploadUrl;
     return reply.header("Cache-Control", "no-store").send({
-      instance: { ...rest, overrides: wire(withSlideIds(overrides)), review, submitted, baseRevision: { number: baseRevision.number, createdAt: baseRevision.createdAt }, document, manifest, ...(slides ? { slides } : {}) },
+      instance: { ...rest, overrides: wire(withSlideIds(overrides)), review, submitted, baseRevision: { number: baseRevision.number, createdAt: baseRevision.createdAt }, document, manifest, ...(slides ? { slides } : {}), ...(Object.keys(assetSources).length > 0 ? { assetSources } : {}) },
     });
   });
 

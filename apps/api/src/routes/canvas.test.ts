@@ -3191,6 +3191,27 @@ describe("GET /canvas/instances/:id", () => {
     expect(res.body).not.toContain("category"); // nothing about the template, which may since have become a draft
   });
 
+  it("maps image assets to the post photos they came from, from this workspace only", async () => {
+    seedCampaign();
+    h.rows.push(
+      { id: "asset-1", workspaceId: "ws-1", storageRef: "a", sourceUploadUrl: "/uploads/a.png" },
+      { id: "asset-2", workspaceId: "ws-1", storageRef: "b", sourceUploadUrl: "/uploads/b.jpg" },
+      { id: "unused", workspaceId: "ws-1", storageRef: "c", sourceUploadUrl: "/uploads/c.jpg" },
+      { id: "asset-3", workspaceId: "ws-1", storageRef: "d", sourceUploadUrl: null },
+      { id: "asset-1", workspaceId: "ws-2", storageRef: "e", sourceUploadUrl: "/uploads/other.png" },
+    );
+    const id = (await customize("tpl")).json().instance.id;
+    const first = await getInstance(id);
+    expect(first.statusCode).toBe(200);
+    expect(first.json().instance.assetSources).toEqual({ "asset-1": "/uploads/a.png" });
+    expect((await putInstance(id, { version: 1, overrides: [{ nodeId: "photo", assetId: "asset-2" }] })).statusCode).toBe(200);
+    const second = await getInstance(id);
+    expect(second.json().instance.assetSources).toEqual({ "asset-1": "/uploads/a.png", "asset-2": "/uploads/b.jpg" });
+    expect((await putInstance(id, { version: 2, overrides: [{ nodeId: "photo", assetId: "asset-3" }] })).statusCode).toBe(200);
+    const third = await getInstance(id);
+    expect(third.json().instance.assetSources).toEqual({ "asset-1": "/uploads/a.png" });
+  });
+
   it("a damaged row (impossible past the check constraint and the foreign key) is an error, not a half answer", async () => {
     seedInstance({ id: "i1", baseRevisionId: "gone" });
     expect((await getInstance("i1")).statusCode).toBe(500);

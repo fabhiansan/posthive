@@ -645,8 +645,8 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
     const written = generateDesign.readiness?.problems.length === 0 ? generateDesign.readiness.slides.find((s) => s.slide === at + 1)?.fields.find((f) => f.layers.some((l) => l.nodeId === n.id))?.value : undefined;
     return { key: `${at + 1}:${n.id}`, slide: at + 1, nodeId: n.id, kind: "text", label, text: n.text, limit: n.maxChars ?? null, asWritten: written !== undefined && written === n.text, assetId: null };
   }, [fieldNode, at, generateDesign.readiness]);
-  /** The post's photo each Canvas asset of this session was made from (so the panel can mark the current one). */
-  const photoSources = useRef(new Map<string, string>());
+  /** The post's photo each Canvas asset was made from (loaded with the design, or picked in this session). */
+  const photoSources = useRef(new Map<string, string>(Object.entries(instance.assetSources ?? {})));
   const noteUsage = generateDesign.noteUsage;
   const fieldAssistant = useFieldAssistant({
     instanceId: instance.id,
