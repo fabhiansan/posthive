@@ -1,13 +1,18 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Prisma } from "@prisma/client";
-import { getUser, getWorkspaceAccess, getWorkspaceId, getWorkspaceRole } from "../lib/auth/withAuth.js";
+import { z } from "zod";
+import { getUser, getWorkspaceAccess, getWorkspaceId, getWorkspaceRole, isDraftVisibleTo } from "../lib/auth/withAuth.js";
+import { contentFields } from "../lib/canvasSnapshot.js";
+import { toStoredUrl } from "../lib/mediaUrl.js";
+import { readSupportingAssets } from "../lib/supportingAssets.js";
 import { resolveCopyApply } from "../lib/canvasCopyApply.js";
 // `withAuth` here is the gated one: the same authentication, plus the Canvas auth gate's outcome recording (lib/canvasAuthGate.ts).
 import { canvasWithAuth as withAuth, registerCanvasAuthGate, type CanvasAuthGate } from "../lib/canvasAuthGate.js";
 import { prisma } from "../lib/prisma.js";
 import type { StorageAdapter } from "../lib/storage.js";
 import { AssetRejected, CANVAS_PRIVATE_DIR, MAX_ASSET_BYTES, isPrivateAssetStorage, processAsset } from "../lib/canvasAssets.js";
+import { getOrCreateSupportingCanvasAsset } from "../lib/canvasSupportingAsset.js";
 import {
   BLANK_DOCUMENT,
   DEFAULT_DESIGN_NAME,
@@ -59,7 +64,7 @@ import {
 import { lockDesign } from "../lib/canvasLock.js";
 import { SOURCE_SELECT, hasFigmaSource, hasUsableSource, lockTemplate, revisionPreviews, sourceOf } from "../lib/templates.js";
 import { ARCHIVED, INSTANCE, KIND, YOURS, contentEditorOnly, designerOnly, errorCode, invalidBody, isRefusal, jsonOnly, lockInstance, notFound, refuse, wellFormedId } from "../lib/canvasHttp.js";
-import { APPROVED, IN_REVIEW } from "../lib/jobEditRules.js";
+import { APPROVED, IN_REVIEW, canEditJob } from "../lib/jobEditRules.js";
 import { reviewSummary } from "../lib/canvasReview.js";
 import { latestForInstances, latestSubmission } from "../lib/canvasReviewDb.js";
 import { userLimit } from "../lib/userRateLimit.js";
@@ -82,6 +87,9 @@ const STORAGE_UNSUPPORTED = {
 } as const;
 
 const DESIGN_LIST_MAX = 200;
+
+// POST /canvas/posts/:id/supporting-assets/canvas-asset: only the url of one of the post's own supporting assets.
+const supportingAssetBridgeBody = z.object({ url: z.string().min(1).max(2048) }).strict();
 
 // Figma ids look like "12:345" (or "I1:2;3:4" inside instances); a carousel import takes 1..MAX_SLIDES of them.
 const FRAME_ID = /^[A-Za-z0-9:_-]{1,64}$/;
@@ -697,6 +705,44 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
         await storage.delete(storageRef).catch(() => {}); // no row, so nothing would ever point at the file
         throw err;
       }
+    },
+  );
+
+  // Generate Design: a PNG or JPG the post already holds as a Supporting Asset, made renderable as a private Canvas asset (JPG becomes
+  // PNG). Nothing is fetched by address: the url must be one of THIS post's stored supporting assets AND the url of an Upload row the
+  // post's own writer accepted. The post is read with the same visibility and edit rules as editing it; the original file is untouched.
+  app.post(
+    "/canvas/posts/:id/supporting-assets/canvas-asset",
+    { preHandler: [needsLocalStorage, withAuth, wellFormedId("Post"), jsonOnly], config: userLimit(30) },
+    async (req, reply) => {
+      const { id: userId } = getUser(req);
+      const workspaceId = getWorkspaceId(req);
+      const { id } = req.params as { id: string };
+      const body = supportingAssetBridgeBody.safeParse(req.body);
+      if (!body.success) return reply.status(400).send({ error: "Send the url of one of the post's supporting assets.", code: "INVALID_REQUEST" });
+
+      const post = await prisma.postJob.findFirst({ where: { id, workspaceId }, select: { id: true, status: true, approvalStatus: true, userId: true, scheduledFor: true, content: true } });
+      const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
+      if (!post || !isDraftVisibleTo(role, userId, post, approvalRequired)) return reply.status(404).send({ error: "Post not found.", code: "POST_NOT_FOUND" });
+      const editable = canEditJob(role, post, approvalRequired);
+      if (!editable.ok) return reply.status(editable.status).send({ error: editable.error, code: editable.code ?? "FORBIDDEN" });
+
+      const url = toStoredUrl(body.data.url);
+      const entry = readSupportingAssets(contentFields(post.content).supportingAssets).find((a) => a.url === url);
+      if (!entry) return reply.status(404).send({ error: "That file is not one of this post's supporting assets.", code: "SUPPORTING_ASSET_NOT_FOUND" });
+      if (entry.type !== "image/png" && entry.type !== "image/jpeg") {
+        return reply.status(422).send({ error: "Only PNG and JPG supporting assets can be used as photos.", code: "SUPPORTING_ASSET_NOT_PHOTO" });
+      }
+      const unavailable = { error: "That photo is no longer available. Upload it again.", code: "SUPPORTING_ASSET_UNAVAILABLE" };
+      // One private asset per workspace and photo: asking again answers the same id (200), the first time 201.
+      const made = await getOrCreateSupportingCanvasAsset(prisma, storage, { workspaceId, userId, url });
+      if (!made.ok && made.reason === "unavailable") return reply.status(404).send(unavailable);
+      if (!made.ok) {
+        if (made.cause) req.log.warn({ err: made.cause }, "supporting asset could not be processed");
+        return reply.status(400).send({ error: made.message, code: "ASSET_REJECTED" });
+      }
+      const { id: assetId, width, height } = made.asset;
+      return reply.status(made.created ? 201 : 200).send({ id: assetId, width, height, url: `/canvas/assets/${assetId}/content` });
     },
   );
 

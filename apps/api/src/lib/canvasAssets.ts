@@ -73,11 +73,37 @@ export async function processAsset(buf: Buffer): Promise<ProcessedAsset> {
   throw reject("Only PNG and SVG files can be imported.");
 }
 
+export interface ProcessedPhoto extends Omit<ProcessedAsset, "sourceFormat"> {
+  sourceFormat: "png" | "jpeg";
+}
+
+/**
+ * A post's supporting photo (PNG or JPEG) as a Canvas asset: the same limits as processAsset, never SVG. The type is read from the
+ * bytes. A JPEG is turned upright by its EXIF orientation and written as a PNG (metadata dropped), which is all the editor draws.
+ */
+export async function processPhotoAsset(buf: Buffer): Promise<ProcessedPhoto> {
+  if (buf.subarray(0, 8).equals(PNG_MAGIC)) return processPng(buf);
+  if (!buf.subarray(0, 3).equals(JPEG_MAGIC)) throw reject("Only PNG and JPG photos can be used.");
+  if (buf.length > MAX_ASSET_BYTES) throw reject("The JPG is larger than 10 MB.");
+  const sharp = await loadSharp();
+  try {
+    const image = sharp(buf, { limitInputPixels: MAX_PIXELS });
+    const meta = await image.metadata();
+    if (meta.format !== "jpeg" || !meta.width || !meta.height) throw reject("The file is not a valid JPG.");
+    if (meta.width > MAX_SIDE || meta.height > MAX_SIDE) throw reject(`The JPG is larger than ${MAX_SIDE}px on a side.`);
+    const { data, info } = await image.rotate().png().toBuffer({ resolveWithObject: true });
+    return { png: data, width: info.width, height: info.height, sourceFormat: "jpeg" };
+  } catch (err) {
+    if (err instanceof AssetRejected) throw err;
+    throw reject("The JPG could not be read. It may be damaged or too large (limit 40 megapixels).", err);
+  }
+}
+
 async function loadSharp() {
   return (await import("sharp")).default;
 }
 
-async function processPng(buf: Buffer): Promise<ProcessedAsset> {
+async function processPng(buf: Buffer): Promise<ProcessedAsset & ProcessedPhoto> {
   if (buf.length > MAX_ASSET_BYTES) throw reject("The PNG is larger than 10 MB.");
   const sharp = await loadSharp();
   try {

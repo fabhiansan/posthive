@@ -2,7 +2,7 @@
 // strings modeled on common exports (Figma, Illustrator, Inkscape); no real design files are used.
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
-import { AssetRejected, allowUploadPath, processAsset, sanitizeSvg } from "./canvasAssets.js";
+import { AssetRejected, MAX_ASSET_BYTES, allowUploadPath, processAsset, processPhotoAsset, sanitizeSvg } from "./canvasAssets.js";
 
 const NS = `xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"`;
 const svg = (inner: string, attrs = `width="100" height="50" viewBox="0 0 100 50"`) => `<svg ${NS} ${attrs}>${inner}</svg>`;
@@ -280,6 +280,44 @@ describe("processAsset", () => {
   it("draws an embedded image that is within limits", async () => {
     const ok = `data:image/png;base64,${(await png(16, 16)).toString("base64")}`;
     await expect(processAsset(Buffer.from(svg(`<image width="100" height="50" href="${ok}"/>`)))).resolves.toMatchObject({ sourceFormat: "svg" });
+  });
+});
+
+describe("processPhotoAsset: a post's PNG or JPG supporting photo", () => {
+  const jpg = (width: number, height: number, orientation?: number) => {
+    const s = sharp({ create: { width, height, channels: 3, background: "#336699" } });
+    return (orientation ? s.withMetadata({ orientation }) : s).jpeg().toBuffer();
+  };
+
+  it("keeps a PNG as a PNG and says so; the SVG-only processAsset path is unchanged", async () => {
+    const out = await processPhotoAsset(await png(20, 10));
+    expect(out).toMatchObject({ width: 20, height: 10, sourceFormat: "png" });
+    expect(out.png.subarray(0, 8).equals(PNG_MAGIC)).toBe(true);
+  });
+
+  it("turns a JPEG into a PNG, read from the bytes", async () => {
+    const out = await processPhotoAsset(await jpg(30, 12));
+    expect(out).toMatchObject({ width: 30, height: 12, sourceFormat: "jpeg" });
+    expect(out.png.subarray(0, 8).equals(PNG_MAGIC)).toBe(true);
+  });
+
+  it("applies the EXIF orientation: a JPEG marked 'rotate 90' comes out upright with its sides swapped", async () => {
+    const out = await processPhotoAsset(await jpg(30, 12, 6));
+    expect(out).toMatchObject({ width: 12, height: 30, sourceFormat: "jpeg" });
+  });
+
+  it("rejects PDF, SVG, GIF, WebP, text, empty and a damaged JPEG, as AssetRejected", async () => {
+    const webp = await sharp({ create: { width: 4, height: 4, channels: 3, background: "#fff" } }).webp().toBuffer();
+    for (const bad of [Buffer.from("%PDF-1.7 x"), Buffer.from(svg(`<rect width="1" height="1"/>`)), Buffer.from("GIF89a\x01\x00\x01\x00"), webp, Buffer.from("nope"), Buffer.alloc(0)]) {
+      await expect(processPhotoAsset(bad)).rejects.toBeInstanceOf(AssetRejected);
+    }
+    await expect(processPhotoAsset(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from("garbage garbage garbage")]))).rejects.toThrow(/could not be read|not a valid/);
+  });
+
+  it("enforces the same size limits: over 8192px on a side, and over 10 MB", async () => {
+    await expect(processPhotoAsset(await jpg(8200, 2))).rejects.toThrow(/8192px/);
+    await expect(processPhotoAsset(await png(8200, 2))).rejects.toThrow(/8192px/);
+    await expect(processPhotoAsset(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(MAX_ASSET_BYTES)]))).rejects.toThrow(/10 MB/);
   });
 });
 

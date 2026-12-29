@@ -2,7 +2,7 @@
 // place the API may reach into apps/canvas): every boundary below is driven by the ENGINE's numbers, so if the two
 // sides drift apart, a document the editor can make is refused here, or one the editor forbids gets through.
 import { describe, expect, it } from "vitest";
-import { addNode, applyOverrides, createDocument, createImage, createShape, createText, editableLayers, foldScale, moveNode, normalizeOverrides, removeNode, setOverride, updateNode, type CanvasDocument, type CanvasNode, type NodePatch, type OverrideEntry as EngineEntry } from "../../../canvas/src/document";
+import { PHOTO_BINDINGS as ENGINE_PHOTO_BINDINGS, addNode, applyOverrides, createDocument, createImage, createShape, createText, editableLayers, foldScale, moveNode, normalizeOverrides, removeNode, setOverride, updateNode, type CanvasDocument, type CanvasNode, type NodePatch, type OverrideEntry as EngineEntry } from "../../../canvas/src/document";
 import { LIMITS as ENGINE } from "../../../canvas/src/limits";
 import {
   BLANK_DOCUMENT,
@@ -47,6 +47,7 @@ import {
   type InstanceOverrides,
   type OverrideEntry,
 } from "./canvas.js";
+import { PHOTO_BINDINGS } from "./copywriting.js";
 
 const accepts = (doc: unknown) => canvasDocument.safeParse(doc).success;
 const issuePath = (doc: unknown) => {
@@ -902,6 +903,23 @@ describe("validateOverrides: a whole layer with its properties changed", () => {
     expect(out[1]).toMatchObject({ node: { id: "photo", fit: "contain", rotation: 10 } });
   });
 
+  it("carries a Smart Crop focal point in a whole-layer override: bounds enforced, null or absent = centred, the engine agrees", () => {
+    const rev = revisionOf(campaign());
+    const saved = (e: OverrideEntry) => saveInstanceBody.safeParse({ version: 1, overrides: { schemaVersion: 2, format: "single", slides: 1, fields: [[e]] } }).success;
+    const photo = (focalPoint: unknown): OverrideEntry => ({ nodeId: "photo", node: { ...(layer("photo", {}).node as object), assetId: "asset-2", focalPoint } as CanvasNode });
+    for (const good of [{ x: 0, y: 1 }, { x: 0.25, y: 0.75 }, null]) {
+      expect(saved(photo(good)), JSON.stringify(good)).toBe(true);
+      expect(validateOverrides(rev, [photo(good)]).ok).toBe(true);
+    }
+    expect(saved({ nodeId: "photo", node: { ...(layer("photo", {}).node as object), assetId: "asset-2" } } as OverrideEntry)).toBe(true); // old documents stay valid
+    for (const bad of [{ x: 1.01, y: 0 }, { x: -0.01, y: 0 }, { x: 0.5 }, { x: 0.5, y: 0.5, z: 1 }, { x: "0.5", y: 0.5 }, { x: Number.NaN, y: 0.5 }, 0.5]) {
+      expect(saved(photo(bad)), JSON.stringify(bad)).toBe(false);
+    }
+    // what the editor makes for a cover photo with a focal point round-trips through the server unchanged
+    const entry: OverrideEntry = { nodeId: "photo", node: { ...(layer("photo", {}).node as object), assetId: "asset-2", fit: "cover", focalPoint: { x: 0.4, y: 0.6 } } as CanvasNode };
+    expect(ok([entry], rev)).toEqual([entry]);
+  });
+
   it("accepts movement, resizing and opacity, which are the properties the design team's inspector offers", () => {
     expect(validateOverrides(revisionOf(campaign()), [layer("head", { x: 40, y: 50, width: 300, opacity: 0.5 })]).ok).toBe(true);
     expect(validateOverrides(revisionOf(campaign()), [layer("photo", { width: 200, height: 120, rotation: 45 })]).ok).toBe(true);
@@ -922,6 +940,18 @@ describe("validateOverrides: a whole layer with its properties changed", () => {
     expect(fails([{ nodeId: "head", node: { ...head, parentId: "legal" } }]), "place in the tree").toBe("INVALID_LAYER");
     expect(fails([{ nodeId: "head", node: { ...head, id: "photo" } }]), "another layer's id").toBe("INVALID_LAYER");
     expect(fails([{ nodeId: "head", node: { ...head, type: "image" } }]), "another type").toBe("INVALID_LAYER");
+  });
+
+  it("refuses a Marketing override that sets, changes or removes an image's Photo binding", () => {
+    const photo = campaign().nodes.find((n) => n.id === "photo")!;
+    const bound = updateNode(campaign(), "photo", { marketingBinding: "field_photo", permission: "image" });
+    const boundRev = revisionOf(bound);
+    const boundPhoto = bound.nodes.find((n) => n.id === "photo")!;
+    expect(fails([{ nodeId: "photo", node: { ...photo, marketingBinding: "field_photo" } as CanvasNode }]), "added").toBe("INVALID_LAYER");
+    const removed = validateOverrides(boundRev, [{ nodeId: "photo", node: { ...boundPhoto, marketingBinding: null, x: 9 } as CanvasNode }]);
+    expect(removed).toMatchObject({ ok: false, code: "INVALID_LAYER" });
+    const kept = validateOverrides(boundRev, [{ nodeId: "photo", node: { ...boundPhoto, x: 9 } as CanvasNode }]);
+    expect(kept.ok, "a change that keeps the binding still passes").toBe(true);
   });
 
   it("still refuses a layer the manifest does not list, and one that is not in the revision", () => {
@@ -1265,6 +1295,54 @@ describe("the layers Marketing added to its own design", () => {
     expect(sameInstanceOverrides(withLayer, empty)).toBe(false);
     expect(sameInstanceOverrides(withLayer, { ...none, added: [[layer({ text: "Other" }) as never]] })).toBe(false);
     expect(sameInstanceOverrides(withLayer, { ...none, added: [[layer() as never]] })).toBe(true);
+  });
+});
+
+describe("the Photo binding of an image layer (Generate Design)", () => {
+  const photo = (id: string, extra: Record<string, unknown> = {}) => ({ ...createImage(blank, { id: "asset-1", width: 10, height: 10 }), id, name: id, permission: "image" as const, marketingBinding: "field_photo", ...extra });
+  const page = (...nodes: unknown[]) => ({ ...blank, nodes }) as unknown;
+
+  it("the server's list is the engine's list", () => {
+    expect([...PHOTO_BINDINGS]).toEqual([...ENGINE_PHOTO_BINDINGS]);
+  });
+
+  it("accepts Photo on an image, and null; an old image without the key stays valid and means None", () => {
+    expect(accepts(page(photo("p")))).toBe(true);
+    expect(accepts(page(photo("p", { marketingBinding: null })))).toBe(true);
+    expect(accepts(withNode("i", {}))).toBe(true); // the engine's image has no key at all
+    const parsed = canvasDocument.safeParse(sample());
+    expect(parsed.success && "marketingBinding" in (parsed.data.nodes.find((n) => n.id === "i") ?? {})).toBe(false); // nothing is added when read
+  });
+
+  it("refuses anything but field_photo on an image, and a text variable on an image or a Photo on text", () => {
+    for (const bad of ["field_headline", "field_body", "Photo", "", 1, true, {}, "field_photo "]) expect(accepts(withNode("i", { marketingBinding: bad })), String(bad)).toBe(false);
+    expect(accepts(withNode("t", { marketingBinding: "field_photo" }))).toBe(false);
+    expect(accepts(withNode("r", { marketingBinding: "field_photo" }))).toBe(false);
+  });
+
+  it("allows one Photo per page and refuses a second, naming the rule", () => {
+    expect(accepts(page(photo("a"), photo("b", { marketingBinding: null })))).toBe(true);
+    const two = canvasDocument.safeParse(page(photo("a"), photo("b")));
+    expect(two.success).toBe(false);
+    if (!two.success) expect(firstIssue(two.error).message).toMatch(/only one image layer bound to Photo/);
+  });
+
+  it("counts per page: each slide of a carousel may have its own Photo, but not two on one slide", () => {
+    const deck = (slides: unknown[]) => ({ schemaVersion: 2, format: "carousel", slides, slideIds: slides.map((_, i) => `slide-${i + 1}`) });
+    expect(canvasDeck.safeParse(deck([page(photo("a")), page(photo("a"))])).success).toBe(true);
+    expect(canvasDeck.safeParse(deck([page(photo("a")), page(photo("a"), photo("b"))])).success).toBe(false);
+  });
+
+  it("the manifest keeps its { nodeId, kind } shape: the binding lives in the document, not the manifest", () => {
+    const built = buildManifest(canvasDocument.parse(page(photo("p"))));
+    expect(built.manifest.fields).toEqual([{ nodeId: "p", kind: "image" }]);
+    expect(JSON.stringify(built.manifest)).not.toContain("field_photo");
+  });
+
+  it("Marketing can neither add a bound image nor set, change or remove the binding on a whole-layer override", () => {
+    const added = { ...createImage(blank, { id: "asset-1", width: 10, height: 10 }), id: "mine", permission: "protected", marketingBinding: "field_photo" };
+    expect(saveInstanceBody.safeParse({ version: 1, overrides: { schemaVersion: 2, format: "single", slides: 1, fields: [[]], added: [[added]] } }).success).toBe(false);
+    expect(saveInstanceBody.safeParse({ version: 1, overrides: { schemaVersion: 2, format: "single", slides: 1, fields: [[]], added: [[{ ...added, marketingBinding: undefined }]] } }).success).toBe(true);
   });
 });
 

@@ -11,7 +11,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { BINDING_LABELS, MARKETING_BINDINGS, type MarketingBinding } from "@/lib/copywriting";
+import { cn } from "@/lib/cn";
+import { BINDING_LABELS, MARKETING_BINDINGS, PHOTO_BINDINGS, PHOTO_BINDING_LABELS, type MarketingBinding, type PhotoBinding } from "@/lib/copywriting";
 import { ColorField, NumberField } from "./InspectorFields";
 import { PaintsSection } from "./PaintsSection";
 
@@ -189,6 +190,8 @@ export function Inspector({
   };
   const hasFill = n.type === "rect" || n.type === "ellipse" || n.type === "text" || n.type === "path";
   const hasStroke = n.type === "rect" || n.type === "ellipse" || n.type === "path";
+  // A page has at most one Photo: another image already holds it.
+  const photoTaken = doc.nodes.some((o) => o.id !== n.id && o.type === "image" && o.marketingBinding === "field_photo");
   // A group blends only as a clipped or blended container (the renderer composites one); a plain group's blend does nothing.
   const groupContainer = n.type === "group" && (n.clip !== undefined || n.blendMode !== undefined);
   const blendField = (
@@ -284,6 +287,36 @@ export function Inspector({
 
       {text && (
         <section className="flex flex-col gap-2">
+      {n.type === "image" && showPermission && (
+        <section className="flex flex-col gap-2">
+          <h3 className="section-label">Generate Design</h3>
+          <div className="flex flex-col gap-1">
+            <Label>Marketing variable</Label>
+            <NativeSelect
+              size="sm"
+              aria-label="Marketing variable"
+              value={n.marketingBinding ?? ""}
+              onChange={(e) => {
+                const value = e.target.value as PhotoBinding | "";
+                // Like a text variable: a bound layer must be one Marketing can replace, so Photo also sets the access, in the SAME patch (one undo step).
+                onPatch(value ? { marketingBinding: value, permission: "image" } : { marketingBinding: undefined }, key("marketingBinding"));
+                onSeal();
+              }}
+            >
+              <NativeSelectOption value="">None</NativeSelectOption>
+              {PHOTO_BINDINGS.map((b) => (
+                <NativeSelectOption key={b} value={b} disabled={photoTaken && n.marketingBinding !== b}>{PHOTO_BINDING_LABELS[b]}</NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </div>
+          <p className="type-body-r-xs text-muted">
+            {photoTaken && n.marketingBinding !== "field_photo"
+              ? "Another image on this page is already the Photo. A page has one."
+              : "The Photo is the one image the AI may replace with a photo from the post. Choosing it sets this layer's Marketing access to Image replaceable."}
+          </p>
+        </section>
+      )}
+
           <h3 className="section-label">Text</h3>
           <Textarea
             ref={textBox}

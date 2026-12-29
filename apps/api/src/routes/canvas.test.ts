@@ -79,7 +79,7 @@ const h = vi.hoisted(() => ({
   authed: true,
   workspace: "ws-1" as string | null,
   role: "designer" as string | null,
-  rows: [] as Array<{ id: string; workspaceId: string; storageRef: string }>,
+  rows: [] as Array<{ id: string; workspaceId: string; storageRef: string; sourceUploadUrl?: string | null }>,
   designs: [] as DesignRow[],
   templates: [] as TemplateRow[],
   revisions: [] as RevisionRow[],
@@ -93,8 +93,14 @@ const h = vi.hoisted(() => ({
   users: [] as Array<{ id: string; name: string }>,
   clock: 0,
   createFails: false,
+  // A concurrent request's row appears between the by-photo lookup and the insert: the lookup misses once, then the unique index refuses the insert.
+  missSourceOnce: false,
   // Step 5: what the post using the instance answers about its review state (null = no such post).
   decidedPost: null as { approvalStatus: string | null } | null,
+  // Generate Design bridge: the posts and the Upload rows (by url) that exist, and whether the workspace is in Team mode.
+  posts: [] as Array<{ id: string; workspaceId: string; status: string; approvalStatus: string | null; userId: string; scheduledFor: Date | null; content: string }>,
+  uploads: [] as string[],
+  approvalRequired: true,
   // What ran, in order. "tx:" and "out:" say whether a read happened inside a $transaction; "lock:" is a FOR UPDATE.
   log: [] as string[],
   inTx: false,
@@ -318,15 +324,30 @@ const reviewCheck = (r: ReviewRow): string | null => {
 vi.mock("../lib/prisma.js", () => {
   const client = {
     // Step 5: a member's autosave is refused once a post using the design is in review or approved (none by default).
-    postJob: { findFirst: async () => h.decidedPost },
+    // The autosave asks with a `content: { contains }` filter; the supporting-asset bridge reads one post by id + workspace.
+    postJob: {
+      findFirst: async ({ where }: { where: { id?: string; workspaceId?: string; content?: unknown } }) =>
+        where.content ? h.decidedPost : (h.posts.find((p) => p.id === where.id && p.workspaceId === where.workspaceId) ?? null),
+    },
+    upload: { findUnique: vi.fn(async ({ where }: { where: { url: string } }) => (h.uploads.includes(where.url) ? { id: "up-1" } : null)) },
     designAsset: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
         if (h.createFails) throw new Error("db down");
+        const source = data.sourceUploadUrl as string | undefined;
+        if (source && h.rows.some((r) => r.workspaceId === data.workspaceId && r.sourceUploadUrl === source)) throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
         const row = { id: `asset-${h.rows.length + 1}`, ...data } as { id: string; workspaceId: string; storageRef: string };
         h.rows.push(row);
         return row;
       }),
-      findFirst: vi.fn(async ({ where }: { where: { id: string; workspaceId: string } }) => {
+      findFirst: vi.fn(async ({ where }: { where: { id?: string; workspaceId: string; sourceUploadUrl?: string } }) => {
+        if (where.sourceUploadUrl !== undefined) {
+          if (h.missSourceOnce) {
+            h.missSourceOnce = false;
+            return null;
+          }
+          return h.rows.find((r) => r.workspaceId === where.workspaceId && r.sourceUploadUrl === where.sourceUploadUrl) ?? null;
+        }
+        if (where.id === undefined) return null;
         // Like PostgreSQL (checked against the real dev database): a NUL in text is refused, and Prisma throws.
         if (where.id.includes("\u0000")) throw new Error('invalid byte sequence for encoding "UTF8": 0x00');
         return h.rows.find((r) => r.id === where.id && r.workspaceId === where.workspaceId) ?? null;
@@ -637,7 +658,10 @@ vi.mock("../lib/prisma.js", () => {
     },
   };
 });
-vi.mock("../lib/auth/withAuth.js", () => ({
+vi.mock("../lib/auth/withAuth.js", async () => ({
+  // The real visibility rule (a pure function), so the bridge tests exercise it and not a copy.
+  isDraftVisibleTo: (await vi.importActual<typeof import("../lib/auth/withAuth.js")>("../lib/auth/withAuth.js")).isDraftVisibleTo,
+  getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: h.approvalRequired }),
   withAuth: async (_req: unknown, reply: { status: (n: number) => { send: (b: unknown) => unknown } }) => {
     if (!h.authed) return reply.status(401).send({ error: "Unauthorized" });
   },
@@ -732,7 +756,11 @@ beforeEach(() => {
   h.onLock = null;
   h.clock = 0;
   h.createFails = false;
+  h.missSourceOnce = false;
   h.decidedPost = null;
+  h.posts = [];
+  h.uploads = [];
+  h.approvalRequired = true;
   // F4.3 paint writes are on for these tests: the paint tests below save paint arrays as the enabled editor does.
   process.env.CANVAS_PAINT_WRITE = "1";
   for (const fn of [...Object.values(db.design), ...Object.values(db.template), ...Object.values(db.designRevision), ...Object.values(db.revisionPreview), ...Object.values(db.designSubmission), ...Object.values(db.designReviewRequest), db.workspaceMember.count, db.user.findMany, db.$transaction, db.$queryRaw]) fn.mockClear();
@@ -807,6 +835,234 @@ describe("POST /canvas/assets", () => {
     const res = await app.inject(upload(await png()));
     expect(res.statusCode).toBe(500);
     expect(count()).toBe(before); // the failed upload's file was removed, not orphaned
+  });
+});
+
+describe("POST /canvas/posts/:id/supporting-assets/canvas-asset (the Generate Design bridge)", () => {
+  const URL_OK = "/canvas/posts/post-1/supporting-assets/canvas-asset";
+  const jpg = () => sharp({ create: { width: 30, height: 12, channels: 3, background: "#336699" } }).jpeg().toBuffer();
+  const asset = (url: string, type: string) => ({ url, name: "photo", size: 1000, type });
+  const folder = () => path.join(dir, ".canvas-private", "ws-1");
+  const count = () => (fs.existsSync(folder()) ? fs.readdirSync(folder()).length : 0);
+  const post = (over: Partial<(typeof h.posts)[number]> = {}, assets: unknown[] = [asset("/uploads/bridge-a.png", "image/png")]) => {
+    h.posts = [{ id: "post-1", workspaceId: "ws-1", status: "draft", approvalStatus: null, userId: "user-1", scheduledFor: null, content: JSON.stringify({ supportingAssets: assets }), ...over }];
+  };
+  const send = (body: unknown = { url: "/uploads/bridge-a.png" }, url = URL_OK) =>
+    app.inject({ method: "POST", url, payload: JSON.stringify(body), headers: { "content-type": "application/json" } });
+  const stored = (name: string, bytes: Buffer, withRow = true) => {
+    fs.writeFileSync(path.join(dir, name), bytes);
+    if (withRow) h.uploads.push(`/uploads/${name}`);
+  };
+
+  beforeEach(() => {
+    h.role = "member"; // Marketing
+    h.userId = "user-1";
+  });
+
+  it("turns a PNG supporting asset into a private Canvas asset, and never answers the storage path", async () => {
+    post();
+    stored("bridge-a.png", await png());
+    const res = await send();
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toEqual({ id: "asset-1", width: 12, height: 8, url: "/canvas/assets/asset-1/content" });
+    expect(h.rows[0]).toMatchObject({ workspaceId: "ws-1", sourceFormat: "png", createdByUserId: "user-1", width: 12, height: 8 });
+    expect(h.rows[0].storageRef).toMatch(/^\/uploads\/\.canvas-private\/ws-1\/[\w-]+\.png$/);
+    for (const secret of ["storageRef", ".canvas-private", "/uploads/", "bridge-a"]) expect(res.body, secret).not.toContain(secret);
+    expect(fs.existsSync(path.join(dir, "bridge-a.png"))).toBe(true); // the original file is untouched
+  });
+
+  it("turns a JPG into a PNG and records sourceFormat jpeg; an owner who writes with no Marketing may too", async () => {
+    post({}, [asset("/uploads/bridge-b.jpg", "image/jpeg")]);
+    stored("bridge-b.jpg", await jpg());
+    const res = await send({ url: "/uploads/bridge-b.jpg" });
+    expect(res.statusCode).toBe(201);
+    expect(h.rows[0]).toMatchObject({ sourceFormat: "jpeg", width: 30, height: 12 });
+    const file = fs.readFileSync(path.join(dir, h.rows[0].storageRef.replace(/^\/uploads\//, "")));
+    expect(await sharp(file).metadata()).toMatchObject({ format: "png" });
+
+    h.approvalRequired = false;
+    h.role = "owner";
+    expect((await send({ url: "/uploads/bridge-b.jpg" })).statusCode).toBe(200); // the same photo: the same asset, not a second one
+  });
+
+  it("accepts a colleague's upload: the Upload row is what counts, not who made it", async () => {
+    post({ userId: "someone-else" });
+    stored("bridge-a.png", await png());
+    expect((await send()).statusCode).toBe(201);
+  });
+
+  it("answers 401 when signed out, and nothing is read or written", async () => {
+    post();
+    stored("bridge-a.png", await png());
+    h.authed = false;
+    const res = await send();
+    expect(res.statusCode).toBe(401);
+    expect(h.rows).toHaveLength(0);
+  });
+
+  it("another workspace's post, a malformed id and an unknown post are the same 404", async () => {
+    post({ workspaceId: "ws-2" });
+    stored("bridge-a.png", await png());
+    expect((await send()).statusCode).toBe(404);
+    post();
+    expect((await send({ url: "/uploads/bridge-a.png" }, "/canvas/posts/a%00b/supporting-assets/canvas-asset")).statusCode).toBe(404);
+    expect((await send({ url: "/uploads/bridge-a.png" }, "/canvas/posts/nope/supporting-assets/canvas-asset")).statusCode).toBe(404);
+    expect(h.rows).toHaveLength(0);
+  });
+
+  it("a draft the person may not see is a 404 (an owner in Team mode, someone else's plain draft)", async () => {
+    post({ userId: "someone-else" });
+    stored("bridge-a.png", await png());
+    h.role = "owner";
+    const res = await send();
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toMatchObject({ code: "POST_NOT_FOUND" });
+  });
+
+  it("follows the edit rules: the design team and an approver in Team mode are refused, as are a past quarter, a post in review and a scheduled one", async () => {
+    stored("bridge-a.png", await png());
+    post();
+    h.role = "designer";
+    expect((await send()).statusCode).toBe(403);
+    h.role = "owner";
+    h.approvalRequired = true;
+    post({ approvalStatus: "pending" }); // visible to an approver, but an approver only reviews in Team mode
+    expect((await send()).statusCode).toBe(403);
+    h.role = "member";
+    post({ scheduledFor: new Date("2020-02-01T00:00:00Z") });
+    const past = await send();
+    expect(past.statusCode).toBe(409);
+    expect(past.json()).toMatchObject({ code: "PAST_QUARTER" });
+    post({ approvalStatus: "pending" });
+    const review = await send();
+    expect(review.statusCode).toBe(403);
+    expect(review.json()).toMatchObject({ code: "IN_REVIEW" });
+    post({ status: "scheduled" });
+    expect((await send()).statusCode).toBe(409);
+    expect(h.rows).toHaveLength(0);
+  });
+
+  it("refuses a PDF entry, an address that is not one of the post's assets, and an external address", async () => {
+    post({}, [asset("/uploads/bridge-p.pdf", "application/pdf"), asset("https://cdn.example/x.png", "image/png"), asset("/uploads/bridge-a.png", "image/png")]);
+    stored("bridge-p.pdf", Buffer.from("%PDF-1.7 x"));
+    stored("bridge-a.png", await png());
+    stored("bridge-other.png", await png());
+    const pdf = await send({ url: "/uploads/bridge-p.pdf" });
+    expect(pdf.statusCode).toBe(422);
+    expect(pdf.json()).toMatchObject({ code: "SUPPORTING_ASSET_NOT_PHOTO" });
+    const notInPost = await send({ url: "/uploads/bridge-other.png" }); // an Upload row exists, but the post does not list it
+    expect(notInPost.statusCode).toBe(404);
+    expect(notInPost.json()).toMatchObject({ code: "SUPPORTING_ASSET_NOT_FOUND" });
+    const external = await send({ url: "https://cdn.example/x.png" }); // listed on the post, yet never fetched: no Upload row
+    expect(external.statusCode).toBe(404);
+    expect(h.rows).toHaveLength(0);
+  });
+
+  it("a listed PNG with no Upload row, or whose file is gone, is 'no longer available'", async () => {
+    post();
+    stored("bridge-a.png", await png(), false);
+    const noRow = await send();
+    expect(noRow.statusCode).toBe(404);
+    expect(noRow.json()).toMatchObject({ code: "SUPPORTING_ASSET_UNAVAILABLE" });
+    h.uploads.push("/uploads/bridge-a.png");
+    fs.rmSync(path.join(dir, "bridge-a.png"));
+    expect((await send()).json()).toMatchObject({ code: "SUPPORTING_ASSET_UNAVAILABLE" });
+    expect(h.rows).toHaveLength(0);
+  });
+
+  it("a file whose bytes are not what its label says (a PDF named .png) is ASSET_REJECTED and stores nothing", async () => {
+    post();
+    stored("bridge-a.png", Buffer.from("%PDF-1.7 not a png"));
+    await app.inject(upload(await png())); // make sure the private folder exists, then compare
+    h.rows = [];
+    const before = count();
+    const res = await send();
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: "ASSET_REJECTED" });
+    expect(h.rows).toHaveLength(0);
+    expect(count()).toBe(before);
+  });
+
+  it("takes strict JSON only", async () => {
+    post();
+    stored("bridge-a.png", await png());
+    expect((await app.inject({ method: "POST", url: URL_OK, payload: "url=x", headers: { "content-type": "text/plain" } })).statusCode).toBe(415);
+    for (const body of [{}, { url: "" }, { url: 5 }, { url: "/uploads/bridge-a.png", extra: 1 }, { url: "x".repeat(2049) }]) {
+      const res = await send(body);
+      expect(res.statusCode, JSON.stringify(body).slice(0, 40)).toBe(400);
+      expect(res.json()).toMatchObject({ code: "INVALID_REQUEST" });
+    }
+    expect(h.rows).toHaveLength(0);
+  });
+
+  it("removes the private file when the database insert fails", async () => {
+    post({}, [asset("/uploads/bridge-a.png", "image/png"), asset("/uploads/bridge-c.png", "image/png")]);
+    stored("bridge-a.png", await png());
+    stored("bridge-c.png", await png());
+    await send(); // a first success, so the folder exists
+    const before = count();
+    expect(before).toBeGreaterThan(0);
+    h.createFails = true;
+    expect((await send({ url: "/uploads/bridge-c.png" })).statusCode).toBe(500);
+    expect(count()).toBe(before);
+  });
+
+  it("is idempotent per workspace and photo: asking again answers the same asset id and stores nothing more", async () => {
+    post({}, [asset("/uploads/bridge-a.png", "image/png"), asset("/uploads/bridge-c.png", "image/png")]);
+    stored("bridge-a.png", await png());
+    stored("bridge-c.png", await png());
+    const first = await send();
+    expect(first.statusCode).toBe(201);
+    expect(h.rows[0]).toMatchObject({ sourceUploadUrl: "/uploads/bridge-a.png" });
+    const files = count();
+    for (let i = 0; i < 3; i++) {
+      const again = await send();
+      expect(again.statusCode).toBe(200);
+      expect(again.json()).toEqual(first.json());
+    }
+    expect(h.rows).toHaveLength(1);
+    expect(count()).toBe(files); // no new private file
+    const other = await send({ url: "/uploads/bridge-c.png" }); // another photo is another asset
+    expect(other.statusCode).toBe(201);
+    expect(other.json().id).not.toBe(first.json().id);
+    expect(h.rows.map((r) => r.sourceUploadUrl)).toEqual(["/uploads/bridge-a.png", "/uploads/bridge-c.png"]);
+  });
+
+  it("still checks the post and the Upload row before it answers an existing asset", async () => {
+    post();
+    stored("bridge-a.png", await png());
+    expect((await send()).statusCode).toBe(201);
+    h.uploads = []; // the upload was removed since
+    expect((await send()).statusCode).toBe(404);
+    h.uploads.push("/uploads/bridge-a.png");
+    h.role = "designer";
+    expect((await send()).statusCode).toBe(403);
+  });
+
+  it("a race (the other request's row wins the unique index) answers the winner and deletes the file it just wrote", async () => {
+    post();
+    stored("bridge-a.png", await png());
+    const winner = await send();
+    const files = count();
+    h.missSourceOnce = true; // our lookup missed; the insert is then refused by the unique index
+    const res = await send();
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual(winner.json());
+    expect(h.rows).toHaveLength(1);
+    expect(count()).toBe(files); // the loser's PNG is gone
+  });
+
+  it("answers 501 before auth, the database or storage are touched, on storage that is not local disk", async () => {
+    const other = { upload: vi.fn(), getBuffer: vi.fn(), delete: vi.fn(), listFolder: vi.fn(), ownsUrl: vi.fn() };
+    const closed = await build(other);
+    h.authed = false;
+    post();
+    const res = await closed.inject({ method: "POST", url: URL_OK, payload: JSON.stringify({ url: "/uploads/bridge-a.png" }), headers: { "content-type": "application/json" } });
+    await closed.close();
+    expect(res.statusCode).toBe(501);
+    expect(res.json()).toMatchObject({ code: "CANVAS_STORAGE_UNSUPPORTED" });
+    expect(other.getBuffer).not.toHaveBeenCalled();
+    expect(other.upload).not.toHaveBeenCalled();
   });
 });
 

@@ -1231,3 +1231,63 @@ describe("path data", () => {
     expect(scalePath("M10 10", Number.NaN, Infinity)).toBe("M 10 10");
   });
 });
+
+// Smart Crop: a focal point moves what a "cover" photo shows, never the box.
+describe("focal point (Smart Crop)", () => {
+  it("absent, null and a non-finite point are centered, exactly as before", () => {
+    const centered = coverCrop(200, 100, 100, 100);
+    expect(centered).toEqual({ x: 50, y: 0, width: 100, height: 100 });
+    expect(coverCrop(200, 100, 100, 100, null)).toEqual(centered);
+    expect(coverCrop(200, 100, 100, 100, { x: Number.NaN, y: Number.POSITIVE_INFINITY })).toEqual(centered);
+    expect(coverCrop(200, 100, 100, 100, { x: 0.5, y: 0.5 })).toEqual(centered);
+  });
+
+  it("centres the crop on the point and keeps it inside the image (offset bounds)", () => {
+    expect(coverCrop(200, 100, 100, 100, { x: 0.25, y: 0.9 })).toEqual({ x: 0, y: 0, width: 100, height: 100 }); // wide: x centred on 50 -> 0; no vertical room
+    expect(coverCrop(200, 100, 100, 100, { x: 0.75, y: 0 })).toEqual({ x: 100, y: 0, width: 100, height: 100 });
+    for (const f of [0, 0.1, 0.5, 0.97, 1, -3, 7]) {
+      const c = coverCrop(400, 300, 100, 100, { x: f, y: f });
+      expect(c.x).toBeGreaterThanOrEqual(0);
+      expect(c.y).toBeGreaterThanOrEqual(0);
+      expect(c.x + c.width).toBeLessThanOrEqual(400 + 1e-9);
+      expect(c.y + c.height).toBeLessThanOrEqual(300 + 1e-9);
+    }
+    const tall = coverCrop(100, 400, 100, 100, { x: 0.5, y: 0.25 });
+    expect(tall).toEqual({ x: 0, y: 50, width: 100, height: 100 });
+  });
+
+  it("imageShapeProps uses it for cover only; contain ignores it and the box is unchanged", () => {
+    const image = { naturalWidth: 200, naturalHeight: 100 };
+    const focal = { x: 1, y: 1 };
+    const cover = imageShapeProps({ width: 100, height: 100, fit: "cover", focalPoint: focal }, image);
+    expect(cover.crop.x).toBe(100);
+    expect([cover.width, cover.height]).toEqual([100, 100]);
+    expect(imageShapeProps({ width: 100, height: 100, fit: "contain", focalPoint: focal }, image).crop).toEqual(containCrop(200, 100, 100, 100));
+  });
+
+  it("a patch keeps a valid point, clamps it, drops garbage and null clears it", () => {
+    const doc = imageDoc();
+    const image = nodeById(doc, "i")!;
+    expect(limitPatch(image, { focalPoint: { x: 0.2, y: 0.8 } } as NodePatch)).toEqual({ focalPoint: { x: 0.2, y: 0.8 } });
+    expect(limitPatch(image, { focalPoint: { x: 4, y: -1 } } as NodePatch)).toEqual({ focalPoint: { x: 1, y: 0 } });
+    expect(limitPatch(image, { focalPoint: { x: "a", y: 0 } } as unknown as NodePatch)).toEqual({});
+    expect(limitPatch(image, { focalPoint: null } as NodePatch)).toEqual({ focalPoint: undefined });
+    expect(limitPatch(rectDoc().nodes[0], { focalPoint: { x: 0.2, y: 0.8 } } as NodePatch)).toEqual({}); // an image-only key
+    const next = updateNode(doc, "i", { focalPoint: { x: 0.3, y: 0.3 } } as NodePatch);
+    expect(next).not.toBe(doc);
+    expect(updateNode(next, "i", { focalPoint: { x: 0.3, y: 0.3 } } as NodePatch)).toBe(next); // no undo step for a no-op
+  });
+
+  it("a whole-layer override carries assetId, fit and focalPoint and survives normalizing", () => {
+    const blank = createDocument();
+    const photo = { ...createImage(blank, { id: "asset-1", width: 10, height: 10 }), id: "photo", permission: "image" } as CanvasNode;
+    const base: CanvasDocument = { ...blank, nodes: [photo] };
+    const manifest: FieldManifest = { schemaVersion: 1, fields: [{ nodeId: "photo", kind: "image" }] };
+    const entry = { nodeId: "photo", node: { ...photo, assetId: "asset-2", fit: "contain", focalPoint: { x: 0.4, y: 0.6 } } as CanvasNode };
+    const list = setOverride(base, manifest, [], entry);
+    expect(list).toEqual([entry]);
+    expect(normalizeOverrides(base, manifest, list)).toEqual(list);
+    const drawn = nodeById(applyOverrides(base, manifest, list), "photo") as unknown as Record<string, unknown>;
+    expect(drawn).toMatchObject({ assetId: "asset-2", fit: "contain", focalPoint: { x: 0.4, y: 0.6 } });
+  });
+});

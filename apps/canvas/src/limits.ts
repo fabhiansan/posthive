@@ -56,6 +56,8 @@ export const LIMITS = {
   gradientStops: range(2, 16),
   /** A gradient point (a start, an end or a centre), normalized to the layer's box: x by width, y by height. May lie outside the box. */
   gradientPoint: range(-10, 10),
+  // Smart Crop: where the subject of a "cover" photo is, as a fraction of the image (0,0 = top left). Unset = centered.
+  focal: range(0, 1),
   /** A radial gradient's radius, normalized to the layer's longer side. */
   radialRadius: range(0.001, 10),
   /** Across the whole design (fills + strokes, and all stops), so a document inside every per-layer limit stays well under 1 MB. */

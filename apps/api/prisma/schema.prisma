@@ -747,7 +747,11 @@ model Design {
   updatedAt       DateTime  @updatedAt
   revisions       DesignRevision[] @relation("DesignRevisions")
   template        Template?
+  // Generate Design: the stored /uploads/ address of the supporting photo this asset was made from (null for any other asset), so the same
+  // photo becomes one asset per workspace. Never serialized to the client.
+  sourceUploadUrl String?
   submissions     DesignSubmission[] @relation("InstanceSubmissions") // NO ACTION on that side: an instance with a submission cannot be deleted
+  @@unique([workspaceId, sourceUploadUrl])
 
   @@index([workspaceId, kind, updatedAt])
   // "My designs": createdAt (never updatedAt, which every autosave changes) then id, the exact order of the keyset

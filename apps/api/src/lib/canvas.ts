@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { MARKETING_BINDINGS } from "./copywriting.js";
+import { MARKETING_BINDINGS, PHOTO_BINDINGS } from "./copywriting.js";
 
 /**
  * The strict schema of a saved Canvas design (CanvasDocument v1), and the rules for a design's name.
@@ -81,6 +81,7 @@ export const LIMITS = {
   gradientStops: range(2, 16),
   /** A gradient point (a start, an end or a centre), normalized to the layer's box: x by width, y by height. May lie outside the box. */
   gradientPoint: range(-10, 10),
+  focal: range(0, 1),
   /** A radial gradient's radius, normalized to the layer's longer side. */
   radialRadius: range(0.001, 10),
   /** Across the whole design (fills + strokes, and all stops). */
@@ -228,7 +229,17 @@ const textNode = z
   })
   .strict();
 const imageNode = z
-  .object({ ...shape, type: z.literal("image"), permission: z.enum(["protected", "image"]), assetId: identifier, fit: z.enum(LIMITS.fits) })
+  .object({
+    ...shape,
+    type: z.literal("image"),
+    permission: z.enum(["protected", "image"]),
+    assetId: identifier,
+    fit: z.enum(LIMITS.fits),
+    // Smart Crop: the subject's place in the image (a "cover" crop is centred on it, kept inside the image). null/absent = centred.
+    focalPoint: z.object({ x: number(LIMITS.focal), y: number(LIMITS.focal) }).strict().nullable().optional(),
+    // Generate Design metadata (the designer's): `field_photo` marks the one photo AI may replace. null/absent = none.
+    marketingBinding: z.enum(PHOTO_BINDINGS).nullable().optional(),
+  })
   .strict();
 
 // SVG path data in a 0..1000 box: starts with M, no arcs, nothing that could break out of an attribute (mirrors PATH_DATA in apps/canvas).
@@ -283,9 +294,13 @@ export const canvasDocument = z
     let text = 0;
     let paints = 0;
     let gradientStops = 0;
+    let photos = 0;
     doc.nodes.forEach((n, i) => {
       if (byId.has(n.id)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["nodes", i, "id"], message: "Layer ids must be unique." });
       byId.set(n.id, n);
+      if (n.type === "image" && n.marketingBinding === "field_photo" && ++photos > 1) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["nodes", i, "marketingBinding"], message: "A page can have only one image layer bound to Photo." });
+      }
       if (n.type === "text") text += n.text.length;
       const totals = paintTotals(n);
       paints += totals.paints;
@@ -529,7 +544,7 @@ const overrideList = z.array(overrideEntry).max(LIMITS.nodes);
 const addedNode = node
   .refine((n) => n.permission === "protected" && n.parentId === null, "A layer added to a design is a plain top-level layer, never an editable field.")
   .refine((n) => !hasPaintStyle(n), "A layer added to a design cannot carry fills, strokes or a blend mode.")
-  .refine((n) => n.type !== "text" || (n.marketingBinding == null && n.maxChars == null), "A layer added to a design cannot carry a copy binding or a character limit.");
+  .refine((n) => n.type === "text" ? n.marketingBinding == null && n.maxChars == null : n.type !== "image" || n.marketingBinding == null, "A layer added to a design cannot carry a copy binding or a character limit.");
 export type AddedLayer = z.infer<typeof addedNode>;
 const addedLayers = z.array(addedNode).max(LIMITS.nodes);
 
@@ -1088,16 +1103,43 @@ export const saveBody = z
  * The route re-derives every target from the pinned revision and the post, and refuses anything that does not match.
  */
 export const COPY_APPLY_MAX_TARGETS = 1000;
+/**
+ * `photos` (optional; with it `supportingAssetsVersion` is required) is the candidate's photo of every Photo layer, applied in the same
+ * save as the text: the asset the layer shows now, the asset it gets, and the crop. `cover` needs a focal point, `contain` has none.
+ */
+export const COPY_APPLY_MAX_PHOTOS = MAX_SLIDES;
 const copyApply = z
   .object({
     postId: z.string().min(1).max(64),
     copywritingVersion: z.string().min(1).max(128),
     targets: z
       .array(z.object({ slide: z.number().int().min(1).max(MAX_SLIDES), nodeId: identifier, fromText: z.string().max(LIMITS.text.length), toText: z.string().max(LIMITS.text.length) }).strict())
-      .min(1)
       .max(COPY_APPLY_MAX_TARGETS),
+    supportingAssetsVersion: z.string().min(1).max(128).optional(),
+    photos: z
+      .array(
+        z
+          .object({
+            slide: z.number().int().min(1).max(MAX_SLIDES),
+            nodeId: identifier,
+            fromAssetId: identifier,
+            toAssetId: identifier,
+            focalPoint: z.object({ x: number(LIMITS.focal), y: number(LIMITS.focal) }).strict().nullable(),
+            fit: z.enum(LIMITS.fits),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(COPY_APPLY_MAX_PHOTOS)
+      .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((a, ctx) => {
+    // A design whose only bound layer is its Photo has no text to change: photos alone are then a valid Keep.
+    if (a.targets.length === 0 && !a.photos) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["targets"], message: "Give at least one target." });
+    if (a.photos && a.supportingAssetsVersion === undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["supportingAssetsVersion"], message: "Give the supportingAssetsVersion the photos were chosen from." });
+    if (a.supportingAssetsVersion !== undefined && !a.photos) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["photos"], message: "supportingAssetsVersion goes with photos." });
+  });
 export type CopyApply = z.infer<typeof copyApply>;
 
 export const saveInstanceBody = z

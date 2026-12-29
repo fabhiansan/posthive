@@ -25,6 +25,11 @@ export type CopyField = (typeof COPY_FIELDS)[number];
 export const MARKETING_BINDINGS = ["field_headline", "field_body", "field_desc"] as const;
 export type MarketingBinding = (typeof MARKETING_BINDINGS)[number];
 
+/** The one binding a designer gives an image layer (at most one per page). MIRRORS PHOTO_BINDINGS in apps/canvas/src/document.ts. */
+export const PHOTO_BINDINGS = ["field_photo"] as const;
+export type PhotoBinding = (typeof PHOTO_BINDINGS)[number];
+export const PHOTO_BINDING_LABELS: Record<PhotoBinding, string> = { field_photo: "Photo" };
+
 export const FIELD_BINDINGS: Record<CopyField, MarketingBinding> = { headline: "field_headline", body: "field_body", description: "field_desc" };
 export const BINDING_LABELS: Record<MarketingBinding, string> = { field_headline: "Headline", field_body: "Body", field_desc: "Description" };
 

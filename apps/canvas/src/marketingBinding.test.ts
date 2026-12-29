@@ -5,6 +5,7 @@ import {
   addNode,
   applyOverrides,
   createDocument,
+  createImage,
   createShape,
   createText,
   limitPatch,
@@ -15,6 +16,7 @@ import {
   type CanvasDocument,
   type CanvasNode,
   type FieldManifest,
+  type ImageNode,
   type NodePatch,
   type TextNode,
 } from "./document";
@@ -136,5 +138,79 @@ describe("a Marketing override can never change the binding or the limit", () =>
   it("a plain text override leaves the metadata alone", () => {
     const { doc, manifest } = bound();
     expect(text(applyOverrides(doc, manifest, [{ nodeId: "head", text: "New" }]))).toMatchObject({ text: "New", marketingBinding: "field_headline", maxChars: 30 });
+  });
+});
+
+describe("the Photo binding of an image layer", () => {
+  const photoDoc = () => {
+    let doc = createDocument();
+    doc = addNode(doc, { ...createImage(doc, { id: "a1", width: 10, height: 10 }), id: "p1", name: "One", permission: "image" });
+    doc = addNode(doc, { ...createImage(doc, { id: "a2", width: 10, height: 10 }), id: "p2", name: "Two", permission: "image" });
+    doc = addNode(doc, { ...createText(doc), id: "head", name: "Head", permission: "text", text: "Original" });
+    const manifest: FieldManifest = { schemaVersion: 1, fields: [{ nodeId: "p1", kind: "image" }, { nodeId: "p2", kind: "image" }, { nodeId: "head", kind: "text" }] };
+    return { doc, manifest };
+  };
+  const img = (doc: CanvasDocument, id: string) => nodeById(doc, id) as ImageNode;
+
+  it("limitPatch accepts field_photo on an image only; text variables and junk are dropped; null clears", () => {
+    const { doc } = photoDoc();
+    expect(limitPatch(img(doc, "p1"), { marketingBinding: "field_photo" })).toEqual({ marketingBinding: "field_photo" });
+    for (const bad of ["field_headline", "field_body", "Photo", "", 1, true, {}]) expect(limitPatch(img(doc, "p1"), patch({ marketingBinding: bad })), String(bad)).toEqual({});
+    expect(limitPatch(text(doc), patch({ marketingBinding: "field_photo" }))).toEqual({}); // a text layer is never a Photo
+    expect(limitPatch(img(doc, "p1"), patch({ marketingBinding: null }))).toEqual({ marketingBinding: undefined });
+    expect(limitPatch(img(doc, "p1"), patch({ maxChars: 10 }))).toEqual({});
+  });
+
+  it("sets Photo with its access in one patch, clears it, and a repeat is the SAME document", () => {
+    const { doc } = photoDoc();
+    const set = updateNode(doc, "p1", { marketingBinding: "field_photo", permission: "image" });
+    expect(img(set, "p1")).toMatchObject({ marketingBinding: "field_photo", permission: "image" });
+    expect(updateNode(set, "p1", { marketingBinding: "field_photo" })).toBe(set);
+    const cleared = updateNode(set, "p1", patch({ marketingBinding: null }));
+    expect("marketingBinding" in img(cleared, "p1")).toBe(false);
+    expect(updateNode(doc, "p1", patch({ marketingBinding: null }))).toBe(doc); // clearing what is not there is a no-op
+    expect("marketingBinding" in img(doc, "p1")).toBe(false); // an old document is not touched: it means None
+  });
+
+  it("only one image per page can be the Photo: the second is a no-op, and it is free again once the first is cleared", () => {
+    const { doc } = photoDoc();
+    const first = updateNode(doc, "p1", { marketingBinding: "field_photo" });
+    expect(updateNode(first, "p2", { marketingBinding: "field_photo", permission: "image" })).toBe(first);
+    expect(updateNode(first, "p1", { marketingBinding: "field_photo" })).toBe(first); // the holder itself may repeat it
+    const freed = updateNode(first, "p1", patch({ marketingBinding: null }));
+    expect(img(updateNode(freed, "p2", { marketingBinding: "field_photo" }), "p2").marketingBinding).toBe("field_photo");
+  });
+
+  it("is kept through other edits, a reorder and undo/redo", () => {
+    const { doc } = photoDoc();
+    let h = createHistory(updateNode(doc, "p1", { marketingBinding: "field_photo" }));
+    h = commit(h, updateNode(h.present, "p1", { x: 40, fit: "contain" }));
+    h = commit(h, moveNode(h.present, "p1", "top"));
+    expect(img(h.present, "p1")).toMatchObject({ marketingBinding: "field_photo", x: 40 });
+    expect(img(undo(undo(h)).present, "p1").marketingBinding).toBe("field_photo");
+    const bare = commit(createHistory(doc), updateNode(doc, "p1", { marketingBinding: "field_photo" }));
+    expect("marketingBinding" in img(undo(bare).present, "p1")).toBe(false); // setting it is one undo step
+  });
+
+  it("a Marketing override can never set, change or remove it, but a plain image swap and a change that keeps it still apply", () => {
+    const { doc, manifest } = photoDoc();
+    const bound = updateNode(doc, "p1", { marketingBinding: "field_photo" });
+    const p1 = img(bound, "p1");
+    for (const node of [{ ...p1, marketingBinding: undefined }, { ...p1, marketingBinding: null }] as ImageNode[]) {
+      const entry = [{ nodeId: "p1", node: { ...node, x: 99 } as CanvasNode }];
+      expect(applyOverrides(bound, manifest, entry)).toBe(bound);
+      expect(normalizeOverrides(bound, manifest, entry)).toEqual([]);
+    }
+    const adds = [{ nodeId: "p2", node: { ...img(bound, "p2"), marketingBinding: "field_photo", x: 99 } as CanvasNode }];
+    expect(applyOverrides(bound, manifest, adds)).toBe(bound);
+    expect(normalizeOverrides(bound, manifest, adds)).toEqual([]);
+    const keeps = [{ nodeId: "p1", node: { ...p1, x: 5 } as CanvasNode }];
+    expect(img(applyOverrides(bound, manifest, keeps), "p1")).toMatchObject({ x: 5, marketingBinding: "field_photo" });
+    expect(img(applyOverrides(bound, manifest, [{ nodeId: "p1", assetId: "a9" }]), "p1")).toMatchObject({ assetId: "a9", marketingBinding: "field_photo" });
+  });
+
+  it("a text layer's variable and limit are unchanged by all of this", () => {
+    const { doc } = photoDoc();
+    expect(text(updateNode(doc, "head", { marketingBinding: "field_headline", maxChars: 20 }))).toMatchObject({ marketingBinding: "field_headline", maxChars: 20 });
   });
 });

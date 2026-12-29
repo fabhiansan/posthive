@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIMITS } from "../../../canvas/src/limits";
 import { sameOverrides } from "../../../canvas/src/document";
-import { ASSET_ID, AssetLoadError, STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, assetContentUrl, canvasProblem, canvasReturnPath, createDesign, deleteDesign, deleteSlideAt, designDeck, getDesign, importAssetUrl, isCanvasDeck, listDesigns, loadAsset, loadImportAsset, moveSlideBy, previewFigImport, sameInstanceOverrides, saveDesign, slideIdsOf, startFigImport, storedArt, type FigUploadEvent, type InstanceOverrides } from "./canvas";
+import { ASSET_ID, AssetLoadError, STORAGE_UNSUPPORTED_MESSAGE, addSlideCopy, assetContentUrl, canvasProblem, canvasReturnPath, createDesign, deleteDesign, deleteSlideAt, designDeck, getDesign, importAssetUrl, isCanvasDeck, listDesigns, loadAsset, loadImportAsset, moveSlideBy, previewFigImport, sameInstanceOverrides, saveDesign, slideIdsOf, startFigImport, storedArt, supportingAssetToCanvasAsset, type FigUploadEvent, type InstanceOverrides } from "./canvas";
 
 const png = () => new Response(new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" }), { status: 200 });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -346,6 +346,21 @@ describe("design calls", () => {
     await createDesign("Spring sale");
     expect(last()[1].body).toBe('{"name":"Spring sale"}');
     expect(last()[1].headers).toMatchObject({ "Content-Type": "application/json" });
+  });
+
+  it("supportingAssetToCanvasAsset posts only the stored url, as JSON, to the encoded post's bridge route", async () => {
+    fetchMock.mockImplementation(async () => json({ id: "asset-1", width: 3, height: 2, url: "/canvas/assets/asset-1/content" }, 201));
+    const asset = await supportingAssetToCanvasAsset("p/1?x", "/uploads/a.jpg");
+    expect(asset).toEqual({ id: "asset-1", width: 3, height: 2, url: "/canvas/assets/asset-1/content" });
+    expect(last()[0]).toBe("http://localhost:3001/canvas/posts/p%2F1%3Fx/supporting-assets/canvas-asset");
+    expect(last()[1]).toMatchObject({ method: "POST", body: '{"url":"/uploads/a.jpg"}', credentials: "include" });
+    expect(last()[1].headers).toMatchObject({ "Content-Type": "application/json" });
+  });
+
+  it("supportingAssetToCanvasAsset throws the server's refusal with its status", async () => {
+    fetchMock.mockImplementation(async () => json({ error: "That photo is no longer available. Upload it again.", code: "SUPPORTING_ASSET_UNAVAILABLE" }, 404));
+    const err = await supportingAssetToCanvasAsset("p1", "/uploads/a.png").catch((e: unknown) => e);
+    expect(err).toMatchObject({ message: "That photo is no longer available. Upload it again.", status: 404 });
   });
 
   it("get, save and delete address the design by an encoded id", async () => {

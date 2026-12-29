@@ -133,6 +133,10 @@ export interface GroupNode extends NodeBase {
 export const MARKETING_BINDINGS = ["field_headline", "field_body", "field_desc"] as const;
 export type MarketingBinding = (typeof MARKETING_BINDINGS)[number];
 
+/** The one binding an image layer may carry (Generate Design): the photo AI may replace. Designer's too; at most one per page. */
+export const PHOTO_BINDINGS = ["field_photo"] as const;
+export type PhotoBinding = (typeof PHOTO_BINDINGS)[number];
+
 export interface TextNode extends NodeBase {
   type: "text";
   text: string;
@@ -151,9 +155,18 @@ export interface TextNode extends NodeBase {
 export interface ImageNode extends NodeBase {
   type: "image";
   assetId: string;
+  /** `field_photo` = the layer AI may fill with one of the post's photos. Unset = none (every older image). Metadata only: never changes how the layer is drawn. */
+  marketingBinding?: PhotoBinding | null;
   // "contain" shows the whole image inside the layer's box (containCrop); "cover" fills the box and crops (coverCrop). The designer picks it
   // in the Inspector ("Fit"); Marketing cannot change it, so a replacement image keeps the fit the designer chose.
   fit: "cover" | "contain";
+  /** Smart Crop: where the subject is in the image, 0..1 each way. A "cover" crop centres on it (kept inside the image); unset = centred. "contain" ignores it. */
+  focalPoint?: FocalPoint | null;
+}
+
+export interface FocalPoint {
+  x: number;
+  y: number;
 }
 
 /** A vector shape. `path` is SVG path data in a 0..1000 box, drawn stretched to width x height. */
@@ -184,7 +197,8 @@ export interface CanvasDocument {
 type Editable<T> = Omit<T, "id" | "type">;
 // Omit first, then intersect: TextNode & ImageNode alone have clashing `type` literals and collapse to never.
 /** Any field a node may carry; used to change one or several of them at once. */
-export type NodePatch = Partial<Editable<TextNode> & Editable<ImageNode> & Editable<PathNode>>;
+// Text and image bindings are different unions: intersected they would collapse to null, so the key is widened here (limitPatch keeps each type to its own).
+export type NodePatch = Partial<Omit<Editable<TextNode>, "marketingBinding"> & Omit<Editable<ImageNode>, "marketingBinding"> & Editable<PathNode>> & { marketingBinding?: MarketingBinding | PhotoBinding | null };
 
 export const round2 = (n: number): number => Math.round(n * 100) / 100;
 export const clamp = (n: number, min: number, max: number): number => Math.min(max, Math.max(min, n));
@@ -316,7 +330,9 @@ const samePaints = (a: CanvasNode, b: CanvasNode): boolean => a.blendMode === b.
 
 /** The binding and the character limit are the design team's too (null and absent are the same). Callers have checked both are the same type. */
 const sameMeta = (a: CanvasNode, b: CanvasNode): boolean =>
-  a.type !== "text" || b.type !== "text" || ((a.marketingBinding ?? null) === (b.marketingBinding ?? null) && (a.maxChars ?? null) === (b.maxChars ?? null));
+  a.type === "text" && b.type === "text"
+    ? (a.marketingBinding ?? null) === (b.marketingBinding ?? null) && (a.maxChars ?? null) === (b.maxChars ?? null)
+    : a.type !== "image" || b.type !== "image" || (a.marketingBinding ?? null) === (b.marketingBinding ?? null);
 
 const sameEntry = (a: OverrideEntry, b: OverrideEntry): boolean =>
   a.nodeId === b.nodeId &&
@@ -542,6 +558,12 @@ const point: Rule = (v) => {
   const y = range(LIMITS.gradientPoint)(v.y);
   return x === SKIP || y === SKIP ? SKIP : { x, y };
 };
+const focal: Rule = (v) => {
+  if (!isRecord(v)) return SKIP;
+  const x = range(LIMITS.focal)(v.x);
+  const y = range(LIMITS.focal)(v.y);
+  return x === SKIP || y === SKIP ? SKIP : { x, y };
+};
 // Stops are sorted by position (stable), never resampled; a missing stop opacity is 1.
 const stops: Rule = (v) => {
   if (!Array.isArray(v) || v.length < LIMITS.gradientStops.min || v.length > LIMITS.gradientStops.max) return SKIP;
@@ -641,7 +663,7 @@ const TEXT_ONLY = new Map<string, Rule>(
     letterSpacing: range(LIMITS.text.letterSpacing),
   }),
 );
-const IMAGE_ONLY = new Map<string, Rule>(Object.entries({ assetId: identifier, fit: oneOf(LIMITS.fits) }));
+const IMAGE_ONLY = new Map<string, Rule>(Object.entries({ assetId: identifier, fit: oneOf(LIMITS.fits), marketingBinding: clearable(oneOf(PHOTO_BINDINGS)), focalPoint: clearable(focal) }));
 const pathData: Rule = (v) => (typeof v === "string" && v.length <= LIMITS.path.length && PATH_DATA.test(v) ? v : SKIP);
 const PATH_ONLY = new Map<string, Rule>(Object.entries({ path: pathData, fillRule: optional(oneOf(LIMITS.path.rules)) }));
 
@@ -712,6 +734,8 @@ export function updateNode(doc: CanvasDocument, id: string, patch: NodePatch): C
   const current = nodeById(doc, id);
   if (!current) return doc;
   const clean = limitPatch(current, patch, textRoom(doc, id));
+  // At most one Photo per page: a second one is refused whole (nothing in the patch applies).
+  if (clean.marketingBinding === "field_photo" && doc.nodes.some((n) => n.id !== id && n.type === "image" && n.marketingBinding === "field_photo")) return doc;
   const stored = current as unknown as Record<string, unknown>;
   const keys = Object.keys(clean) as Array<keyof NodePatch>;
   // Deep, so a paint list sent back unchanged is no edit (and no undo step).
@@ -783,12 +807,17 @@ export function foldScale(node: CanvasNode, scaleX: number, scaleY: number): Nod
   return { width, height: clamp(round2(node.height * sy), LIMITS.size.min, LIMITS.size.max) };
 }
 
-/** The part of an image to draw so it fills a box of the given size without distortion, centered. */
-export function coverCrop(imageWidth: number, imageHeight: number, boxWidth: number, boxHeight: number) {
+/**
+ * The part of an image to draw so it fills a box of the given size without distortion. Centered, or centred on the focal point
+ * (0..1 each way, clamped; a non-finite one counts as centered) and kept inside the image: the box never changes, only what shows.
+ */
+export function coverCrop(imageWidth: number, imageHeight: number, boxWidth: number, boxHeight: number, focalPoint?: FocalPoint | null) {
   const scale = Math.max(boxWidth / imageWidth, boxHeight / imageHeight);
   const width = boxWidth / scale;
   const height = boxHeight / scale;
-  return { x: (imageWidth - width) / 2, y: (imageHeight - height) / 2, width, height };
+  const at = (v: number | undefined) => (typeof v === "number" && Number.isFinite(v) ? clamp(v, LIMITS.focal.min, LIMITS.focal.max) : 0.5);
+  const place = (size: number, crop: number, f: number) => (f === 0.5 ? (size - crop) / 2 : clamp(f * size - crop / 2, 0, Math.max(0, size - crop)));
+  return { x: place(imageWidth, width, at(focalPoint?.x)), y: place(imageHeight, height, at(focalPoint?.y)), width, height };
 }
 
 /**
@@ -806,7 +835,7 @@ export function containCrop(imageWidth: number, imageHeight: number, boxWidth: n
 
 /** What an image layer draws: its crop, box and (since Konva supports it) its rounded corners. */
 export function imageShapeProps<T extends { naturalWidth: number; naturalHeight: number }>(
-  node: { width: number; height: number; cornerRadius?: number; fit: "cover" | "contain" },
+  node: { width: number; height: number; cornerRadius?: number; fit: "cover" | "contain"; focalPoint?: FocalPoint | null },
   image: T,
 ) {
   return {
@@ -814,6 +843,6 @@ export function imageShapeProps<T extends { naturalWidth: number; naturalHeight:
     width: node.width,
     height: node.height,
     cornerRadius: node.cornerRadius ?? 0,
-    crop: (node.fit === "contain" ? containCrop : coverCrop)(image.naturalWidth, image.naturalHeight, node.width, node.height),
+    crop: node.fit === "contain" ? containCrop(image.naturalWidth, image.naturalHeight, node.width, node.height) : coverCrop(image.naturalWidth, image.naturalHeight, node.width, node.height, node.focalPoint),
   };
 }

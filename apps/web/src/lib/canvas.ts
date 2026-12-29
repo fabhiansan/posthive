@@ -218,6 +218,10 @@ export async function uploadCanvasAsset(file: File): Promise<CanvasAsset> {
   return apiFetch<CanvasAsset>("/canvas/assets", { method: "POST", body });
 }
 
+/** Makes one of the post's PNG/JPG supporting assets a Canvas asset (private PNG copy; the original file is untouched). `url` is the stored address from the post. */
+export const supportingAssetToCanvasAsset = (postId: string, url: string) =>
+  apiFetch<CanvasAsset>(`/canvas/posts/${encodeURIComponent(postId)}/supporting-assets/canvas-asset`, { method: "POST", body: JSON.stringify({ url }) });
+
 /**
  * The address of one prepared image of a Figma import session: `<API base>/canvas/imports/<id>/assets/<hash>`. Both parts
  * must match ASSET_ID (an import id is a UUID, a hash is hex; neither can alter the path, query or host), and the base goes
@@ -798,6 +802,8 @@ export interface InstanceDetail {
   manifest: { schemaVersion: 1; fields: Array<{ nodeId: string; kind: "text" | "image" }> };
   /** A cloned carousel's base slides, in order; each has the manifest frozen with the same revision. */
   slides?: Array<{ id: string; document: CanvasDocument; manifest: { schemaVersion: 1; fields: Array<{ nodeId: string; kind: "text" | "image" }> } }>;
+  /** Where each Canvas image came from, when it is one of the post's Supporting Assets (asset id -> stored URL). */
+  assetSources?: Record<string, string>;
 }
 
 const instancePath = (id: string) => `/canvas/instances/${encodeURIComponent(id)}`;

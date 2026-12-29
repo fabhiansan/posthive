@@ -3,7 +3,7 @@
 // and the real engine; only the callbacks are spies.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { LIMITS, addNode, createDocument, createText } from "posthive-canvas";
+import { LIMITS, addNode, createDocument, createImage, createText } from "posthive-canvas";
 import { Inspector } from "./Inspector";
 
 const base = createDocument();
@@ -125,3 +125,53 @@ describe("Inspector Generate Design metadata (the design team's)", () => {
     expect(screen.queryByLabelText("Max characters")).toBeNull();
   });
 });
+  describe("an image layer's Photo variable", () => {
+    const image = { ...createImage(base, { id: "a1", width: 10, height: 10 }), id: "i1", name: "Pic" };
+    const other = { ...createImage(base, { id: "a2", width: 10, height: 10 }), id: "i2", name: "Other" };
+    const props = (selected: typeof image, over: Record<string, unknown> = {}) => {
+      const onPatch = vi.fn();
+      const d = addNode(addNode(base, image), other);
+      const all = { doc: d, selected, onPatch, onSeal: vi.fn(), focusTextSignal: 0, fonts: ["Inter"], limits: LIMITS, textRoom: 5000, ...over };
+      return { onPatch, all };
+    };
+    const options = () => Array.from((screen.getByLabelText("Marketing variable") as HTMLSelectElement).options).map((o) => ({ label: o.text, disabled: o.disabled }));
+
+    it("offers None and Photo; choosing Photo sets Image access in the SAME patch, as one undo step", () => {
+      const { onPatch, all } = props(image);
+      render(<Inspector {...all} />);
+      expect(screen.getByText("Generate Design")).toBeTruthy();
+      expect(options()).toEqual([{ label: "None", disabled: false }, { label: "Photo", disabled: false }]);
+      expect((screen.getByLabelText("Marketing variable") as HTMLSelectElement).value).toBe("");
+      fireEvent.change(screen.getByLabelText("Marketing variable"), { target: { value: "field_photo" } });
+      expect(onPatch).toHaveBeenCalledTimes(1);
+      expect(onPatch).toHaveBeenCalledWith({ marketingBinding: "field_photo", permission: "image" }, "i1:marketingBinding");
+    });
+
+    it("None clears only the binding; the access is not touched", () => {
+      const { onPatch, all } = props({ ...image, marketingBinding: "field_photo", permission: "image" } as typeof image);
+      render(<Inspector {...all} />);
+      expect((screen.getByLabelText("Marketing variable") as HTMLSelectElement).value).toBe("field_photo");
+      fireEvent.change(screen.getByLabelText("Marketing variable"), { target: { value: "" } });
+      expect(onPatch).toHaveBeenCalledWith({ marketingBinding: undefined }, "i1:marketingBinding");
+    });
+
+    it("the Photo option is disabled on a second image of the page, with the reason; the holder keeps it enabled", () => {
+      const holder = { ...image, marketingBinding: "field_photo", permission: "image" } as typeof image;
+      const d = addNode(addNode(base, holder), other);
+      render(<Inspector {...{ doc: d, selected: other, onPatch: vi.fn(), onSeal: vi.fn(), focusTextSignal: 0, fonts: ["Inter"], limits: LIMITS, textRoom: 5000 }} />);
+      expect(options()).toEqual([{ label: "None", disabled: false }, { label: "Photo", disabled: true }]);
+      expect(screen.getByText(/already the Photo/)).toBeTruthy();
+      cleanup();
+      render(<Inspector {...{ doc: d, selected: holder, onPatch: vi.fn(), onSeal: vi.fn(), focusTextSignal: 0, fonts: ["Inter"], limits: LIMITS, textRoom: 5000 }} />);
+      expect(options()).toEqual([{ label: "None", disabled: false }, { label: "Photo", disabled: false }]);
+    });
+
+    it("is not offered to Marketing (showPermission off), and a text layer still shows its own three variables", () => {
+      const { all } = props(image, { showPermission: false });
+      render(<Inspector {...all} />);
+      expect(screen.queryByLabelText("Marketing variable")).toBeNull();
+      cleanup();
+      setup();
+      expect(options().map((o) => o.label)).not.toContain("Photo");
+    });
+  });
