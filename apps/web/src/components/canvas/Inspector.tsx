@@ -131,7 +131,8 @@ export function Inspector({
   useEffect(() => {
     if (handledSignal.current === focusTextSignal) return;
     handledSignal.current = focusTextSignal;
-    if (focusTextSignal > 0 && textBox.current) {
+    // An open sheet hides the page behind it (aria-hidden): that copy of the panel must not take the focus from the sheet's.
+    if (focusTextSignal > 0 && textBox.current && !textBox.current.closest('[aria-hidden="true"]')) {
       textBox.current.focus();
       textBox.current.select();
       reportSelection(textBox.current); // select() is a full selection too

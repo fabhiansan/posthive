@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copyReadiness, pagesOf, type DesignShape, type MapNode, type MapPage } from "./copyMapping";
+import { copyReadiness, emptyMappedFields, pagesOf, type DesignShape, type MapNode, type MapPage } from "./copyMapping";
 import type { PostCopywriting } from "./copywriting";
 
 const text = (id: string, binding: string | null, over: Partial<MapNode> = {}): MapNode => ({ id, type: "text", name: id, permission: "text", marketingBinding: binding, maxChars: null, ...over });
@@ -84,5 +84,47 @@ describe("pagesOf", () => {
     const one = pagesOf(p, 3);
     expect(one.canonicalIds).toBeNull();
     expect(one.pages).toHaveLength(3);
+  });
+});
+
+describe("emptyMappedFields: the bound text fields still empty on the design", () => {
+  const two = (): DesignShape => design({ format: "carousel", slides: 2, pages: [full(), full()], canonicalIds: ["a", "b"], baseSlideIds: ["a", "b"] });
+  const ready = (d: DesignShape, c: PostCopywriting, format: "single" | "carousel" = "carousel") => copyReadiness({ postFormat: format, copywriting: c, design: d });
+
+  it("lists the empty layers slide by slide, Headline then Body then Description, from every slide of a carousel", () => {
+    const r = ready(two(), copy({}, {}));
+    const shown = new Map<string, string>([["1:h", "Set"], ["1:b", ""], ["1:d", "Set"], ["2:h", ""], ["2:b", "Set"], ["2:d", ""]]);
+    expect(emptyMappedFields(r, (s, id) => shown.get(`${s}:${id}`))).toEqual([
+      { slide: 1, nodeId: "b", field: "body" },
+      { slide: 2, nodeId: "h", field: "headline" },
+      { slide: 2, nodeId: "d", field: "description" },
+    ]);
+  });
+
+  it("a layer with only spaces or line breaks is empty; any other text is not", () => {
+    const r = ready(design(), copy({}), "single");
+    const shown: Record<string, string> = { h: " \n\t ", b: "0", d: "x" };
+    expect(emptyMappedFields(r, (_s, id) => shown[id]).map((e) => e.nodeId)).toEqual(["h"]);
+  });
+
+  it("skips a layer that is not on the slide (undefined), an unbound layer, a photo and an unreadable design", () => {
+    const withUnbound = design({ pages: [page([text("h", "field_headline"), text("free", null), { id: "img", type: "image", permission: "image", marketingBinding: "field_photo" }])] });
+    const r = ready(withUnbound, copy({}), "single");
+    const all = emptyMappedFields(r, () => "");
+    expect(all.map((e) => e.nodeId)).toEqual(["h"]); // free (unbound text) and img (photo) are never listed
+    expect(emptyMappedFields(r, () => undefined)).toEqual([]);
+    expect(emptyMappedFields(null, () => "")).toEqual([]);
+    expect(emptyMappedFields(undefined, () => "")).toEqual([]);
+  });
+
+  it("lists a layer bound to two fields' slot once (slide:node is the key), reporting the first field", () => {
+    const r = ready(design(), copy({}), "single");
+    const dup = { ...r, slides: [{ ...r.slides[0], fields: r.slides[0].fields.map((f) => ({ ...f, layers: [{ nodeId: "same", name: "same", maxChars: null }] })) }] };
+    expect(emptyMappedFields(dup, () => "")).toEqual([{ slide: 1, nodeId: "same", field: "headline" }]);
+  });
+
+  it("one empty layer reads as one field (the banner says '1 field is empty')", () => {
+    const r = ready(design(), copy({}), "single");
+    expect(emptyMappedFields(r, (_s, id) => (id === "b" ? "" : "x"))).toHaveLength(1);
   });
 });

@@ -1,5 +1,8 @@
-﻿import { describe, expect, it } from "vitest";
-import { buildCopyApply, copyEntry, generateProblem, isStaleError, responseProblem, type GenerateDesignResponse } from "./generateDesign";
+﻿import { describe, expect, it, vi } from "vitest";
+import { apiFetch } from "@/lib/api";
+import { buildCopyApply, copyEntry, generateProblem, getAiUsage, isAbortError, isAiUsage, isStaleError, quotaUsage, requestGenerateDesign, responseProblem, type GenerateDesignResponse } from "./generateDesign";
+
+vi.mock("@/lib/api", () => ({ apiFetch: vi.fn() }));
 
 const layer = (nodeId: string) => ({ nodeId, name: nodeId, maxChars: null });
 const field = (value: string, layers: string[]) => ({ value, original: value, originalLength: value.length, length: value.length, limit: null, action: value ? ("kept" as const) : ("empty" as const), layers: layers.map(layer) });
@@ -57,6 +60,46 @@ describe("buildCopyApply", () => {
     expect(buildCopyApply(response(), 0, (s, id) => (id === "h2" ? undefined : textOf(s, id)))).toBeNull();
     expect(buildCopyApply(response(), 5, textOf)).toBeNull();
   });
+
+  describe("photos (Step 7)", () => {
+    const photo = (over: Record<string, unknown> = {}) => ({ slide: 1, nodeId: "bg", supportingUrl: "/u/a.jpg", assetId: "new", name: "a.jpg", focalPoint: { x: 0.2, y: 0.4 }, fit: "cover", ...over });
+    const withPhoto = (p: unknown, version: string | null = "f".repeat(64)) => {
+      const r = response();
+      r.variants[0].slides[0] = { ...r.variants[0].slides[0], photo: p } as never;
+      (r as { supportingAssetsVersion?: string }).supportingAssetsVersion = version ?? undefined;
+      return r;
+    };
+    const imageOf = (_s: number, id: string) => (id === "bg" ? "old" : undefined);
+
+    it("sends the photo with the asset the layer shows now and the photos' version; a text-only candidate carries neither", () => {
+      const a = buildCopyApply(withPhoto(photo()), 0, textOf, imageOf)!;
+      expect(a.photos).toEqual([{ slide: 1, nodeId: "bg", fromAssetId: "old", toAssetId: "new", focalPoint: { x: 0.2, y: 0.4 }, fit: "cover" }]);
+      expect(a.supportingAssetsVersion).toBe("f".repeat(64));
+      const text = buildCopyApply(withPhoto(null), 0, textOf, imageOf)!;
+      expect(text).not.toHaveProperty("photos");
+      expect(text).not.toHaveProperty("supportingAssetsVersion");
+    });
+
+    it("no reliable focal point means contain with a null focal point (never invented)", () => {
+      expect(buildCopyApply(withPhoto(photo({ focalPoint: null })), 0, textOf, imageOf)!.photos).toEqual([expect.objectContaining({ fit: "contain", focalPoint: null })]);
+      expect(buildCopyApply(withPhoto(photo({ fit: "contain" })), 0, textOf, imageOf)!.photos).toEqual([expect.objectContaining({ fit: "contain", focalPoint: null })]);
+    });
+
+    it("is null when the layer's current asset or the photos' version is unknown", () => {
+      expect(buildCopyApply(withPhoto(photo()), 0, textOf)).toBeNull();
+      expect(buildCopyApply(withPhoto(photo({ nodeId: "gone" })), 0, textOf, imageOf)).toBeNull();
+      expect(buildCopyApply(withPhoto(photo(), null), 0, textOf, imageOf)).toBeNull();
+    });
+
+    it("a refused photo Keep is stale wherever the code is (HTTP 422 body or problems), with its own words", () => {
+      const body = Object.assign(new Error("x"), { status: 422, data: { code: "SUPPORTING_ASSETS_CHANGED" } });
+      const listed = Object.assign(new Error("x"), { status: 422, data: { problems: [{ code: "SUPPORTING_ASSETS_CHANGED" }] } });
+      for (const e of [body, listed, Object.assign(new Error("x"), { status: 422, data: { code: "TARGET_STALE" } })]) expect(isStaleError(e)).toBe(true);
+      expect(generateProblem(body, "fallback")).toContain("photos");
+      expect(generateProblem(listed, "fallback")).toContain("photos");
+      expect(isStaleError(Object.assign(new Error("x"), { status: 422, data: { code: "OTHER" } }))).toBe(false);
+    });
+  });
 });
 
 describe("responseProblem", () => {
@@ -92,6 +135,72 @@ describe("responseProblem", () => {
   });
 });
 
+describe("photo-aware answers (Step 6)", () => {
+  const photo = (over: Record<string, unknown> = {}) => ({ slide: 1, nodeId: "p1", supportingUrl: "/uploads/a.jpg", assetId: "asset-1", name: "a.jpg", focalPoint: { x: 0.5, y: 0.4 }, fit: "cover", ...over });
+  const withPhoto = (p: unknown, slide = 0) => {
+    const r = response();
+    r.variants[0].slides[slide] = { ...r.variants[0].slides[slide], photo: p as never };
+    return r;
+  };
+
+  it("accepts a photo result, a null one (no bound photo layer), an absent one (older server) and the supporting assets version", () => {
+    expect(responseProblem(withPhoto(photo()))).toBeNull();
+    expect(responseProblem(withPhoto(photo({ focalPoint: null, fit: "contain" })))).toBeNull();
+    expect(responseProblem(withPhoto(photo({ focalPoint: { x: 0, y: 1 } })))).toBeNull();
+    expect(responseProblem(withPhoto(null))).toBeNull();
+    expect(responseProblem(response())).toBeNull();
+    expect(responseProblem({ ...response(), supportingAssetsVersion: "a".repeat(64) })).toBeNull();
+    expect(responseProblem(withPhoto(photo({ slide: 2 }), 1))).toBeNull();
+  });
+
+  it("refuses a malformed photo or version: missing ids, a photo for another slide, a focal point outside 0..1, an unknown fit", () => {
+    const bad = [
+      photo({ nodeId: "" }),
+      photo({ supportingUrl: undefined }),
+      photo({ assetId: 3 }),
+      photo({ name: "" }),
+      photo({ slide: 2 }), // on slide 1
+      photo({ fit: "stretch" }),
+      photo({ fit: undefined }),
+      photo({ focalPoint: { x: 1.2, y: 0.5 } }),
+      photo({ focalPoint: { x: 0.5, y: -0.1 } }),
+      photo({ focalPoint: { x: NaN, y: 0.5 } }),
+      photo({ focalPoint: { x: "0.5", y: 0.5 } }),
+      photo({ focalPoint: undefined }),
+      "photo",
+    ];
+    for (const p of bad) expect(responseProblem(withPhoto(p)), JSON.stringify(p)).toContain("not what the page expected");
+    expect(responseProblem({ ...response(), supportingAssetsVersion: 4 as never })).not.toBeNull();
+  });
+
+  it("words for the photo refusals; the quota still wins over the plain 429", () => {
+    const err = (status: number, code: string, message = "x") => Object.assign(new Error(message), { status, data: { code } });
+    expect(generateProblem(err(503, "AI_VISION_UNSUPPORTED"), "f")).toBe("The configured AI model cannot read images. Configure a vision-capable model to select photos.");
+    expect(generateProblem(err(422, "NO_ELIGIBLE_PHOTOS"), "f")).toContain("no usable photo");
+    expect(generateProblem(err(501, "CANVAS_STORAGE_UNSUPPORTED"), "f")).toContain("file storage");
+    expect(generateProblem(err(499, "REQUEST_CANCELLED"), "f")).toBe("The request was cancelled.");
+    expect(generateProblem(err(429, "AI_QUOTA_EXCEEDED"), "f")).toContain("used all its AI requests");
+    for (const code of ["AI_VISION_UNSUPPORTED", "NO_ELIGIBLE_PHOTOS", "CANVAS_STORAGE_UNSUPPORTED"]) expect(isStaleError(err(422, code))).toBe(false);
+  });
+});
+
+describe("requestGenerateDesign", () => {
+  const body = { instanceId: "i1", postId: "p1", instanceVersion: 3, copyMode: "as_written" as const, variants: 2 };
+  it("posts the body and passes the AbortSignal through apiFetch; without one the call is the old one", async () => {
+    vi.mocked(apiFetch).mockResolvedValue({});
+    const controller = new AbortController();
+    await requestGenerateDesign(body, controller.signal);
+    expect(apiFetch).toHaveBeenLastCalledWith("/ai/generate-design", { method: "POST", body: JSON.stringify(body), signal: controller.signal });
+    await requestGenerateDesign(body);
+    expect(apiFetch).toHaveBeenLastCalledWith("/ai/generate-design", { method: "POST", body: JSON.stringify(body) });
+  });
+
+  it("isAbortError tells a cancelled wait from a failure", () => {
+    expect(isAbortError(Object.assign(new Error("a"), { name: "AbortError" }))).toBe(true);
+    expect(isAbortError(new Error("a"))).toBe(false);
+  });
+});
+
 describe("copyEntry builds the override like the server does", () => {
   it("a plain text entry, or the whole layer the person already replaced with only its text changed", () => {
     expect(copyEntry(undefined, "n", "x")).toEqual({ nodeId: "n", text: "x" });
@@ -110,5 +219,46 @@ describe("generateProblem", () => {
     expect(generateProblem(err(502, { code: "AI_INVALID_RESPONSE" }, "The AI did not keep Slide 1 Headline within 20 characters."), "f")).toContain("Slide 1 Headline");
     expect(generateProblem(err(429, {}), "f")).toContain("too fast");
     expect(generateProblem(new Error("400 error"), "fallback")).toBe("fallback");
+  });
+
+  it("a 429 with AI_QUOTA_EXCEEDED is the monthly limit (not the too-fast wait); a plain 429 is unchanged", () => {
+    const quota = generateProblem(err(429, { code: "AI_QUOTA_EXCEEDED", error: "x", usage: { used: 200, limit: 200 } }), "f");
+    expect(quota).toContain("used all its AI requests for this month");
+    expect(quota).toContain("fill the fields manually");
+    expect(quota).not.toContain("too fast");
+    expect(generateProblem(err(429, { code: "SOMETHING_ELSE" }), "f")).toContain("too fast");
+  });
+});
+
+describe("AI usage", () => {
+  const u = { used: 46, limit: 200, period: "2026-12", periodStart: "2026-12-01T00:00:00.000Z", periodEnd: "2027-01-01T00:00:00.000Z" };
+  const err = (status: number, data: unknown) => Object.assign(new Error("x"), { status, data });
+
+  it("getAiUsage reads GET /ai/usage and answers the usage; an answer without real numbers throws instead of showing a guess", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce({ usage: u });
+    await expect(getAiUsage()).resolves.toEqual(u);
+    expect(apiFetch).toHaveBeenLastCalledWith("/ai/usage");
+    for (const bad of [{}, { usage: null }, { usage: { used: "4", limit: 2 } }, { usage: { used: -1, limit: 2 } }, { usage: { used: 1 } }]) {
+      vi.mocked(apiFetch).mockResolvedValueOnce(bad);
+      await expect(getAiUsage()).rejects.toThrow();
+    }
+  });
+
+  it("isAiUsage wants finite, non-negative used and limit", () => {
+    expect(isAiUsage(u)).toBe(true);
+    expect(isAiUsage({ used: 0, limit: 0 })).toBe(true);
+    expect(isAiUsage({ used: NaN, limit: 1 })).toBe(false);
+    expect(isAiUsage(null)).toBe(false);
+  });
+
+  it("quotaUsage takes the usage from a quota refusal only", () => {
+    expect(quotaUsage(err(429, { code: "AI_QUOTA_EXCEEDED", usage: u }))).toEqual(u);
+    expect(quotaUsage(err(429, { code: "AI_QUOTA_EXCEEDED" }))).toBeNull();
+    expect(quotaUsage(err(429, { usage: u }))).toBeNull();
+    expect(quotaUsage(new Error("x"))).toBeNull();
+  });
+
+  it("a Generate answer carrying usage is still a valid answer", () => {
+    expect(responseProblem({ ...response(), usage: u })).toBeNull();
   });
 });

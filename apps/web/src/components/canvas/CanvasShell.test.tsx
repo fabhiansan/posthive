@@ -164,6 +164,34 @@ describe("the Comments tab", () => {
     }
   });
 
+  it("reports a signaled open to onRightSheetReady once the narrow sheet's content is mounted (also when already open), never on desktop", () => {
+    const mq = (matches: boolean) => ({ matches, media: "(max-width: 1023px)", onchange: null, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false }) as MediaQueryList;
+    const media = vi.spyOn(window, "matchMedia").mockReturnValue(mq(false));
+    const ready = vi.fn(() => expect(screen.getByRole("dialog")).toBeTruthy()); // the content is there when it is called
+    const props = { title: "Spring sale", toolbar: <span>tools</span>, actions: <span>actions</span>, layers: <span>layers</span>, properties: <span>properties</span>, onRightSheetReady: ready, children: <div>stage</div> };
+    try {
+      const { rerender } = render(<CanvasShell {...props} openRightPanelSignal={1} />);
+      expect(ready).not.toHaveBeenCalled(); // desktop
+      media.mockReturnValue(mq(true));
+      rerender(<CanvasShell {...props} openRightPanelSignal={2} />); // closed -> open
+      expect(ready.mock.calls).toEqual([[2]]);
+      rerender(<CanvasShell {...props} openRightPanelSignal={2} />);
+      expect(ready).toHaveBeenCalledTimes(1); // no new signal, no new report
+      rerender(<CanvasShell {...props} openRightPanelSignal={3} />); // already open
+      expect(ready.mock.calls).toEqual([[2], [3]]);
+    } finally {
+      media.mockRestore();
+    }
+  });
+
+  it("does not report when the person opens the sheet with its button", async () => {
+    const ready = vi.fn();
+    shell({ onRightSheetReady: ready });
+    await userEvent.click(screen.getByRole("button", { name: "Properties, assistant and AI Generate" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(ready).not.toHaveBeenCalled();
+  });
+
   it("only the tab row scrolls sideways: the sidebar clips, and the Comments panel scrolls vertically", () => {
     const { container } = shell({ comments: <p>admin feedback</p> });
     const row = screen.getByTestId("right-panel-tabs");

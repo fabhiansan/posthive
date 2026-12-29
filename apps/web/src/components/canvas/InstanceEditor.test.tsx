@@ -29,6 +29,7 @@ vi.mock("@/components/Toast", () => ({ useToast: () => h.toast }));
 vi.mock("@/lib/canvas", async (orig) => ({ ...(await orig<typeof import("@/lib/canvas")>()), editorFonts: () => ({}), ensureFonts: async () => {} }));
 vi.mock("@/lib/jobActions", async (orig) => ({ ...(await orig<typeof import("@/lib/jobActions")>()), fetchJob: h.fetchJob }));
 vi.mock("@/lib/aiGenerate", async (orig) => ({ ...(await orig<typeof import("@/lib/aiGenerate")>()), generateText: h.generate, generateImage: h.genImage }));
+vi.mock("@/lib/generateDesign", async (orig) => ({ ...(await orig<typeof import("@/lib/generateDesign")>()), getAiUsage: async () => { throw new Error("no usage in these tests"); } }));
 vi.mock("@/lib/review", async (orig) => ({ ...(await orig<typeof import("@/lib/review")>()), fetchSubmissionReview: h.review }));
 vi.mock("@/lib/submissions", () => ({ packSubmission: vi.fn(), reviewPlatforms: () => [], submissionRender: () => "png", submitContent: h.submit }));
 vi.mock("@/lib/designExport", () => ({

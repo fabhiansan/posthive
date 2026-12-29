@@ -19,6 +19,8 @@ const h = vi.hoisted(() => ({
   upload: vi.fn(),
   load: vi.fn(),
   ai: null as null | Bridge,
+  copyState: {} as Record<string, unknown>,
+  shell: null as null | { panel?: string; propertiesSignal?: number; openRightPanelSignal?: number },
   copyHost: null as null | {
     activeSlide: number;
     design: { format: string; slides: number; pages: unknown[]; canonicalIds: string[] | null };
@@ -51,9 +53,10 @@ vi.mock("./useAutosave", () => ({
   },
 }));
 vi.mock("./CanvasShell", () => ({
-  CanvasShell: ({ children, toolbar, actions, layers, aiGenerate }: { children: React.ReactNode; toolbar?: React.ReactNode; actions?: React.ReactNode; layers?: React.ReactNode; aiGenerate?: Bridge }) => (
+  CanvasShell: ({ children, toolbar, actions, layers, aiGenerate, panel, propertiesSignal, openRightPanelSignal }: { children: React.ReactNode; toolbar?: React.ReactNode; actions?: React.ReactNode; layers?: React.ReactNode; aiGenerate?: Bridge; panel?: string; propertiesSignal?: number; openRightPanelSignal?: number }) => (
     <>
       {void (h.ai = aiGenerate ?? null)}
+      {void (h.shell = { panel, propertiesSignal, openRightPanelSignal })}
       {toolbar}
       {actions}
       {layers}
@@ -64,7 +67,7 @@ vi.mock("./CanvasShell", () => ({
 vi.mock("./AiChatPanel", () => ({ AiChatPanel: () => null }));
 // Generate Design's page logic has its own tests; here only the host the editor gives it is exercised.
 vi.mock("./GenerateDesignPanel", () => ({ GenerateDesignPanel: () => null }));
-vi.mock("./useGenerateDesign", () => ({ useGenerateDesign: (host: unknown) => ((h.copyHost = host as typeof h.copyHost), {}) }));
+vi.mock("./useGenerateDesign", () => ({ useGenerateDesign: (host: unknown) => ((h.copyHost = host as typeof h.copyHost), h.copyState) }));
 vi.mock("./CanvasEditor", () => ({ download: vi.fn(), isTyping: () => false, slugOf: (s: string) => s }));
 vi.mock("./SlideRasterizer", () => ({ SlideRasterizer: () => null }));
 vi.mock("./SlideNavigator", () => ({ SlideNavigator: () => null }));
@@ -93,9 +96,17 @@ import type { CanvasEngine } from "./useCanvasBootstrap";
 let real!: typeof import("posthive-canvas");
 let engine!: CanvasEngine;
 
-function FakeStage(props: { mode?: string; selectedId: string | null; onChange(id: string, p: Record<string, unknown>): void }) {
+function FakeStage(props: { mode?: string; doc?: CanvasDocument; selectedId: string | null; onChange(id: string, p: Record<string, unknown>): void }) {
+  const text = props.doc?.nodes.find((n) => n.id === "t1");
+  const photo = props.doc?.nodes.find((n) => n.id === "bg");
   return (
-    <div data-testid="stage" data-mode={props.mode} data-selected={props.selectedId ?? ""}>
+    <div
+      data-testid="stage"
+      data-mode={props.mode}
+      data-selected={props.selectedId ?? ""}
+      data-title={text?.type === "text" ? text.text : ""}
+      data-photo={photo?.type === "image" ? `${photo.assetId}|${photo.fit}|${photo.focalPoint ? `${photo.focalPoint.x},${photo.focalPoint.y}` : "none"}` : ""}
+    >
       <button onClick={() => props.onChange("t1", { x: 33 })}>drag-t1</button>
     </div>
   );
@@ -107,6 +118,8 @@ beforeEach(async () => {
   h.autosave = null;
   h.ai = null;
   h.copyHost = null;
+  h.copyState = {};
+  h.shell = null;
   h.flush.mockReset().mockResolvedValue(true);
   h.info = { state: "saved", dirty: false, savedAt: 1 };
   h.saveNow.mockReset().mockResolvedValue({ status: "saved", version: 2 } satisfies SaveNowOutcome);
@@ -127,9 +140,9 @@ const base = (nodes: CanvasNode[]): CanvasDocument => ({ ...real.createDocument(
 const BG_FIELD = { nodeId: "bg", kind: "image" };
 const T_FIELD = { nodeId: "t1", kind: "text" };
 
-function open(opts: { nodes?: CanvasNode[]; fields?: Array<{ nodeId: string; kind: string }>; fieldsOf?: Array<Record<string, unknown>>; added?: CanvasNode[] } = {}) {
+function open(opts: { nodes?: CanvasNode[]; fields?: Array<{ nodeId: string; kind: string }>; fieldsOf?: Array<Record<string, unknown>>; added?: CanvasNode[]; deck?: Record<string, unknown> } = {}) {
   const nodes = opts.nodes ?? [bgNode(), titleNode()];
-  const overrides = { schemaVersion: 2, format: "single", slides: 1, fields: [opts.fieldsOf ?? []], ...(opts.added ? { added: [opts.added] } : {}) };
+  const overrides = opts.deck ? { schemaVersion: 2, ...opts.deck } : { schemaVersion: 2, format: "single", slides: 1, fields: [opts.fieldsOf ?? []], ...(opts.added ? { added: [opts.added] } : {}) };
   const instance = {
     id: "i1", name: "Spring", version: 1, createdAt: "", updatedAt: "", overrides,
     review: { latestReviewStatus: null, hasChangesSinceSubmitted: false, submissionNumber: null, submittedVersion: null, workingVersion: 1, submittedAt: null, latestReviewId: null, comment: null, decidedAt: null },
@@ -491,5 +504,73 @@ describe("InstanceEditor, Use as background: holds still while applying", () => 
     expect(stage().dataset.mode).toBe("marketing");
     click("Undo"); // free again
     expect(h.autosave!.value).not.toBe(applied);
+  });
+});
+
+describe("InstanceEditor, the empty-fields banner (Step 5)", () => {
+  const layer = (nodeId: string) => ({ nodeId, name: nodeId, maxChars: null });
+  const field = (name: string, ids: string[]) => ({ field: name, value: "", length: 0, limit: null, over: false, layers: ids.map(layer) });
+  const readiness = (slides: Array<Array<[string, string[]]>>, problems: string[] = []) => ({
+    problems,
+    slides: slides.map((fs, i) => ({ slide: i + 1, fields: fs.map(([n, ids]) => field(n, ids)) })),
+  });
+  const textNode = (id: string, text: string): CanvasNode => ({ ...real.createText(real.createDocument()), id, name: id, text, x: 10, y: 20, permission: "text" });
+  const nodes = () => [textNode("a", ""), textNode("b", ""), textNode("c", "Set")];
+  const manifest = [{ nodeId: "a", kind: "text" }, { nodeId: "b", kind: "text" }, { nodeId: "c", kind: "text" }];
+  const banner = () => screen.queryByTestId("empty-fields-banner");
+
+  it("says how many bound text fields are empty, in the singular and the plural, with both buttons", () => {
+    h.copyState = { readiness: readiness([[["headline", ["a"]], ["body", ["b"]], ["description", ["c"]]]]) };
+    open({ nodes: nodes(), fields: manifest });
+    expect(banner()!.textContent).toContain("2 fields are empty. Fill them from this post’s copy and photos?");
+    expect(screen.getByRole("button", { name: "Generate with AI" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Fill manually" })).toBeTruthy();
+    cleanup();
+    h.copyState = { readiness: readiness([[["headline", ["a"]], ["description", ["c"]]]]) };
+    open({ nodes: nodes(), fields: manifest });
+    expect(banner()!.textContent).toContain("1 field is empty. Fill it from this post’s copy and photos?");
+  });
+
+  it("is hidden while the post loads, on a problem, with nothing empty, and when the hook gives no readiness at all", () => {
+    for (const state of [{}, { readiness: null }, { readiness: readiness([[["headline", ["a"]]]], ["Slide 1 has no layer."]) }, { readiness: readiness([[["description", ["c"]]]]) }]) {
+      h.copyState = state;
+      open({ nodes: nodes(), fields: manifest });
+      expect(banner()).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("Generate with AI only opens the Assistant tab (and the narrow sheet): no request, no change to the design", async () => {
+    h.copyState = { readiness: readiness([[["headline", ["a"]]]]) };
+    open({ nodes: nodes(), fields: manifest });
+    const before = h.shell!;
+    fireEvent.click(screen.getByRole("button", { name: "Generate with AI" }));
+    expect(h.shell!.panel).toBe("assistant");
+    expect(h.shell!.openRightPanelSignal).toBe((before.openRightPanelSignal ?? 0) + 1);
+    expect(h.shell!.propertiesSignal).toBe(before.propertiesSignal);
+    expect(h.saveNow).not.toHaveBeenCalled();
+    expect(h.autosave!.value.fields[0]).toEqual([]);
+    expect(banner()).not.toBeNull(); // nothing was filled
+  });
+
+  it("Fill manually selects the first empty field on its own slide and brings Properties forward with a focus signal; no AI, no save", () => {
+    const onSecond = readiness([[["headline", ["c"]]], [["headline", ["a"]], ["body", ["b"]]]]);
+    h.copyState = { readiness: onSecond, activeSlide: 1 };
+    open({ nodes: nodes(), fields: manifest, deck: { format: "carousel", slides: 2, fields: [[], []] } });
+    // slide 1 shows "c" with text, slide 2 shows the empty base text of a and b
+    expect(h.copyHost!.activeSlide).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "Fill manually" }));
+    expect(h.copyHost!.activeSlide).toBe(2);
+    expect(stage().dataset.selected).toBe("a");
+    expect(h.shell!.panel).toBe("properties");
+    expect(h.shell!.propertiesSignal).toBe(1);
+    expect(h.shell!.openRightPanelSignal).toBe(1);
+    expect(h.saveNow).not.toHaveBeenCalled();
+  });
+
+  it("reads what the design shows now: a field the person has filled leaves the count", () => {
+    h.copyState = { readiness: readiness([[["headline", ["a"]], ["body", ["b"]]]]) };
+    open({ nodes: nodes(), fields: manifest, fieldsOf: [{ nodeId: "a", text: "Typed" }] });
+    expect(banner()!.textContent).toContain("1 field is empty");
   });
 });

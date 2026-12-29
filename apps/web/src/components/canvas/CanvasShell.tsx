@@ -47,6 +47,8 @@ interface CanvasShellProps {
   onPanelChange?(value: string): void;
   /** Increment to open the narrow-screen right sheet (ignored on desktop and where matchMedia is unavailable). */
   openRightPanelSignal?: number;
+  /** Called with that signal once the narrow-screen sheet it opened (or found open) has its content mounted. Never on desktop. */
+  onRightSheetReady?(signal: number): void;
   /** Changes whenever the Properties tab should come forward (a double-click on text). */
   propertiesSignal?: number;
   /** A bar under the editor row (save status and the main actions). */
@@ -158,15 +160,25 @@ function RightPanelContent({ tab, onTabChange, comments, properties, aiPanel, as
   );
 }
 
+/** Rendered inside the sheet's content, so its effect runs only once that content is mounted. */
+function SheetReady({ signal, onReady }: { signal: number; onReady(signal: number): void }) {
+  useEffect(() => {
+    if (signal > 0) onReady(signal);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new pending signal reports
+  }, [signal]);
+  return null;
+}
+
 /**
  * The standalone Canvas layout: no dashboard sidebar. Layers and the right panel sit beside the
  * editor on large screens and open as sheets below that.
  */
-export function CanvasShell({ title, onRename, nameMaxLength, status, banner, onBeforeLeave, backHref = "/canvas", backLabel = "Back to canvas", toolbar, actions, layers, properties, comments, assistant, aiGenerate, panel, onPanelChange, openRightPanelSignal = 0, propertiesSignal = 0, footer, children }: CanvasShellProps) {
+export function CanvasShell({ title, onRename, nameMaxLength, status, banner, onBeforeLeave, backHref = "/canvas", backLabel = "Back to canvas", toolbar, actions, layers, properties, comments, assistant, aiGenerate, panel, onPanelChange, openRightPanelSignal = 0, onRightSheetReady, propertiesSignal = 0, footer, children }: CanvasShellProps) {
   const router = useRouter();
   const aiSession = useAiGenerateSession();
   const [innerTab, setInnerTab] = useState("properties");
   const [rightOpen, setRightOpen] = useState(false);
+  const [pendingSheetSignal, setPendingSheetSignal] = useState(0);
   const tab = panel ?? innerTab;
   const setTab = (next: string) => {
     if (panel === undefined) setInnerTab(next);
@@ -181,7 +193,10 @@ export function CanvasShell({ title, onRename, nameMaxLength, status, banner, on
   useEffect(() => {
     if (openRightPanelSignal <= 0) return;
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    if (window.matchMedia("(max-width: 1023px)").matches) setRightOpen(true);
+    if (window.matchMedia("(max-width: 1023px)").matches) {
+      setRightOpen(true);
+      setPendingSheetSignal(openRightPanelSignal);
+    }
   }, [openRightPanelSignal]);
 
   // The right panel is rendered twice (beside the editor, and inside the narrow-screen sheet), both from one tab state.
@@ -228,7 +243,13 @@ export function CanvasShell({ title, onRename, nameMaxLength, status, banner, on
               {layers}
             </SheetContent>
           </Sheet>
-          <Sheet open={rightOpen} onOpenChange={setRightOpen}>
+          <Sheet
+            open={rightOpen}
+            onOpenChange={(open) => {
+              setRightOpen(open);
+              if (!open) setPendingSheetSignal(0);
+            }}
+          >
             <SheetTrigger asChild>
               <Button variant="ghost" size="icon-sm" aria-label={rightPanelTitle} title={rightPanelTitle} className="lg:hidden">
                 <PanelRightIcon />
@@ -236,6 +257,13 @@ export function CanvasShell({ title, onRename, nameMaxLength, status, banner, on
             </SheetTrigger>
             <SheetContent side="right" className="gap-0 p-0">
               <SheetTitle className="sr-only">{rightPanelTitle}</SheetTitle>
+              <SheetReady
+                signal={pendingSheetSignal}
+                onReady={(signal) => {
+                  setPendingSheetSignal(0);
+                  onRightSheetReady?.(signal);
+                }}
+              />
               {rightPanel}
             </SheetContent>
           </Sheet>

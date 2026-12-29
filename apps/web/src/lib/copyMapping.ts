@@ -148,3 +148,32 @@ export function copyReadiness(input: { postFormat: PostFormat | null; copywritin
   }
   return { problems, slides };
 }
+
+export interface EmptyMappedField {
+  /** 1-based. */
+  slide: number;
+  nodeId: string;
+  field: CopyField;
+}
+
+/**
+ * The bound text layers the design team opened to Marketing that show nothing (or only spaces) right now, slide by slide and field by
+ * field (Headline, Body, Description), each layer once. `textOf` is the text a layer shows on a slide, or undefined when it is not
+ * there (such a layer is skipped). Photo fields are never listed: a picture has no text to be empty.
+ */
+export function emptyMappedFields(readiness: Readiness | null | undefined, textOf: (slide: number, nodeId: string) => string | undefined): EmptyMappedField[] {
+  const out: EmptyMappedField[] = [];
+  const seen = new Set<string>();
+  for (const s of readiness?.slides ?? []) {
+    for (const f of s.fields) {
+      for (const layer of f.layers) {
+        const key = `${s.slide}:${layer.nodeId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const shown = textOf(s.slide, layer.nodeId);
+        if (shown !== undefined && shown.trim() === "") out.push({ slide: s.slide, nodeId: layer.nodeId, field: f.field });
+      }
+    }
+  }
+  return out;
+}

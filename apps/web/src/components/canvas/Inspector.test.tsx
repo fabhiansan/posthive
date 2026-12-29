@@ -65,6 +65,14 @@ describe("Inspector Text box: reporting the highlight", () => {
     expect(box().selectionStart).toBe(box().selectionEnd); // no select-all
   });
 
+  it("a copy hidden behind an open sheet (aria-hidden) does not take the focus", () => {
+    const { box, onTextSelection, view, props } = setup(0);
+    box().closest("div")!.setAttribute("aria-hidden", "true");
+    view.rerender(<Inspector {...props} focusTextSignal={1} />);
+    expect(document.activeElement).not.toBe(box());
+    expect(onTextSelection).not.toHaveBeenCalled();
+  });
+
   it("a re-render with the same signal keeps a partial highlight the person made", () => {
     const { box, onTextSelection, again } = setup(1);
     box().focus();
