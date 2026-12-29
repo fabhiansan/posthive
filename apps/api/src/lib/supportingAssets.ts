@@ -9,7 +9,7 @@ import { externalMediaUrl, isStoredUploadPath, toStoredUrl } from "./mediaUrl.js
 export const SUPPORTING_ASSET_MAX_BYTES = 10_000_000;
 // A PDF is legacy: uploaded before the Studio Photos decision. It is still read and kept, never accepted as a new entry.
 export const SUPPORTING_ASSET_TYPES = ["image/png", "image/jpeg", "application/pdf"] as const;
-export const SUPPORTING_ASSET_UPLOAD_TYPES = SUPPORTING_ASSET_TYPES;
+export const SUPPORTING_ASSET_UPLOAD_TYPES = ["image/png", "image/jpeg"] as const;
 
 export interface SupportingAsset {
   url: string;
@@ -27,11 +27,21 @@ const shape = {
 const asset = z.object({ ...shape, type: z.enum(SUPPORTING_ASSET_TYPES) }).strict();
 const newAsset = z.object({ ...shape, type: z.enum(SUPPORTING_ASSET_UPLOAD_TYPES) }).strict();
 
-/** `content.supportingAssets` in an edit: still parses a legacy PDF (a whole-list save resends it); */
+/** `content.supportingAssets` in an edit: still parses a legacy PDF (a whole-list save resends it); `legacyPdfProblem` decides which PDFs may stay. */
 export const supportingAssetsSchema = z.array(asset);
 /** `content.supportingAssets` of a new post: PNG or JPG only. Whether each url is the caller's own upload is checked by attachUploads. */
 export const newSupportingAssetsSchema = z.array(newAsset);
 
+export const SUPPORTING_ASSET_PDF = { error: "Supporting assets accept PNG or JPG only. A PDF cannot be added or changed.", code: "SUPPORTING_ASSET_PDF" } as const;
+
+/** Refusal for an edit that adds or changes a PDF: a sent PDF is fine only when the post already holds that exact entry. Null: nothing wrong. */
+export function legacyPdfProblem(sent: readonly SupportingAsset[], stored: unknown): typeof SUPPORTING_ASSET_PDF | null {
+  const legacy = readSupportingAssets(stored).filter((a) => a.type === "application/pdf");
+  const kept = (a: SupportingAsset) => legacy.some((l) => l.url === a.url && l.name === a.name && l.size === a.size && l.type === a.type);
+  return sent.some((a) => a.type === "application/pdf" && !kept(a)) ? SUPPORTING_ASSET_PDF : null;
+}
+
+/** What a stored value holds: the valid entries, in order. Anything malformed (or not an upload / http(s) address) is dropped; never throws. */
 export function readSupportingAssets(raw: unknown): SupportingAsset[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((item) => {

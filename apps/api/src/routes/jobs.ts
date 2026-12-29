@@ -49,7 +49,7 @@ import { convertPostDrafts } from "../lib/reviewDraftsTx.js";
 import { ALREADY_ANSWERED, SUBMISSION_MISSING, TARGET_SELECT, approvePost, contentFields, incompatible, isNoRow } from "../lib/approvePost.js";
 
 import { postCopywritingSchema } from "../lib/copywriting.js";
-import { supportingAssetsSchema } from "../lib/supportingAssets.js";
+import { legacyPdfProblem, supportingAssetsSchema } from "../lib/supportingAssets.js";
 import { createPostJob, canvasDesignsBody, contentType, designLink, designSourceBody, designSourceInvalid, hasCanvasLink, hasMedia, perAccountOverrideSchema, videoPostersBody } from "../lib/createPostJob.js";
 
 /**
@@ -456,6 +456,8 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     // computed for EVERY edit so a text-only write cannot resurrect a picture a concurrent edit removed.
     const current = (() => { try { return JSON.parse(job.content) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } })();
     // A PDF in Supporting assets is legacy: the whole list may resend the ones the post holds, never a new or changed one
+    const pdfProblem = body.data.supportingAssets ? legacyPdfProblem(body.data.supportingAssets, current.supportingAssets) : null;
+    if (pdfProblem) return reply.status(400).send(pdfProblem);
     const finalMedia = body.data.mediaUrls ?? (Array.isArray(current.mediaUrls) ? current.mediaUrls.filter((u): u is string => typeof u === "string").map((u) => toStoredUrl(u)) : []);
     // Stills of videos: a map that is sent must fit the final media list (400 otherwise); one that is only kept loses the entries of a video this edit removed
     if (body.data.videoPosters !== undefined) {

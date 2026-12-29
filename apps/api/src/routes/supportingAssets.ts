@@ -4,7 +4,7 @@ import { prisma } from "../lib/prisma.js";
 import { getUser, getWorkspaceAccess, getWorkspaceId, isContentEditorRole, isDraftVisibleTo, withAuth, CONTENT_EDITOR_FORBIDDEN } from "../lib/auth/withAuth.js";
 import { CLEARED_REVIEW, POST_CHANGED, PostChanged, canEditJob, shouldResetReview } from "../lib/jobEditRules.js";
 import { attachUploads, mediaProblem } from "../lib/mediaDelete.js";
-import { newSupportingAssetsSchema, readSupportingAssets, supportingAssetsSchema, type SupportingAsset } from "../lib/supportingAssets.js";
+import { SUPPORTING_ASSET_PDF, newSupportingAssetsSchema, readSupportingAssets, supportingAssetsSchema, type SupportingAsset } from "../lib/supportingAssets.js";
 import { editEntry, logActivity } from "../lib/postActivity.js";
 
 // `.strict()` and a non-empty list; PNG/JPG only is checked below (a PDF gets its own code). No count rule, like the rest of Supporting assets.
@@ -33,6 +33,7 @@ export async function supportingAssetsRoutes(app: FastifyInstance): Promise<void
     const { id } = req.params as { id: string };
     const parsed = appendBody.safeParse(req.body);
     if (!parsed.success) return reply.status(400).send({ error: "Send assets: a list of at least one file.", code: "INVALID_SUPPORTING_ASSETS" });
+    if (parsed.data.assets.some((a) => a.type === "application/pdf")) return reply.status(400).send(SUPPORTING_ASSET_PDF);
     const sent = newSupportingAssetsSchema.parse(parsed.data.assets);
 
     const job = await prisma.postJob.findFirst({

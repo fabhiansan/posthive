@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { missingForReview } from "./submitReadiness";
 import {
   EMPTY_FORM,
+  assetSizeLabel,
+  parseContent,
+  studioReadiness,
+  supportingAssetProblem,
+  supportingPhotos,
   captureVideoPoster,
   actionsFor,
   changedFields,
@@ -640,5 +645,75 @@ describe("Copywriting in the form", () => {
   it("a new post sends it only when something was written (one empty slide is what none reads as)", () => {
     expect(content(EMPTY_FORM)).not.toHaveProperty("copywriting");
     expect(content({ ...EMPTY_FORM, copywriting: written })).toHaveProperty("copywriting", written);
+  });
+});
+
+
+describe("Supporting assets in the form", () => {
+  const png = { url: "/uploads/a.png", name: "a.png", size: 2_400_000, type: "image/png" as const };
+  const jpg = { url: "/uploads/b.jpg", name: "b.jpg", size: 100, type: "image/jpeg" as const };
+  const pdf = { url: "/uploads/c.pdf", name: "c.pdf", size: 900_000, type: "application/pdf" as const };
+  const content = (form: PostForm) => (createBody(form, true) as { content: Record<string, unknown> }).content;
+  const withAssets = (assets: unknown) => job({ content: JSON.stringify({ ...STORED, supportingAssets: assets }) });
+
+  it("a new upload takes PNG or JPEG up to 10 MB (10,000,000 bytes) and refuses everything else, a PDF included", () => {
+    for (const type of ["image/png", "image/jpeg"]) expect(supportingAssetProblem({ name: "f", type, size: 10_000_000 })).toBeNull();
+    for (const type of ["application/pdf", "image/webp", "image/gif", "video/mp4", "text/plain", ""]) expect(supportingAssetProblem({ name: "f", type, size: 10 })).toMatch(/PNG or JPG/);
+    expect(supportingAssetProblem({ name: "big.png", type: "image/png", size: 10_000_001 })).toBe("big.png is over 10 MB. Choose a smaller file.");
+  });
+
+  it("loads in order, skipping anything malformed, and a post with none (or junk) loads as none", () => {
+    expect(formFromJob(withAssets([png, pdf, jpg])).supportingAssets).toEqual([png, pdf, jpg]);
+    const junk = [null, 3, "x", {}, { ...png, url: "" }, { ...png, name: "" }, { ...png, size: "1" }, { ...png, size: -1 }, { ...png, type: "image/gif" }];
+    expect(formFromJob(withAssets([jpg, ...junk, png])).supportingAssets).toEqual([jpg, png]);
+    expect(formFromJob(withAssets("nope")).supportingAssets).toEqual([]);
+    expect(loaded().supportingAssets).toEqual([]);
+  });
+
+  it("a save sends the whole ordered list only when it changed", () => {
+    const form = formFromJob(withAssets([png, jpg]));
+    expect(changedFields(form, form)).not.toHaveProperty("supportingAssets");
+    expect(changedFields(form, { ...form, supportingAssets: [...form.supportingAssets, png] })).toEqual({ supportingAssets: [png, jpg, png] });
+    expect(changedFields(form, { ...form, supportingAssets: [jpg, png] })).toEqual({ supportingAssets: [jpg, png] }); // order counts
+  });
+
+  it("a legacy PDF already in the list stays in the whole list sent when a photo is added", () => {
+    const form = formFromJob(withAssets([pdf]));
+    expect(changedFields(form, form)).not.toHaveProperty("supportingAssets");
+    expect(changedFields(form, { ...form, supportingAssets: [...form.supportingAssets, png] })).toEqual({ supportingAssets: [pdf, png] });
+  });
+
+  it("a new post sends it only when there are files", () => {
+    expect(content(EMPTY_FORM)).not.toHaveProperty("supportingAssets");
+    expect(content({ ...EMPTY_FORM, supportingAssets: [png, pdf] })).toHaveProperty("supportingAssets", [png, pdf]);
+  });
+
+  it("the old supporting-assets link is kept as stored: never cleared or sent, and the files never touch the pictures or the review check", () => {
+    const form = formFromJob(job({ content: JSON.stringify({ ...STORED, assetNotes: "ask Rina", supportingAssets: [png] }) }));
+    expect(form.assetNotes).toBe("ask Rina");
+    const next = { ...form, supportingAssets: [png, jpg] };
+    expect(changedFields(form, next)).toEqual({ supportingAssets: [png, jpg] });
+    expect(next.mediaUrls).toEqual(form.mediaUrls);
+    expect(editorMissing(parseContent(JSON.stringify({ ...STORED, supportingAssets: [png] })), { ...form, mediaUrls: [] }, [])).toEqual(editorMissing(STORED, { ...form, mediaUrls: [], supportingAssets: [] }, []));
+  });
+
+  it("supportingPhotos keeps PNG and JPG in order and drops a legacy PDF", () => {
+    expect(supportingPhotos([png, pdf, jpg])).toEqual([png, jpg]);
+    expect(supportingPhotos([pdf])).toEqual([]);
+  });
+
+  it("studioReadiness counts slides with written copy (a single image only the first) and photos (a legacy PDF is not one)", () => {
+    const slide = (headline: string) => ({ headline, body: "", description: "" });
+    const copywriting = { version: 1 as const, slides: [slide("One"), slide("  "), slide("Three")] };
+    expect(studioReadiness({ copywriting, format: "carousel", supportingAssets: [png, pdf, jpg] })).toEqual({ slides: 2, photos: 2 });
+    expect(studioReadiness({ copywriting, format: "single", supportingAssets: [pdf] })).toEqual({ slides: 1, photos: 0 });
+    expect(studioReadiness(EMPTY_FORM)).toEqual({ slides: 0, photos: 0 });
+  });
+
+  it("sizes read in decimal units, like the 10 MB limit", () => {
+    expect(assetSizeLabel(2_400_000)).toBe("2.4 MB");
+    expect(assetSizeLabel(10_000_000)).toBe("10.0 MB");
+    expect(assetSizeLabel(800_000)).toBe("800 KB");
+    expect(assetSizeLabel(1)).toBe("1 KB");
   });
 });

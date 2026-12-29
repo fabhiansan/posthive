@@ -470,6 +470,165 @@ describe("videoPosters: the still of a video", () => {
   });
 });
 
+// Supporting assets (Generate Design, Step 3): files kept with the post for the AI and the designer. Checked and claimed like a
+// picture, but never publish media: mediaUrls, the file limits and the platform checks do not see them.
+describe("supportingAssets: uploaded files kept with the post", () => {
+  const ACCOUNT = "cmw0000000000000000000000";
+  const own = (url: string, userId = "colleague") => h.uploads!.rows.set(url, { url, userId, claimedAt: null });
+  const asset = (url: string, over: Record<string, unknown> = {}) => ({ url, name: "port_crane.jpg", size: 2_400_000, type: "image/jpeg", ...over });
+  const create = (supportingAssets: unknown, content: object = {}) =>
+    app.inject({ method: "POST", url: "/jobs", payload: { draft: true, accountIds: [ACCOUNT], content: { text: "Caption", supportingAssets, ...content } } });
+  const created = () => JSON.parse((call("create")[0].args as { data: { content: string } }).data.content) as Record<string, unknown>;
+  const stored = () => JSON.parse((call("updateMany")[0].args as { data: { content: string } }).data.content) as Record<string, unknown>;
+  const withAssets = (assets: unknown[], extra: object = {}) =>
+    draft({ content: JSON.stringify({ title: "T", mediaUrls: ["/uploads/a.jpg"], assetNotes: "https://drive.example/logo", format: "single", supportingAssets: assets, ...extra }) });
+
+  beforeEach(() => {
+    own("/uploads/s1.jpg");
+    own("/uploads/s2.png");
+  });
+
+  it("a new post stores the list in the order sent, claims each file in the same transaction, and leaves mediaUrls alone", async () => {
+    const list = [asset("/uploads/s2.png", { name: "brief.png", type: "image/png", size: 0 }), asset("/uploads/s1.jpg")];
+    expect((await create(list)).statusCode).toBe(201);
+    expect(created().supportingAssets).toEqual(list);
+    expect(created().mediaUrls).toEqual([]);
+    const claim = (call("upload.updateMany")[0].args as { where: { url: { in: string[] }; userId: string } }).where;
+    expect([[...claim.url.in].sort(), claim.userId]).toEqual([["/uploads/s1.jpg", "/uploads/s2.png"], "colleague"]);
+    expect(h.calls.map((c) => c.fn).indexOf("upload.updateMany")).toBeLessThan(h.calls.map((c) => c.fn).indexOf("create"));
+  });
+
+  it("no file-count rule: more than 20 files are accepted (they are not media)", async () => {
+    const many = Array.from({ length: 25 }, (_, i) => { own(`/uploads/m${i}.jpg`); return asset(`/uploads/m${i}.jpg`, { name: `m${i}.jpg` }); });
+    expect((await create(many)).statusCode).toBe(201);
+    expect((created().supportingAssets as unknown[]).length).toBe(25);
+  });
+
+  it("the API's own address in front of an upload is stored as the path", async () => {
+    process.env.PUBLIC_API_URL = "https://api.example.test";
+    try {
+      expect((await create([asset("https://api.example.test/uploads/s1.jpg")])).statusCode).toBe(201);
+      expect((created().supportingAssets as { url: string }[])[0].url).toBe("/uploads/s1.jpg");
+    } finally {
+      delete process.env.PUBLIC_API_URL;
+    }
+  });
+
+  it("a new post with a PDF is a 400 and nothing is stored", async () => {
+    const res = await create([asset("/uploads/s2.png", { name: "a.pdf", type: "application/pdf" })]);
+    expect(res.statusCode).toBe(400);
+    expect(call("create")).toHaveLength(0);
+  });
+
+  it("a malformed list is a 400 and nothing is stored", async () => {
+    const ok = asset("/uploads/s1.jpg");
+    const bad: unknown[] = [
+      "x", { url: ok.url }, [{ ...ok, name: undefined }], [{ ...ok, name: "   " }], [{ ...ok, name: "n".repeat(256) }], [{ ...ok, type: "image/gif" }], [{ ...ok, type: "text/html" }], [{ ...ok, type: "application/pdf" }],
+      [{ ...ok, size: -1 }], [{ ...ok, size: 10_000_001 }], [{ ...ok, size: 1.5 }], [{ ...ok, size: "5" }], [{ ...ok, url: "" }], [{ ...ok, url: 5 }], [{ ...ok, extra: true }], [null], ["/uploads/s1.jpg"],
+    ];
+    for (const list of bad) expect((await create(list)).statusCode, JSON.stringify(list)).toBe(400);
+    expect(call("create")).toHaveLength(0);
+  });
+
+  it("a file that is not the person's upload is a 409 (MEDIA_UNAVAILABLE); an outside address is a 400; nothing is stored", async () => {
+    own("/uploads/theirs.png", "someone-else");
+    for (const url of ["/uploads/theirs.png", "/uploads/never.png"]) {
+      const res = await create([asset(url, { type: "image/png" })]);
+      expect([res.statusCode, res.json().code], url).toEqual([409, "MEDIA_UNAVAILABLE"]);
+    }
+    for (const url of ["https://example.com/a.png", "javascript:alert(1)", "/uploads/../../etc/passwd"]) {
+      const res = await create([asset(url)]);
+      expect([res.statusCode, res.json().code], url).toEqual([400, "INVALID_MEDIA_URL"]);
+    }
+    expect(call("create")).toHaveLength(0);
+  });
+
+  it("an edit saves the list whole and in order, keeps assetNotes, mediaUrls and the rest, and claims only the new file", async () => {
+    h.job = withAssets([asset("/uploads/old.pdf", { name: "old.pdf", type: "application/pdf" })]);
+    own("/uploads/old.pdf", "head-of-marketing");
+    const list = [asset("/uploads/old.pdf", { name: "old.pdf", type: "application/pdf" }), asset("/uploads/s1.jpg")];
+    expect((await patch({ supportingAssets: list })).statusCode).toBe(200);
+    expect(stored()).toMatchObject({ title: "T", mediaUrls: ["/uploads/a.jpg"], assetNotes: "https://drive.example/logo", format: "single", supportingAssets: list });
+    // the kept file is only locked; the new one is claimed by the editor; mediaUrls files are not touched
+    expect((call("upload.updateMany")[0].args as { where: unknown }).where).toEqual({ url: { in: ["/uploads/s1.jpg"] }, userId: "colleague" });
+  });
+
+  it("an edit that does not send the list keeps it, and claims nothing for it", async () => {
+    const list = [asset("/uploads/old.pdf", { name: "old.pdf", type: "application/pdf" })];
+    h.job = withAssets(list);
+    expect((await patch({ title: "Only the title" })).statusCode).toBe(200);
+    expect(stored()).toMatchObject({ title: "Only the title", supportingAssets: list });
+    expect(call("upload.updateMany")).toHaveLength(0);
+  });
+
+  it("an existing file is accepted unchanged even with no Upload row (an older post is kept as it is)", async () => {
+    const kept = asset("/uploads/legacy.pdf", { name: "legacy.pdf", type: "application/pdf" });
+    h.job = withAssets([kept]);
+    expect((await patch({ supportingAssets: [kept] })).statusCode).toBe(200);
+  });
+
+  it("a PDF is legacy: an edit may resend the stored one unchanged next to a new photo, never add or change one", async () => {
+    const legacy = asset("/uploads/old.pdf", { name: "old.pdf", type: "application/pdf" });
+    h.job = withAssets([legacy]);
+    own("/uploads/s2.pdf");
+    for (const list of [
+      [legacy, asset("/uploads/s2.pdf", { name: "new.pdf", type: "application/pdf" })],
+      [{ ...legacy, name: "renamed.pdf" }],
+      [{ ...legacy, size: 5 }],
+      [{ ...legacy, url: "/uploads/s2.pdf" }],
+      [asset("/uploads/old.pdf", { name: "old.pdf", type: "image/png" }), asset("/uploads/s1.jpg", { type: "application/pdf" })],
+    ]) {
+      const res = await patch({ supportingAssets: list });
+      expect([res.statusCode, res.json().code], JSON.stringify(list)).toEqual([400, "SUPPORTING_ASSET_PDF"]);
+    }
+    expect(call("updateMany")).toHaveLength(0);
+    // a post with no PDF stored cannot receive one either
+    h.job = withAssets([]);
+    expect((await patch({ supportingAssets: [legacy] })).json().code).toBe("SUPPORTING_ASSET_PDF");
+    expect(call("updateMany")).toHaveLength(0);
+  });
+
+  it("a file that is someone else's or gone is a 409 and the post is not written", async () => {
+    h.job = withAssets([]);
+    own("/uploads/theirs.png", "someone-else");
+    for (const url of ["/uploads/theirs.png", "/uploads/never.png"]) {
+      const res = await patch({ supportingAssets: [asset(url, { type: "image/png" })] });
+      expect([res.statusCode, res.json().code], url).toEqual([409, "MEDIA_UNAVAILABLE"]);
+    }
+    const external = await patch({ supportingAssets: [asset("https://example.com/a.png")] });
+    expect([external.statusCode, external.json().code]).toEqual([400, "INVALID_MEDIA_URL"]);
+    expect((await patch({ supportingAssets: [{ ...asset("/uploads/s1.jpg"), type: "image/webp" }] })).statusCode).toBe(400);
+    expect(call("updateMany")).toHaveLength(0);
+  });
+
+  it("clearing the list stores [] and releases the file the author uploaded when nothing else uses it; the pictures stay", async () => {
+    own("/uploads/old.pdf", "head-of-marketing");
+    h.job = withAssets([asset("/uploads/old.pdf", { name: "old.pdf", type: "application/pdf" })]);
+    expect((await patch({ supportingAssets: [] })).statusCode).toBe(200);
+    expect(stored()).toMatchObject({ supportingAssets: [], mediaUrls: ["/uploads/a.jpg"], assetNotes: "https://drive.example/logo" });
+    expect(storage.delete).toHaveBeenCalledWith("/uploads/old.pdf");
+    expect(storage.delete).not.toHaveBeenCalledWith("/uploads/a.jpg");
+  });
+
+  it("it is a normal content edit: a post in review stays closed to Marketing, and the design team cannot edit", async () => {
+    h.job = withAssets([], { }) as Record<string, unknown>;
+    h.job.approvalStatus = "pending";
+    const inReview = await patch({ supportingAssets: [asset("/uploads/s1.jpg")] });
+    expect([inReview.statusCode, inReview.json().code]).toEqual([403, "IN_REVIEW"]);
+    h.job.approvalStatus = null;
+    h.role = "designer";
+    expect((await patch({ supportingAssets: [asset("/uploads/s1.jpg")] })).statusCode).toBe(403);
+    expect(call("updateMany")).toHaveLength(0);
+  });
+
+  it("a real change sends a post that was sent back out of its rejected state like any content edit", async () => {
+    h.job = withAssets([]);
+    h.job.approvalStatus = "rejected";
+    await patch({ supportingAssets: [asset("/uploads/s1.jpg")] });
+    expect((call("updateMany")[0].args as { data: Record<string, unknown> }).data).toMatchObject({ approvalStatus: null });
+  });
+});
+
 const submit = () => app.inject({ method: "POST", url: "/jobs/p1/submit" });
 
 describe("POST /jobs/:id/submit: a colleague sends the head's draft for review", () => {
