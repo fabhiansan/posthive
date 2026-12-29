@@ -2,11 +2,12 @@
 // of the instance's pinned revision. Nothing here writes. Every refusal is a status and a body, so a route can send it as it is.
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { buildDeckManifest, deckManifestSchema, isCanvasDeck, validateInstanceDeck, validateInstanceOverrides, type CanvasDeckJson, type CopyApply, type InstanceOverrides } from "./canvas.js";
-import { applyCopyEdits, buildCopyMapping, checkInstanceSlides, planCopyApply, type CopyMapping, type CopyPage, type CopyProblem } from "./canvasCopywriting.js";
+import { applyCopyEdits, applyPhotoEdits, buildCopyMapping, checkInstanceSlides, planCopyApply, planPhotoApply, type CopyMapping, type CopyPage, type CopyProblem } from "./canvasCopywriting.js";
 import { canvasInstanceIdOf } from "./canvasInstanceId.js";
 import { contentFields } from "./canvasSnapshot.js";
 import { copywritingVersion, parseStoredCopywriting, readPostFormat, type PostCopywriting, type PostFormat } from "./copywriting.js";
 import { canEditJob } from "./jobEditRules.js";
+import { eligiblePhotos, supportingAssetsVersion, type SupportingAsset } from "./supportingAssets.js";
 import { isDraftVisibleTo } from "./auth/withAuth.js";
 
 export interface CopyRefusal {
@@ -20,6 +21,13 @@ export interface LinkedPost {
   version: string;
   /** The post's persisted format: it decides which saved Copywriting slides are active. */
   format: PostFormat;
+  /** The post's PNG/JPG supporting assets stored by the app, in the order sent (a legacy PDF is not a photo). */
+  photos: SupportingAsset[];
+  /** A fingerprint of `photos`: a candidate made from another list is stale. */
+  supportingAssetsVersion: string;
+  /** The post's own title and caption, as saved (data for the Assistant chat; "" when none). */
+  title: string;
+  caption: string;
 }
 
 const FORMAT_WORD = { single: "a single image", carousel: "a carousel" } as const;
@@ -50,7 +58,8 @@ export async function loadLinkedPost(
   if (format !== designFormat) {
     return refuse(422, "FORMAT_MISMATCH", `This post is ${FORMAT_WORD[format]} but the design is built from ${FORMAT_WORD[designFormat]} template. Change the post's format or start a design from a matching template.`);
   }
-  return { ok: true, copywriting: copy.copywriting, version: copywritingVersion(copy.copywriting), format };
+  const photos = eligiblePhotos(content.supportingAssets);
+  return { ok: true, copywriting: copy.copywriting, version: copywritingVersion(copy.copywriting), format, photos, supportingAssetsVersion: supportingAssetsVersion(photos), title: typeof content.title === "string" ? content.title.trim() : "", caption: typeof content.text === "string" ? content.text.trim() : "" };
 }
 
 interface InstanceRow {
@@ -105,7 +114,7 @@ export const mappingRefusal = (problems: CopyProblem[]): CopyRefusal => ({
  * holds that lock, so this waits for it to commit and then reads the NEW text: a stale candidate can never be applied.
  */
 export async function resolveCopyApply(
-  db: Pick<Prisma.TransactionClient, "postJob" | "$queryRaw">,
+  db: Pick<Prisma.TransactionClient, "postJob" | "designAsset" | "$queryRaw">,
   input: { who: { workspaceId: string; userId: string; role: string | null; approvalRequired: boolean }; instanceId: string; row: InstanceRow; stored: InstanceOverrides; apply: CopyApply },
 ): Promise<{ ok: true; overrides: InstanceOverrides } | { ok: false; refusal: CopyRefusal }> {
   await db.$queryRaw`SELECT "id" FROM "PostJob" WHERE "id" = ${input.apply.postId} AND "workspaceId" = ${input.who.workspaceId} FOR UPDATE`;
@@ -118,7 +127,21 @@ export async function resolveCopyApply(
   const plan = planCopyApply(mapped.mapping, input.apply.targets);
   if (!plan.ok) return refuse(422, "COPY_APPLY_INVALID", plan.problems[0]?.message ?? "These changes do not match the design.", plan.problems);
 
-  const next = applyCopyEdits(input.stored, plan.edits);
+  let next = applyCopyEdits(input.stored, plan.edits);
+  const { photos } = input.apply;
+  if (photos) {
+    // The photos were chosen from the post's photo list as it was: another list (added, removed, reordered) makes them stale.
+    if (post.supportingAssetsVersion !== input.apply.supportingAssetsVersion) return refuse(409, "SUPPORTING_ASSETS_CHANGED", "The post's photos changed since these candidates were made. Generate again.");
+    const base = instancePages(input.row, input.stored);
+    if (!base.ok) return { ok: false, refusal: mappingRefusal(base.problems) };
+    const photoPlan = planPhotoApply(mapped.mapping, base.pages, photos);
+    if (!photoPlan.ok) return refuse(422, "COPY_APPLY_INVALID", photoPlan.problems[0]?.message ?? "These photos do not match the design.", photoPlan.problems);
+    // Only an asset made from one of THIS post's photos, in this workspace: never an arbitrary asset id or address.
+    const to = [...new Set(photos.map((p) => p.toAssetId))];
+    const owned = to.length === 0 ? 0 : await db.designAsset.count({ where: { id: { in: to }, workspaceId: input.who.workspaceId, sourceUploadUrl: { in: post.photos.map((p) => p.url) } } });
+    if (owned !== to.length) return refuse(422, "COPY_APPLY_INVALID", "A photo in this request is not one of this post's photos in this workspace.");
+    next = applyPhotoEdits(next, photoPlan.edits);
+  }
   const clone = cloneOf(input.row);
   const checked = clone ? validateInstanceDeck(clone.deck, clone.manifest, next) : validateInstanceOverrides(input.row.baseRevision!, next);
   if (!checked.ok) return refuse(422, "COPY_APPLY_INVALID", checked.error);

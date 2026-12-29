@@ -381,6 +381,130 @@ describe("InstanceEditor, Generate Design: Keep", () => {
   });
 });
 
+describe("InstanceEditor, Generate Design: Keep with a photo (Step 7)", () => {
+  const VERSION = "a".repeat(64);
+  const photoApply = (over: Record<string, unknown> = {}) => ({
+    postId: "p1",
+    copywritingVersion: "v1",
+    targets: [{ slide: 1, nodeId: "t1", fromText: "Hello", toText: "New title" }],
+    photos: [{ slide: 1, nodeId: "bg", fromAssetId: "old-asset", toAssetId: "asset-2", focalPoint: { x: 0.3, y: 0.6 }, fit: "cover", ...over }],
+    supportingAssetsVersion: VERSION,
+  });
+  const keep = async (a: unknown = photoApply()) => {
+    let out!: { ok: boolean; message?: string; stale?: boolean };
+    await act(async () => { out = await h.copyHost!.applyCopy({ deck: h.autosave!.value, apply: a, variant: 1 }); });
+    return out;
+  };
+  const photoEntry = () => fields().find((o) => o.nodeId === "bg") as { node: Record<string, unknown> };
+
+  it("text and photo are ONE history step and ONE save carrying both and the photos' version; the photo is decoded first; the layer keeps all but asset, fit and focal point", async () => {
+    open();
+    expect(await keep()).toEqual({ ok: true });
+    expect(h.load).toHaveBeenCalledWith("asset-2");
+    expect(fields().find((o) => o.nodeId === "t1")).toEqual({ nodeId: "t1", text: "New title" });
+    expect(photoEntry().node).toMatchObject({ id: "bg", type: "image", assetId: "asset-2", fit: "cover", focalPoint: { x: 0.3, y: 0.6 }, x: 0, y: 0, width: W, height: H });
+    expect(h.saveNow).toHaveBeenCalledTimes(1);
+    expect(h.saveNow).toHaveBeenCalledWith(h.autosave!.value, "Spring", { copyApply: photoApply() });
+    expect(h.saveNow.mock.calls[0][2].copyApply.supportingAssetsVersion).toBe(VERSION);
+    click("Undo"); // one Undo takes back the text AND the photo
+    expect(fields()).toEqual([]);
+    expect(disabled("Undo")).toBe(true);
+    click("Redo");
+    expect(photoEntry().node.assetId).toBe("asset-2");
+    expect(fields().find((o) => o.nodeId === "t1")).toBeTruthy();
+  });
+
+  it("contain keeps no focal point from the old photo", async () => {
+    open({ nodes: [bgNode({ focalPoint: { x: 0.9, y: 0.9 } }), titleNode()] });
+    expect(await keep(photoApply({ focalPoint: null, fit: "contain" }))).toEqual({ ok: true });
+    expect(photoEntry().node).toMatchObject({ assetId: "asset-2", fit: "contain", focalPoint: null });
+  });
+
+  it("a photo that cannot be decoded stops the whole Keep: nothing committed, nothing saved", async () => {
+    open();
+    const before = h.autosave!.value;
+    h.load.mockRejectedValueOnce(new Error("bad image"));
+    const out = await keep();
+    expect(out.ok).toBe(false);
+    expect(h.autosave!.value).toBe(before);
+    expect(h.saveNow).not.toHaveBeenCalled();
+    expect(disabled("Undo")).toBe(true);
+  });
+
+  it("a layer that is not a photo layer refuses the whole Keep (no partial text)", async () => {
+    open();
+    const before = h.autosave!.value;
+    const out = await keep(photoApply({ nodeId: "t1" }));
+    expect(out.ok).toBe(false);
+    expect(h.autosave!.value).toBe(before);
+    expect(h.saveNow).not.toHaveBeenCalled();
+  });
+
+  it("a failed save puts the exact pre-Keep history back, and the server's changed-photos refusal (422, in the body or in its problems) marks the candidates stale", async () => {
+    for (const data of [{ code: "SUPPORTING_ASSETS_CHANGED" }, { problems: [{ code: "SUPPORTING_ASSETS_CHANGED" }] }]) {
+      cleanup();
+      h.saveNow.mockReset();
+      open();
+      const before = h.autosave!.value;
+      h.saveInstance.mockRejectedValueOnce(Object.assign(new Error("x"), { status: 422, data }));
+      h.saveNow.mockImplementationOnce(async (deck: unknown, name: string, meta: unknown) => {
+        await h.autosave!.save("i1", 1, { doc: deck, name }, meta as never).catch(() => {});
+        return { status: "failed", state: "saved", message: "Could not save." };
+      });
+      const out = await keep();
+      expect(out).toMatchObject({ ok: false, stale: true });
+      expect(out.message).toContain("photos");
+      expect(h.autosave!.value).toBe(before);
+      expect(disabled("Undo")).toBe(true);
+    }
+  });
+});
+
+describe("InstanceEditor, Generate Design: candidate strip (Step 7)", () => {
+  const f = (value: string, layers: string[]) => ({ value, original: value, originalLength: value.length, length: value.length, limit: null, action: "kept", layers: layers.map((nodeId) => ({ nodeId, name: nodeId, maxChars: null })) });
+  const photo = (assetId: string, focalPoint: { x: number; y: number } | null) => ({ slide: 1, nodeId: "bg", supportingUrl: "/u/a.jpg", assetId, name: "a.jpg", focalPoint, fit: "cover" });
+  const variant = (index: number, title: string, p: unknown) => ({ index, slides: [{ slide: 1, fields: { headline: f(title, ["t1"]), body: f("", []), description: f("", []) }, photo: p }] });
+  const result = () => ({
+    postId: "p1", copywritingVersion: "v1", supportingAssetsVersion: "b".repeat(64),
+    variants: [variant(1, "Variant one", photo("asset-2", { x: 0.1, y: 0.2 })), variant(2, "Variant two", photo("asset-3", null))],
+  });
+  const strip = () => screen.getByTestId("candidate-strip");
+  const thumbs = () => Array.from(strip().querySelectorAll<HTMLElement>("[data-testid=stage]"));
+  const mainStage = () => screen.getAllByTestId("stage").find((s) => s.dataset.mode !== "readonly")!;
+
+  it("shows nothing without candidates; with them, real thumbnails of each candidate (text, photo, crop) while the saved canvas stays untouched", async () => {
+    open();
+    expect(screen.queryByTestId("candidate-strip")).toBeNull();
+    cleanup();
+    h.copyState = { result: result(), picked: 0, setPicked: vi.fn() };
+    open();
+    const before = h.autosave!.value;
+    expect(screen.getByRole("button", { name: "Variant 1" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Variant 2" }).getAttribute("aria-pressed")).toBe("false");
+    expect(thumbs().map((t) => t.dataset.title)).toEqual(["Variant one", "Variant two"]);
+    expect(thumbs().map((t) => t.dataset.photo)).toEqual(["asset-2|cover|0.1,0.2", "asset-3|contain|none"]);
+    expect(mainStage().dataset.title).toBe("Hello"); // the saved design is not the candidate
+    expect(mainStage().dataset.photo).toContain("old-asset");
+    expect(h.load).toHaveBeenCalledWith("asset-2");
+    expect(h.load).toHaveBeenCalledWith("asset-3");
+    expect(h.autosave!.value).toBe(before);
+  });
+
+  it("choosing a variant only tells the hook which one; it never saves, commits or touches the deck", async () => {
+    const setPicked = vi.fn();
+    h.copyState = { result: result(), picked: 0, setPicked };
+    open();
+    const before = h.autosave!.value;
+    click("Variant 2");
+    expect(setPicked).toHaveBeenCalledWith(1);
+    expect(h.saveNow).not.toHaveBeenCalled();
+    expect(h.saveInstance).not.toHaveBeenCalled();
+    expect(h.flush).not.toHaveBeenCalled();
+    expect(h.autosave!.value).toBe(before);
+    expect(disabled("Undo")).toBe(true);
+  });
+});
+
 describe("InstanceEditor, Use as background: failures", () => {
   it("an upload failure (storage unsupported) changes nothing and releases the lock", async () => {
     open();

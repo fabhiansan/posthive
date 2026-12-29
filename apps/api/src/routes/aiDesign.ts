@@ -130,6 +130,7 @@ export async function aiDesignRoutes(app: FastifyInstance, opts: { storage: Stor
           copyMode: input.copyMode,
           variants: input.variants,
           ...(input.direction ? { direction: input.direction } : {}),
+          ...(input.regenerateInstruction ? { regenerateInstruction: input.regenerateInstruction } : {}),
           basicInfo: input.basicInfo,
           signal: gone.signal,
           photos,

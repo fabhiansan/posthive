@@ -18,6 +18,8 @@ const h = vi.hoisted(() => ({
   held: null as null | { postId: string; promise: Promise<void>; release: () => void },
   waited: false,
   onWait: null as null | (() => void),
+  // DesignAssets by id: workspace and the supporting photo they were made from.
+  assets: {} as Record<string, { workspaceId: string; sourceUploadUrl: string | null }>,
 }));
 
 vi.mock("../lib/prisma.js", () => {
@@ -30,7 +32,13 @@ vi.mock("../lib/prisma.js", () => {
         return h.post && h.post.id === where.id && h.post.workspaceId === where.workspaceId ? h.post : null;
       },
     },
-    designAsset: { count: async () => 0 },
+    designAsset: {
+      count: async ({ where }: { where: Record<string, any> }) =>
+        (where.id.in as string[]).filter((id) => {
+          const a = h.assets[id];
+          return a && a.workspaceId === where.workspaceId && (!where.sourceUploadUrl || where.sourceUploadUrl.in.includes(a.sourceUploadUrl));
+        }).length,
+    },
     design: {
       findFirst: async ({ where }: { where: Record<string, any> }) => {
         const d = h.design;
@@ -85,7 +93,8 @@ vi.mock("../lib/auth/withAuth.js", async () => {
 });
 
 import { canvasRoutes } from "./canvas.js";
-import { addNode, createDocument, createText, updateNode, type NodePatch } from "../../../canvas/src/document";
+import { addNode, createDocument, createImage, createText, updateNode, type NodePatch } from "../../../canvas/src/document";
+import { eligiblePhotos, supportingAssetsVersion } from "../lib/supportingAssets.js";
 import { buildDeckManifest, buildManifest, canvasDocument } from "../lib/canvas.js";
 import { copywritingVersion, type PostCopywriting } from "../lib/copywriting.js";
 
@@ -138,6 +147,7 @@ beforeEach(() => {
   h.held = null;
   h.waited = false;
   h.onWait = null;
+  h.assets = {};
 });
 
 const NONE = { schemaVersion: 2, format: "single", slides: 1, fields: [[]] };
@@ -376,5 +386,157 @@ describe("copyApply: the post's Copywriting is read under its row lock, in the o
     h.log = [];
     expect((await put({ version: 4, overrides: { ...NONE, fields: [[{ nodeId: "h", text: "Typed" }]] } })).statusCode).toBe(200);
     expect(h.log).toEqual([]);
+  });
+});
+
+describe("copyApply with photos (Keep applies the candidate's text and photo in one save)", () => {
+  const SUPPORTING = [{ url: "/uploads/a.png", name: "a.png", size: 10, type: "image/png" }, { url: "/uploads/b.png", name: "b.png", size: 10, type: "image/png" }];
+  const SAV = supportingAssetsVersion(eligiblePhotos(SUPPORTING));
+  const CW = copy({ headline: "Hello" });
+  function photoDoc(opts: { headline?: boolean; permission?: "image" | "protected" } = {}) {
+    let doc = createDocument();
+    if (opts.headline !== false) {
+      doc = addNode(doc, { ...createText(doc), id: "h", name: "Layer h", permission: "text", text: "orig-h" });
+      doc = updateNode(doc, "h", { marketingBinding: "field_headline" } as NodePatch);
+    }
+    doc = addNode(doc, { ...createImage(doc, { id: "asset-1", width: 10, height: 10 }), id: "ph", name: "Hero photo" });
+    doc = updateNode(doc, "ph", { marketingBinding: "field_photo", permission: opts.permission ?? "image" } as NodePatch);
+    return canvasDocument.parse(JSON.parse(JSON.stringify(doc)));
+  }
+  const useDoc = (page = photoDoc(), overrides: unknown = { schemaVersion: 1, fields: [] }) => {
+    h.design = { ...single(overrides), baseRevision: { document: page, manifest: buildManifest(page).manifest } };
+    return page;
+  };
+  const PHOTO = { slide: 1, nodeId: "ph", fromAssetId: "asset-1", toAssetId: "ast-a", focalPoint: { x: 0.25, y: 0.75 }, fit: "cover" };
+  const keep = (over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
+    apply({ targets: [t("h", "Hello")], photos: [PHOTO], supportingAssetsVersion: SAV, ...over }, extra);
+  beforeEach(() => {
+    h.post = post(CW, {}, { supportingAssets: SUPPORTING });
+    h.assets = { "ast-a": { workspaceId: "ws-1", sourceUploadUrl: "/uploads/a.png" }, "ast-b": { workspaceId: "ws-1", sourceUploadUrl: "/uploads/b.png" } };
+    useDoc();
+  });
+  const refused = async (res: Awaited<ReturnType<typeof apply>>, expected: string, status = 422) => {
+    expect([res.statusCode, await code(res)]).toEqual([status, expected]);
+    expect(h.writes).toHaveLength(0);
+  };
+
+  it("applies the text and the photo in one write: the photo layer changes only in assetId, fit and focalPoint", async () => {
+    const res = await keep();
+    expect(res.statusCode, res.body).toBe(200);
+    expect(h.writes).toHaveLength(1);
+    const fields = h.writes[0].overrides.fields as Array<Record<string, any>>;
+    expect(fields.map((f) => f.nodeId)).toEqual(["h", "ph"]);
+    expect(fields[0]).toEqual({ nodeId: "h", text: "Hello" });
+    const base = (h.design!.baseRevision as { document: { nodes: Array<Record<string, any>> } }).document.nodes.find((n) => n.id === "ph")!;
+    expect(fields[1].node).toEqual({ ...base, assetId: "ast-a", fit: "cover", focalPoint: { x: 0.25, y: 0.75 } });
+  });
+
+  it("accepts the body's overrides when they are the same result, and refuses a different one", async () => {
+    const base = (h.design!.baseRevision as { document: { nodes: Array<Record<string, any>> } }).document.nodes.find((n) => n.id === "ph")!;
+    const same = { ...NONE, fields: [[{ nodeId: "h", text: "Hello" }, { nodeId: "ph", node: { ...base, assetId: "ast-a", fit: "cover", focalPoint: { x: 0.25, y: 0.75 } } }]] };
+    expect((await keep({}, { overrides: same })).statusCode).toBe(200);
+    useDoc();
+    h.writes = [];
+    const other = { ...same, fields: [[same.fields[0][0], { nodeId: "ph", node: { ...base, assetId: "ast-b", fit: "cover", focalPoint: { x: 0.25, y: 0.75 } } }]] };
+    await refused(await keep({}, { overrides: other }), "COPY_APPLY_INVALID");
+  });
+
+  it("contain keeps the layer's own spelling (no focal point added) and a text-only Keep leaves the photo layer alone", async () => {
+    await keep({ photos: [{ ...PHOTO, fit: "contain", focalPoint: null }] });
+    expect(h.writes[0].overrides.fields[1].node).not.toHaveProperty("focalPoint");
+    expect(h.writes[0].overrides.fields[1].node).toMatchObject({ assetId: "ast-a", fit: "contain" });
+    useDoc();
+    h.writes = [];
+    const textOnly = await apply({ targets: [t("h", "Hello")] });
+    expect(textOnly.statusCode).toBe(200);
+    expect(h.writes[0].overrides.fields).toEqual([{ nodeId: "h", text: "Hello" }]);
+  });
+
+  it("starts from the layer's current change: its own assetId override is the 'from' and the whole layer replaces it", async () => {
+    useDoc(photoDoc(), { schemaVersion: 1, fields: [{ nodeId: "ph", assetId: "asset-0" }] });
+    const stored = { ...NONE, fields: [[{ nodeId: "ph", assetId: "asset-0" }]] };
+    await refused(await keep({}, { overrides: stored }), "COPY_APPLY_INVALID"); // 'from' is asset-1, the layer shows asset-0
+    const res = await keep({ photos: [{ ...PHOTO, fromAssetId: "asset-0" }] }, { overrides: stored });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(h.writes[0].overrides.fields.map((f: any) => [f.nodeId, "node" in f ? "node" : "text"])).toEqual([["h", "text"], ["ph", "node"]]);
+  });
+
+  it("a design with only a Photo layer takes photos alone", async () => {
+    useDoc(photoDoc({ headline: false }));
+    h.post = post(copy({}), {}, { supportingAssets: SUPPORTING });
+    const res = await apply({ copywritingVersion: copywritingVersion(copy({})), targets: [], photos: [PHOTO], supportingAssetsVersion: SAV });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(h.writes[0].overrides.fields.map((f: any) => f.nodeId)).toEqual(["ph"]);
+  });
+
+  it("a carousel takes one photo per page", async () => {
+    const deck = { schemaVersion: 2, format: "carousel", slides: [photoDoc(), photoDoc()], slideIds: ["p1", "p2"] };
+    h.design = { ...deckRow([photoDoc(), photoDoc()]), document: deck, baseRevision: { document: deck, manifest: buildDeckManifest(deck as never).manifest } };
+    const cw = copy({ headline: "A" }, { headline: "B" });
+    h.post = post(cw, {}, { format: "carousel", supportingAssets: SUPPORTING });
+    const overrides = { schemaVersion: 2, format: "carousel", slides: 2, fields: [[], []], baseSlideIds: ["p1", "p2"], slideIds: ["s-p1", "s-p2"] };
+    const body = (photos: unknown[]) => ({ overrides, copyApply: { postId: "p1", copywritingVersion: copywritingVersion(cw), targets: [t("h", "A"), t("h", "B", "orig-h", 2)], photos, supportingAssetsVersion: SAV } });
+    await refused(await put(body([PHOTO])), "COPY_APPLY_INVALID"); // slide 2's photo is missing
+    const res = await put(body([PHOTO, { ...PHOTO, slide: 2, toAssetId: "ast-b" }]));
+    expect(res.statusCode, res.body).toBe(200);
+    expect(h.writes[0].overrides.fields.map((f: any[]) => f.map((e) => [e.nodeId, e.node?.assetId ?? e.text]))).toEqual([[["h", "A"], ["ph", "ast-a"]], [["h", "B"], ["ph", "ast-b"]]]);
+  });
+
+  it("the photos' version must be the post's current one: a changed photo list is refused, nothing written", async () => {
+    await refused(await keep({ supportingAssetsVersion: supportingAssetsVersion(eligiblePhotos(SUPPORTING.slice(0, 1))) }), "SUPPORTING_ASSETS_CHANGED");
+    h.post = post(CW, {}, { supportingAssets: [...SUPPORTING].reverse() }); // reordered
+    await refused(await keep(), "SUPPORTING_ASSETS_CHANGED");
+    h.post = post(CW, {}, { supportingAssets: [] });
+    await refused(await keep(), "SUPPORTING_ASSETS_CHANGED");
+  });
+
+  it("refuses a wrong target, with nothing written even though the text was valid", async () => {
+    await refused(await keep({ photos: [{ ...PHOTO, fromAssetId: "someone-else" }] }), "COPY_APPLY_INVALID"); // stale 'from'
+    await refused(await keep({ photos: [{ ...PHOTO, nodeId: "h" }] }), "COPY_APPLY_INVALID"); // a text layer
+    await refused(await keep({ photos: [{ ...PHOTO, nodeId: "nope" }] }), "COPY_APPLY_INVALID"); // unknown
+    await refused(await keep({ photos: [{ ...PHOTO, slide: 2 }] }), "COPY_APPLY_INVALID"); // no such slide
+    await refused(await keep({ photos: [PHOTO, PHOTO] }), "COPY_APPLY_INVALID"); // twice
+    await refused(await keep({ photos: [{ ...PHOTO, fit: "contain" }] }), "COPY_APPLY_INVALID"); // contain with a focal point
+    await refused(await keep({ photos: [{ ...PHOTO, focalPoint: null }] }), "COPY_APPLY_INVALID"); // cover with none
+    const res = await keep({ photos: [PHOTO] }); // control: the same request without the fault applies
+    expect(res.statusCode).toBe(200);
+  });
+
+  it("the new image must be a DesignAsset of this workspace made from one of this post's photos", async () => {
+    for (const assets of [
+      {}, // unknown
+      { "ast-a": { workspaceId: "ws-other", sourceUploadUrl: "/uploads/a.png" } }, // another workspace
+      { "ast-a": { workspaceId: "ws-1", sourceUploadUrl: "/uploads/not-this-post.png" } }, // not one of the post's photos
+      { "ast-a": { workspaceId: "ws-1", sourceUploadUrl: null } }, // a plain asset
+    ]) {
+      h.assets = assets;
+      await refused(await keep(), "COPY_APPLY_INVALID");
+    }
+  });
+
+  it("a protected Photo layer, a stale text or a stale instance version stops the Keep with nothing written", async () => {
+    useDoc(photoDoc({ permission: "protected" }));
+    await refused(await keep(), "COPY_MAPPING_INVALID");
+    useDoc();
+    await refused(await keep({ targets: [t("h", "Hello", "typed since")] }), "COPY_APPLY_INVALID");
+    await refused(await keep({ copywritingVersion: copywritingVersion(copy({ headline: "Other" })) }), "COPYWRITING_CHANGED");
+    const conflict = await put({ version: 2, copyApply: { postId: "p1", copywritingVersion: copywritingVersion(CW), targets: [t("h", "Hello")], photos: [PHOTO], supportingAssetsVersion: SAV } });
+    expect([conflict.statusCode, await code(conflict)]).toEqual([409, "VERSION_CONFLICT"]);
+    expect(h.writes).toHaveLength(0);
+  });
+
+  it("a malformed photo, photos without their version and an unknown key are a 400", async () => {
+    for (const bad of [
+      { photos: [{ ...PHOTO, fit: "fill" }] },
+      { photos: [{ ...PHOTO, focalPoint: { x: 1.5, y: 0 } }] },
+      { photos: [{ ...PHOTO, focalPoint: { x: Number.NaN, y: 0 } }] },
+      { photos: [{ ...PHOTO, toAssetId: "http://evil.example/x.png" }] },
+      { photos: [{ ...PHOTO, url: "/uploads/a.png" }] },
+      { supportingAssetsVersion: undefined },
+      { photos: [] },
+    ]) {
+      expect((await keep(bad)).statusCode, JSON.stringify(bad)).toBe(400);
+    }
+    expect(h.writes).toHaveLength(0);
   });
 });
