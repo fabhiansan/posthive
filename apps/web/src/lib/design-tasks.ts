@@ -76,6 +76,8 @@ export interface TaskDetail extends TaskItem {
   /** The structured Copywriting, one entry per slide (absent from an older API: then only the legacy `copywriting` link is shown). */
   copywritingSlides?: { headline: string; body: string; description: string }[];
   assets: TaskLink;
+  /** The files Marketing uploaded as Supporting assets, in order (absent from an older API: then only the legacy `assets` link is shown). */
+  supportingAssets?: { url: string; name: string; size: number; type: "image/png" | "image/jpeg" | "application/pdf" }[];
   figmaUrl: string | null;
   designerNote: string | null;
   history: { kind: "sent" | "draft" | "done"; at: string }[];

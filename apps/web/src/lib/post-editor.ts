@@ -34,6 +34,58 @@ export const MAX_FILES = 20;
 
 export type PerAccount = Record<string, { text?: string; commentText?: string }>;
 
+/** What a post's Supporting assets can hold: a PDF is LEGACY (uploaded before the Studio Photos decision): still read, listed and kept. */
+export const SUPPORTING_ASSET_TYPES = ["image/png", "image/jpeg", "application/pdf"] as const;
+export type SupportingAssetType = (typeof SUPPORTING_ASSET_TYPES)[number];
+/** What a NEW upload takes (docs/ai/generate-design-studio): PNG or JPG, 10 MB each. */
+export const SUPPORTING_ASSET_UPLOAD_TYPES = ["image/png", "image/jpeg"] as const;
+export const MAX_SUPPORTING_ASSET_BYTES = 10_000_000;
+
+/** One uploaded file kept with the post (content.supportingAssets, in the order it was uploaded). Never part of `mediaUrls`. */
+export interface SupportingAsset {
+  url: string;
+  name: string;
+  size: number;
+  type: SupportingAssetType;
+}
+
+/** A file the Supporting assets dropzone refuses before sending it (null: fine). */
+export function supportingAssetProblem(file: { name: string; type: string; size: number }): string | null {
+  if (!(SUPPORTING_ASSET_UPLOAD_TYPES as readonly string[]).includes(file.type)) return `${file.name} is not a PNG or JPG file. Choose a PNG or JPG.`;
+  if (file.size > MAX_SUPPORTING_ASSET_BYTES) return `${file.name} is over 10 MB. Choose a smaller file.`;
+  return null;
+}
+
+/** The photos the Studio can use: PNG or JPG. A legacy PDF is never one. */
+export const isSupportingPhoto = (a: Pick<SupportingAsset, "type">): boolean => (SUPPORTING_ASSET_UPLOAD_TYPES as readonly string[]).includes(a.type);
+export const supportingPhotos = (assets: readonly SupportingAsset[]): SupportingAsset[] => assets.filter(isSupportingPhoto);
+
+/** The stored assets, in order; an entry that is not exactly the shape the editor writes is skipped, never thrown on. */
+export function readSupportingAssets(raw: unknown): SupportingAsset[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((e): SupportingAsset[] => {
+    const a = e as Partial<SupportingAsset> | null;
+    if (!a || typeof a !== "object" || typeof a.url !== "string" || !a.url || typeof a.name !== "string" || !a.name) return [];
+    if (typeof a.size !== "number" || !Number.isFinite(a.size) || a.size < 0 || !(SUPPORTING_ASSET_TYPES as readonly string[]).includes(a.type as string)) return [];
+    return [{ url: a.url, name: a.name, size: a.size, type: a.type as SupportingAssetType }];
+  });
+}
+
+const sameAssets = (a: readonly SupportingAsset[], b: readonly SupportingAsset[]) =>
+  a.length === b.length && a.every((x, i) => x.url === b[i].url && x.name === b[i].name && x.size === b[i].size && x.type === b[i].type);
+
+/** "2.4 MB" / "800 KB": decimal units, like the 10 MB limit. */
+export const assetSizeLabel = (bytes: number): string => (bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`);
+
+/** What the Studio can start from: slides with written copy (the ones the format uses) and uploaded photos (PNG or JPG; a PDF is not a photo). */
+export function studioReadiness(form: Pick<PostForm, "copywriting" | "format" | "supportingAssets">): { slides: number; photos: number } {
+  const used = form.format === "single" ? form.copywriting.slides.slice(0, 1) : form.copywriting.slides;
+  return {
+    slides: used.filter((s) => [s.headline, s.body, s.description].some((t) => t.trim() !== "")).length,
+    photos: supportingPhotos(form.supportingAssets).length,
+  };
+}
+
 export interface PostForm {
   title: string;
   text: string;
@@ -61,6 +113,8 @@ export interface PostForm {
    */
   designCopy: string;
   assetNotes: string;
+  /** The files uploaded in Supporting assets, in order. The old link above has no field any more and is kept as stored. */
+  supportingAssets: SupportingAsset[];
   /** The text ON the design, one entry per slide (a single image uses the first). Absent or damaged on the post reads as one empty slide. */
   copywriting: PostCopywriting;
   perAccount: PerAccount;
@@ -79,6 +133,8 @@ export interface StoredContent {
   designFigmaUrl?: string;
   designCopy?: string;
   assetNotes?: string;
+  /** Uploaded Supporting assets (read with readSupportingAssets: it may be absent or damaged). */
+  supportingAssets?: unknown;
   /** Structured Copywriting (read with readCopywritingFromContent: it may be absent or damaged). */
   copywriting?: unknown;
   canvasInstanceId?: string | null;
@@ -103,7 +159,7 @@ export function parseContent(content: string): StoredContent {
 
 export const EMPTY_FORM: PostForm = {
   title: "", text: "", pillar: null, category: null, format: "", date: "", time: "09:00",
-  accountIds: [], mediaUrls: [], canvasDesigns: [], videoPosters: {}, designFigmaUrl: "", designCopy: "", assetNotes: "", copywriting: EMPTY_COPYWRITING, perAccount: {},
+  accountIds: [], mediaUrls: [], canvasDesigns: [], videoPosters: {}, designFigmaUrl: "", designCopy: "", assetNotes: "", supportingAssets: [], copywriting: EMPTY_COPYWRITING, perAccount: {},
 };
 
 /** The posters of the videos the post still has: strings only, keyed by an address in `mediaUrls`. */
@@ -132,6 +188,7 @@ export function formFromJob(job: Pick<Job, "scheduledFor" | "content" | "targets
     designFigmaUrl: c.designFigmaUrl ?? "",
     designCopy: typeof c.designCopy === "string" ? c.designCopy : "",
     assetNotes: typeof c.assetNotes === "string" ? c.assetNotes : "",
+    supportingAssets: readSupportingAssets(c.supportingAssets),
     copywriting: readCopywritingFromContent(c),
     perAccount: c.perAccount ?? {},
   };
@@ -175,6 +232,8 @@ export function changedFields(initial: PostForm, form: PostForm): Record<string,
   if (form.designFigmaUrl !== initial.designFigmaUrl) out.designFigmaUrl = form.designFigmaUrl;
   if (form.designCopy !== initial.designCopy) out.designCopy = form.designCopy;
   if (form.assetNotes !== initial.assetNotes) out.assetNotes = form.assetNotes;
+  // the WHOLE ordered list, like the designs: the server replaces its copy
+  if (!sameAssets(form.supportingAssets, initial.supportingAssets)) out.supportingAssets = form.supportingAssets;
   // the WHOLE value, like the designs: the server replaces its copy (every slide is kept, also those a single image does not show)
   if (!sameCopywriting(form.copywriting, initial.copywriting)) out.copywriting = form.copywriting;
   if (JSON.stringify(form.perAccount) !== JSON.stringify(initial.perAccount)) out.perAccount = form.perAccount;
@@ -204,6 +263,7 @@ export function createBody(form: PostForm, draft: boolean): Record<string, unkno
       ...(form.designFigmaUrl ? { designFigmaUrl: form.designFigmaUrl } : {}),
       ...(form.designCopy ? { designCopy: form.designCopy } : {}),
       ...(form.assetNotes ? { assetNotes: form.assetNotes } : {}),
+      ...(form.supportingAssets.length > 0 ? { supportingAssets: form.supportingAssets } : {}),
       // one empty slide is what a post with none reads as, so it is not sent
       ...(sameCopywriting(form.copywriting, EMPTY_COPYWRITING) ? {} : { copywriting: form.copywriting }),
       ...(Object.keys(form.perAccount).length > 0 ? { perAccount: form.perAccount } : {}),

@@ -49,6 +49,7 @@ import { convertPostDrafts } from "../lib/reviewDraftsTx.js";
 import { ALREADY_ANSWERED, SUBMISSION_MISSING, TARGET_SELECT, approvePost, contentFields, incompatible, isNoRow } from "../lib/approvePost.js";
 
 import { postCopywritingSchema } from "../lib/copywriting.js";
+import { supportingAssetsSchema } from "../lib/supportingAssets.js";
 import { createPostJob, canvasDesignsBody, contentType, designLink, designSourceBody, designSourceInvalid, hasCanvasLink, hasMedia, perAccountOverrideSchema, videoPostersBody } from "../lib/createPostJob.js";
 
 /**
@@ -121,7 +122,7 @@ const CONTENT_KEYS = [
   "text", "mediaUrls", "mediaType", "youtubeType", "youtubeVideoMode", "youtubeVideoUrl", "youtubeThumbnailUrl",
   "pixelfedSensitive", "pixelfedVisibility", "youtubeVisibility", "youtubeTags", "youtubeMadeForKids",
   "linkedinVisibility", "blueskyLanguage", "blueskyContentWarning", "perAccount",
-  "format", "designFigmaUrl", "designCopy", "assetNotes", "canvasInstanceId", "canvasTemplateId", "videoPosters", "copywriting",
+  "format", "designFigmaUrl", "designCopy", "assetNotes", "canvasInstanceId", "canvasTemplateId", "videoPosters", "copywriting", "supportingAssets",
 ] as const;
 
 /** Send a post waiting in review back to its author with a note: shared by the single route and the bulk one. */
@@ -389,6 +390,8 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       assetNotes: designLink.optional(),
       // Structured Copywriting (Generate Design): replaces the whole value; the legacy designCopy above stays as it is
       copywriting: postCopywritingSchema.optional(),
+      // Supporting assets (Generate Design Step 3): replaces the whole list, in order; [] clears it. Never publish media.
+      supportingAssets: supportingAssetsSchema.optional(),
       // The Canvas design the post opened from its template; saved when the Studio is opened
       canvasInstanceId: z.string().cuid().nullable().optional(),
       canvasTemplateId: z.string().cuid().nullable().optional(),
@@ -452,6 +455,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     // server. What the post already holds is kept as it is (the author's own design may be a colleague's draft). The final media set is
     // computed for EVERY edit so a text-only write cannot resurrect a picture a concurrent edit removed.
     const current = (() => { try { return JSON.parse(job.content) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } })();
+    // A PDF in Supporting assets is legacy: the whole list may resend the ones the post holds, never a new or changed one
     const finalMedia = body.data.mediaUrls ?? (Array.isArray(current.mediaUrls) ? current.mediaUrls.filter((u): u is string => typeof u === "string").map((u) => toStoredUrl(u)) : []);
     // Stills of videos: a map that is sent must fit the final media list (400 otherwise); one that is only kept loses the entries of a video this edit removed
     if (body.data.videoPosters !== undefined) {
@@ -546,6 +550,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       ...Object.values(body.data.videoPosters ?? {}),
       ...(body.data.youtubeThumbnailUrl ? [body.data.youtubeThumbnailUrl] : []),
       ...(body.data.youtubeVideoUrl ? [body.data.youtubeVideoUrl] : []),
+      ...(body.data.supportingAssets ?? []).map((a) => a.url),
     ];
     const external = body.data.youtubeVideoUrl ? [body.data.youtubeVideoUrl] : [];
     const contentWrite = updateData.content !== undefined;
@@ -608,7 +613,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     // Files this edit dropped: removed only when nothing else uses them (another post, a repeat or a duplicate, a Library item, a template),
     // under the same locks as the writers above. A draft is kept by the team, so the file may be a colleague's upload: the author's and the
     // editor's uploads go, anyone else's stays. Best effort: a failure leaves a file behind, never breaks the edit.
-    if (body.data.mediaUrls !== undefined || body.data.youtubeThumbnailUrl !== undefined || body.data.videoPosters !== undefined) {
+    if (body.data.mediaUrls !== undefined || body.data.youtubeThumbnailUrl !== undefined || body.data.videoPosters !== undefined || body.data.supportingAssets !== undefined) {
       try {
         const now = new Set(contentMediaUrls(updated.content));
         await releaseMedia(storage, [...held].filter((u) => !now.has(u)), [job.userId, userId]);

@@ -11,6 +11,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { cn } from "@/lib/cn";
 import { PILLARS, normalizeCategory } from "@/lib/contentTypes";
 import { FORMATS, NO_FILTERS, filterTemplates, subLine, type LibraryFilters } from "@/lib/template-library";
+import type { DesignExport, DesignExportFormat } from "@/lib/designExport";
 import type { DesignTemplate } from "@/lib/templates";
 import { StudioButton } from "./StudioButton";
 
@@ -31,6 +32,10 @@ type Props = {
    * own picture.
    */
   savedPreviews: Record<string, string>;
+  /** The Studio's saved export of THIS post's design (the instance the post holds), or null while none was saved. */
+  savedExport: DesignExport | null;
+  /** What the post already holds for the Studio: slides with written copy and uploaded photos (lib/post-editor studioReadiness). */
+  readiness: { slides: number; photos: number };
   /** Saves the form, creating the draft in Add mode, before the Studio opens. */
   save: () => Promise<string>;
   onOpened: (ids: { canvasInstanceId: string; canvasTemplateId: string }, postId: string) => Promise<void>;
@@ -40,9 +45,17 @@ type Props = {
 };
 
 const ALL = "all";
+const FORMAT_NAME: Record<DesignExportFormat, string> = { png: "PNG", jpeg: "JPG", pdf: "PDF" };
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** What the saved design was exported as, from the files the server stored (no size: none is stored). */
+function exportLine(e: DesignExport): string {
+  const kinds = [...new Set(e.files.map((f) => FORMAT_NAME[f.format]))].join(" / ");
+  return `${e.format === "carousel" ? `${count(e.slides, "slide", "slides")} · ` : ""}${kinds} exported`;
+}
 
 /** Path A: pick one of the published templates, then open it in the Studio. Picking only fills the pillar and the category. */
-export function TemplatePicker({ templates, loading, category, onPick, picked, canvasInstanceId, canvasTemplateId, savedPreviews, save, onOpened, onBusy, disabled }: Props) {
+export function TemplatePicker({ templates, loading, category, onPick, picked, canvasInstanceId, canvasTemplateId, savedPreviews, savedExport, readiness, save, onOpened, onBusy, disabled }: Props) {
   const [filters, setFilters] = useState<LibraryFilters>(NO_FILTERS);
   const [chip, setChip] = useState(ALL);
 
@@ -56,12 +69,19 @@ export function TemplatePicker({ templates, loading, category, onPick, picked, c
   const [changing, setChanging] = useState(false);
   const hasDesign = Boolean(picked && canvasInstanceId && canvasTemplateId === picked.id);
 
-  if (hasDesign && picked && !changing) {
+  if (picked && !changing) {
+    const saved = hasDesign ? savedExport : null;
     return (
       <div className="flex flex-col gap-4 rounded-xl bg-brand-100/50 p-4">
         <div>
           <h3 className="type-body-sb-m text-fg">Path A · Your design</h3>
-          <p className="type-body-r-xs text-muted">This post has a design from the {picked.category} template. Continue where you left off.</p>
+          <p className="type-body-r-xs text-muted">
+            {saved
+              ? `Saved from the Studio. Version ${saved.version} of your design.`
+              : hasDesign
+                ? `This post has a design from the ${picked.category} template. Continue where you left off.`
+                : `This post uses the ${picked.category} template. Fields are still empty.`}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-4">
           <div className="w-32 shrink-0 rounded-xl border border-border bg-surface p-2">
@@ -70,6 +90,15 @@ export function TemplatePicker({ templates, loading, category, onPick, picked, c
           <div className="min-w-0 flex-1 basis-60">
             <p className="truncate type-body-sb-s text-fg">{picked.category}</p>
             <p className="truncate type-body-r-xs text-muted">{subLine(picked)}</p>
+            {saved ? (
+              <p className="type-body-r-xs text-muted">{exportLine(saved)}</p>
+            ) : !hasDesign && (
+              <p className="type-body-r-xs text-muted">
+                {readiness.slides + readiness.photos === 0
+                  ? "Not ready for AI yet: add copy per slide or photos above."
+                  : `Ready for AI: copy for ${count(readiness.slides, "slide", "slides")} and ${count(readiness.photos, "photo", "photos")}. The Studio can fill the template from them.`}
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" disabled={disabled} onClick={() => setChanging(true)}>Change template</Button>
@@ -88,7 +117,7 @@ export function TemplatePicker({ templates, loading, category, onPick, picked, c
           <p className="type-body-r-xs text-muted">Choose a design template to get started, or explore more in the template library.</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          {hasDesign && <button type="button" className="type-body-sb-xs text-brand-800 underline-offset-2 hover:underline" onClick={() => setChanging(false)}>Back to my design</button>}
+          {picked && <button type="button" className="type-body-sb-xs text-brand-800 underline-offset-2 hover:underline" onClick={() => setChanging(false)}>{hasDesign ? "Back to my design" : "Back"}</button>}
           <Link href="/templates" className="type-body-sb-xs text-brand-800 underline-offset-2 hover:underline">View all templates</Link>
         </div>
       </div>
@@ -141,7 +170,7 @@ export function TemplatePicker({ templates, loading, category, onPick, picked, c
                   type="button"
                   aria-pressed={on}
                   disabled={disabled}
-                  onClick={() => onPick(t)}
+                  onClick={() => { onPick(t); setChanging(false); }}
                   className={cn("relative flex h-full w-full cursor-pointer flex-col gap-2 rounded-xl border bg-surface p-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60", on ? "border-brand-500 ring-1 ring-brand-500" : "border-border hover:bg-neutral-50")}
                 >
                   <TemplateCover template={t} previewImage={savedPreviews[t.id]} className="aspect-4/5" />
@@ -166,11 +195,7 @@ export function TemplatePicker({ templates, loading, category, onPick, picked, c
           <CircleHelpIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
           The selected template opens in the design Studio, where you can customize its text and images. Saving there returns the finished design to this draft.
         </p>
-        {picked ? (
-          <StudioButton template={picked} canvasInstanceId={canvasInstanceId} canvasTemplateId={canvasTemplateId} save={save} onOpened={onOpened} onBusy={onBusy} disabled={disabled} />
-        ) : (
-          <p className="type-body-r-xs text-muted">Pick a template to open it in the Studio.</p>
-        )}
+        {!picked && <p className="type-body-r-xs text-muted">Pick a template to open it in the Studio.</p>}
       </div>
     </div>
   );

@@ -1,9 +1,11 @@
-import { ExternalLinkIcon } from "lucide-react";
+import { ExternalLinkIcon, FileTextIcon, ImageIcon } from "lucide-react";
 import { InfoTile } from "@/components/content-list/InfoTile";
 import { PlatformIcon } from "@/components/PlatformIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { assetUrl } from "@/lib/api";
 import { FIELD_LABELS } from "@/lib/copywriting";
+import { formatBytes } from "@/lib/templates";
 import { shortName } from "@/lib/dashboard-format";
 import { dueParts, formatOf, postStatusLine, type TaskDetail, type TaskLink } from "@/lib/design-tasks";
 import { wibWhen } from "@/lib/post-editor";
@@ -42,6 +44,7 @@ export function TaskContentCard({ task }: { task: TaskDetail }) {
   // The slides are shown once something was written; a post with none is an old task (or an empty one) and keeps the link row only.
   const written = (task.copywritingSlides ?? []).some((s) => s.headline || s.body || s.description);
   const slides = written ? (task.copywritingSlides ?? []) : [];
+  const files = task.supportingAssets ?? [];
   return (
     <>
       <Card className="gap-4 border-0 p-5">
@@ -104,6 +107,31 @@ export function TaskContentCard({ task }: { task: TaskDetail }) {
         )}
         {(slides.length === 0 || task.copywriting.link || task.copywriting.text) && <LinkRow label="Copywriting link" value={task.copywriting} open="Open link" />}
         <LinkRow label="Supporting assets" value={task.assets} open="Open link" />
+        {files.length > 0 && (
+          <section aria-label="Uploaded supporting assets" className="flex flex-col gap-2 rounded-xl bg-bg px-4 py-3">
+            <h3 className="type-body-sb-s text-fg">Uploaded supporting assets</h3>
+            <ul className="grid gap-2">
+              {files.map((f, i) => {
+                const Icon = f.type === "application/pdf" ? FileTextIcon : ImageIcon;
+                return (
+                  <li key={`${f.url}-${i}`} className="flex flex-wrap items-center gap-3">
+                    <Icon aria-hidden className="size-4 shrink-0 text-muted" />
+                    <div className="min-w-0 flex-1">
+                      <p className="type-body-m-m break-all text-fg">{f.name}</p>
+                      <p className="type-body-r-xs text-muted">{f.type === "application/pdf" ? "PDF" : f.type === "image/png" ? "PNG" : "JPG"} · {formatBytes(f.size)}</p>
+                    </div>
+                    <Button asChild variant="secondary" size="sm" className="shrink-0">
+                      <a href={assetUrl(f.url)} target="_blank" rel="noopener noreferrer" aria-label={`Open ${f.name}`}>
+                        Open file
+                        <ExternalLinkIcon />
+                      </a>
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
       </Card>
 
       <Card className="gap-4 border-0 p-5">

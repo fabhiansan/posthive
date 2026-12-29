@@ -87,6 +87,17 @@ describe("toTaskDetail", () => {
     for (const bad of [undefined, null, "", "video"]) expect(toTaskDetail(withFormat(bad)).copywritingSlides).toEqual([slides[0]]);
   });
 
+  it("supporting assets: the uploaded files are returned (valid ones, in order), a damaged list is [], the legacy assets link is untouched and no raw content leaks", () => {
+    const file = (url: string, over: object = {}) => ({ url, name: "a.jpg", size: 10, type: "image/jpeg", ...over });
+    const withFiles = (supportingAssets: unknown) => row({ postJob: { ...row().postJob, content: JSON.stringify({ assetNotes: "a folder, ask Rina", supportingAssets, privateKey: "never sent" }) } });
+    const d = toTaskDetail(withFiles([file("/uploads/b.pdf", { type: "application/pdf" }), { url: "/uploads/x.jpg" }, file("/uploads/a.jpg")]));
+    expect(d.supportingAssets).toEqual([file("/uploads/b.pdf", { type: "application/pdf" }), file("/uploads/a.jpg")]);
+    expect(d.assets).toEqual({ link: null, text: "a folder, ask Rina" });
+    expect(JSON.stringify(d)).not.toContain("never sent");
+    for (const bad of [undefined, null, "x", {}, [null], [{ url: 5 }]]) expect(toTaskDetail(withFiles(bad)).supportingAssets).toEqual([]);
+    expect(toTaskDetail(row()).supportingAssets).toEqual([]);
+  });
+
   it("the history is the send, the last saved draft while the task is open, and the answer", () => {
     expect(toTaskDetail(row()).history.map((e) => e.kind)).toEqual(["sent"]);
     expect(toTaskDetail(row({ figmaUrl: "https://www.figma.com/design/a/b" })).history.map((e) => e.kind)).toEqual(["sent", "draft"]);

@@ -13,7 +13,7 @@ import { useWorkspace } from "@/context/WorkspaceContext";
 import { apiFetch } from "@/lib/api";
 import { canManageAccounts } from "@/lib/permissions";
 import { designExportImages, designPreviewsOf } from "@/lib/designExport";
-import { crumbLabel, pathOf, scheduledOf } from "@/lib/post-editor";
+import { crumbLabel, pathOf, scheduledOf, studioReadiness } from "@/lib/post-editor";
 import { isPastQuarter } from "@/lib/quarter";
 import { ActionBar } from "./ActionBar";
 import { BasicInfoCard } from "./BasicInfoCard";
@@ -113,8 +113,7 @@ export function PostEditor({ jobId = null, startedNew = false, revision = false 
 
                 <CopywritingCard copywriting={form.copywriting} format={form.format} locked={locked} onChange={(copywriting) => set({ copywriting })} />
 
-                <SupportingAssetsCard value={form.assetNotes} was={stored.assetNotes ?? ""} onChange={(assetNotes) => set({ assetNotes })} locked={locked} />
-
+                <SupportingAssetsCard assets={form.supportingAssets} onChange={(supportingAssets) => set({ supportingAssets })} onBusy={editor.setUploading} locked={locked} />
 
                 {!editor.revision && <DesignPathCard
                   picked={pickedPath}
@@ -134,6 +133,8 @@ export function PostEditor({ jobId = null, startedNew = false, revision = false 
                       canvasInstanceId={stored.canvasInstanceId ?? null}
                       canvasTemplateId={stored.canvasTemplateId ?? null}
                       savedPreviews={savedPreviews}
+                      savedExport={editor.designExport && editor.designExport.instanceId === stored.canvasInstanceId ? editor.designExport : null}
+                      readiness={studioReadiness(form)}
                       save={editor.persist}
                       onBusy={editor.setOpening}
                       onOpened={async (ids, id) => {
@@ -141,7 +142,7 @@ export function PostEditor({ jobId = null, startedNew = false, revision = false 
                         await apiFetch(`/jobs/${id}`, { method: "PATCH", body: JSON.stringify(ids) });
                         editor.noteCanvas(ids);
                       }}
-                      disabled={locked}
+                      disabled={locked || editor.uploading}
                     />
                   }
                   pathB={

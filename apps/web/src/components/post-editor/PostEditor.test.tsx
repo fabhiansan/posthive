@@ -82,6 +82,7 @@ function serve() {
     if (path === "/design-requests/designers") return { designers };
     if (path === "/jobs/p1" && method === "GET") return current;
     if (path === "/jobs/p1" && method === "PATCH") return {};
+    if (path === "/upload?keep=1") return { url: `/uploads/up-${((init as unknown as { body: FormData }).body.get("file") as File).name}` };
     if (path === "/jobs/p1/submit") return {};
     if (path === "/jobs/p1/schedule") return {};
     if (path === "/jobs" && method === "POST") return { id: "p1" };
@@ -374,15 +375,6 @@ describe("Edit Content: a button that cannot go on says why when it is pressed",
     await userEvent.selectOptions(format(), "single");
     expect(format().getAttribute("aria-invalid")).toBeNull();
     expect(category().getAttribute("aria-invalid")).toBe("true");
-  });
-
-  it("a supporting-assets link changed into something that is not a link is marked on its own field", async () => {
-    render(<PostEditor jobId="p1" />);
-    await ready();
-    await userEvent.type(screen.getByLabelText(/Supporting assets link/), "not a link");
-    await userEvent.click(button("Save as Draft"));
-    expect(screen.getByLabelText(/Supporting assets link/).getAttribute("aria-invalid")).toBe("true");
-    expect(problemsBox()!.textContent).toContain("Fix the supporting assets link first.");
   });
 
   it("a mark is only on the field that is still wrong: filling the caption clears its mark, not the others", async () => {
@@ -908,7 +900,7 @@ describe("Add Content: the Studio comes back to Add Content whatever else is in 
     window.history.replaceState(null, "", "/jobs/p1/edit?new=1&utm=x");
     render(<PostEditor jobId="p1" startedNew />);
     await screen.findByRole("heading", { name: "Add Content" });
-    await userEvent.click(await screen.findByRole("button", { name: "Open Studio Editor" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Continue in Studio" }));
     await waitFor(() => expect(h.push).toHaveBeenCalled());
     expect(h.push.mock.calls[0][0]).toBe("/canvas/ckcccccccccccccccccccccc?post=p1&returnTo=%2Fjobs%2Fp1%2Fedit%3Fnew%3D1");
   });
@@ -1090,20 +1082,60 @@ describe("Edit Content: Path B, the design request", () => {
     expect(button("Send for Approval").disabled).toBe(false);
   });
 
-  it("the supporting-assets link has its own card, filled from the post; the old copywriting link has no field and is left as stored", async () => {
-    current = job({ content: JSON.stringify({ ...STORED, designCopy: "https://docs.google.com/doc", assetNotes: "ask Rina on Slack" }) });
+  const PHOTO = { url: "/uploads/old.jpg", name: "old.jpg", size: 2_400_000, type: "image/jpeg" };
+
+  it("Supporting assets are uploaded files: the old copywriting and assets links have no field and are left as stored; the files save in order, only when changed, and never become pictures", async () => {
+    current = job({ content: JSON.stringify({ ...STORED, designCopy: "https://docs.google.com/doc", assetNotes: "ask Rina on Slack", supportingAssets: [PHOTO] }) });
     render(<PostEditor jobId="p1" />);
     await ready();
     expect(screen.queryByLabelText(/Copywriting link/)).toBeNull();
-    const assets = screen.getByLabelText(/Supporting assets link/) as HTMLInputElement;
-    expect(assets.value).toBe("ask Rina on Slack"); // plain text from a plan stays as it is, and is not an error until it is changed
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByLabelText(/Supporting assets link/)).toBeNull();
+    expect(screen.getByText("old.jpg")).toBeTruthy();
+    expect(screen.getByText("2.4 MB · Ready")).toBeTruthy();
 
-    await userEvent.clear(assets);
-    await userEvent.type(assets, "https://drive.google.com/new");
+    await userEvent.upload(screen.getByLabelText("Choose supporting files"), [new File(["a"], "one.png", { type: "image/png" }), new File(["bb"], "two.jpg", { type: "image/jpeg" })]);
+    await screen.findByText("two.jpg");
+    expect(within(screen.getByRole("list", { name: "Uploaded supporting assets" })).getAllByRole("listitem")).toHaveLength(3);
     await userEvent.click(button("Save as Draft"));
     await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
-    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ assetNotes: "https://drive.google.com/new" }); // designCopy is never sent
+    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({
+      supportingAssets: [PHOTO, { url: "/uploads/up-one.png", name: "one.png", size: 1, type: "image/png" }, { url: "/uploads/up-two.jpg", name: "two.jpg", size: 2, type: "image/jpeg" }],
+    }); // no mediaUrls, no designCopy, no assetNotes
+  });
+
+  it("a legacy PDF stays visible and openable, is resent unchanged with a new photo, and a new PDF is refused before any upload", async () => {
+    const LEGACY = { url: "/uploads/old.pdf", name: "old.pdf", size: 800_000, type: "application/pdf" };
+    current = job({ content: JSON.stringify({ ...STORED, supportingAssets: [LEGACY] }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(screen.getByRole("link", { name: "old.pdf" }).getAttribute("href")).toContain("/uploads/old.pdf");
+    await userEvent.upload(screen.getByLabelText("Choose supporting files"), new File(["x"], "new.pdf", { type: "application/pdf" }), { applyAccept: false });
+    expect((await screen.findByRole("alert")).textContent).toContain("new.pdf is not a PNG or JPG file.");
+    expect(calls("/upload?keep=1")).toHaveLength(0);
+    await userEvent.upload(screen.getByLabelText("Choose supporting files"), new File(["a"], "one.png", { type: "image/png" }));
+    await screen.findByText("one.png");
+    await userEvent.click(button("Save as Draft"));
+    await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
+    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ supportingAssets: [LEGACY, { url: "/uploads/up-one.png", name: "one.png", size: 1, type: "image/png" }] });
+  });
+
+  it("a save that does not touch the files never sends them (or the old link)", async () => {
+    current = job({ content: JSON.stringify({ ...STORED, assetNotes: "ask Rina on Slack", supportingAssets: [PHOTO] }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.type(screen.getByLabelText(/Content title/), "!");
+    await userEvent.click(button("Save as Draft"));
+    await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
+    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ title: "When Data Leads!" });
+  });
+
+  it("a file the card refuses is never sent and the page is not busy", async () => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.upload(screen.getByLabelText("Choose supporting files"), new File(["x"], "clip.gif", { type: "image/gif" }), { applyAccept: false });
+    expect((await screen.findByRole("alert")).textContent).toContain("clip.gif is not a PNG or JPG file.");
+    expect(calls("/upload?keep=1")).toHaveLength(0);
+    expect(screen.queryByText("Uploading…")).toBeNull();
   });
 
   it("Copywriting per slide: a single image has one slide; text is saved exactly (nothing trimmed) as the whole value, and nothing unsaved leaves the page", async () => {
@@ -1135,17 +1167,6 @@ describe("Edit Content: Path B, the design request", () => {
     expect(bodyOf("/jobs/p1", "PATCH")).toEqual({
       copywriting: { version: 1, slides: [{ headline: "One", body: "", description: "" }, { headline: "", body: "", description: "Second" }] },
     });
-  });
-
-  it("a link that is changed into something that is not an https link is refused before it is sent", async () => {
-    render(<PostEditor jobId="p1" />);
-    await ready();
-    await userEvent.type(screen.getByLabelText(/Supporting assets link/), "not a link");
-    expect((await screen.findAllByRole("alert"))[0].textContent).toContain("https://");
-    expect(button("Save as Draft").disabled).toBe(false);
-    await userEvent.click(button("Save as Draft"));
-    expect(problemsBox()!.textContent).toContain("Fix the supporting assets link first.");
-    expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
   });
 
   it("an empty designer list says so and Send stays off", async () => {
@@ -1196,9 +1217,66 @@ describe("Edit Content: Path A, the template and the Studio", () => {
     current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional" }) });
     render(<PostEditor jobId="p1" />);
     await ready();
-    const card = await screen.findByRole("button", { name: /Case Study/, pressed: true });
-    expect(card).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Open Studio Editor" })).toBeTruthy();
+    expect(await screen.findByText("Path A · Your design")).toBeTruthy();
+    expect(screen.getByText("This post uses the Case Study template. Fields are still empty.")).toBeTruthy();
+    expect(screen.getByText("Promotional · Carousel · 5 slides")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Change template" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Continue in Studio" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open Studio Editor" })).toBeNull();
+    expect(screen.queryByLabelText("Search template")).toBeNull();
+  });
+
+  it("the card says what the AI can start from: slides with copy and uploaded photos (a legacy PDF is not a photo), plural or not", async () => {
+    const asset = (name: string, type: string) => ({ url: `/uploads/${name}`, name, size: 1000, type });
+    const slide = (headline: string) => ({ headline, body: "", description: "" });
+    const base = { ...STORED, category: "Case Study", pillar: "Promotional" };
+    current = job({ content: JSON.stringify(base) });
+    const view = render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(await screen.findByText("Not ready for AI yet: add copy per slide or photos above.")).toBeTruthy();
+    view.unmount();
+
+    current = job({ content: JSON.stringify({ ...base, copywriting: { version: 1, slides: [slide("Hello")] }, supportingAssets: [asset("a.png", "image/png"), asset("b.pdf", "application/pdf")] }) });
+    const second = render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(await screen.findByText("Ready for AI: copy for 1 slide and 1 photo. The Studio can fill the template from them.")).toBeTruthy();
+    second.unmount();
+
+    current = job({ content: JSON.stringify({ ...base, format: "carousel", copywriting: { version: 1, slides: [slide("One"), slide(""), slide("Three")] }, supportingAssets: [asset("a.png", "image/png"), asset("b.jpg", "image/jpeg"), asset("c.pdf", "application/pdf")] }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(await screen.findByText("Ready for AI: copy for 2 slides and 2 photos. The Studio can fill the template from them.")).toBeTruthy();
+  });
+
+  it("Change template opens the grid on this post's template, and picking another one closes it and shows that template's card", async () => {
+    const second: DesignTemplate = { ...TEMPLATE, id: "ckdddddddddddddddddddddd", category: "Blog Post", pillar: "Educational" };
+    templates = [TEMPLATE, second];
+    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional" }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(await screen.findByRole("button", { name: "Change template" }));
+    expect(screen.getByLabelText("Search template")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Case Study/, pressed: true })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: /Blog Post/ }));
+    expect(screen.queryByLabelText("Search template")).toBeNull();
+    expect(screen.getByText("This post uses the Blog Post template. Fields are still empty.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Continue in Studio" })).toBeTruthy();
+  });
+
+  it("Continue in Studio saves the files and the copy first, then makes the design, saves its ids and opens the Studio", async () => {
+    h.createInstance.mockResolvedValue({ instance: { id: "ckcccccccccccccccccccccc" } });
+    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional" }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.type(screen.getByLabelText("Headline"), "Big");
+    await userEvent.upload(screen.getByLabelText("Choose supporting files"), new File(["a"], "one.png", { type: "image/png" }));
+    expect(await screen.findByText("Ready for AI: copy for 1 slide and 1 photo. The Studio can fill the template from them.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Continue in Studio" }));
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas/ckcccccccccccccccccccccc?post=p1"));
+    expect(calls("/jobs/p1", "PATCH").map((c) => JSON.parse(c[1].body))).toEqual([
+      { copywriting: { version: 1, slides: [{ headline: "Big", body: "", description: "" }] }, supportingAssets: [{ url: "/uploads/up-one.png", name: "one.png", size: 1, type: "image/png" }] },
+      { canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: TEMPLATE.id },
+    ]);
   });
 
   it("in Add mode the Studio first creates the draft with everything typed, so returning from it loses nothing", async () => {
@@ -1209,7 +1287,7 @@ describe("Edit Content: Path A, the template and the Studio", () => {
     await userEvent.type(screen.getByLabelText(/Content description/), "A caption for the deck.");
     await userEvent.click(screen.getByRole("radio", { name: /Path A/ }));
     await userEvent.click(await screen.findByRole("button", { name: /Case Study/ }));
-    await userEvent.click(await screen.findByRole("button", { name: "Open Studio Editor" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Continue in Studio" }));
     await waitFor(() => expect(calls("/jobs", "POST")).toHaveLength(1));
     expect(bodyOf("/jobs", "POST")).toMatchObject({
       draft: true,
@@ -1240,7 +1318,7 @@ describe("Edit Content: Path A, the template and the Studio", () => {
     render(<PostEditor jobId="p1" />);
     await ready();
     await userEvent.type(screen.getByLabelText(/Content title/), "!");
-    await userEvent.click(await screen.findByRole("button", { name: "Open Studio Editor" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Continue in Studio" }));
     await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas/ckcccccccccccccccccccccc?post=p1"));
     const patch = calls("/jobs/p1", "PATCH");
     expect(patch.map((c) => JSON.parse(c[1].body))).toEqual([{ title: "When Data Leads!" }, { canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: TEMPLATE.id }]);
@@ -1279,19 +1357,39 @@ describe("Edit Content: Path A, the template and the Studio", () => {
     expect(screen.queryByLabelText("Search template")).toBeNull();
   });
 
-  it("a post with no design yet still shows the grid of templates", async () => {
-    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional" }) });
-    render(<PostEditor jobId="p1" />);
+  it("a post with no template picked yet still shows the grid of templates", async () => {
+    render(<PostEditor jobId="p1" />); // STORED: the category Blog Post has no template
     await ready();
+    await userEvent.click(screen.getByRole("radio", { name: /Path A/ }));
     expect(await screen.findByLabelText("Search template")).toBeTruthy();
     expect(screen.queryByText("Path A · Your design")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue in Studio" })).toBeNull();
+  });
+
+  it("the saved design's card tells only what is stored: its version and the formats exported, never AI claims; Continue and Change template stay", async () => {
+    const saved = { instanceId: "ckcccccccccccccccccccccc", version: 3, format: "carousel", slides: 2, files: [{ format: "pdf", mediaUrl: "/uploads/d.pdf" }, { format: "jpeg", mediaUrl: "/uploads/d1.jpg", slide: 1 }, { format: "jpeg", mediaUrl: "/uploads/d2.jpg", slide: 2 }] };
+    current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasInstanceId: saved.instanceId, canvasTemplateId: TEMPLATE.id, canvasExport: saved }) });
+    h.getInstance.mockResolvedValue({ instance: {} });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(await screen.findByText("Saved from the Studio. Version 3 of your design.")).toBeTruthy();
+    expect(screen.getByText("2 slides · PDF / JPG exported")).toBeTruthy();
+    expect(screen.queryByText(/Ready for AI|Filled with AI|Copy placed as written|shortened/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Continue in Studio" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Change template" })).toBeTruthy();
+  });
+
+  it("Path B says the designer gets the same copy and assets", async () => {
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(screen.getByText("No template yet? The designer gets the same copy and assets.")).toBeTruthy();
   });
 
   it("a design made from another template is not reopened for this one", async () => {
     current = job({ content: JSON.stringify({ ...STORED, category: "Case Study", pillar: "Promotional", canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: "ckdddddddddddddddddddddd" }) });
     render(<PostEditor jobId="p1" />);
     await ready();
-    expect(await screen.findByRole("button", { name: "Open Studio Editor" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Continue in Studio" })).toBeTruthy();
     expect(h.getInstance).not.toHaveBeenCalled();
   });
 
@@ -1380,7 +1478,7 @@ describe("Edit Content: what the review found", () => {
     render(<PostEditor jobId="p1" />);
     await ready();
     await userEvent.type(screen.getByLabelText(/Content title/), "!");
-    await userEvent.click(await screen.findByRole("button", { name: "Open Studio Editor" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Continue in Studio" }));
     await waitFor(() => expect(button("Save as Draft").disabled).toBe(true));
     expect(screen.getByRole("status", { name: "" }).textContent).toContain("Opening the Studio…");
     release();
@@ -1520,6 +1618,7 @@ describe("the Studio's generated export on the draft", () => {
     expect(first.querySelector("img")?.getAttribute("src")).toContain("d1.jpg");
 
     await userEvent.click(screen.getByRole("button", { name: /Blog Post/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Change template" })); // picking closed the grid
     const next = await screen.findByRole("button", { name: /Blog Post/, pressed: true });
     expect(next.querySelector("img")?.getAttribute("src")).toContain("b.png");
     expect(next.querySelector("img")?.getAttribute("src")).not.toContain("d1.jpg");
@@ -1551,6 +1650,7 @@ describe("the Studio's generated export on the draft", () => {
 
     for (const pick of ["Blog Post", "Case Study", "Blog Post", "Case Study"]) {
       await userEvent.click(screen.getByRole("button", { name: new RegExp(pick) }));
+      await userEvent.click(await screen.findByRole("button", { name: "Change template" })); // picking closed the grid
       const card = await screen.findByRole("button", { name: new RegExp(pick), pressed: true });
       const src = card.querySelector("img")?.getAttribute("src") ?? "";
       if (pick === "Blog Post") expect(src).toContain("b.png");
@@ -1781,10 +1881,10 @@ describe("Edit Content: Send for Approval needs exactly one Design Path", () => 
   it("a draft that is stopped for its own reason (a bad link) never lists the Design Path", async () => {
     render(<PostEditor jobId="p1" />);
     await ready();
-    await userEvent.type(screen.getByLabelText(/Supporting assets link/), "not a link");
+    await userEvent.type(screen.getByLabelText(/Figma link to your customised design/), "figma.com/design/abc");
     await userEvent.click(button("Save as Draft"));
     const dialog = screen.getByRole("dialog", { name: "Finish these first" });
-    expect(within(dialog).getByText(/supporting assets link/i)).toBeTruthy();
+    expect(within(dialog).getByText(/design link/i)).toBeTruthy();
     expect(within(dialog).queryByText(MISSING)).toBeNull();
   });
 

@@ -65,4 +65,10 @@ describe("contentMediaUrls", () => {
     expect(contentMediaUrls(c)).toEqual(["/uploads/v.mp4", "/uploads/v.jpg"]);
     for (const videoPosters of ["x", ["/uploads/v.jpg"], null]) expect(contentMediaUrls(JSON.stringify({ videoPosters }))).toEqual([]);
   });
+  it("collects the supporting assets, so a delete, a copy, a snapshot or the cleanup owns them; a malformed list adds nothing", () => {
+    const a = (url: unknown) => ({ url, name: "n", size: 1, type: "image/png" });
+    expect(contentMediaUrls(JSON.stringify({ mediaUrls: ["/uploads/a.png"], supportingAssets: [a("/uploads/s1.png"), a("/uploads/s2.png")] }))).toEqual(["/uploads/a.png", "/uploads/s1.png", "/uploads/s2.png"]);
+    expect(contentMediaUrls(JSON.stringify({ supportingAssets: [null, 4, "x", { url: 5 }, {}, a("")] }))).toEqual([]);
+    for (const supportingAssets of ["x", { url: "/uploads/s.png" }, null]) expect(contentMediaUrls(JSON.stringify({ supportingAssets }))).toEqual([]);
+  });
 });

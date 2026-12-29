@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 const SRC = path.resolve(__dirname, "..");
 const WRITE = /\b(?:postJob|template|legacyTemplateMedia)\.(?:create|createMany|update|updateMany|upsert)\b/;
 
-const MEMBERS = ["routes/jobs.ts", "routes/mcp.ts", "routes/publicApi.ts", "routes/templates.ts", "runner/jobRunner.ts"];
+const MEMBERS = ["routes/jobs.ts", "routes/mcp.ts", "routes/publicApi.ts", "routes/supportingAssets.ts", "routes/templates.ts", "runner/jobRunner.ts"];
 const EXEMPT: Record<string, string> = {
   "lib/worker.ts": "only sets a status; never a media address",
   "lib/approvePost.ts": "moves a draft to pending and binds the approved submission; the content is never written",

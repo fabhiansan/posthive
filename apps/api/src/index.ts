@@ -85,6 +85,7 @@ import { prewarmFigWorker } from "./lib/figNative/session.js";
 import { deckWriteEnabled, paintWriteEnabled } from "./lib/canvas.js";
 import { linkedinHealth } from "./lib/linkedinPages.js";
 import { designExportRoutes } from "./routes/designExport.js";
+import { supportingAssetsRoutes } from "./routes/supportingAssets.js";
 import { publicUploadsStatic } from "./lib/canvasAssets.js";
 import { withAuth } from "./lib/auth/withAuth.js";
 import { validateAuthConfig } from "./lib/auth/config.js";
@@ -220,6 +221,7 @@ async function main() {
   await app.register(reviewPageRoutes);
   await app.register(reviewDraftRoutes);
   await app.register(designExportRoutes, { storage });
+  await app.register(supportingAssetsRoutes);
   await app.register(jobsListRoutes);
   await app.register(planRoutes);
   await app.register(designRequestRoutes);

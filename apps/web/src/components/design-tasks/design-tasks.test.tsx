@@ -233,6 +233,27 @@ describe("My Task: the task page", () => {
     expect(screen.getByText("New task")).toBeTruthy();
   });
 
+  it("lists the uploaded supporting assets as links (name, type, size) next to the legacy assets row", async () => {
+    current = task({ supportingAssets: [
+      { url: "/uploads/crane.jpg", name: "port_crane.jpg", size: 2_516_582, type: "image/jpeg" },
+      { url: "/uploads/brief.pdf", name: "brief.pdf", size: 51_200, type: "application/pdf" },
+    ] });
+    render(<TaskDetailPage />);
+    const section = within(await screen.findByRole("region", { name: "Uploaded supporting assets" }));
+    expect(section.getByText("port_crane.jpg")).toBeTruthy();
+    expect(section.getByText("JPG · 2.4 MB")).toBeTruthy();
+    expect(section.getByText("PDF · 50 KB")).toBeTruthy();
+    expect(section.getByRole("link", { name: "Open brief.pdf" }).getAttribute("href")).toBe("/uploads/brief.pdf");
+    expect(section.getByRole("link", { name: "Open port_crane.jpg" }).getAttribute("target")).toBe("_blank");
+    expect(screen.getByText("ask Rina")).toBeTruthy(); // the legacy row stays
+  });
+
+  it("a task with no uploaded supporting assets (or from an older API) shows no uploaded section", async () => {
+    render(<TaskDetailPage />);
+    await screen.findByText("ask Rina");
+    expect(screen.queryByRole("region", { name: "Uploaded supporting assets" })).toBeNull();
+  });
+
   it("a task that is not this designer's is 'not found', with a way back", async () => {
     h.apiFetch.mockImplementation(async () => {
       throw Object.assign(new Error("Task not found"), { status: 404 });

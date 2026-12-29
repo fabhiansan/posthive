@@ -21,6 +21,7 @@ import { canvasDesignMetadataProblem } from "./designImage.js";
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "./accountAccess.js";
 import { logActivity } from "./postActivity.js";
 import { postCopywritingSchema } from "./copywriting.js";
+import { newSupportingAssetsSchema } from "./supportingAssets.js";
 import { TARGET_SELECT, incompatible } from "./approvePost.js";
 
 // The approved Canvas designs on a post (T7): only the id of the approved submission and the picture's address are read from the client.
@@ -96,6 +97,8 @@ export const createJobBody = z.object({
     assetNotes: designLink.optional(),
     // Structured Copywriting (Generate Design); the legacy designCopy above is kept as it is
     copywriting: postCopywritingSchema.optional(),
+    // Supporting assets (Generate Design Step 3): uploaded files kept with the post, never publish media
+    supportingAssets: newSupportingAssetsSchema.optional(),
   }),
   commentText: z.string().optional(),
   designSource: designSourceBody,
@@ -219,6 +222,7 @@ export async function createPostJob({ userId, workspaceId, body, storage, id, on
   // The pictures are locked, checked (each is an upload of this person that still exists, or the post is refused) and claimed in the
   // SAME transaction that stores the post, so a delete of the file cannot slip in between (lib/mediaDelete.ts)
   const attached = [...postContent.mediaUrls, ...Object.values(postContent.videoPosters ?? {}), ...(postContent.youtubeThumbnailUrl ? [postContent.youtubeThumbnailUrl] : [])];
+  attached.push(...(postContent.supportingAssets ?? []).map((a) => a.url));
   const external = postContent.youtubeVideoUrl ? [postContent.youtubeVideoUrl] : [];
   let job;
   try {

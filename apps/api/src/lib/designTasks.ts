@@ -7,6 +7,7 @@ import { channelsOf, safeLink } from "./contentList.js";
 import { designHistory, type AdminNote } from "./designHistory.js";
 import { contentOf, images, pillarOf, plainDraft, realDate, text, titleOf } from "./dashboardData.js";
 import { activeCopySlides, normalizeCopywriting, type CopywritingSlide } from "./copywriting.js";
+import { readSupportingAssets, type SupportingAsset } from "./supportingAssets.js";
 
 /** Rows in a page of the My Task table, as the design draws it. */
 export const TASK_PAGE_SIZE = 10;
@@ -180,6 +181,8 @@ export interface TaskDetail extends TaskItem {
   /** The structured Copywriting (Generate Design), one entry per slide; a post with none (or a damaged one) reads as one empty slide. Additive: `copywriting` above is the legacy link/note. */
   copywritingSlides: CopywritingSlide[];
   assets: { link: string | null; text: string };
+  /** The files Marketing uploaded as Supporting assets (Generate Design), in order; only valid entries, [] when none or damaged. Additive: `assets` above is the legacy link/note. */
+  supportingAssets: SupportingAsset[];
   /** The designer's own saved link and note while the task is open; the answer once it is done. */
   figmaUrl: string | null;
   designerNote: string | null;
@@ -222,6 +225,7 @@ export function toTaskDetail(row: TaskRow): TaskDetail {
     // Only the slides the post's format uses; a format that is not set reads as single (nothing inactive is ever shown).
     copywritingSlides: activeCopySlides(item.format ?? "single", normalizeCopywriting(content.copywriting).slides),
     assets: linkOrText(content.assetNotes),
+    supportingAssets: readSupportingAssets(content.supportingAssets),
     figmaUrl: row.figmaUrl,
     designerNote: row.designerNote,
     history,
