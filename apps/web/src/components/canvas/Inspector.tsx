@@ -122,6 +122,7 @@ export function Inspector({
   onTextSelection,
 }: InspectorProps) {
   const textBox = useRef<HTMLTextAreaElement>(null);
+  const countId = useId();
   const file = useRef<HTMLInputElement>(null);
   const reportSelection = (el: HTMLTextAreaElement) =>
     onTextSelection?.(el.selectionEnd > el.selectionStart && selected ? { layerId: selected.id, start: el.selectionStart, end: el.selectionEnd, text: el.value } : null);
@@ -189,10 +190,10 @@ export function Inspector({
     const at = Number(text.fontStyle);
     return available.reduce((best, w) => (Math.abs(Number(w) - at) < Math.abs(Number(best) - at) ? w : best), available[0] ?? "400");
   };
-  const hasFill = n.type === "rect" || n.type === "ellipse" || n.type === "text" || n.type === "path";
-  const hasStroke = n.type === "rect" || n.type === "ellipse" || n.type === "path";
   // A page has at most one Photo: another image already holds it.
   const photoTaken = doc.nodes.some((o) => o.id !== n.id && o.type === "image" && o.marketingBinding === "field_photo");
+  const hasFill = n.type === "rect" || n.type === "ellipse" || n.type === "text" || n.type === "path";
+  const hasStroke = n.type === "rect" || n.type === "ellipse" || n.type === "path";
   // A group blends only as a clipped or blended container (the renderer composites one); a plain group's blend does nothing.
   const groupContainer = n.type === "group" && (n.clip !== undefined || n.blendMode !== undefined);
   const blendField = (
@@ -286,8 +287,6 @@ export function Inspector({
         </section>
       )}
 
-      {text && (
-        <section className="flex flex-col gap-2">
       {n.type === "image" && showPermission && (
         <section className="flex flex-col gap-2">
           <h3 className="section-label">Generate Design</h3>
@@ -318,6 +317,8 @@ export function Inspector({
         </section>
       )}
 
+      {text && (
+        <section className="flex flex-col gap-2">
           <h3 className="section-label">Text</h3>
           <Textarea
             ref={textBox}
@@ -325,6 +326,7 @@ export function Inspector({
             rows={4}
             maxLength={textRoom}
             aria-label="Text"
+            aria-describedby={!showPermission && text.maxChars != null ? countId : undefined}
             onChange={(e) => {
               onTextSelection?.(null); // typing replaces the highlight
               onPatch({ text: e.target.value }, key("text"));
@@ -332,6 +334,13 @@ export function Inspector({
             onSelect={(e) => reportSelection(e.currentTarget)}
             onBlur={onSeal}
           />
+          {/* Marketing's typing is never blocked by the design team's limit (only AI text must fit): the count and the warning are all it gets. */}
+          {!showPermission && text.maxChars != null && (
+            <p id={countId} aria-live="polite" className={cn("type-body-r-xs", text.text.length > text.maxChars ? "text-brand-800" : "text-muted")}>
+              {text.text.length.toLocaleString("en-US")} / {text.maxChars.toLocaleString("en-US")}
+              {text.text.length > text.maxChars && ` · ${(text.text.length - text.maxChars).toLocaleString("en-US")} over the limit. You can still keep it; AI text always fits.`}
+            </p>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <div className="flex flex-col gap-1">
               <Label>Font</Label>

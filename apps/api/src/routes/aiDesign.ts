@@ -11,8 +11,9 @@ import { isPrivateAssetStorage } from "../lib/canvasAssets.js";
 import { getOrCreateSupportingCanvasAsset } from "../lib/canvasSupportingAsset.js";
 import type { StorageAdapter } from "../lib/storage.js";
 import { ARCHIVED, YOURS } from "../lib/canvasHttp.js";
-import { RevisionUnreadable, deriveSlideIds, isCanvasDeck, readInstanceOverrides } from "../lib/canvas.js";
-import { loadLinkedPost, mapInstance, mappingRefusal } from "../lib/canvasCopyApply.js";
+import { RevisionUnreadable, canvasDocument, deriveSlideIds, isCanvasDeck, manifestSchema, readInstanceOverrides } from "../lib/canvas.js";
+import { instancePages, loadLinkedPost, mapInstance, mappingRefusal, type CopyRefusal } from "../lib/canvasCopyApply.js";
+import { DesignFieldError, designFieldSchema, runDesignField } from "../lib/ai/designField.js";
 import { BINDING_LABELS, activeCopySlides } from "../lib/copywriting.js";
 import { getAiUsage, reserveAiRequest } from "../lib/ai/quota.js";
 
@@ -169,4 +170,128 @@ export async function aiDesignRoutes(app: FastifyInstance, opts: { storage: Stor
       await release(); // a no-op once settled
     }
   });
+
+  /**
+   * Fix a field with AI (Step 8): new wording for ONE text layer the person may edit. Read-only like Generate: the Studio applies a
+   * result itself (a normal, undoable Canvas edit). Same gates and quota as Generate, minus photos: one request, one unit.
+   */
+  app.post("/ai/design-field", { preHandler: [withAuth], config: userLimit(20) }, async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const userId = getUser(req).id;
+    let workspaceId: string | null = null;
+    try {
+      workspaceId = getWorkspaceId(req);
+    } catch {
+      /* the person has no workspace */
+    }
+    const access = workspaceId ? await getWorkspaceAccess(userId, workspaceId) : null;
+    if (!workspaceId || !access?.role) {
+      return reply.status(403).send({ error: "You don't have access to this workspace.", code: "WORKSPACE_FORBIDDEN" });
+    }
+
+    const parsed = designFieldSchema.safeParse(req.body);
+    if (!parsed.success) return reply.status(400).send({ error: requestProblem(parsed.error), code: "INVALID_REQUEST" });
+    const input = parsed.data;
+
+    const state = getAiConfig(process.env, "generate_design");
+    if (state.status === "disabled") return reply.status(503).send({ error: "AI design generation is currently disabled.", code: "AI_DISABLED" });
+    if (state.status === "not_configured") return reply.status(503).send({ error: "AI design generation is not configured yet.", code: "AI_NOT_CONFIGURED" });
+
+    if (!isContentEditorRole(access.role, access.approvalRequired)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
+
+    const row = await prisma.design.findFirst({
+      where: YOURS(input.instanceId, workspaceId, userId),
+      select: { version: true, overrides: true, document: true, archivedAt: true, baseRevision: { select: { document: true, manifest: true } } },
+    });
+    if (!row) return reply.status(404).send({ error: "Design not found" });
+    if (row.archivedAt) return reply.status(ARCHIVED.status).send(ARCHIVED.body);
+    if (row.version !== input.instanceVersion) return reply.status(409).send({ error: "This design was changed somewhere else.", code: "VERSION_CONFLICT" });
+    const stored = readInstanceOverrides(row.overrides);
+    if (!row.baseRevision || !stored) throw new Error(`Design ${input.instanceId} is not a valid instance.`);
+
+    const post = await loadLinkedPost(prisma, { workspaceId, userId, ...access }, input.postId, input.instanceId, stored.format);
+    if (!post.ok) return reply.status(post.refusal.status).send(post.refusal.body);
+
+    let found;
+    try {
+      found = findEditableText(row, stored, input.slide, input.nodeId);
+    } catch (err) {
+      if (err instanceof RevisionUnreadable) throw new Error(`The revision behind design ${input.instanceId} cannot be read: ${err.message}`);
+      throw err;
+    }
+    if (!found.ok) return reply.status(found.refusal.status).send(found.refusal.body);
+    // The field must still say what the person is looking at; the model never works on text that has moved on.
+    if (found.text !== input.fromText) return reply.status(422).send({ error: "This field changed. Reload or select it again.", code: "TARGET_STALE" });
+    if (input.fromText.trim() === "") return reply.status(422).send({ error: "This field is empty. Type some text first, then ask the AI to change it.", code: "EMPTY_FIELD" });
+    const target = { slide: input.slide, nodeId: input.nodeId, label: found.label, fromText: input.fromText, limit: found.limit };
+    const slideCopy = activeCopySlides(post.format, post.copywriting.slides)[input.slide - 1];
+
+    const reserved = await reserveAiRequest(workspaceId, new Date(), prisma);
+    if (!reserved.ok) return reply.status(429).send({ error: QUOTA_EXCEEDED, code: "AI_QUOTA_EXCEEDED", usage: reserved.usage });
+    const { reservation } = reserved;
+    const release = () => reservation.release().catch((err) => req.log.error({ err }, "AI quota release failed"));
+    let aborted = false;
+    const gone = new AbortController();
+    const onClose = () => {
+      if (reply.raw.writableFinished) return;
+      aborted = true;
+      gone.abort();
+      void release();
+    };
+    reply.raw.once("close", onClose);
+    try {
+      let results: string[];
+      try {
+        results = await runDesignField(createAiProvider(state.config), target, {
+          action: input.action,
+          ...(input.instruction ? { instruction: input.instruction } : {}),
+          ...(slideCopy ? { context: { slideCopy } } : {}),
+          signal: gone.signal,
+        });
+      } catch (err) {
+        if (err instanceof DesignFieldError) {
+          req.log.warn({ code: "AI_INVALID_RESPONSE" }, "AI field edit failed");
+          return reply.status(502).send({ error: err.message, code: "AI_INVALID_RESPONSE" });
+        }
+        const failure = mapAiError(err);
+        req.log.warn({ code: failure.code }, "AI field edit failed"); // never the error object: it could carry provider text
+        return reply.status(failure.status).send({ error: failure.error, code: failure.code });
+      }
+      if (aborted) return reply.status(499).send({ error: "The request was cancelled.", code: "REQUEST_CANCELLED" });
+      const usage = await reservation.settle();
+      return reply.send({ action: input.action, slide: input.slide, nodeId: input.nodeId, limit: found.limit, results, usage });
+    } finally {
+      reply.raw.off("close", onClose);
+      await release();
+    }
+  });
+
+}
+
+/**
+ * The text layer a Step 8 request names, on that page of the pinned revision: it must be a text layer Marketing may edit (its
+ * `permission` is text AND the stored manifest lists it), so a protected, hidden, non-text or added layer is never reachable.
+ * `text` is what it shows now (the revision's text with the person's change).
+ */
+function findEditableText(
+  row: Parameters<typeof instancePages>[0],
+  stored: NonNullable<ReturnType<typeof readInstanceOverrides>>,
+  slide: number,
+  nodeId: string,
+): { ok: true; text: string; label: string; limit: number | null } | { ok: false; refusal: CopyRefusal } {
+  const refuse = (status: number, code: string, error: string) => ({ ok: false as const, refusal: { status, body: { error, code } } });
+  const base = instancePages(row, stored);
+  if (!base.ok) return { ok: false, refusal: mappingRefusal(base.problems) };
+  const page = base.pages[slide - 1];
+  if (!page) return refuse(404, "FIELD_NOT_FOUND", `This design has no slide ${slide}.`);
+  const doc = canvasDocument.safeParse(page.document);
+  const manifest = manifestSchema.safeParse(page.manifest);
+  if (!doc.success || !manifest.success) return refuse(422, "PAGE_UNREADABLE", `Slide ${slide}: the template page cannot be read. Ask the design team to publish it again.`);
+  const node = doc.data.nodes.find((n) => n.id === nodeId);
+  if (!node) return refuse(404, "FIELD_NOT_FOUND", "This field is not on that slide.");
+  if (node.type !== "text") return refuse(422, "FIELD_NOT_TEXT", "AI can only change text fields.");
+  if (node.permission !== "text" || !manifest.data.fields.some((f) => f.nodeId === nodeId && f.kind === "text")) return refuse(422, "FIELD_NOT_EDITABLE", "This field is locked by the design team.");
+  const entry = page.overrides?.find((o) => o.nodeId === nodeId);
+  const text = entry && "text" in entry ? entry.text : entry && "node" in entry && entry.node.type === "text" ? entry.node.text : node.text;
+  return { ok: true, text, label: node.marketingBinding ? BINDING_LABELS[node.marketingBinding] : node.name.slice(0, 60), limit: node.maxChars ?? null };
 }

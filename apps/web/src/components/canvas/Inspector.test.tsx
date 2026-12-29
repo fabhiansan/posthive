@@ -127,12 +127,6 @@ describe("Inspector Generate Design metadata (the design team's)", () => {
     expect(screen.queryByText(/Whole number from 1/)).toBeNull();
   });
 
-  it("is not offered to Marketing (showPermission off)", () => {
-    render(<Inspector {...{ doc, selected: node, onPatch: vi.fn(), onSeal: vi.fn(), focusTextSignal: 0, fonts: ["Inter"], limits: LIMITS, textRoom: 5000, showPermission: false }} />);
-    expect(screen.queryByLabelText("Marketing variable")).toBeNull();
-    expect(screen.queryByLabelText("Max characters")).toBeNull();
-  });
-});
   describe("an image layer's Photo variable", () => {
     const image = { ...createImage(base, { id: "a1", width: 10, height: 10 }), id: "i1", name: "Pic" };
     const other = { ...createImage(base, { id: "a2", width: 10, height: 10 }), id: "i2", name: "Other" };
@@ -183,3 +177,42 @@ describe("Inspector Generate Design metadata (the design team's)", () => {
       expect(options().map((o) => o.label)).not.toContain("Photo");
     });
   });
+
+  it("is not offered to Marketing (showPermission off)", () => {
+    render(<Inspector {...{ doc, selected: node, onPatch: vi.fn(), onSeal: vi.fn(), focusTextSignal: 0, fonts: ["Inter"], limits: LIMITS, textRoom: 5000, showPermission: false }} />);
+    expect(screen.queryByLabelText("Marketing variable")).toBeNull();
+    expect(screen.queryByLabelText("Max characters")).toBeNull();
+  });
+});
+
+describe("Inspector Text box: Marketing's character count", () => {
+  const view = (text: string, maxChars: number | null | undefined, showPermission: boolean, onPatch = vi.fn()) => {
+    const n = { ...node, text, maxChars: maxChars ?? undefined };
+    render(<Inspector {...{ doc, selected: n, onPatch, onSeal: vi.fn(), focusTextSignal: 0, fonts: ["Inter"], limits: LIMITS, textRoom: 5000, showPermission }} />);
+    return onPatch;
+  };
+
+  it("shows a live N / M under the text, and no warning while it fits", () => {
+    view("Hello", 10, false);
+    const count = screen.getByText(/^5 \/ 10/);
+    expect(count.textContent).toBe("5 / 10");
+    expect(screen.getByLabelText("Text").getAttribute("aria-describedby")).toBe(count.id);
+  });
+
+  it("over the limit it warns but never blocks typing: the textarea keeps its own limit and the edit still goes through onPatch", () => {
+    const onPatch = view("Hello world!", 5, false);
+    expect(screen.getByText(/12 \/ 5 · 7 over the limit/)).toBeTruthy();
+    const box = screen.getByLabelText("Text") as HTMLTextAreaElement;
+    expect(box.maxLength).toBe(5000);
+    fireEvent.change(box, { target: { value: "Hello world!!" } });
+    expect(onPatch).toHaveBeenLastCalledWith({ text: "Hello world!!" }, "t1:text");
+  });
+
+  it("is absent without a limit, and for the designer's view", () => {
+    view("Hello", null, false);
+    expect(screen.queryByText(/\d \/ \d/)).toBeNull();
+    cleanup();
+    view("Hello", 10, true);
+    expect(screen.queryByText(/^5 \/ 10/)).toBeNull();
+  });
+});
