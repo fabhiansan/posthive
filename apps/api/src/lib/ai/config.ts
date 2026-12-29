@@ -8,7 +8,7 @@ export const AI_PROTOCOLS = ["openai-compatible"] as const;
 export type AiProtocol = (typeof AI_PROTOCOLS)[number];
 
 /** Features that may override the model with AI_MODEL_<FEATURE>. */
-export type AiFeature = "generate_text" | "caption" | "plan_quarter" | "one_post" | "generate_design";
+export type AiFeature = "generate_text" | "caption" | "plan_quarter" | "one_post" | "generate_design" | "generate_design_vision";
 
 export interface AiConfig {
   protocol: AiProtocol;
@@ -54,4 +54,24 @@ export function getAiConfig(env: NodeJS.ProcessEnv = process.env, feature?: AiFe
   if (!protocol || !apiKey || !model || !baseUrl || !isHttpUrl(baseUrl)) return { status: "not_configured" };
 
   return { status: "ready", config: { protocol, baseUrl, apiKey, model } };
+}
+
+export type DesignVisionState =
+  | { status: "unsupported" }
+  | { status: "disabled" }
+  | { status: "not_configured" }
+  | { status: "ready"; config: AiConfig };
+
+/**
+ * The model that picks a Generate Design photo by LOOKING at it. Vision is declared by the operator (AI_VISION_INPUT_ENABLED, alias
+ * AI_VISION_ENABLED, exactly "true" or "1"): no model or provider name is ever guessed at. The model is AI_MODEL_GENERATE_DESIGN_VISION,
+ * else AI_MODEL_GENERATE_DESIGN, else AI_MODEL.
+ */
+export function getDesignVisionConfig(env: NodeJS.ProcessEnv = process.env): DesignVisionState {
+  const base = getAiConfig(env, "generate_design");
+  if (base.status !== "ready") return base;
+  const flag = (env.AI_VISION_INPUT_ENABLED ?? env.AI_VISION_ENABLED)?.trim().toLowerCase();
+  if (flag !== "true" && flag !== "1") return { status: "unsupported" };
+  const model = env[featureModelKey("generate_design_vision")]?.trim() || base.config.model;
+  return { status: "ready", config: { ...base.config, model } };
 }

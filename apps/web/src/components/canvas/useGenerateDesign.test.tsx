@@ -79,7 +79,7 @@ describe("generate", () => {
     await act(() => result.current.generate());
     expect(hs.prepare).toHaveBeenCalledTimes(1);
     expect(h.fetchJob).toHaveBeenCalledWith("p1");
-    expect(h.request).toHaveBeenCalledWith({ instanceId: "i1", postId: "p1", instanceVersion: 4, copyMode: "rewrite", variants: 2, direction: "friendly", basicInfo: { title: "Post" } });
+    expect(h.request).toHaveBeenCalledWith({ instanceId: "i1", postId: "p1", instanceVersion: 4, copyMode: "rewrite", variants: 2, direction: "friendly", basicInfo: { title: "Post" } }, expect.any(AbortSignal));
     expect(result.current.result?.copywritingVersion).toBe("v-1");
     expect(hs.applyCopy).not.toHaveBeenCalled();
   });

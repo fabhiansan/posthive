@@ -521,3 +521,221 @@ describe("AI usage quota", () => {
     expect(row()).toEqual({ used: 2, reserved: 0 });
   });
 });
+
+describe("POST /ai/generate-design: photos (vision)", () => {
+  const rewrite = { copyMode: "rewrite", variants: 1 };
+  const PERIOD = () => aiUsagePeriod(new Date()).period;
+  const row = () => h.quota!.row("ws-1", PERIOD());
+  const asset = (n: string, over: Record<string, unknown> = {}) => ({ url: `/uploads/${n}.png`, name: `${n}.png`, size: 100, type: "image/png", ...over });
+  const A = asset("a");
+  const B = asset("b");
+  const C = asset("c");
+  /** The template page: a headline and an image layer bound to Photo (editable). */
+  const photoPage = (photo = true) => {
+    let doc = createDocument();
+    doc = addNode(doc, { ...createText(doc), id: "h", name: "Layer h", permission: "text", text: "orig-h" });
+    doc = updateNode(doc, "h", { marketingBinding: "field_headline", maxChars: 30 } as NodePatch);
+    if (photo) {
+      doc = addNode(doc, { ...createImage(doc, { id: "asset-0", width: 10, height: 10 }), id: "ph", name: "Hero photo" });
+      doc = updateNode(doc, "ph", { marketingBinding: "field_photo", permission: "image" } as NodePatch);
+    }
+    return canvasDocument.parse(JSON.parse(JSON.stringify(doc)));
+  };
+  const singleDesign = (doc = photoPage()) => instance({ baseRevision: { document: doc, manifest: buildManifest(doc).manifest } });
+  const carouselDesign = (pages: number) => {
+    const doc = photoPage();
+    const ids = Array.from({ length: pages }, (_, i) => `p${i + 1}`);
+    const carousel = { schemaVersion: 2, format: "carousel", slides: ids.map(() => doc), slideIds: ids };
+    return instance({
+      document: carousel,
+      overrides: { schemaVersion: 2, format: "carousel", slides: pages, fields: ids.map(() => []), baseSlideIds: ids, slideIds: ids.map((_, i) => `s${i + 1}`) },
+      baseRevision: { document: carousel, manifest: { schemaVersion: 2, slideIds: ids, slides: ids.map(() => buildManifest(doc).manifest) } },
+    });
+  };
+  const postWith = (assets: unknown[], copywriting: unknown = copy({ headline: "Hello" }), format = "single") =>
+    post(copywriting, { content: JSON.stringify({ canvasInstanceId: "d1", format, copywriting, supportingAssets: assets }) });
+  const file = async (n: string, color: string) => {
+    fs.writeFileSync(path.join(dir, `${n}.png`), await sharp({ create: { width: 40, height: 30, channels: 3, background: color } }).png().toBuffer());
+    h.uploads.push(`/uploads/${n}.png`);
+  };
+  const withPhotos = async () => {
+    await file("a", "#ff0000");
+    await file("b", "#00ff00");
+    await file("c", "#0000ff");
+  };
+  const pick = (index: unknown, focalPoint?: unknown) => ({ index, ...(focalPoint === undefined ? {} : { focalPoint }) });
+  const answer = (...slides: Array<Record<string, unknown>>) => fetchMock.mockImplementation(async () => ok([{ slides }]));
+  const photoOf = (res: { json: () => unknown }, at = 0) => (res.json() as any).variants[0].slides[at].photo;
+  const userMessage = () => (JSON.parse(String((fetchMock.mock.calls[0]![1] as { body: string }).body)) as { messages: Array<{ role: string; content: any }> }).messages.find((m) => m.role === "user")!.content;
+
+  beforeEach(async () => {
+    process.env.AI_VISION_INPUT_ENABLED = "true";
+    h.design = singleDesign();
+    h.post = postWith([A, B, C]);
+    await withPhotos();
+  });
+
+  it("503 AI_VISION_UNSUPPORTED before the provider, the quota and any asset, when the model cannot read images", async () => {
+    delete process.env.AI_VISION_INPUT_ENABLED;
+    const res = await gen(rewrite);
+    expect([res.statusCode, code(res)]).toEqual([503, "AI_VISION_UNSUPPORTED"]);
+    expect((res.json() as any).error).toBe("The configured AI model cannot read images. Configure a vision-capable model to select photos.");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(h.quota!.state.statements).toEqual([]);
+    expect(h.assets).toEqual([]);
+  });
+
+  it("422 NO_ELIGIBLE_PHOTOS when the post has no PNG/JPG (none, only a legacy PDF, a missing file), before the quota and the provider", async () => {
+    for (const assets of [[], [asset("old", { type: "application/pdf", url: "/uploads/old.pdf" })], [asset("gone")]]) {
+      h.post = postWith(assets);
+      const res = await gen(rewrite);
+      expect([res.statusCode, code(res)], JSON.stringify(assets)).toEqual([422, "NO_ELIGIBLE_PHOTOS"]);
+      expect((res.json() as any).error).toMatch(/Supporting assets/);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(h.quota!.state.statements).toEqual([]);
+  });
+
+  it("a page without a Photo layer stays text-only: no vision needed, no photo, as written still skips the provider", async () => {
+    delete process.env.AI_VISION_INPUT_ENABLED;
+    h.design = singleDesign(photoPage(false));
+    h.post = postWith([]);
+    const res = await gen();
+    expect(res.statusCode).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(photoOf(res)).toBeNull();
+    expect(row()).toEqual({ used: 1, reserved: 0 });
+  });
+
+  it("sends the photos as small images, picks one with its focal point (cover), and as written still calls the provider", async () => {
+    answer({ ...slide(), photo: pick(2, { x: 0.25, y: 0.75 }) });
+    const res = await gen({ variants: 1 }); // as written, the text fits: only the photo needs the model
+    expect(res.statusCode, res.body).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const content = userMessage();
+    expect(content.filter((c: any) => c.type === "image_url")).toHaveLength(3);
+    expect(content[1].image_url.url).toMatch(/^data:image\/jpeg;base64,/);
+    expect(JSON.parse(content[0].text).photos).toEqual([{ index: 1, name: "a.png" }, { index: 2, name: "b.png" }, { index: 3, name: "c.png" }]);
+    const photo = photoOf(res);
+    expect(photo).toEqual({ slide: 1, nodeId: "ph", supportingUrl: "/uploads/b.png", assetId: "asset-1", name: "b.png", focalPoint: { x: 0.25, y: 0.75 }, fit: "cover" });
+    expect((res.json() as any).variants[0].slides[0].fields.headline).toMatchObject({ value: "Hello", action: "kept" }); // the text is as saved
+    expect(h.assets).toHaveLength(1); // only the chosen photo became an asset
+    expect(row()).toEqual({ used: 1, reserved: 0 });
+  });
+
+  it("a missing, malformed or unreliable focal point is never invented: contain with no focal point", async () => {
+    for (const focal of [undefined, null, { x: 2, y: 0.5 }, { x: 0.5 }, { x: "a", y: 1 }, { x: 0.5, y: Number.NaN }, "centre", [0.5, 0.5]]) {
+      answer({ ...slide(), photo: pick(1, focal) });
+      const res = await gen({ variants: 1 });
+      expect(photoOf(res), JSON.stringify(focal)).toMatchObject({ supportingUrl: "/uploads/a.png", focalPoint: null, fit: "contain" });
+    }
+  });
+
+  it("a missing or invalid pick still gets a photo (the first), never an empty layer", async () => {
+    for (const given of [{}, { photo: null }, { photo: pick(0) }, { photo: pick(9) }, { photo: pick(1.5) }, { photo: pick("1") }, { photo: "1" }]) {
+      answer({ ...slide(), ...given });
+      const res = await gen({ variants: 1 });
+      expect(photoOf(res), JSON.stringify(given)).toMatchObject({ supportingUrl: "/uploads/a.png", focalPoint: null, fit: "contain" });
+    }
+  });
+
+  it("a carousel gets distinct photos: a duplicate pick moves to an unused one (and loses the focal point), a missing pick takes what is left", async () => {
+    h.design = carouselDesign(3);
+    h.post = postWith([A, B, C], copy({ headline: "1" }, { headline: "2" }, { headline: "3" }), "carousel");
+    answer(
+      { ...slide({ headline: "1" }), photo: pick(2, { x: 0.1, y: 0.1 }) },
+      { ...slide({ headline: "2" }), photo: pick(2, { x: 0.9, y: 0.9 }) },
+      { ...slide({ headline: "3" }) },
+    );
+    const res = await gen({ ...rewrite });
+    expect(res.statusCode, res.body).toBe(200);
+    const slides = (res.json() as any).variants[0].slides;
+    expect(slides.map((s: any) => s.photo.supportingUrl)).toEqual(["/uploads/b.png", "/uploads/a.png", "/uploads/c.png"]);
+    expect(slides.map((s: any) => s.photo.fit)).toEqual(["cover", "contain", "contain"]);
+    expect(slides.map((s: any) => s.photo.focalPoint)).toEqual([{ x: 0.1, y: 0.1 }, null, null]);
+    expect(slides.map((s: any) => s.photo.slide)).toEqual([1, 2, 3]);
+    expect(new Set(slides.map((s: any) => s.photo.assetId)).size).toBe(3);
+  });
+
+  it("with fewer photos than pages a photo is reused (the model's own valid pick kept), still never empty", async () => {
+    h.design = carouselDesign(2);
+    h.post = postWith([A], copy({ headline: "1" }, { headline: "2" }), "carousel");
+    answer({ ...slide({ headline: "1" }), photo: pick(1, { x: 0.2, y: 0.2 }) }, { ...slide({ headline: "2" }), photo: pick(1, { x: 0.8, y: 0.8 }) });
+    const res = await gen({ ...rewrite });
+    const slides = (res.json() as any).variants[0].slides;
+    expect(slides.map((s: any) => [s.photo.supportingUrl, s.photo.fit])).toEqual([["/uploads/a.png", "cover"], ["/uploads/a.png", "cover"]]);
+    expect(slides[0].photo.assetId).toBe(slides[1].photo.assetId);
+    expect(h.assets).toHaveLength(1);
+  });
+
+  it("text and photo together: text rules are unchanged, an extra key on a photo-less page is still refused", async () => {
+    h.post = postWith([A], copy({ headline: LONG }));
+    answer({ ...slide({ headline: "Short" }), photo: pick(1) });
+    const res = await gen({ copyMode: "as_written", variants: 1 });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((res.json() as any).variants[0].slides[0].fields.headline).toMatchObject({ value: "Short", action: "shortened" });
+    expect(photoOf(res)).toMatchObject({ supportingUrl: "/uploads/a.png" });
+    h.design = singleDesign(photoPage(false)); // no Photo layer: a "photo" key is not allowed
+    answer({ ...slide({ headline: "Short" }), photo: pick(1) });
+    expect(code(await gen({ copyMode: "as_written", variants: 1 }))).toBe("AI_INVALID_RESPONSE");
+  });
+
+  it("the same photo is the same private asset every time, across calls and variants, and a changed list changes the version", async () => {
+    answer({ ...slide(), photo: pick(1) });
+    const first = (await gen({ variants: 1 })).json() as any;
+    const second = (await gen({ variants: 1 })).json() as any;
+    expect(second.variants[0].slides[0].photo.assetId).toBe(first.variants[0].slides[0].photo.assetId);
+    expect(h.assets).toHaveLength(1);
+    expect(first.supportingAssetsVersion).toMatch(/^[0-9a-f]{64}$/);
+    expect(second.supportingAssetsVersion).toBe(first.supportingAssetsVersion);
+    h.post = postWith([B, A, C]); // reordered
+    const third = (await gen({ variants: 1 })).json() as any;
+    expect(third.supportingAssetsVersion).not.toBe(first.supportingAssetsVersion);
+  });
+
+  it("changes nothing: no design, override or post write, and only the one photo conversion", async () => {
+    answer({ ...slide(), photo: pick(1) });
+    const before = JSON.stringify([h.design, h.post]);
+    expect((await gen({ variants: 1 })).statusCode).toBe(200); // the mocked design table has no write method: a write would throw
+    expect(JSON.stringify([h.design, h.post])).toBe(before);
+    expect(h.assets).toHaveLength(1);
+  });
+
+  it("quota: one request whatever the variants; a provider failure, an unreadable photo or a bad answer gives it back", async () => {
+    fetchMock.mockImplementation(async () => ok([1, 2, 3].map(() => ({ slides: [{ ...slide(), photo: pick(1) }] }))));
+    expect((await gen({ variants: 3 })).statusCode).toBe(200);
+    expect(row()).toEqual({ used: 1, reserved: 0 });
+    fetchMock.mockImplementation(async () => new Response("down", { status: 500 }));
+    expect(code(await gen({ variants: 1 }))).toBe("AI_PROVIDER_UNAVAILABLE");
+    answer({ ...slide(), photo: pick(1) });
+    h.uploads = []; // the file is there but its Upload row is not: the conversion refuses AFTER the provider answered
+    h.assets = [];
+    const res = await gen({ variants: 1 });
+    expect([res.statusCode, code(res)]).toEqual([422, "NO_ELIGIBLE_PHOTOS"]);
+    expect(h.assets).toEqual([]);
+    expect(row()).toEqual({ used: 1, reserved: 0 }); // only the first request counted
+    expect(h.quota!.state.statements.filter((s) => s === "settle")).toHaveLength(1);
+  });
+
+  it("a person who goes away cancels the provider call and the request is not counted", async () => {
+    if (!app.server.listening) await app.listen({ port: 0, host: "127.0.0.1" });
+    const port = (app.server.address() as { port: number }).port;
+    let signal: AbortSignal | undefined;
+    fetchMock.mockImplementation(
+      (_url: string, init: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          signal = init.signal;
+          init.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+        }),
+    );
+    const client = httpRequest({ host: "127.0.0.1", port, method: "POST", path: "/ai/generate-design", headers: { "content-type": "application/json" } });
+    client.on("error", () => {});
+    client.end(JSON.stringify({ ...BODY, ...rewrite }));
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    client.destroy();
+    await vi.waitFor(() => expect(h.quota!.state.statements).toContain("release"));
+    expect(signal?.aborted).toBe(true);
+    expect(h.quota!.state.statements).not.toContain("settle");
+    expect(row()).toEqual({ used: 0, reserved: 0 });
+  });
+});

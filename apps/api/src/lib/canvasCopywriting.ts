@@ -2,12 +2,13 @@
 // Pure: no database, no network. A layer is bound ONLY by the designer's explicit `marketingBinding` on the revision; nothing is ever
 // inferred from a layer's name, its text or its order. Every page of the pinned revision is checked against the SAME stored
 // manifest Marketing's saves are checked against, so a protected or hidden layer can never be written through here.
-import { canvasDocument, manifestSchema, type InstanceOverrides, type OverrideEntry } from "./canvas.js";
+import { canvasDocument, manifestSchema, type CanvasNodeJson, type InstanceOverrides, type OverrideEntry } from "./canvas.js";
 import {
   BINDING_LABELS,
   COPYWRITING_FIELD_MAX,
   COPY_FIELDS,
   FIELD_BINDINGS,
+  PHOTO_BINDING_LABELS,
   activeCopySlides,
   type CopyField,
   type MarketingBinding,
@@ -26,7 +27,8 @@ export type CopyProblemCode =
   | "TARGET_DUPLICATE"
   | "TARGET_MISSING"
   | "TARGET_STALE"
-  | "TEXT_INVALID";
+  | "TEXT_INVALID"
+  | "PHOTO_INVALID";
 
 /** One thing wrong, in words a person can act on. `slide` is 1-based. */
 export interface CopyProblem {
@@ -61,10 +63,17 @@ export interface MappedField {
   limit: number | null;
   layers: CopyLayerRef[];
 }
+/** The page's Photo layer: the one image layer the designer bound to `field_photo` (editable and shown), which AI may fill with one of the post's photos. */
+export interface MappedPhoto {
+  nodeId: string;
+  name: string;
+}
 export interface MappedSlide {
   /** 1-based. */
   slide: number;
   fields: MappedField[];
+  /** Present only when the page has a Photo layer. Not a copy target: `planCopyApply` and `applyCopyEdits` never touch it. */
+  photo?: MappedPhoto;
 }
 export interface CopyMapping {
   format: "single" | "carousel";
@@ -100,10 +109,26 @@ export function buildCopyMapping(input: { format: PostFormat; copywriting: PostC
       return;
     }
     const editable = new Set(manifest.data.fields.filter((f) => f.kind === "text").map((f) => f.nodeId));
+    const photoEditable = new Set(manifest.data.fields.filter((f) => f.kind === "image").map((f) => f.nodeId));
     const changed = new Map((page.overrides ?? []).map((o) => [o.nodeId, o]));
     const targets = new Map<MarketingBinding, CopyLayerRef[]>();
     let bound = 0;
+    let photo: MappedPhoto | undefined;
     for (const n of doc.data.nodes) {
+      if (n.type === "image" && n.marketingBinding === "field_photo") {
+        bound++;
+        // Same rule as a text layer: it must be opened to Marketing as an image AND shown (in the manifest). The schema allows one per page.
+        if (n.permission !== "image" || !photoEditable.has(n.id)) {
+          const why = n.permission !== "image" ? "protected" : "hidden";
+          problems.push({
+            code: "LAYER_NOT_EDITABLE",
+            slide,
+            nodeId: n.id,
+            message: `Slide ${slide}: the layer ${label(n.name)} is bound to ${PHOTO_BINDING_LABELS.field_photo} but is ${why}. Ask the design team to ${why === "hidden" ? "show it" : "set its Marketing access to Image"}, or remove its binding.`,
+          });
+        } else photo = { nodeId: n.id, name: n.name };
+        continue;
+      }
       if (n.type !== "text" || !n.marketingBinding) continue;
       bound++;
       if (n.permission !== "text" || !editable.has(n.id)) {
@@ -139,7 +164,7 @@ export function buildCopyMapping(input: { format: PostFormat; copywriting: PostC
       const limits = layers.flatMap((l) => (l.maxChars === null ? [] : [l.maxChars]));
       fields.push({ field, binding, value, limit: limits.length ? Math.min(...limits) : null, layers });
     }
-    slides.push({ slide, fields });
+    slides.push({ slide, fields, ...(photo ? { photo } : {}) });
   });
   return problems.length ? { ok: false, problems } : { ok: true, mapping: { format: input.format, slides } };
 }
@@ -234,6 +259,90 @@ export function applyCopyEdits(overrides: InstanceOverrides, edits: readonly Cop
     const at = list.findIndex((o) => o.nodeId === e.nodeId);
     const current = at >= 0 ? list[at] : undefined;
     const next: OverrideEntry = current && "node" in current && current.node.type === "text" ? { nodeId: e.nodeId, node: { ...current.node, text: e.text } } : { nodeId: e.nodeId, text: e.text };
+    if (at >= 0) list[at] = next;
+    else list.push(next);
+  }
+  return { ...overrides, fields };
+}
+
+export interface PhotoTarget {
+  slide: number;
+  nodeId: string;
+  fromAssetId: string;
+  toAssetId: string;
+  focalPoint: { x: number; y: number } | null;
+  fit: "cover" | "contain";
+}
+/** The Photo layer as it must be after Keep: the whole layer, from what it is now, with only `assetId`, `fit` and `focalPoint` changed. */
+export interface PhotoEdit {
+  slide: number;
+  nodeId: string;
+  node: CanvasNodeJson;
+}
+
+/** The image layer as the page shows it now (the revision's layer with the instance's change), or null when it is not an image layer of the page. */
+function imageNow(page: CopyPage, nodeId: string): Record<string, unknown> | null {
+  const nodes = (page.document as { nodes?: unknown } | null)?.nodes;
+  const base = Array.isArray(nodes) ? (nodes.find((n) => typeof n === "object" && n !== null && (n as { id?: unknown }).id === nodeId) as Record<string, unknown> | undefined) : undefined;
+  if (!base || base.type !== "image") return null;
+  const entry = page.overrides?.find((o) => o.nodeId === nodeId);
+  if (entry && "assetId" in entry) return { ...base, assetId: entry.assetId };
+  if (entry && "node" in entry && entry.node.type === "image") return entry.node as Record<string, unknown>;
+  return base;
+}
+
+/**
+ * Checks a client's photo changes against the mapping and returns the edits to make. Like the text: it must name EVERY mapped Photo
+ * layer exactly once (none missing, none extra, none twice), and each `fromAssetId` must be the image the layer shows now. The crop is
+ * the candidate's: `cover` needs a focal point (0..1), `contain` has none. The asset's workspace is checked by the caller (a query).
+ */
+export function planPhotoApply(mapping: CopyMapping, pages: readonly CopyPage[], targets: readonly PhotoTarget[]): { ok: true; edits: PhotoEdit[] } | { ok: false; problems: CopyProblem[] } {
+  const problems: CopyProblem[] = [];
+  const expected = new Map<string, { slide: number; photo: MappedPhoto }>();
+  for (const s of mapping.slides) if (s.photo) expected.set(`${s.slide}:${s.photo.nodeId}`, { slide: s.slide, photo: s.photo });
+
+  const seen = new Set<string>();
+  const edits: PhotoEdit[] = [];
+  for (const t of targets) {
+    const key = `${t.slide}:${t.nodeId}`;
+    const want = expected.get(key);
+    const now = want ? imageNow(pages[t.slide - 1], t.nodeId) : null;
+    if (!want || !now) {
+      problems.push({ code: "TARGET_UNKNOWN", slide: t.slide, nodeId: t.nodeId, message: `Slide ${t.slide}: a layer in this request is not one of the design's Photo layers.` });
+      continue;
+    }
+    if (seen.has(key)) {
+      problems.push({ code: "TARGET_DUPLICATE", slide: t.slide, nodeId: t.nodeId, message: `Slide ${t.slide}: the Photo layer ${label(want.photo.name)} is in the request twice.` });
+      continue;
+    }
+    seen.add(key);
+    if (t.fromAssetId !== now.assetId) {
+      problems.push({ code: "TARGET_STALE", slide: t.slide, nodeId: t.nodeId, message: `Slide ${t.slide}: the photo of ${label(want.photo.name)} changed since the candidate was made. Generate again.` });
+      continue;
+    }
+    if ((t.fit === "cover") !== (t.focalPoint !== null)) {
+      problems.push({ code: "PHOTO_INVALID", slide: t.slide, nodeId: t.nodeId, message: `Slide ${t.slide}: a photo is cropped to fill (cover) only around a focal point, and fits whole (contain) without one.` });
+      continue;
+    }
+    const next: Record<string, unknown> = { ...now, assetId: t.toAssetId, fit: t.fit };
+    // null and absent are the same to the engine: keep the layer's own spelling unless a focal point is set or must be cleared.
+    if (t.focalPoint !== null) next.focalPoint = { x: t.focalPoint.x, y: t.focalPoint.y };
+    else if (now.focalPoint != null) next.focalPoint = null;
+    edits.push({ slide: t.slide, nodeId: t.nodeId, node: next as CanvasNodeJson });
+  }
+  for (const [key, want] of expected) {
+    if (!seen.has(key)) problems.push({ code: "TARGET_MISSING", slide: want.slide, nodeId: want.photo.nodeId, message: `Slide ${want.slide}: the Photo layer ${label(want.photo.name)} is missing from the request.` });
+  }
+  return problems.length ? { ok: false, problems } : { ok: true, edits };
+}
+
+/** The overrides with each edited Photo layer as a whole-layer entry (replacing the layer's own entry, if any). Nothing else changes; the caller validates the result. */
+export function applyPhotoEdits(overrides: InstanceOverrides, edits: readonly PhotoEdit[]): InstanceOverrides {
+  const fields = overrides.fields.map((list) => [...list]);
+  for (const e of edits) {
+    const list = fields[e.slide - 1];
+    const at = list.findIndex((o) => o.nodeId === e.nodeId);
+    const next: OverrideEntry = { nodeId: e.nodeId, node: e.node };
     if (at >= 0) list[at] = next;
     else list.push(next);
   }

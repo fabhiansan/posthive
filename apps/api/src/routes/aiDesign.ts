@@ -2,26 +2,31 @@ import type { FastifyInstance } from "fastify";
 import { withAuth, getUser, getWorkspaceId, getWorkspaceAccess, isContentEditorRole, CONTENT_EDITOR_FORBIDDEN } from "../lib/auth/withAuth.js";
 import { prisma } from "../lib/prisma.js";
 import { userLimit } from "../lib/userRateLimit.js";
-import { getAiConfig } from "../lib/ai/config.js";
+import { getAiConfig, getDesignVisionConfig } from "../lib/ai/config.js";
 import { createAiProvider } from "../lib/ai/provider.js";
 import { mapAiError, requestProblem } from "../lib/ai/generateText.js";
-import { DesignResultError, generateDesignSchema, runGenerateDesign } from "../lib/ai/generateDesign.js";
+import { DesignResultError, PhotoUnusableError, generateDesignSchema, runGenerateDesign, type PhotoInput } from "../lib/ai/generateDesign.js";
+import { loadDesignPhotos } from "../lib/ai/designPhotos.js";
+import { isPrivateAssetStorage } from "../lib/canvasAssets.js";
+import { getOrCreateSupportingCanvasAsset } from "../lib/canvasSupportingAsset.js";
+import type { StorageAdapter } from "../lib/storage.js";
 import { ARCHIVED, YOURS } from "../lib/canvasHttp.js";
 import { RevisionUnreadable, deriveSlideIds, isCanvasDeck, readInstanceOverrides } from "../lib/canvas.js";
 import { loadLinkedPost, mapInstance, mappingRefusal } from "../lib/canvasCopyApply.js";
-import type { StorageAdapter } from "../lib/storage.js";
+import { BINDING_LABELS, activeCopySlides } from "../lib/copywriting.js";
 import { getAiUsage, reserveAiRequest } from "../lib/ai/quota.js";
 
-
+const NO_PHOTOS = { error: "This post has no usable photo. Upload a PNG or JPG in Supporting assets to fill the design's Photo layer.", code: "NO_ELIGIBLE_PHOTOS" } as const;
+const VISION_UNSUPPORTED = { error: "The configured AI model cannot read images. Configure a vision-capable model to select photos.", code: "AI_VISION_UNSUPPORTED" } as const;
+const STORAGE_UNSUPPORTED = { error: "Canvas image assets need local storage (STORAGE_PROVIDER=local). R2 and Supabase private storage is not supported yet.", code: "CANVAS_STORAGE_UNSUPPORTED" } as const;
 const QUOTA_EXCEEDED = "This workspace has used all its AI requests this month. The limit resets at the start of next month.";
+
 /**
  * Generate Design: candidate Copywriting for the bound text layers of one of the person's own designs. Read-only: nothing is saved
  * or applied here (Keep is PUT /canvas/instances/:id with `copyApply`). The post's SAVED Copywriting is the source, read fresh;
  * the response carries its version so Keep can tell whether it changed since.
  */
 export async function aiDesignRoutes(app: FastifyInstance, opts: { storage: StorageAdapter }) {
-  void opts;
-
   // The workspace's AI usage this WIB month (real counts, for the Studio's usage indicator). Same people as Generate: those who write content.
   app.get("/ai/usage", { preHandler: [withAuth], config: userLimit(60) }, async (req, reply) => {
     reply.header("Cache-Control", "no-store");
@@ -39,6 +44,7 @@ export async function aiDesignRoutes(app: FastifyInstance, opts: { storage: Stor
     if (!isContentEditorRole(access.role, access.approvalRequired)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
     return reply.send({ usage: await getAiUsage(workspaceId, new Date(), prisma) });
   });
+
   app.post("/ai/generate-design", { preHandler: [withAuth], config: userLimit(10) }, async (req, reply) => {
     reply.header("Cache-Control", "no-store");
     const userId = getUser(req).id;
@@ -91,6 +97,17 @@ export async function aiDesignRoutes(app: FastifyInstance, opts: { storage: Stor
       return reply.status(refusal.status).send(refusal.body);
     }
 
+    // A Photo layer needs the post's photos, a model that can see them and local storage for the Canvas asset. All checked before the quota
+    // and the provider, so none of these costs anything.
+    let photos: PhotoInput[] = [];
+    if (mapped.mapping.slides.some((s) => s.photo)) {
+      if (post.photos.length === 0) return reply.status(422).send(NO_PHOTOS);
+      if (!isPrivateAssetStorage(opts.storage)) return reply.status(501).send(STORAGE_UNSUPPORTED);
+      if (getDesignVisionConfig(process.env).status !== "ready") return reply.status(503).send(VISION_UNSUPPORTED);
+      photos = await loadDesignPhotos(opts.storage, post.photos);
+      if (photos.length === 0) return reply.status(422).send(NO_PHOTOS);
+    }
+
     // One request = one unit of the workspace's monthly quota, whatever the number of variants. Taken after every check that does not need
     // the provider, and given back on any failure or when the person's connection closes (the result is then never delivered).
     const reserved = await reserveAiRequest(workspaceId, new Date(), prisma);
@@ -115,8 +132,15 @@ export async function aiDesignRoutes(app: FastifyInstance, opts: { storage: Stor
           ...(input.direction ? { direction: input.direction } : {}),
           basicInfo: input.basicInfo,
           signal: gone.signal,
+          photos,
+          resolveAsset: async (url) => {
+            const made = await getOrCreateSupportingCanvasAsset(prisma, opts.storage, { workspaceId, userId, url });
+            if (!made.ok) throw new PhotoUnusableError("photo unusable");
+            return made.asset.id;
+          },
         });
       } catch (err) {
+        if (err instanceof PhotoUnusableError) return reply.status(422).send(NO_PHOTOS);
         if (err instanceof DesignResultError) {
           req.log.warn({ code: "AI_INVALID_RESPONSE" }, "AI design generation failed");
           return reply.status(502).send({ error: err.message, code: "AI_INVALID_RESPONSE" });
@@ -135,6 +159,7 @@ export async function aiDesignRoutes(app: FastifyInstance, opts: { storage: Stor
         copyMode: input.copyMode,
         copywritingVersion: post.version,
         copywriting: post.copywriting,
+        supportingAssetsVersion: post.supportingAssetsVersion,
         variants,
         usage,
       });

@@ -1,6 +1,6 @@
 import type { AiConfig } from "./config.js";
 
-export type AiErrorKind = "timeout" | "rate_limited" | "unavailable" | "invalid_response" | "empty_result";
+export type AiErrorKind = "timeout" | "rate_limited" | "unavailable" | "invalid_response" | "empty_result" | "cancelled";
 
 /** A provider failure with a kind the route maps to a safe message. The message never holds the key or the provider's body. */
 export class AiProviderError extends Error {
@@ -10,9 +10,19 @@ export class AiProviderError extends Error {
   }
 }
 
+/** One image sent next to the instruction (Generate Design photo selection): the bytes as base64, never a URL the model would fetch. */
+export interface AiImageInput {
+  mimeType: "image/png" | "image/jpeg";
+  data: string;
+  name?: string;
+}
+
 export interface AiTextProvider {
-  /** Sends one system + user instruction and returns the model's raw text. Throws AiProviderError. */
-  complete(input: { system: string; user: string }): Promise<string>;
+  /**
+   * Sends one system + user instruction (and optional images) and returns the model's raw text. Throws AiProviderError.
+   * `signal` cancels the upstream request ("cancelled"); `timeoutMs` overrides the default timeout for this call ("timeout").
+   */
+  complete(input: { system: string; user: string; images?: readonly AiImageInput[]; signal?: AbortSignal; timeoutMs?: number }): Promise<string>;
 }
 
 export interface AiProviderOptions {
@@ -44,12 +54,24 @@ export function createOpenAiCompatibleProvider(
   opts: AiProviderOptions = {},
 ): AiTextProvider {
   return {
-    async complete({ system, user }) {
+    async complete({ system, user, images, signal, timeoutMs }) {
       const endpoint = chatCompletionsUrl(config.baseUrl);
       if (!endpoint) throw new AiProviderError("unavailable");
+      if (signal?.aborted) throw new AiProviderError("cancelled");
       const doFetch = opts.fetchImpl ?? fetch;
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? AI_REQUEST_TIMEOUT_MS);
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        ctrl.abort();
+      }, timeoutMs ?? opts.timeoutMs ?? AI_REQUEST_TIMEOUT_MS);
+      const onCancel = () => ctrl.abort();
+      signal?.addEventListener("abort", onCancel, { once: true });
+      // The timer wins a tie; otherwise an aborted internal signal is the caller's cancel.
+      const aborted = () => (timedOut ? "timeout" : "cancelled") as AiErrorKind;
+      const userContent = images?.length
+        ? [{ type: "text", text: user }, ...images.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mimeType};base64,${i.data}` } }))]
+        : user;
       try {
         const res = await doFetch(endpoint, {
           method: "POST",
@@ -58,7 +80,7 @@ export function createOpenAiCompatibleProvider(
             model: config.model,
             messages: [
               { role: "system", content: system },
-              { role: "user", content: user },
+              { role: "user", content: userContent },
             ],
           }),
           signal: ctrl.signal,
@@ -69,7 +91,7 @@ export function createOpenAiCompatibleProvider(
         try {
           body = await res.json();
         } catch (err) {
-          if (ctrl.signal.aborted) throw new AiProviderError("timeout");
+          if (ctrl.signal.aborted) throw new AiProviderError(aborted());
           throw new AiProviderError("invalid_response");
         }
         const content = (body as { choices?: Array<{ message?: { content?: unknown } }> } | null)?.choices?.[0]?.message?.content;
@@ -78,9 +100,10 @@ export function createOpenAiCompatibleProvider(
         return content;
       } catch (err) {
         if (err instanceof AiProviderError) throw err;
-        throw new AiProviderError(ctrl.signal.aborted || (err as Error)?.name === "AbortError" ? "timeout" : "unavailable");
+        throw new AiProviderError(ctrl.signal.aborted || (err as Error)?.name === "AbortError" ? aborted() : "unavailable");
       } finally {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", onCancel);
       }
     },
   };

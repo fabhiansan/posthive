@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { AI_PROTOCOLS, featureModelKey, getAiConfig } from "./config.js";
+import { AI_PROTOCOLS, featureModelKey, getAiConfig, getDesignVisionConfig } from "./config.js";
 import { AiProviderError, chatCompletionsUrl, createAiProvider, createOpenAiCompatibleProvider } from "./provider.js";
 import { buildInstructions, generateSuggestions, parseSuggestions } from "./generateText.js";
 
@@ -62,6 +62,27 @@ describe("getAiConfig", () => {
     const { AI_MODEL: _unused, ...noDefault } = READY;
     expect(getAiConfig({ ...noDefault, AI_MODEL_GENERATE_TEXT: "only-this" }, "generate_text")).toMatchObject({ config: { model: "only-this" } });
     expect(getAiConfig(noDefault, "generate_text")).toEqual({ status: "not_configured" });
+  });
+});
+
+describe("getDesignVisionConfig", () => {
+  const VISION = { ...READY, AI_VISION_INPUT_ENABLED: "true" };
+  it("is unsupported unless the operator declares vision (true or 1, alias too), whatever the model is called", () => {
+    expect(getDesignVisionConfig(READY)).toEqual({ status: "unsupported" });
+    expect(getDesignVisionConfig({ ...READY, AI_MODEL: "gpt-4o-vision", AI_VISION_INPUT_ENABLED: "yes" })).toEqual({ status: "unsupported" });
+    expect(getDesignVisionConfig(VISION)).toEqual({ status: "ready", config: CFG });
+    expect(getDesignVisionConfig({ ...READY, AI_VISION_INPUT_ENABLED: " 1 " })).toEqual({ status: "ready", config: CFG });
+    expect(getDesignVisionConfig({ ...READY, AI_VISION_ENABLED: "TRUE" })).toEqual({ status: "ready", config: CFG });
+  });
+  it("needs the base config first", () => {
+    expect(getDesignVisionConfig({ AI_VISION_INPUT_ENABLED: "true" })).toEqual({ status: "disabled" });
+    expect(getDesignVisionConfig({ ...VISION, AI_API_KEY: "" })).toEqual({ status: "not_configured" });
+  });
+  it("model: vision override, then the design override, then AI_MODEL", () => {
+    expect(featureModelKey("generate_design_vision")).toBe("AI_MODEL_GENERATE_DESIGN_VISION");
+    expect(getDesignVisionConfig({ ...VISION, AI_MODEL_GENERATE_DESIGN: "d-1" })).toMatchObject({ config: { model: "d-1" } });
+    expect(getDesignVisionConfig({ ...VISION, AI_MODEL_GENERATE_DESIGN: "d-1", AI_MODEL_GENERATE_DESIGN_VISION: "v-1" })).toMatchObject({ config: { model: "v-1" } });
+    expect(getDesignVisionConfig(VISION)).toMatchObject({ config: { model: "m-1" } });
   });
 });
 
@@ -128,6 +149,45 @@ describe("createOpenAiCompatibleProvider", () => {
       init.signal!.addEventListener("abort", () => rej(Object.assign(new Error("aborted"), { name: "AbortError" })));
     })) as unknown as typeof fetch;
     const e = await kindOf(createOpenAiCompatibleProvider(CFG, { fetchImpl: f, timeoutMs: 10 }).complete({ system: "", user: "" }));
+    expect(e?.kind).toBe("timeout");
+  });
+  it("sends images as data-URL parts next to the text, and plain text stays a string", async () => {
+    const f = okFetch(completion("ok"));
+    await createOpenAiCompatibleProvider(CFG, { fetchImpl: f }).complete({
+      system: "S",
+      user: "U",
+      images: [{ mimeType: "image/jpeg", data: "QUJD", name: "a.jpg" }, { mimeType: "image/png", data: "REVG" }],
+    });
+    const body = JSON.parse((f as any).mock.calls[0][1].body);
+    expect(body.messages[1]).toEqual({
+      role: "user",
+      content: [
+        { type: "text", text: "U" },
+        { type: "image_url", image_url: { url: "data:image/jpeg;base64,QUJD" } },
+        { type: "image_url", image_url: { url: "data:image/png;base64,REVG" } },
+      ],
+    });
+    const g = okFetch(completion("ok"));
+    await createOpenAiCompatibleProvider(CFG, { fetchImpl: g }).complete({ system: "S", user: "U", images: [] });
+    expect(JSON.parse((g as any).mock.calls[0][1].body).messages[1]).toEqual({ role: "user", content: "U" });
+  });
+  const hang = () => vi.fn((_u: unknown, init: RequestInit) => new Promise((_res, rej) => {
+    init.signal!.addEventListener("abort", () => rej(Object.assign(new Error("aborted"), { name: "AbortError" })));
+  })) as unknown as typeof fetch;
+  it("an external abort aborts the upstream fetch and reports cancelled, not timeout; an already-aborted signal never calls it", async () => {
+    const f = hang();
+    const ctrl = new AbortController();
+    const p = kindOf(createOpenAiCompatibleProvider(CFG, { fetchImpl: f, timeoutMs: 5_000 }).complete({ system: "", user: "", signal: ctrl.signal }));
+    await new Promise((r) => setTimeout(r, 5));
+    ctrl.abort();
+    expect((await p)?.kind).toBe("cancelled");
+    expect(((f as any).mock.calls[0][1] as RequestInit).signal!.aborted).toBe(true);
+    const g = hang();
+    expect((await kindOf(createOpenAiCompatibleProvider(CFG, { fetchImpl: g }).complete({ system: "", user: "", signal: AbortSignal.abort() })))?.kind).toBe("cancelled");
+    expect(g).not.toHaveBeenCalled();
+  });
+  it("a per-call timeoutMs overrides the provider's, and still reports timeout with a live signal", async () => {
+    const e = await kindOf(createOpenAiCompatibleProvider(CFG, { fetchImpl: hang(), timeoutMs: 5_000 }).complete({ system: "", user: "", timeoutMs: 10, signal: new AbortController().signal }));
     expect(e?.kind).toBe("timeout");
   });
   it("maps non-JSON, missing content and blank content", async () => {
