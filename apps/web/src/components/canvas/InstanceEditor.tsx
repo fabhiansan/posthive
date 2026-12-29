@@ -21,6 +21,7 @@ import {
   sameInstanceOverrides,
   saveInstance,
   slideIdsOf,
+  supportingAssetToCanvasAsset,
   uploadCanvasAsset,
   type InstanceDetail,
   type InstanceOverrides,
@@ -32,9 +33,18 @@ import { aiTargetCheck, buildAiCapture, replaceRange, type AiApplyResult, type A
 import { marketingFromSnapshot, snapshotFromJob, subscribeBasicInfo, type BasicInfoSnapshot } from "@/lib/basicInfoContext";
 import { findEligibleMarketingBackground, withBackgroundOverride } from "@/lib/aiBackground";
 import { packExport, type ExportChoice } from "@/lib/exportFiles";
-import { pagesOf, type DesignShape } from "@/lib/copyMapping";
-import { copyEntry, generateProblem, isStaleError, type CopyApply } from "@/lib/generateDesign";
-import { GenerateDesignPanel } from "./GenerateDesignPanel";
+import { emptyMappedFields, pagesOf, type DesignShape } from "@/lib/copyMapping";
+import { buildCopyApply, copyEntry, generateProblem, isStaleError, type CopyApply } from "@/lib/generateDesign";
+import { applyCopyToFields } from "@/lib/candidateDeck";
+import type { ChatScope, DesignChatSuggestion } from "@/lib/designChat";
+import { CandidateStrip } from "./CandidateStrip";
+import { DesignAssistantPanel } from "./DesignAssistantPanel";
+import { useDesignChat } from "./useDesignChat";
+import { EmptyFieldsBanner } from "./EmptyFieldsBanner";
+import { FieldAssistantPanel } from "./FieldAssistantPanel";
+import { FieldMiniToolbar } from "./FieldMiniToolbar";
+import { GenerateDesignPanel, type StudioChecks } from "./GenerateDesignPanel";
+import { useFieldAssistant, type FieldTarget } from "./useFieldAssistant";
 import { useGenerateDesign } from "./useGenerateDesign";
 import type { CanvasEngine, LoadedImages } from "./useCanvasBootstrap";
 import { download, isTyping, slugOf } from "./CanvasEditor";
@@ -93,6 +103,10 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   const [zoom, setZoom] = useState(1);
   const [stageView, setStageView] = useState<CanvasStageView | null>(null);
   const [panel, setPanel] = useState("properties");
+  /** What the Assistant tab shows: the design chat (Step 9, the idle view), the Generate workspace (Steps 5–7) or the selected field's own assistant (Step 8). */
+  const [assistantView, setAssistantView] = useState<"chat" | "generate" | "field">("chat");
+  /** The field the chat is narrowed to (null: the whole design). Only a canvas pick while the chat is showing sets it. */
+  const [chatField, setChatField] = useState<{ slide: number; nodeId: string } | null>(null);
   const [selectedCommentId, setSelectedCommentId] = useState<string | null>(null);
   const [commentFocusSignal, setCommentFocusSignal] = useState(0);
   const [handledCommentFocusSignal, setHandledCommentFocusSignal] = useState(0);
@@ -106,6 +120,8 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   const [exportOpen, setExportOpen] = useState(false);
   const [platforms, setPlatforms] = useState<string[]>([]);
   const [textSignal, setTextSignal] = useState(0);
+  /** The openRightPanelSignal that Fill manually raised (the sheet asks for text focus only for that one). */
+  const fillSheetSignal = useRef(0);
   const [leaving, setLeaving] = useState<((leave: boolean) => void) | null>(null);
   // "Use as background" holds the editor still until its save settles (Â§7.2). The ref is the lock (set before anything async); the state redraws.
   const applyingRef = useRef(false);
@@ -467,16 +483,23 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
       }
       if (!flushed) return { ok: false, message: "Your pending changes couldn't be saved, so the text wasn't applied. Check the save message and try again." };
 
-      let fields = before.present.fields;
-      for (const t of apply.targets) {
-        const page = slideBasesOf[t.slide - 1] ?? slideBasesOf[0];
-        if (!page || !fields[t.slide - 1]) return { ok: false, message: "A slide of this design could not be found. Generate again." };
-        const list = fields[t.slide - 1];
-        const next = setOverride(page.document, page.manifest, list, copyEntry(list.find((o) => o.nodeId === t.nodeId), t.nodeId, t.toText));
-        fields = fields.map((f, i) => (i === t.slide - 1 ? next : f));
+      // Text AND photo come from ONE list of overrides built from the current deck; nothing is committed until every part is ready.
+      const fields = applyCopyToFields(slideBasesOf, before.present.fields, apply, { applyOverrides, setOverride });
+      if (!fields) return { ok: false, message: "A layer or slide of this design could not be found. Generate again." };
+      // The photos are decoded before the step exists, so the stage never draws a grey box for them (and a photo that cannot load stops Keep whole).
+      const loaded = new Map<string, HTMLImageElement>();
+      for (const p of apply.photos ?? []) {
+        if (images.has(p.toAssetId) || loaded.has(p.toAssetId)) continue;
+        try {
+          loaded.set(p.toAssetId, await loadAsset(p.toAssetId));
+        } catch {
+          return { ok: false, message: "A photo of this variant could not be loaded, so nothing was applied. Try again." };
+        }
       }
+      if (loaded.size > 0) setImages((m) => new Map([...m, ...loaded]));
+      if (historyRef.current !== before) return { ok: false, message: "The design changed after these candidates were made. Generate again." };
       const nextDeck: Deck = { ...before.present, fields };
-      if (sameDeck(nextDeck, before.present)) return { ok: true }; // the layers already show this text
+      if (sameDeck(nextDeck, before.present)) return { ok: true }; // the layers already show this text and photo
       const next = commit(before, nextDeck, null);
       historyRef.current = next;
       setHistory(next);
@@ -505,26 +528,32 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
     () => ({ format: deck.format, slides: deck.slides, baseSlideIds: deck.baseSlideIds, ...pagesOf(instance, deck.slides) }),
     [instance, deck],
   );
+  /** Saves pending changes (changing nothing) and answers the version the server holds: what every AI request of the Studio is made against. */
+  const prepareAi = async (): Promise<{ ok: true; version: number; deck: Deck } | { ok: false; message: string }> => {
+    if (applyingRef.current) return { ok: false, message: "A change is being saved. Try again in a moment." };
+    let flushed = false;
+    try {
+      flushed = await autosave.flush();
+    } catch {
+      flushed = false;
+    }
+    if (!flushed) return { ok: false, message: "Your pending changes couldn't be saved, so no text was generated. Check the save message and try again." };
+    return { ok: true, version: autosave.currentVersion() ?? instance.version, deck: historyRef.current.present };
+  };
   const generateDesign = useGenerateDesign({
     instanceId: instance.id,
     postId,
     design: copyDesign,
     activeSlide: at + 1,
     currentDeck: () => historyRef.current.present,
-    prepare: async () => {
-      if (applyingRef.current) return { ok: false, message: "A change is being saved. Try again in a moment." };
-      let flushed = false;
-      try {
-        flushed = await autosave.flush();
-      } catch {
-        flushed = false;
-      }
-      if (!flushed) return { ok: false, message: "Your pending changes couldn't be saved, so no text was generated. Check the save message and try again." };
-      return { ok: true, version: autosave.currentVersion() ?? instance.version, deck: historyRef.current.present };
-    },
+    prepare: prepareAi,
     textOf: (slide, nodeId) => {
       const n = nodeById(slideDocs[slide - 1] ?? effective, nodeId);
       return n?.type === "text" ? n.text : undefined;
+    },
+    imageOf: (slide, nodeId) => {
+      const n = nodeById(slideDocs[slide - 1] ?? effective, nodeId);
+      return n?.type === "image" ? n.assetId : undefined;
     },
     basicInfo: () => {
       const { instanceId: _i, postId: _p, ...rest } = postWords();
@@ -532,6 +561,231 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
     },
     applyCopy,
   });
+
+  // Step 7: every candidate composed from the CURRENT deck (never stored, never in history or autosave): the same text and photo overrides Keep would
+  // make, so a thumbnail is exactly what Keep applies. Null for a candidate that cannot be placed on this design.
+  const variantsResult = generateDesign.result ?? null;
+  const candidateDocs = useMemo<Array<CanvasDocument[] | null>>(() => {
+    if (!variantsResult) return [];
+    const on = (slide: number) => slideDocs[slide - 1] ?? slideDocs[at];
+    const textAt = (slide: number, id: string) => {
+      const n = nodeById(on(slide), id);
+      return n?.type === "text" ? n.text : undefined;
+    };
+    const imageAt = (slide: number, id: string) => {
+      const n = nodeById(on(slide), id);
+      return n?.type === "image" ? n.assetId : undefined;
+    };
+    return variantsResult.variants.map((_, i) => {
+      const apply = buildCopyApply(variantsResult, i, textAt, imageAt);
+      const fields = apply && applyCopyToFields(slideBasesOf, deck.fields, apply, { applyOverrides, setOverride });
+      return fields ? composeSlides(instance, { ...deck, fields }, applyOverrides) : null;
+    });
+  }, [variantsResult, slideDocs, slideBasesOf, deck, instance, at, nodeById, applyOverrides, setOverride]);
+  const pickedVariant = generateDesign.picked ?? 0;
+  const candidateThumbs = useMemo(() => (variantsResult ? variantsResult.variants.map((v, i) => ({ index: v.index, doc: candidateDocs[i]?.[at] ?? null })) : []), [variantsResult, candidateDocs, at]);
+  // What the panel's Studio checks say about the chosen candidate: measured on its composed design, locked layers compared with the revision's own.
+  const studioChecks = useMemo<StudioChecks | null>(() => {
+    const docs = candidateDocs[pickedVariant];
+    if (!docs) return null;
+    let lockedTotal = 0;
+    let lockedUnchanged = 0;
+    slideBasesOf.forEach((page, i) => {
+      const open = new Set(page.manifest.fields.map((f) => f.nodeId));
+      const composed = new Map((docs[i]?.nodes ?? []).map((n) => [n.id, n]));
+      for (const n of page.document.nodes) {
+        if (open.has(n.id)) continue;
+        lockedTotal++;
+        if (composed.get(n.id) === n) lockedUnchanged++;
+      }
+    });
+    const size = docs[at] ?? docs[0];
+    return size ? { lockedTotal, lockedUnchanged, width: size.width, height: size.height } : null;
+  }, [candidateDocs, pickedVariant, slideBasesOf, at]);
+  // The candidates' photos are decoded ahead (by id, once each), so a thumbnail never shows a grey box for them.
+  useEffect(() => {
+    for (const v of variantsResult?.variants ?? []) {
+      for (const s of v.slides) {
+        const id = s.photo?.assetId;
+        if (!id || images.has(id) || tried.current.has(id)) continue;
+        tried.current.add(id);
+        loadAsset(id).then(
+          (img) => setImages((m) => new Map(m).set(id, img)),
+          () => toast.warning("A photo of a variant could not be loaded."),
+        );
+      }
+    }
+  }, [variantsResult, images, toast]);
+
+  // The bound text fields that are still empty on the design (Step 5's banner). Read from the composed slides, so a manual edit or Keep updates it.
+  const readiness = generateDesign.readiness;
+  const emptyFields = useMemo(
+    () => (readiness && readiness.problems.length === 0 ? emptyMappedFields(readiness, (slide, nodeId) => {
+      const n = slideDocs[slide - 1] ? nodeById(slideDocs[slide - 1], nodeId) : undefined;
+      return n?.type === "text" ? n.text : undefined;
+    }) : []),
+    [readiness, slideDocs, nodeById],
+  );
+  /** Opens the Generate panel (the narrow-screen sheet too). Nothing is asked of the AI until Generate is pressed there. */
+  const openGenerate = () => {
+    setAssistantView("generate");
+    setPanel("assistant");
+    setOpenRightPanelSignal((n) => n + 1);
+  };
+
+  // ── Fix a field with AI (Step 8) ──
+  // The selected field the Assistant may work on: a text layer or the Photo layer the design team opened to Marketing (never a layer of the person's own).
+  const fieldNode = selectedId && !isAdded(selectedId) && manifest.fields.some((f) => f.nodeId === selectedId) ? nodeById(effective, selectedId) : undefined;
+  const fieldTarget = useMemo<FieldTarget | null>(() => {
+    const n = fieldNode;
+    if (!n || (n.type !== "text" && !(n.type === "image" && n.marketingBinding === "field_photo"))) return null;
+    const label = n.marketingBinding ?? (n.name || n.id);
+    if (n.type === "image") return { key: `${at + 1}:${n.id}`, slide: at + 1, nodeId: n.id, kind: "image", label, text: "", limit: null, asWritten: false, assetId: n.assetId };
+    // "As written": the layer shows exactly what the saved Copywriting says for it on this slide.
+    const written = generateDesign.readiness?.problems.length === 0 ? generateDesign.readiness.slides.find((s) => s.slide === at + 1)?.fields.find((f) => f.layers.some((l) => l.nodeId === n.id))?.value : undefined;
+    return { key: `${at + 1}:${n.id}`, slide: at + 1, nodeId: n.id, kind: "text", label, text: n.text, limit: n.maxChars ?? null, asWritten: written !== undefined && written === n.text, assetId: null };
+  }, [fieldNode, at, generateDesign.readiness]);
+  /** The post's photo each Canvas asset of this session was made from (so the panel can mark the current one). */
+  const photoSources = useRef(new Map<string, string>());
+  const noteUsage = generateDesign.noteUsage;
+  const fieldAssistant = useFieldAssistant({
+    instanceId: instance.id,
+    postId: postId ?? null,
+    target: fieldTarget,
+    currentDeck: () => historyRef.current.present,
+    prepare: prepareAi,
+    applyText: (text) => {
+      const id = fieldTarget?.nodeId;
+      if (applyingRef.current || !id) return { ok: false, message: "A change is being saved. Try again in a moment." };
+      // The engine decides what a layer may hold (its room); a text it would cut or refuse is never applied half.
+      const after = updateNode(effective, id, { text }).nodes.find((n) => n.id === id);
+      if (!after || after.type !== "text" || after.text !== text) return { ok: false, message: "The engine can't put this text on the field. Your text is unchanged." };
+      patchLayer(id, { text });
+      return { ok: true };
+    },
+    loadPhoto: async (url) => {
+      const asset = await supportingAssetToCanvasAsset(postId!, url);
+      const image = await loadAsset(asset.id); // by id: an override names its image by id alone
+      setImages((m) => new Map(m).set(asset.id, image));
+      photoSources.current.set(asset.id, url);
+      return asset.id;
+    },
+    applyPhoto: (assetId) => {
+      const id = fieldTarget?.nodeId;
+      if (applyingRef.current || !id) return { ok: false, message: "A change is being saved. Try again in a moment." };
+      // Only the picture changes (one Undo step): the frame, layout and binding stay. A manual pick has no AI focal point, so the whole photo is shown.
+      patchLayer(id, { assetId, fit: "contain", focalPoint: null });
+      return { ok: true };
+    },
+    onUsage: (u) => noteUsage?.(u),
+  });
+  const openField = () => {
+    setAssistantView("field");
+    setPanel("assistant");
+    setOpenRightPanelSignal((n) => n + 1);
+  };
+  const openChat = () => {
+    setAssistantView("chat");
+    setPanel("assistant");
+    setOpenRightPanelSignal((n) => n + 1);
+  };
+
+  // ── Ask the Assistant (Step 9) ──
+  /**
+   * Apply / Apply all: the same lock, flush, ONE keyless history step and save as Keep, for text only. Every change is checked first against
+   * the design as it is NOW (still the text the suggestion was made from, an open text layer, within its limit, accepted by the engine as written);
+   * any failure, or a save that did not happen, leaves the design exactly as it was (the pre-apply History is put back, never undo()).
+   */
+  const applyChatChanges = async (changes: DesignChatSuggestion[]): Promise<{ ok: true } | { ok: false; message: string }> => {
+    if (applyingRef.current) return { ok: false, message: "A change is being saved. Try again in a moment." };
+    if (uploading) return { ok: false, message: "An image is still uploading. Try again in a moment." };
+    applyingRef.current = true;
+    setApplying(true);
+    try {
+      let flushed = false;
+      try {
+        flushed = await autosave.flush();
+      } catch {
+        flushed = false;
+      }
+      if (!flushed) return { ok: false, message: "Your pending changes couldn't be saved, so nothing was applied. Check the save message and try again." };
+      const before = historyRef.current;
+      const pages = slideBases(instance, before.present);
+      const docs = composeSlides(instance, before.present, applyOverrides);
+      let fields = before.present.fields;
+      const seen = new Set<string>();
+      for (const c of changes) {
+        const i = c.slide - 1;
+        const page = pages[i];
+        const node = docs[i] ? nodeById(docs[i], c.nodeId) : undefined;
+        const key = `${c.slide}:${c.nodeId}`;
+        if (!page || seen.has(key) || !page.manifest.fields.some((f) => f.nodeId === c.nodeId && f.kind === "text") || node?.type !== "text") return { ok: false, message: `${c.field} can't be changed by the assistant. Nothing was applied.` };
+        seen.add(key);
+        if (node.text !== c.before) return { ok: false, message: `${c.field} changed after this suggestion was made. Nothing was applied. Ask again.` };
+        if ((node.maxChars != null && c.after.length > node.maxChars) || (c.limit !== null && c.after.length > c.limit)) return { ok: false, message: `The new text is over the limit of ${c.field}. Nothing was applied.` };
+        const list = fields[i] ?? [];
+        const next = setOverride(page.document, page.manifest, list, copyEntry(list.find((o) => o.nodeId === c.nodeId), c.nodeId, c.after));
+        // The engine cuts a text to what the design has room for: what it keeps must be exactly what was suggested.
+        const shown = nodeById(applyOverrides(page.document, page.manifest, next), c.nodeId);
+        if (shown?.type !== "text" || shown.text !== c.after) return { ok: false, message: `The design has no room for this text in ${c.field}. Nothing was applied.` };
+        fields = fields.map((f, j) => (j === i ? next : f));
+      }
+      const nextDeck: Deck = { ...before.present, fields };
+      if (sameDeck(nextDeck, before.present)) return { ok: true };
+      const next = commit(before, nextDeck, null);
+      historyRef.current = next;
+      setHistory(next);
+
+      const outcome = await autosave.saveNow(nextDeck, live.current.name);
+      if (outcome.status === "saved") {
+        toast.success(changes.length === 1 ? `Assistant changed ${changes[0].field}.` : `Assistant changed ${changes.length} fields.`);
+        return { ok: true };
+      }
+      if (outcome.status === "failed") {
+        historyRef.current = before;
+        setHistory(before);
+        return { ok: false, message: outcome.message };
+      }
+      // unknown: the server may hold it, so nothing is rolled back or claimed; the autosave keeps trying.
+      return { ok: false, message: "The change was applied here but couldn't be confirmed. Check your connection, then reload the latest version." };
+    } finally {
+      applyingRef.current = false;
+      setApplying(false);
+    }
+  };
+  // The field the chat is narrowed to, only while it is still an open text layer of its slide (else the question is about the whole design).
+  const chatNode = chatField && slideBasesOf[chatField.slide - 1]?.manifest.fields.some((f) => f.nodeId === chatField.nodeId && f.kind === "text") ? nodeById(slideDocs[chatField.slide - 1], chatField.nodeId) : undefined;
+  const chatScope: ChatScope = chatField && chatNode?.type === "text" ? { kind: "field", slide: chatField.slide, nodeId: chatField.nodeId } : { kind: "design" };
+  const designChat = useDesignChat({
+    instanceId: instance.id,
+    postId: postId ?? null,
+    scope: chatScope,
+    prepare: prepareAi,
+    applyChanges: applyChatChanges,
+    onUsage: (u) => noteUsage?.(u),
+  });
+  const photosOf = generateDesign.post?.supportingAssets ?? null;
+  const currentPhoto = fieldTarget?.assetId ? (photosOf?.find((a) => a.url === photoSources.current.get(fieldTarget.assetId!)) ?? null) : null;
+  const usageExhausted = generateDesign.usage != null && generateDesign.usage.used >= generateDesign.usage.limit;
+  /** The toolbar's own short failure: only while the panel is not showing this field (so a quick Shorten from the canvas is never silent). */
+  const fieldPanelOpen = panel === "assistant" && assistantView === "field";
+  /** Selects the first empty field on its own slide and brings Properties forward with the text box focused. No AI call. */
+  const fillManually = () => {
+    if (applyingRef.current) return;
+    const first = emptyFields[0];
+    const fallback = first ? null : manifest.fields.find((f) => f.kind === "text");
+    if (!first && !fallback) return;
+    if (first) setActive(first.slide - 1);
+    setSelection(first ? first.nodeId : fallback!.nodeId);
+    setPanel("properties");
+    setTextSignal((n) => n + 1);
+    fillSheetSignal.current = openRightPanelSignal + 1;
+    setOpenRightPanelSignal((n) => n + 1);
+  };
+  // The narrow-screen sheet mounts its Inspector after the signal above, and a new Inspector ignores an old one: ask again once it is there.
+  const onRightSheetReady = (signal: number) => {
+    if (signal === fillSheetSignal.current) setTextSignal((n) => n + 1);
+  };
 
   const aiBridge: AiEditorBridge = {
     capture: () => {
@@ -907,10 +1161,36 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
         onBeforeLeave={beforeLeave}
         propertiesSignal={textSignal}
         aiGenerate={aiBridge}
-        assistant={<GenerateDesignPanel state={generateDesign} />}
+        assistant={
+          assistantView === "field" && fieldTarget ? (
+            <FieldAssistantPanel
+              state={fieldAssistant}
+              photos={photosOf}
+              photosError={generateDesign.postError ?? null}
+              currentPhoto={currentPhoto}
+              exhausted={usageExhausted}
+              onWholeDesign={() => {
+                setChatField(null);
+                openChat();
+              }}
+            />
+          ) : assistantView !== "chat" ? (
+            <GenerateDesignPanel state={generateDesign} studio={studioChecks} onChat={() => setAssistantView("chat")} />
+          ) : (
+            <DesignAssistantPanel
+              state={designChat}
+              scope={chatScope.kind === "field" && chatNode?.type === "text" ? { kind: "field", label: chatNode.marketingBinding ?? (chatNode.name || chatNode.id) } : { kind: "design" }}
+              onWholeDesign={() => setChatField(null)}
+              onGenerate={() => setAssistantView("generate")}
+              usage={generateDesign.usage ?? null}
+              multiSlide={deck.slides > 1}
+            />
+          )
+        }
         panel={panel}
         onPanelChange={setPanel}
         openRightPanelSignal={openRightPanelSignal}
+        onRightSheetReady={onRightSheetReady}
         comments={
           hasComments ? (
             <StudioComments
@@ -1020,6 +1300,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
         }
       >
         <div className="flex h-full min-h-0 flex-col">
+          {emptyFields.length > 0 && <EmptyFieldsBanner count={emptyFields.length} onGenerate={openGenerate} onFillManually={fillManually} disabled={applying} />}
           <div className="relative min-h-0 flex-1">
             <CanvasStage
               ref={stage}
@@ -1031,7 +1312,16 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
               images={images}
               fonts={fonts}
               loadFonts={ensureFonts}
-              onSelect={(id) => select(id !== null && (selectable.has(id) || movable.has(id)) ? id : null)}
+              onSelect={(id) => {
+                select(id !== null && (selectable.has(id) || movable.has(id)) ? id : null);
+                // The Assistant tab is open and a field is picked on the canvas: the chat is narrowed to a text field (it stays the chat), the
+                // Generate view shows that field's assistant (Step 8; the toolbar's Ask AI does the same).
+                const picked = id !== null && panel === "assistant" && !applyingRef.current ? manifest.fields.find((f) => f.nodeId === id) : undefined;
+                if (picked) {
+                  if (assistantView !== "chat") setAssistantView("field");
+                  else if (picked.kind === "text") setChatField({ slide: at + 1, nodeId: picked.nodeId });
+                }
+              }}
               onChange={onMove} // a layer the person may edit moves; a protected layer is never draggable
               onEditText={(id) => {
                 if (applyingRef.current) return;
@@ -1043,6 +1333,23 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
               className="absolute inset-0 touch-none overflow-hidden outline-none data-[panning]:cursor-grab"
             />
             {canvasToast.toast}
+            {fieldTarget && fieldNode && !applying && !uploading && (
+              <FieldMiniToolbar
+                target={fieldTarget}
+                box={fieldNode}
+                view={stageView}
+                busy={fieldAssistant.busy !== null}
+                exhausted={usageExhausted}
+                error={fieldPanelOpen ? null : fieldAssistant.error}
+                onAsk={() => openField()}
+                onShorten={() => void fieldAssistant.run("shorten_fit")}
+                onRewrite={() => {
+                  openField();
+                  void fieldAssistant.run("alternatives");
+                }}
+                onPhoto={() => openField()}
+              />
+            )}
             {hasComments && !commentsHidden && (
               <StudioCommentPins
                 comments={feedbackComments}
@@ -1055,6 +1362,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
               />
             )}
           </div>
+          {candidateThumbs.length > 0 && <CandidateStrip engine={engine} candidates={candidateThumbs} picked={pickedVariant} slide={at + 1} images={images} onPick={generateDesign.setPicked} />}
           {deck.format === "carousel" && (
             <SlideNavigator engine={engine} slides={slideDocs} active={at} images={images} max={MAX_SLIDES} onSelect={selectSlide} onAdd={addSlide} />
           )}

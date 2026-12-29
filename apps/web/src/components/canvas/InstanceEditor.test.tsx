@@ -181,9 +181,11 @@ describe("Comments tab", () => {
     await commentsTab();
     expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Properties", "Assistant", "AI Generate", "Comments"]);
     await userEvent.click(screen.getByRole("tab", { name: "Assistant" }));
-    // Marketing's Assistant tab is Generate Design (the placeholder is not shown)
-    expect(screen.getByTestId("generate-design")).toBeTruthy();
+    // Marketing's Assistant tab is the design chat first (the placeholder is not shown); Generate the design is one click away
+    expect(screen.getByTestId("design-chat")).toBeTruthy();
     expect(screen.queryByText("assistant")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Generate variants" }));
+    expect(screen.getByTestId("generate-design")).toBeTruthy();
   });
 
   const group = (n: number) => screen.getByRole("region", { name: `Slide ${n}` });

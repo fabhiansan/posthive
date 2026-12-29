@@ -14,6 +14,7 @@ import { ARCHIVED, YOURS } from "../lib/canvasHttp.js";
 import { RevisionUnreadable, canvasDocument, deriveSlideIds, isCanvasDeck, manifestSchema, readInstanceOverrides } from "../lib/canvas.js";
 import { instancePages, loadLinkedPost, mapInstance, mappingRefusal, type CopyRefusal } from "../lib/canvasCopyApply.js";
 import { DesignFieldError, designFieldSchema, runDesignField } from "../lib/ai/designField.js";
+import { collectChatFields, designChatSchema, resolveChatScope, runDesignChat } from "../lib/ai/designChat.js";
 import { BINDING_LABELS, activeCopySlides } from "../lib/copywriting.js";
 import { getAiUsage, reserveAiRequest } from "../lib/ai/quota.js";
 
@@ -266,6 +267,100 @@ export async function aiDesignRoutes(app: FastifyInstance, opts: { storage: Stor
     }
   });
 
+  /**
+   * Ask the Assistant (Step 9): one message of the design-scoped chat. Read-only like the other AI routes: the history lives in the Studio
+   * session and arrives with each message; the reply carries before -> after suggestions the Studio applies one by one. One message = one
+   * request of the quota.
+   */
+  app.post("/ai/design-chat", { preHandler: [withAuth], config: userLimit(20) }, async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const userId = getUser(req).id;
+    let workspaceId: string | null = null;
+    try {
+      workspaceId = getWorkspaceId(req);
+    } catch {
+      /* the person has no workspace */
+    }
+    const access = workspaceId ? await getWorkspaceAccess(userId, workspaceId) : null;
+    if (!workspaceId || !access?.role) {
+      return reply.status(403).send({ error: "You don't have access to this workspace.", code: "WORKSPACE_FORBIDDEN" });
+    }
+
+    const parsed = designChatSchema.safeParse(req.body);
+    if (!parsed.success) return reply.status(400).send({ error: requestProblem(parsed.error), code: "INVALID_REQUEST" });
+    const input = parsed.data;
+
+    const state = getAiConfig(process.env, "generate_design");
+    if (state.status === "disabled") return reply.status(503).send({ error: "AI design generation is currently disabled.", code: "AI_DISABLED" });
+    if (state.status === "not_configured") return reply.status(503).send({ error: "AI design generation is not configured yet.", code: "AI_NOT_CONFIGURED" });
+
+    if (!isContentEditorRole(access.role, access.approvalRequired)) return reply.status(403).send(CONTENT_EDITOR_FORBIDDEN);
+
+    const row = await prisma.design.findFirst({
+      where: YOURS(input.instanceId, workspaceId, userId),
+      select: { version: true, overrides: true, document: true, archivedAt: true, baseRevision: { select: { document: true, manifest: true } } },
+    });
+    if (!row) return reply.status(404).send({ error: "Design not found" });
+    if (row.archivedAt) return reply.status(ARCHIVED.status).send(ARCHIVED.body);
+    if (row.version !== input.instanceVersion) return reply.status(409).send({ error: "This design was changed somewhere else.", code: "VERSION_CONFLICT" });
+    const stored = readInstanceOverrides(row.overrides);
+    if (!row.baseRevision || !stored) throw new Error(`Design ${input.instanceId} is not a valid instance.`);
+
+    const post = await loadLinkedPost(prisma, { workspaceId, userId, ...access }, input.postId, input.instanceId, stored.format);
+    if (!post.ok) return reply.status(post.refusal.status).send(post.refusal.body);
+
+    let base;
+    try {
+      base = instancePages(row, stored);
+    } catch (err) {
+      if (err instanceof RevisionUnreadable) throw new Error(`The revision behind design ${input.instanceId} cannot be read: ${err.message}`);
+      throw err;
+    }
+    if (!base.ok) {
+      const refusal = mappingRefusal(base.problems);
+      return reply.status(refusal.status).send(refusal.body);
+    }
+    const collected = collectChatFields(base.pages);
+    if (!collected.ok) return reply.status(collected.refusal.status).send({ error: collected.refusal.error, code: collected.refusal.code });
+    const scope = resolveChatScope(base.pages, collected.fields, input.scope);
+    if (!scope.ok) return reply.status(scope.refusal.status).send({ error: scope.refusal.error, code: scope.refusal.code });
+    const fields = collected.fields;
+    const context = {
+      ...(post.title ? { title: post.title.slice(0, 500) } : {}),
+      ...(post.caption ? { caption: post.caption.slice(0, 5000) } : {}),
+      slides: activeCopySlides(post.format, post.copywriting.slides),
+    };
+
+    const reserved = await reserveAiRequest(workspaceId, new Date(), prisma);
+    if (!reserved.ok) return reply.status(429).send({ error: QUOTA_EXCEEDED, code: "AI_QUOTA_EXCEEDED", usage: reserved.usage });
+    const { reservation } = reserved;
+    const release = () => reservation.release().catch((err) => req.log.error({ err }, "AI quota release failed"));
+    let aborted = false;
+    const gone = new AbortController();
+    const onClose = () => {
+      if (reply.raw.writableFinished) return;
+      aborted = true;
+      gone.abort();
+      void release();
+    };
+    reply.raw.once("close", onClose);
+    try {
+      let answer;
+      try {
+        answer = await runDesignChat(createAiProvider(state.config), fields, { scope: input.scope, messages: input.messages, context, signal: gone.signal });
+      } catch (err) {
+        const failure = mapAiError(err);
+        req.log.warn({ code: failure.code }, "AI design chat failed"); // never the error object: it could carry provider text
+        return reply.status(failure.status).send({ error: failure.error, code: failure.code });
+      }
+      if (aborted) return reply.status(499).send({ error: "The request was cancelled.", code: "REQUEST_CANCELLED" });
+      const usage = await reservation.settle();
+      return reply.send({ instanceId: input.instanceId, instanceVersion: row.version, scope: input.scope, message: answer.message, suggestions: answer.suggestions, usage });
+    } finally {
+      reply.raw.off("close", onClose);
+      await release();
+    }
+  });
 }
 
 /**
