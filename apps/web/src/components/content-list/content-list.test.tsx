@@ -419,6 +419,31 @@ describe("ContentDrawer", () => {
     expect(within(screen.getByRole("dialog")).getByText("Copywriting: Slide 1")).toBeTruthy();
   });
 
+  it("shows Supporting Assets outside Revision", async () => {
+    await open(detail({ link: null, designCopy: "Slide 1", assets: { link: "https://example.com/assets", text: "Assets folder" } }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Copywriting: Slide 1")).toBeTruthy();
+    expect(within(dialog).getByRole("heading", { name: "Copywriting & Supporting Assets" })).toBeTruthy();
+    expect(within(dialog).getByRole("link", { name: "Supporting Assets" }).getAttribute("href")).toBe("https://example.com/assets");
+  });
+
+  it("hides Supporting Assets in Marketing's Revision drawer", async () => {
+    await open(detail({ approvalStatus: "rejected", link: null, designCopy: "Slide 1", assets: { link: "https://example.com/assets", text: "Assets folder" } }), { canSubmitOwn: true, onRevise: vi.fn() });
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Copywriting: Slide 1")).toBeTruthy();
+    expect(within(dialog).getByRole("region", { name: "Copywriting" })).toBeTruthy();
+    expect(within(dialog).queryByText(/Supporting Assets/i)).toBeNull();
+    expect(within(dialog).queryByRole("link", { name: /Supporting Assets/i })).toBeNull();
+  });
+
+  it("hides Supporting Assets in Admin's rejected Revision drawer", async () => {
+    await open(detail({ approvalStatus: "rejected", link: null, designCopy: "Slide 1", assets: { link: "https://example.com/assets", text: "Assets folder" } }), { canEdit: false, canManage: false, canReview: true });
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Copywriting: Slide 1")).toBeTruthy();
+    expect(within(dialog).queryByText(/Supporting Assets/i)).toBeNull();
+    expect(within(dialog).queryByRole("link", { name: /Supporting Assets/i })).toBeNull();
+  });
+
   it("a caption over what its channel takes says by how much", async () => {
     await open(detail({ channels: ["threads"], captionLength: 620 }));
     expect(within(screen.getByRole("dialog")).getByText("620 / 500 characters")).toBeTruthy();

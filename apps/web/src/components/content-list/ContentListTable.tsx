@@ -6,7 +6,7 @@ import { StatusPill } from "@/components/dashboard/StatusPill";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/cn";
-import { listDate, pillOf, shortLink, statusOfPost, type ListItem } from "@/lib/content-list";
+import { listDate, pillOf, statusOfPost, type ListItem } from "@/lib/content-list";
 import { platformLabel } from "@/lib/platforms";
 
 type Props = {
@@ -58,7 +58,7 @@ export function ContentListTable({ items, selected, openId, selectable, firstNum
           <TableHead className="w-[21%]">Content title</TableHead>
           <TableHead className="w-44">Post date</TableHead>
           <TableHead className="w-34">Platform</TableHead>
-          <TableHead className="hidden w-40 @min-[62rem]:table-cell">Link copywrite</TableHead>
+          <TableHead className="hidden w-40 @min-[62rem]:table-cell">Copywriting Headline</TableHead>
           <TableHead className="hidden @min-[62rem]:table-cell">Caption</TableHead>
           <TableHead className="w-32">Status</TableHead>
         </TableRow>
@@ -101,14 +101,10 @@ export function ContentListTable({ items, selected, openId, selectable, firstNum
                   <span className="text-muted-foreground">No channel</span>
                 )}
               </TableCell>
-              <TableCell className="hidden whitespace-normal @min-[62rem]:table-cell" onClick={(e) => item.link && e.stopPropagation()}>
-                {item.link ? (
-                  <a href={item.link} target="_blank" rel="noopener noreferrer" title={item.link} className="block truncate text-brand-800 underline-offset-2 hover:underline">
-                    {shortLink(item.link)}
-                  </a>
-                ) : item.designCopy ? (
-                  <span className="block truncate text-muted-foreground" title={item.designCopy}>
-                    {item.designCopy}
+              <TableCell className="hidden whitespace-normal @min-[62rem]:table-cell">
+                {item.copywritingHeadline ? (
+                  <span className="block truncate text-muted-foreground" title={item.copywritingHeadline}>
+                    {item.copywritingHeadline}
                   </span>
                 ) : (
                   <span className="text-muted-foreground">—</span>

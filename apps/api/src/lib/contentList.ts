@@ -3,6 +3,8 @@
 // Like the dashboard's toPost, a post leaves the server only as these fields: the content JSON never does, it can
 // hold a whole design copy.
 import { normalizeCategory, pillarFor } from "./contentTypes.js";
+import { normalizeCopywriting } from "./copywriting.js";
+import { readSupportingAssets, type SupportingAsset } from "./supportingAssets.js";
 import { designHistory, type DesignEvent } from "./designHistory.js";
 import { contentOf, images, text } from "./dashboardData.js";
 import { artifactsOf, previewFiles } from "./publishedMedia.js";
@@ -66,6 +68,8 @@ export interface ListItem {
   link: string | null;
   /** The start of the design copy cell when it is text and not an address. */
   designCopy: string;
+  /** The first slide's headline from `content.copywriting`, when it has one. */
+  copywritingHeadline?: string;
   category: string | null;
 }
 
@@ -85,6 +89,7 @@ const sourceRowOf = (content: Record<string, unknown>): number | null =>
 export function toListItem(job: ListRecord): ListItem {
   const content = contentOf(job.content);
   const link = safeLink(content.designCopy);
+  const copywritingHeadline = normalizeCopywriting(content.copywriting).slides[0].headline;
   return {
     id: job.id,
     status: job.status,
@@ -96,6 +101,7 @@ export function toListItem(job: ListRecord): ListItem {
     sourceRow: sourceRowOf(content),
     link,
     designCopy: link ? "" : text(content.designCopy).slice(0, COPY_PREVIEW),
+    ...(copywritingHeadline ? { copywritingHeadline } : {}),
     category: text(content.category).slice(0, 60) || null,
   };
 }
@@ -148,6 +154,11 @@ export interface ActivityEntry {
 
 export interface PostDetail extends ListItem {
   assets: { link: string | null; text: string };
+  supportingAssets?: SupportingAsset[];
+  /** The first slide's body from `content.copywriting`, when it has one. */
+  copywritingBody?: string;
+  /** The first slide's description from `content.copywriting`, when it has one. */
+  copywritingDescription?: string;
   designPath: "A" | "B" | null;
   /** The post has a Studio (Canvas) design: Send for Approval needs that design's files, which only the editor draws. */
   studio: boolean;
@@ -253,9 +264,14 @@ export function toDetail(job: DetailRecord): PostDetail {
   const item = toListItem(job);
   const category = normalizeCategory(content.category);
   const caption = text(content.text);
+  const copywritingSlide = normalizeCopywriting(content.copywriting).slides[0];
+  const supportingAssets = readSupportingAssets(content.supportingAssets);
   return {
     ...item,
+    ...(copywritingSlide.body ? { copywritingBody: copywritingSlide.body } : {}),
+    ...(copywritingSlide.description ? { copywritingDescription: copywritingSlide.description } : {}),
     assets: { link: safeLink(content.assetNotes), text: safeLink(content.assetNotes) ? "" : text(content.assetNotes).slice(0, 500) },
+    ...(supportingAssets.length > 0 ? { supportingAssets } : {}),
     studio: Boolean(content.canvasInstanceId),
     designPath: job.designRequest ? "B" : content.canvasInstanceId || (Array.isArray(content.canvasDesigns) && content.canvasDesigns.length) ? "A" : null,
     designInfo: job.designRequest ? {

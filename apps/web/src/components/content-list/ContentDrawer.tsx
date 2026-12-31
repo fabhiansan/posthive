@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CloudUploadIcon, ImageIcon, ImageOffIcon, LinkIcon, FolderIcon, ExternalLinkIcon } from "lucide-react";
+import { CloudUploadIcon, ImageIcon, ImageOffIcon, FolderIcon, ExternalLinkIcon, FileTextIcon } from "lucide-react";
 import { DesignReferenceCard } from "@/components/DesignReferenceCard";
 import { PlatformIcon } from "@/components/PlatformIcon";
 import { PLATFORM_LIMIT } from "@/components/PlatformPreview";
@@ -33,7 +33,7 @@ import {
   withoutStaleReview,
   type PostDetail,
 } from "@/lib/content-list";
-import { designLine, SUBMIT_LABEL } from "@/lib/post-editor";
+import { assetSizeLabel, designLine, isSupportingPhoto, SUBMIT_LABEL } from "@/lib/post-editor";
 import { formatPlanDate } from "@/lib/import-rows";
 import { wibDateKey } from "@/lib/datetime";
 import { isPastQuarter, pastQuarterReason } from "@/lib/quarter";
@@ -247,13 +247,52 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
                   )}
                 </section>
 
-                <section aria-label="Copywriting & Supporting Assets">
-                  <h3 className="type-body-sb-s">Copywriting &amp; Supporting Assets</h3>
-                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                    {[["Copywriting", post.link, post.designCopy, LinkIcon], ["Supporting Assets", post.assets?.link, post.assets?.text, FolderIcon]].map(([label, url, text, Icon]) => {
-                      const Glyph = Icon as typeof LinkIcon;
-                      return url ? <Button key={String(label)} asChild variant="secondary" className="justify-start text-blue-700"><a href={String(url)} target="_blank" rel="noopener noreferrer"><Glyph />{String(label)}<ExternalLinkIcon className="ml-auto" /></a></Button> : <p key={String(label)} className="rounded-xl bg-bg p-3 type-body-r-xs break-words text-muted">{String(label)}: {text ? String(text) : "Not provided"}</p>;
-                    })}
+                <section aria-label={filter === "rejected" ? "Copywriting" : "Copywriting & Supporting Assets"}>
+                  <h3 className="type-body-sb-s">{filter === "rejected" ? "Copywriting" : "Copywriting & Supporting Assets"}</h3>
+                  <div className={filter === "rejected" ? "mt-3 space-y-2" : "mt-3 grid gap-2 sm:grid-cols-2"}>
+                    <dl className="space-y-1.5 rounded-xl bg-bg p-3 type-body-r-xs">
+                      <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
+                        <dt className="type-body-sb-s text-muted">Headline</dt>
+                        <dd className="min-w-0 break-words whitespace-pre-wrap text-fg">{post.copywritingHeadline || "—"}</dd>
+                      </div>
+                      <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
+                        <dt className="type-body-sb-s text-muted">Body</dt>
+                        <dd className="min-w-0 break-words whitespace-pre-wrap text-fg">{post.copywritingBody || "—"}</dd>
+                      </div>
+                      <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
+                        <dt className="type-body-sb-s text-muted">Description</dt>
+                        <dd className="min-w-0 break-words whitespace-pre-wrap text-fg">{post.copywritingDescription || "—"}</dd>
+                      </div>
+                    </dl>
+                    {filter !== "rejected" && (post.supportingAssets && post.supportingAssets.length > 0 ? (
+                      <ul aria-label="Supporting Assets" className="space-y-2 rounded-xl bg-bg p-2.5">
+                        {post.supportingAssets.map((asset, index) => {
+                          const href = assetUrl(asset.url);
+                          const photo = isSupportingPhoto(asset);
+                          return (
+                            <li key={`${asset.url}-${index}`} className="flex min-w-0 items-center gap-2.5">
+                              <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${asset.name}`} title={asset.name} className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-surface text-muted">
+                                {photo ? <img src={href} alt={asset.name} loading="lazy" className="size-full object-cover" /> : <FileTextIcon aria-label="PDF" className="size-5" />}
+                              </a>
+                              <div className="min-w-0 flex-1">
+                                <a href={href} target="_blank" rel="noopener noreferrer" className="block truncate type-body-sb-xs text-fg hover:underline">{asset.name}</a>
+                                <span className="block type-body-r-xxs text-muted">{assetSizeLabel(asset.size)}</span>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : post.assets?.link ? (
+                      <Button asChild variant="secondary" className="justify-start text-blue-700">
+                        <a href={post.assets.link} target="_blank" rel="noopener noreferrer">
+                          <FolderIcon />Supporting Assets<ExternalLinkIcon className="ml-auto" />
+                        </a>
+                      </Button>
+                    ) : post.assets?.text ? (
+                      <p className="rounded-xl bg-bg p-3 type-body-r-xs break-words text-muted">Supporting Assets: {post.assets.text}</p>
+                    ) : (
+                      <p className="rounded-xl bg-bg p-3 type-body-r-xs break-words text-muted">Supporting Assets: —</p>
+                    ))}
                   </div>
                 </section>
                 </Card>

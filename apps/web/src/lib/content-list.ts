@@ -1,6 +1,7 @@
 // What the Content List page says and how it groups: the API's answer, the six statuses a post can be in, the tabs
 // a role sees, and the short texts (the subtitle, the banner, a link shortened for a table cell).
 // Pure, so it is tested without a screen; the page and components/content-list read it.
+import type { SupportingAsset } from "@/lib/post-editor";
 import { productionOf, publicationOf } from "./dashboard-data";
 import { visibleDays, type CalendarView } from "./calendar-range";
 import type { ContentStatusKey } from "./content-status";
@@ -27,6 +28,7 @@ export interface ListItem {
   sourceRow: number | null;
   link: string | null;
   designCopy: string;
+  copywritingHeadline?: string;
   category: string | null;
 }
 
@@ -91,6 +93,9 @@ export function directUploadItems(post: Pick<PostDetail, "media" | "mediaItems">
 
 export interface PostDetail extends ListItem {
   assets?: { link: string | null; text: string };
+  supportingAssets?: SupportingAsset[];
+  copywritingBody?: string;
+  copywritingDescription?: string;
   designPath?: "A" | "B" | null;
   /** Explicit server value from the editor; null/absent for legacy, other, import and API posts. */
   designSource?: "direct_upload" | null;

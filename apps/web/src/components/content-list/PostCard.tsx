@@ -3,7 +3,7 @@
 import { PlatformIcon } from "@/components/PlatformIcon";
 import { StatusPill } from "@/components/dashboard/StatusPill";
 import { cn } from "@/lib/cn";
-import { CARD_TONE, filterOf, listDate, pillOf, shortLink, statusOfPost, type ListItem } from "@/lib/content-list";
+import { CARD_TONE, filterOf, listDate, pillOf, statusOfPost, type ListItem } from "@/lib/content-list";
 import { platformLabel } from "@/lib/platforms";
 
 /** The channels of a post as round icons that overlap, so a post for three channels is not three icons wide. Decorative: the names are written beside it. */
@@ -30,10 +30,9 @@ type Props = {
 };
 
 /**
- * One post as a card, for the Kanban columns and the Day view: its channels, its title, the start of its caption, the
- * link of its design copy and its date and status. In the calendar (`tinted`) the card has the stroke and tint of its status. The title is the card's button and stretches over the whole card
- * (`after:inset-0`), so the card opens the drawer by click or by Enter and the link keeps its own click without a
- * button inside a button.
+ * One post as a card, for the Kanban columns and the Day view: its channels, its title, the start of its caption, its
+ * Copywriting Headline and its date and status. In the calendar (`tinted`) the card has the stroke and tint of its status. The title is the card's button and stretches over the whole card
+ * (`after:inset-0`), so the card opens the drawer by click or by Enter.
  */
 export function PostCard({ item, open, onOpen, tinted = false }: Props) {
   return (
@@ -62,13 +61,7 @@ export function PostCard({ item, open, onOpen, tinted = false }: Props) {
 
       {item.caption && <p className="line-clamp-3 type-body-r-s break-words text-muted-foreground">{item.caption}</p>}
 
-      {item.link ? (
-        <a href={item.link} target="_blank" rel="noopener noreferrer" title={item.link} className="relative z-10 block w-fit max-w-full truncate type-body-r-xs text-brand-800 underline-offset-2 hover:underline">
-          {shortLink(item.link)}
-        </a>
-      ) : (
-        item.designCopy && <p className="truncate type-body-r-xs text-muted-foreground">{item.designCopy}</p>
-      )}
+      <p className="truncate type-body-r-xs text-muted-foreground">{item.copywritingHeadline || "—"}</p>
 
       <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
         <span className="type-body-r-xs whitespace-nowrap text-fg tabular-nums">{item.scheduledFor ? listDate(item.scheduledFor) : <span className="text-muted-foreground">No date</span>}</span>
