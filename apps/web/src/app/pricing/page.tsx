@@ -8,12 +8,13 @@ import { useAuth } from "../../context/AuthContext";
 import { apiFetch } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { MAX_FILES } from "../../lib/post-editor";
-import { MONTHLY_PRICE_UNIT, PAID_PLANS, TRIAL_PLAN, YEARLY_PREVIEW_NOTICE, formatUsd, pricingAmounts, pricingBenefits, pricingPlanLink, type BillingPeriod } from "../../lib/pricing-plans";
+import { MONTHLY_PRICE_UNIT, PAID_PLANS, TRIAL_PLAN, YEARLY_BILLING_ENABLED, YEARLY_PREVIEW_NOTICE, formatUsd, pricingAmounts, pricingBenefits, pricingPlanLink, type BillingPeriod } from "../../lib/pricing-plans";
 
 interface BillingStatus {
   plan: string;
   planStatus: string;
   planName: string;
+  billingPeriod?: BillingPeriod | null;
 }
 
 const COMPARED_PLANS = [TRIAL_PLAN, ...PAID_PLANS];
@@ -109,14 +110,15 @@ export default function PricingPage() {
 
           <PricingPeriodToggle value={period} onChange={setPeriod} />
           <p role="status" className="mt-2 min-h-11 type-body-r-s text-muted sm:min-h-5.5">
-            {yearly ? YEARLY_PREVIEW_NOTICE : ""}
+            {yearly && !YEARLY_BILLING_ENABLED ? YEARLY_PREVIEW_NOTICE : ""}
           </p>
         </div>
 
         {/* Plan cards */}
         <div className="mb-20 grid grid-cols-1 gap-5 md:grid-cols-3">
           {PAID_PLANS.map((plan) => {
-            const isCurrent = !yearly && billingStatus?.planStatus === "active" && billingStatus?.plan === plan.id;
+            const isCurrent = (billingStatus?.billingPeriod ?? "monthly") === period
+              && billingStatus?.planStatus === "active" && billingStatus?.plan === plan.id;
             const { monthlyCents, billedCents } = pricingAmounts(plan, period);
             return (
             <div

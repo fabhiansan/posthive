@@ -17,6 +17,7 @@ vi.mock("../../components/LandingNav", () => ({ NavBar: () => null }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => mocks.search }));
 
 beforeEach(() => {
+  mocks.search.delete("period");
   mocks.useAuth.mockReturnValue({ user: null, loading: false });
   mocks.apiFetch.mockResolvedValue({
     plan: "pro", planStatus: "active", planName: "Pro", maxSeats: 3,
@@ -111,4 +112,41 @@ it("does not enable subscription changes for an admin in Billing", async () => {
   expect(upgrade.disabled).toBe(true);
   fireEvent.click(upgrade);
   expect(mocks.apiFetch.mock.calls.map(([endpoint]) => endpoint)).toEqual(["/billing/status"]);
+});
+
+it("opens the yearly selection from the Billing URL and confirms Dodo's quote before a plan switch", async () => {
+  vi.stubEnv("NEXT_PUBLIC_ENABLE_BILLING", "true");
+  mocks.search.set("period", "yearly");
+  mocks.useAuth.mockReturnValue({ user: { role: "owner" } });
+  mocks.apiFetch.mockResolvedValueOnce({
+    plan: "pro", planStatus: "active", planName: "Pro", hasDodoSub: true,
+    billingPeriod: "monthly", yearlyBillingAvailable: true,
+  });
+  mocks.apiFetch.mockResolvedValueOnce({ dueNow: 24940, renewalAmount: 27840 });
+  mocks.apiFetch.mockResolvedValueOnce({ pending: true });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(<BillingPage />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Switch Pro to yearly" }));
+  expect(screen.getByText("$278.40 / year")).toBeTruthy();
+  await screen.findByRole("button", { name: "Switch Pro to yearly" });
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Due now: $249.40 USD"));
+  expect(mocks.apiFetch.mock.calls.slice(1, 3)).toEqual([
+    ["/billing/change-plan", { method: "POST", body: JSON.stringify({ planId: "pro", period: "yearly", preview: true }) }],
+    ["/billing/change-plan", { method: "POST", body: JSON.stringify({ planId: "pro", period: "yearly", confirmedAmount: 24940 }) }],
+  ]);
+});
+
+it("does not send a monthly checkout when a yearly link is opened before activation", async () => {
+  vi.stubEnv("NEXT_PUBLIC_ENABLE_BILLING", "true");
+  mocks.search.set("period", "yearly");
+  mocks.useAuth.mockReturnValue({ user: { role: "owner" } });
+  render(<BillingPage />);
+
+  const upgrade = await screen.findByRole<HTMLButtonElement>("button", { name: "Upgrade to Team" });
+  expect(upgrade.disabled).toBe(true);
+  fireEvent.click(upgrade);
+  expect(mocks.apiFetch.mock.calls.map(([endpoint]) => endpoint)).toEqual(["/billing/status"]);
+  fireEvent.click(screen.getByRole("button", { name: "View monthly plans" }));
+  expect(upgrade.disabled).toBe(false);
 });

@@ -2,7 +2,8 @@ import type { FastifyInstance } from "fastify";
 import DodoPayments from "dodopayments";
 import { withAuth, getUser, getWorkspaceId, requireOwnerRole } from "../lib/auth/withAuth.js";
 import { prisma } from "../lib/prisma.js";
-import { PLANS, getPlan, type PlanId } from "../lib/plans.js";
+import { getPlan } from "../lib/plans.js";
+import { identifyBillingProduct, isBillingPeriod, selectBillingProduct, yearlyBillingAvailable, yearlyUsdCents } from "../lib/billing-products.js";
 import crypto from "node:crypto";
 
 const dodo = new DodoPayments({
@@ -18,6 +19,13 @@ const statusCache = new Map<string, { data: unknown; expiresAt: number }>();
 
 function invalidateBillingCache(workspaceId: string) {
   statusCache.delete(workspaceId);
+}
+
+async function matchesYearlyOffer(product: NonNullable<ReturnType<typeof selectBillingProduct>>) {
+  const { price } = await dodo.products.retrieve(product.id);
+  return price?.type === "recurring_price" && price.currency === "USD" && price.discount === 0
+    && !price.purchasing_power_parity && price.price === yearlyUsdCents[product.planId]
+    && price.payment_frequency_count === 1 && price.payment_frequency_interval === "Year";
 }
 
 export async function billingRoutes(app: FastifyInstance): Promise<void> {
@@ -81,6 +89,8 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       trialExpired,
       trialEndsAt: workspace.trialEndsAt,
       hasDodoSub: !!workspace.dodoSubId,
+      billingPeriod: workspace.billingPeriod ?? (workspace.dodoSubId ? "monthly" : null),
+      yearlyBillingAvailable: yearlyBillingAvailable(),
       workspaceId: workspace.id,
       workspaceName: workspace.name,
     };
@@ -89,7 +99,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // POST /billing/checkout — create Dodo checkout session for the active workspace
-  app.post<{ Body: { planId: PlanId; successUrl?: string } }>(
+  app.post<{ Body: { planId?: unknown; period?: unknown; successUrl?: string } }>(
     "/billing/checkout",
     { preHandler: [withAuth] },
     async (req, reply) => {
@@ -97,9 +107,13 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       const workspaceId = getWorkspaceId(req);
       const roleBlocked = await requireOwnerRole(u.id, workspaceId);
       if (roleBlocked) return reply.status(403).send(roleBlocked);
-      const { planId, successUrl } = req.body;
-      const plan = PLANS[planId];
-      if (!plan || !plan.dodoProductId) {
+      const { planId, period = "monthly", successUrl } = req.body ?? {};
+      if (!isBillingPeriod(period)) return reply.status(400).send({ error: "Invalid billing period" });
+      if (period === "yearly" && !yearlyBillingAvailable()) {
+        return reply.status(409).send({ error: "Yearly billing is unavailable", code: "YEARLY_BILLING_UNAVAILABLE" });
+      }
+      const product = selectBillingProduct(planId, period);
+      if (!product) {
         return reply.status(400).send({ error: "Invalid plan" });
       }
 
@@ -108,6 +122,12 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         prisma.workspace.findUnique({ where: { id: workspaceId } }),
       ]);
       if (!user || !workspace) return reply.status(404).send({ error: "Not found" });
+      if (workspace.dodoSubId && workspace.planStatus !== "cancelled") {
+        return reply.status(409).send({ error: "Manage your existing subscription in Billing" });
+      }
+      if (period === "yearly" && !await matchesYearlyOffer(product)) {
+        return reply.status(409).send({ error: "The yearly product price or period does not match the published offer" });
+      }
 
       // Skip trial if workspace has already used their trial or previously cancelled
       const skipTrial = ["trialing", "active", "on_hold", "cancelling", "cancelled"].includes(workspace.planStatus);
@@ -118,12 +138,13 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         : `${WEB_URL}/billing?success=1`;
 
       const session = await dodo.checkoutSessions.create({
-        product_cart: [{ product_id: plan.dodoProductId, quantity: 1 }],
+        product_cart: [{ product_id: product.id, quantity: 1 }],
+        billing_currency: "USD",
         customer: { email: user.email, name: user.name },
         return_url: resolvedSuccessUrl,
-        metadata: { workspaceId: workspace.id, planId },
-        ...(skipTrial ? { trial_period_days: 0 } : {}),
-      } as Parameters<typeof dodo.checkoutSessions.create>[0]);
+        metadata: { workspaceId: workspace.id, planId: product.planId, period },
+        ...(skipTrial ? { subscription_data: { trial_period_days: 0 } } : {}),
+      });
 
       return reply.send({ url: (session as { url?: string; checkout_url?: string }).url ?? (session as { url?: string; checkout_url?: string }).checkout_url });
     }
@@ -188,18 +209,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
 
       const { type, data } = event;
 
-      // Resolve plan from product_id (authoritative — always reflects current subscription)
-      // Fall back to metadata.planId only when product_id is absent or unrecognised
-      const resolvedPlanId = (() => {
-        if (data.product_id) {
-          const entry = (Object.entries(PLANS) as [PlanId, typeof PLANS[PlanId]][])
-            .find(([, p]) => p.dodoProductId && p.dodoProductId === data.product_id);
-          if (entry) return entry[0];
-        }
-        return (data.metadata?.planId ?? "creator") as PlanId;
-      })();
-
-      const planId = resolvedPlanId;
+      const product = identifyBillingProduct(data.product_id);
 
       // Resolve workspace from DB using subscription/customer IDs, fall back to metadata
       const subId = data.subscription_id;
@@ -213,12 +223,17 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         if (metaWorkspaceId) workspace = await prisma.workspace.findUnique({ where: { id: metaWorkspaceId } });
       }
       if (!workspace) return reply.send({ ok: true });
+      const isNewActivation = type === "subscription.active"
+        && (!workspace.dodoSubId || workspace.planStatus === "cancelled");
+      if ((!subId || subId !== workspace.dodoSubId) && !isNewActivation) {
+        return reply.send({ ok: true });
+      }
 
       const workspaceId = workspace.id;
-      invalidateBillingCache(workspaceId); // plan changed — evict so next /billing/status reflects it
       const dodoCustomerId = data.customer?.customer_id ?? data.customer?.id ?? data.customer_id ?? null;
 
       if (type === "subscription.active") {
+        if (!product || !subId) return reply.send({ ok: true });
         const isTrial = (data.trial_period_days ?? 0) > 0;
         const trialEndsAt = isTrial && data.next_billing_date
           ? new Date(data.next_billing_date)
@@ -226,7 +241,8 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         await prisma.workspace.update({
           where: { id: workspaceId },
           data: {
-            plan: planId,
+            plan: product.planId,
+            billingPeriod: product.period,
             planStatus: isTrial ? "trialing" : "active",
             dodoCustomerId: dodoCustomerId ?? undefined,
             dodoSubId: data.subscription_id,
@@ -249,7 +265,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       } else if (type === "subscription.renewed") {
         await prisma.workspace.update({
           where: { id: workspaceId },
-          data: { planStatus: "active" },
+          data: { planStatus: "active", ...(product && { plan: product.planId, billingPeriod: product.period }) },
         });
       } else if (type === "subscription.on_hold") {
         await prisma.workspace.update({
@@ -257,12 +273,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
           data: { planStatus: "on_hold" },
         });
       } else if (type === "subscription.failed" || type === "subscription.cancelled") {
-        // Only cancel if the sub ID in the event matches what we have stored.
-        // If workspace was found via customerId fallback, a different (failed) sub
-        // must not overwrite a newer active subscription.
-        if (subId && workspace.dodoSubId && workspace.dodoSubId !== subId) {
-          console.log(`[billing] ignoring ${type} for sub ${subId} — workspace has different active sub ${workspace.dodoSubId}`);
-        } else {
+        if (subId && subId === workspace.dodoSubId) {
           await prisma.workspace.update({
             where: { id: workspaceId },
             data: { plan: "cancelled", planStatus: "cancelled" },
@@ -277,8 +288,9 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
           });
         } else {
           const updateData: Record<string, unknown> = {};
-          if (planId && PLANS[planId] && planId !== "cancelled" && planId !== "trialing") {
-            updateData.plan = planId;
+          if (product) {
+            updateData.plan = product.planId;
+            updateData.billingPeriod = product.period;
           }
           if (data.cancel_at_next_billing_date === true) {
             updateData.planStatus = "cancelling";
@@ -291,12 +303,13 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         }
       }
 
+      invalidateBillingCache(workspaceId);
       return reply.send({ ok: true });
     }
   );
 
   // POST /billing/change-plan — upgrade/downgrade existing subscription
-  app.post<{ Body: { planId: PlanId } }>(
+  app.post<{ Body: { planId?: unknown; period?: unknown; preview?: boolean; confirmedAmount?: number } }>(
     "/billing/change-plan",
     { preHandler: [withAuth] },
     async (req, reply) => {
@@ -304,9 +317,13 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       const workspaceId = getWorkspaceId(req);
       const roleBlocked = await requireOwnerRole(userId, workspaceId);
       if (roleBlocked) return reply.status(403).send(roleBlocked);
-      const { planId } = req.body;
-      const plan = PLANS[planId];
-      if (!plan || !plan.dodoProductId) {
+      const { planId, period = "monthly", preview, confirmedAmount } = req.body ?? {};
+      if (!isBillingPeriod(period)) return reply.status(400).send({ error: "Invalid billing period" });
+      const product = selectBillingProduct(planId, period);
+      if (!product) {
+        if (period === "yearly" && !yearlyBillingAvailable()) {
+          return reply.status(409).send({ error: "Yearly billing is unavailable", code: "YEARLY_BILLING_UNAVAILABLE" });
+        }
         return reply.status(400).send({ error: "Invalid plan" });
       }
 
@@ -315,10 +332,12 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         prisma.workspace.findUnique({ where: { id: workspaceId } }),
       ]);
       if (!user || !workspace) return reply.status(404).send({ error: "Workspace not found" });
-      if (workspace.plan === planId && workspace.planStatus === "active") return reply.status(400).send({ error: "Already on this plan" });
+      const currentPeriod = workspace.billingPeriod ?? "monthly";
+      const samePlan = workspace.plan === planId && currentPeriod === period;
+      if (samePlan && workspace.planStatus === "active") return reply.status(400).send({ error: "Already on this plan" });
 
       // Cancelling + same plan = undo cancellation, not a plan change
-      if (workspace.planStatus === "cancelling" && workspace.plan === planId && workspace.dodoSubId) {
+      if (!preview && workspace.planStatus === "cancelling" && samePlan && workspace.dodoSubId) {
         try {
           await dodo.subscriptions.update(workspace.dodoSubId, { cancel_at_next_billing_date: false } as Parameters<typeof dodo.subscriptions.update>[1]);
           await prisma.workspace.update({ where: { id: workspaceId }, data: { planStatus: "active" } });
@@ -330,38 +349,77 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         }
       }
 
+      if (period === "yearly" && !yearlyBillingAvailable()) {
+        return reply.status(409).send({ error: "Yearly billing is unavailable", code: "YEARLY_BILLING_UNAVAILABLE" });
+      }
+
       // DB-based trial (no Dodo subscription yet) — send to checkout for a new subscription
       if (!workspace.dodoSubId) {
+        if (preview) return reply.status(400).send({ error: "No subscription to preview" });
+        if (period === "yearly" && !await matchesYearlyOffer(product)) {
+          return reply.status(409).send({ error: "The yearly product price or period does not match the published offer" });
+        }
         const session = await dodo.checkoutSessions.create({
-          product_cart: [{ product_id: plan.dodoProductId, quantity: 1 }],
+          product_cart: [{ product_id: product.id, quantity: 1 }],
+          billing_currency: "USD",
           customer: { email: user.email, name: user.name },
           return_url: `${WEB_URL}/billing?success=1`,
-          metadata: { workspaceId, planId },
-          trial_period_days: 0,
-        } as Parameters<typeof dodo.checkoutSessions.create>[0]);
+          metadata: { workspaceId, planId: product.planId, period },
+          subscription_data: { trial_period_days: 0 },
+        });
         return reply.send({ url: (session as { url?: string; checkout_url?: string }).url ?? (session as { url?: string; checkout_url?: string }).checkout_url });
       }
 
       let undidCancellation = false;
       try {
+        const change = {
+          product_id: product.id,
+          proration_billing_mode: "prorated_immediately",
+          quantity: 1,
+          effective_at: "immediately",
+          on_payment_failure: "prevent_change",
+        } as const;
+        const involvesYearly = currentPeriod === "yearly" || period === "yearly";
+        if (involvesYearly || preview) {
+          if (workspace.planStatus === "cancelling") {
+            return reply.status(409).send({ error: "Resume your current subscription before changing plans" });
+          }
+          const quote = await dodo.subscriptions.previewChangePlan(workspace.dodoSubId, change);
+          const { currency, total_amount: dueNow } = quote.immediate_charge.summary;
+          const next = quote.new_plan;
+          if (currency !== "USD" || next.currency !== "USD" || next.payment_frequency_count !== 1
+            || next.payment_frequency_interval !== (period === "yearly" ? "Year" : "Month")
+            || (period === "yearly" && next.recurring_pre_tax_amount !== yearlyUsdCents[product.planId])) {
+            return reply.status(409).send({ error: "Dodo's billing currency or period does not match the selected plan" });
+          }
+          if (preview === true) return reply.send({ dueNow, renewalAmount: next.recurring_pre_tax_amount });
+          if (confirmedAmount !== dueNow) {
+            return reply.status(409).send({ error: "The amount due changed. Review the updated quote before switching." });
+          }
+        }
+
         // Dodo blocks changePlan on a scheduled-cancellation sub — undo it first
         if (workspace.planStatus === "cancelling") {
           await dodo.subscriptions.update(workspace.dodoSubId, { cancel_at_next_billing_date: false } as Parameters<typeof dodo.subscriptions.update>[1]);
           undidCancellation = true;
         }
 
-        await dodo.subscriptions.changePlan(workspace.dodoSubId, {
-          product_id: plan.dodoProductId,
-          proration_billing_mode: "prorated_immediately",
-          quantity: 1,
-          effective_at: "immediately",
-          metadata: { workspaceId, planId },
+        const result: unknown = await dodo.subscriptions.changePlan(workspace.dodoSubId, {
+          ...change,
+          metadata: { workspaceId, planId: product.planId, period },
         });
+
+        // Dodo accounts that collect plan-change payments by link return a hosted checkout.
+        const paymentLink = (result as { payment_link?: string | null } | undefined)?.payment_link;
+        if (paymentLink) return reply.send({ url: paymentLink });
+
+        // Changes involving yearly billing are applied by the subscription webhook after payment.
+        if (involvesYearly) return reply.send({ ok: true, pending: true });
 
         // Update DB immediately — webhook will confirm but we don't wait for it
         await prisma.workspace.update({
           where: { id: workspaceId },
-          data: { plan: planId, planStatus: "active" },
+          data: { plan: product.planId, billingPeriod: period, planStatus: "active" },
         });
         invalidateBillingCache(workspaceId);
 

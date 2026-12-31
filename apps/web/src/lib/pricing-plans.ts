@@ -5,6 +5,8 @@ export const MONTHLY_PRICE_UNIT = "per workspace / month";
 export type BillingPeriod = "monthly" | "yearly";
 export const YEARLY_DISCOUNT_PERCENT = 20;
 export const YEARLY_PREVIEW_NOTICE = "Yearly billing is coming soon. Monthly billing is available.";
+export const YEARLY_BILLING_ENABLED = process.env.NEXT_PUBLIC_ENABLE_BILLING === "true"
+  && process.env.NEXT_PUBLIC_ENABLE_YEARLY_BILLING === "true";
 
 const usdFormatter = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
@@ -73,6 +75,13 @@ export function pricingBenefits(plan: PaidPlan) {
 
 export function pricingPlanLink(user: Pick<AuthUser, "role"> | null, period: BillingPeriod = "monthly") {
   if (!user) return { href: "/register", label: "Get started" };
-  if (isOwnerRole(user.role)) return { href: "/billing", label: period === "yearly" ? "Manage monthly plan" : "Manage plan" };
+  if (isOwnerRole(user.role)) {
+    if (period === "yearly") {
+      return YEARLY_BILLING_ENABLED
+        ? { href: "/billing?period=yearly", label: "Manage yearly plan" }
+        : { href: "/billing", label: "Manage monthly plan" };
+    }
+    return { href: YEARLY_BILLING_ENABLED ? "/billing?period=monthly" : "/billing", label: "Manage plan" };
+  }
   return { href: "/dashboard", label: "Go to scheduler" };
 }

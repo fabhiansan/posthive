@@ -8,9 +8,12 @@ import { useToast } from "../../components/Toast";
 import { isOwnerRole } from "../../lib/permissions";
 import { trackEvent } from "../../lib/track";
 import { useAuth } from "../../context/AuthContext";
-import { MONTHLY_PRICE_UNIT, PAID_PLANS, TRIAL_PLAN, formatUsd, pricingBenefits } from "../../lib/pricing-plans";
+import { MONTHLY_PRICE_UNIT, PAID_PLANS, TRIAL_PLAN, formatUsd, pricingAmounts, pricingBenefits, type BillingPeriod } from "../../lib/pricing-plans";
+import { PricingPeriodToggle } from "../../components/PricingPeriodToggle";
 
 interface BillingStatus {
+  billingPeriod?: BillingPeriod | null;
+  yearlyBillingAvailable?: boolean;
   plan: string;
   planStatus: string;
   planName: string;
@@ -199,6 +202,7 @@ function BillingContent() {
   const { user } = useAuth();
   const isOwner = isOwnerRole(user?.role);
   const [status, setStatus] = useState<BillingStatus | null>(null);
+  const [selectedPeriod, setSelectedPeriod] = useState<BillingPeriod>();
   const [loading, setLoading] = useState(true);
   const [checkingOut, setCheckingOut] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -206,6 +210,11 @@ function BillingContent() {
   const [showCancelModal, setShowCancelModal] = useState(false);
   const { success: toastSuccess, error: toastError } = useToast();
   const success = searchParams.get("success");
+  const currentPeriod = status?.billingPeriod ?? "monthly";
+  const yearlyAvailable = status?.yearlyBillingAvailable === true;
+  const requestedPeriod = searchParams.get("period");
+  const period = selectedPeriod ?? (requestedPeriod === "yearly" || requestedPeriod === "monthly" ? requestedPeriod : currentPeriod);
+  const showPeriods = yearlyAvailable || currentPeriod === "yearly";
 
   useEffect(() => {
     if (process.env.NEXT_PUBLIC_ENABLE_BILLING !== "true") { setLoading(false); return; }
@@ -214,15 +223,29 @@ function BillingContent() {
       .finally(() => setLoading(false));
   }, []);
 
-  async function checkout(planId: string) {
+  async function checkout(planId: string, planName: string) {
     setCheckingOut(planId);
     trackEvent("checkout_clicked", { planId, isTrialing, isActive });
     try {
+      const payload = period === "yearly" ? { planId, period } : { planId };
       // Existing subscribers (trialing, active, or cancelling) — change plan in place, no new checkout
       if (isTrialing || isActive || isCancelling) {
-        const result = await apiFetch<{ ok?: boolean; url?: string }>("/billing/change-plan", {
+        const resuming = isCancelling && status?.plan === planId && currentPeriod === period;
+        let confirmedAmount: number | undefined;
+        if (hasDodoSub && !resuming && (period === "yearly" || currentPeriod === "yearly")) {
+          const quote = await apiFetch<{ dueNow: number; renewalAmount: number }>("/billing/change-plan", {
+            method: "POST",
+            body: JSON.stringify({ ...payload, preview: true }),
+          });
+          const renewalUnit = period === "yearly" ? "year" : "month";
+          if (!window.confirm(
+            `Switch to ${planName}?\n\nDue now: ${formatUsd(quote.dueNow)} USD\nRenewal: ${formatUsd(quote.renewalAmount)} USD per ${renewalUnit} before applicable tax.`,
+          )) return;
+          confirmedAmount = quote.dueNow;
+        }
+        const result = await apiFetch<{ ok?: boolean; url?: string; pending?: boolean }>("/billing/change-plan", {
           method: "POST",
-          body: JSON.stringify({ planId }),
+          body: JSON.stringify({ ...payload, confirmedAmount }),
         });
         if (result.url) {
           window.location.href = result.url;
@@ -230,13 +253,13 @@ function BillingContent() {
         }
         // Refetch full status so planStatus, plan, and all fields are in sync
         apiFetch<BillingStatus>("/billing/status").then(setStatus).catch(() => {});
-        toastSuccess("Plan updated successfully!");
+        toastSuccess(result.pending ? "Plan change submitted. Billing will update after Dodo confirms it." : "Plan updated successfully!");
         return;
       }
       // New users — open Dodo checkout
       const { url } = await apiFetch<{ url: string }>("/billing/checkout", {
         method: "POST",
-        body: JSON.stringify({ planId }),
+        body: JSON.stringify(payload),
       });
       window.location.href = url;
     } catch (err) {
@@ -393,6 +416,7 @@ function BillingContent() {
                 </p>
                 <div className="flex items-center gap-3 flex-wrap">
                   <h2 className="type-head-sb-5 text-fg">{status.planName}</h2>
+                  {status.billingPeriod && <span className="type-body-r-xs text-muted">{status.billingPeriod === "yearly" ? "Yearly billing" : "Monthly billing"}</span>}
                   <StatusBadge status={status.planStatus} trialDaysLeft={status.trialDaysLeft} trialEndsAt={status.trialEndsAt} />
                 </div>
                 {isTrialing && status.trialEndsAt && (() => {
@@ -498,9 +522,18 @@ function BillingContent() {
             </p>
           </div>
 
+          {showPeriods && <div className="mb-5"><PricingPeriodToggle value={period} onChange={setSelectedPeriod} /></div>}
+          {!loading && period === "yearly" && !yearlyAvailable && (
+            <p role="status" className="mb-5 type-body-r-s text-muted">
+              New yearly subscriptions are unavailable.{" "}
+              <button type="button" className="cursor-pointer underline" onClick={() => setSelectedPeriod("monthly")}>View monthly plans</button>
+            </p>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             {PAID_PLANS.map((plan, index) => {
-              const isCurrent = status?.plan === plan.id && (isActive || isTrialing);
+              const samePlan = status?.plan === plan.id && currentPeriod === period;
+              const isCurrent = samePlan && (isActive || isTrialing);
+              const { monthlyCents, billedCents } = pricingAmounts(plan, period);
               const isUpgrade = index > currentPlanIndex;
               const changeLabel = isUpgrade ? `Upgrade to ${plan.name}` : `Downgrade to ${plan.name}`;
 
@@ -531,8 +564,9 @@ function BillingContent() {
                     <p className="type-body-r-xs mt-1 mb-4 text-muted">{plan.description}</p>
 
                     <div className="flex flex-wrap items-baseline gap-x-1 mb-4">
-                      <span className="type-head-sb-4 tracking-tight text-fg">{formatUsd(plan.monthlyCents)}</span>
+                      <span className="type-head-sb-4 tracking-tight text-fg">{formatUsd(monthlyCents)}</span>
                       <span className="type-body-r-xs text-muted">{MONTHLY_PRICE_UNIT}</span>
+                      {period === "yearly" && <span className="basis-full type-body-r-xs text-muted">{formatUsd(billedCents)} / year</span>}
                     </div>
 
                     <div className="flex gap-2 mb-5 flex-wrap">
@@ -563,15 +597,17 @@ function BillingContent() {
                         Current plan
                       </div>
                     ) : (() => {
-                      const cancellingOtherPlan = isCancelling && status?.plan !== plan.id;
-                      const btnDisabled = loading || !!checkingOut || !isOwner || cancellingOtherPlan;
+                      const cancellingOtherPlan = isCancelling && !samePlan;
+                      const canResume = isCancelling && samePlan;
+                      const yearlyUnavailable = period === "yearly" && !yearlyAvailable && !canResume;
+                      const btnDisabled = loading || !!checkingOut || !isOwner || cancellingOtherPlan || yearlyUnavailable;
                       const btnTitle = !isOwner
                         ? "Only the workspace owner can manage billing"
                         : cancellingOtherPlan
                         ? "Resubscribe to your current plan first, then switch"
                         : undefined;
                       return (
-                        <button onClick={() => !btnDisabled && checkout(plan.id)} disabled={btnDisabled}
+                        <button onClick={() => !btnDisabled && checkout(plan.id, plan.name)} disabled={btnDisabled}
                           title={btnTitle}
                           className={cn(
                             "w-full py-2.5 transition-all active:scale-[0.98]",
@@ -579,6 +615,8 @@ function BillingContent() {
                           )}>
                           {checkingOut === plan.id
                             ? ((isTrialing || isActive || isCancelling) ? "Switching plan…" : "Opening checkout…")
+                            : status?.plan === plan.id && currentPeriod !== period && isActive
+                            ? `Switch ${plan.name} to ${period}`
                             : (isTrialing || isActive)
                             ? changeLabel
                             : isCancelling

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { ArrowRightIcon, CheckIcon } from "lucide-react";
 import type { AuthUser } from "@/lib/auth";
 import { cn } from "@/lib/cn";
-import { MONTHLY_PRICE_UNIT, PAID_PLANS, TRIAL_PLAN, YEARLY_PREVIEW_NOTICE, formatUsd, pricingAmounts, pricingBenefits, pricingPlanLink, type BillingPeriod } from "@/lib/pricing-plans";
+import { MONTHLY_PRICE_UNIT, PAID_PLANS, TRIAL_PLAN, YEARLY_BILLING_ENABLED, YEARLY_PREVIEW_NOTICE, formatUsd, pricingAmounts, pricingBenefits, pricingPlanLink, type BillingPeriod } from "@/lib/pricing-plans";
 import { PricingPeriodToggle } from "../PricingPeriodToggle";
 
 type Props = {
@@ -32,7 +32,7 @@ export function PricingSection({ user, loading }: Props) {
             <PricingPeriodToggle value={period} onChange={setPeriod} />
           </div>
           <p role="status" className="mt-2 min-h-11 type-body-r-s text-neutral-600 sm:min-h-5.5">
-            {yearly ? YEARLY_PREVIEW_NOTICE : ""}
+            {yearly && !YEARLY_BILLING_ENABLED ? YEARLY_PREVIEW_NOTICE : ""}
           </p>
           <p className="mt-3 type-body-r-s text-neutral-600">{TRIAL_PLAN.days}-day free trial. No credit card required.</p>
         </div>

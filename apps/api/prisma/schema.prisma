@@ -76,6 +76,7 @@ model Workspace {
   // Billing (moved from User)
   plan             String    @default("trialing") // trialing | creator | pro | team | cancelled
   planStatus       String    @default("trialing") // trialing | active | cancelled
+  billingPeriod    String?   // monthly | yearly, null for legacy subscriptions and free trials
   trialEndsAt      DateTime?
   dodoCustomerId   String?   @unique
   dodoSubId        String?   @unique
