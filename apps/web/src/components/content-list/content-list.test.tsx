@@ -156,14 +156,16 @@ describe("DraftBanner", () => {
 });
 
 describe("ContentListTable", () => {
-  it("shows the row's number, title, date, platforms, link, caption and status", () => {
-    table([item()]);
+  it("shows the row's number, title, date, platforms, headline, caption and status", () => {
+    table([item({ copywritingHeadline: "A headline for the row" })]);
     const row = screen.getByRole("row", { name: "Open When Environmental Data Leads to Enforcement" });
+    expect(screen.getByRole("columnheader", { name: "Copywriting Headline" })).toBeTruthy();
     expect(within(row).getByText("1")).toBeTruthy();
     expect(within(row).getByText("07 Mar 2026 · 08:00")).toBeTruthy();
     expect(within(row).getByText("LinkedIn")).toBeTruthy();
     expect(within(row).getByText("Instagram")).toBeTruthy();
-    expect(within(row).getByRole("link").textContent).toBe("docs.google.com/…/env-enforcement");
+    expect(within(row).getByText("A headline for the row")).toBeTruthy();
+    expect(within(row).queryByRole("link")).toBeNull();
     expect(within(row).getByText("Most regional monitoring fails not for lack of data.")).toBeTruthy();
     expect(within(row).getByText("Draft")).toBeTruthy();
   });
@@ -187,14 +189,11 @@ describe("ContentListTable", () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it("the link opens in a new tab without opening the row", async () => {
-    const { onOpen } = table([item()]);
-    const link = screen.getByRole("link");
-    expect(link.getAttribute("target")).toBe("_blank");
-    expect(link.getAttribute("rel")).toContain("noopener");
-    link.addEventListener("click", (e) => e.preventDefault());
-    await userEvent.click(link);
-    expect(onOpen).not.toHaveBeenCalled();
+  it("shows the headline as plain text and clicking it opens the row", async () => {
+    const { onOpen } = table([item({ copywritingHeadline: "A headline for the row", link: "https://docs.google.com/document/d/abc/env-enforcement" })]);
+    expect(screen.queryByRole("link")).toBeNull();
+    await userEvent.click(screen.getByText("A headline for the row"));
+    expect(onOpen).toHaveBeenCalledWith("p1");
   });
 
   it("the header checkbox ticks every row of the page, and is mixed when some are", async () => {
@@ -232,10 +231,18 @@ describe("ContentListTable", () => {
     expect(screen.getByText("No caption yet")).toBeTruthy();
   });
 
-  it("a design copy that is text, not an address, is not a link", () => {
-    table([item({ link: null, designCopy: "Slide 1: the problem" })]);
+  it("shows the Copywriting Headline, not the legacy design copy text", () => {
+    table([item({ link: null, designCopy: "Slide 1: the problem", copywritingHeadline: "A real headline" })]);
     expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.getByText("Slide 1: the problem")).toBeTruthy();
+    expect(screen.getByText("A real headline")).toBeTruthy();
+    expect(screen.queryByText("Slide 1: the problem")).toBeNull();
+  });
+
+  it("shows a dash when the post has no Copywriting Headline", () => {
+    table([item({ link: null, designCopy: "Slide 1: the problem", copywritingHeadline: undefined })]);
+    const row = screen.getByRole("row", { name: "Open When Environmental Data Leads to Enforcement" });
+    expect(within(row).getByText("—")).toBeTruthy();
+    expect(within(row).queryByText("Slide 1: the problem")).toBeNull();
   });
 
   it("each status has its pill: In Review, Revision Required, Ready to Publish, Published, Failed", () => {
@@ -256,15 +263,16 @@ describe("ContentListTable", () => {
     expect(rows[1].getAttribute("data-state")).toBe("selected");
   });
 
-  it("a title as long as a paragraph, or an address with no spaces, is cut and cannot widen the table", () => {
+  it("a title as long as a paragraph, or a headline with no spaces, is cut and cannot widen the table", () => {
     const long = "https://braga.example/posts/geospatial-technology-in-indonesia-from-maps-to-decisions-for-environmental-enforcement";
-    table([item({ title: long, caption: "A caption", link: `${long}/x` })]);
+    const headline = `${long}/headline`;
+    table([item({ title: long, caption: "A caption", copywritingHeadline: headline })]);
     const title = screen.getByText(long);
     expect(title.className).toContain("line-clamp-2");
     expect(title.className).toContain("break-words");
-    const link = screen.getByRole("link");
-    expect(link.className).toContain("truncate");
-    expect(link.className).toContain("block");
+    const cut = screen.getByText(headline);
+    expect(cut.className).toContain("truncate");
+    expect(screen.queryByRole("link")).toBeNull();
     expect(screen.getByRole("table").className).toContain("table-fixed");
   });
 });
@@ -410,38 +418,78 @@ describe("ContentDrawer", () => {
     expect(within(dialog).queryByText("Priority")).toBeNull();
   });
 
-  it("the link is an address only when the server said it is one", async () => {
-    await open(detail());
-    expect(within(screen.getByRole("dialog")).getByRole("link", { name: "Copywriting" }).getAttribute("href")).toBe("https://docs.google.com/document/d/abc/env-enforcement");
+  it("shows the first slide Headline, Body and Description, never the legacy copywriting link or text", async () => {
+    await open(detail({ link: "https://docs.google.com/document/d/abc/env-enforcement", designCopy: "Legacy copy", copywritingHeadline: "A headline", copywritingBody: "A body", copywritingDescription: "A description" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Headline")).toBeTruthy();
+    expect(within(dialog).getByText("A headline")).toBeTruthy();
+    expect(within(dialog).getByText("Body")).toBeTruthy();
+    expect(within(dialog).getByText("A body")).toBeTruthy();
+    expect(within(dialog).getByText("Description")).toBeTruthy();
+    expect(within(dialog).getByText("A description")).toBeTruthy();
+    expect(within(dialog).queryByRole("link", { name: "Copywriting" })).toBeNull();
+    expect(within(dialog).queryByText(/docs\.google/)).toBeNull();
+    expect(within(dialog).queryByText(/Legacy copy/)).toBeNull();
     cleanup();
-    await open(detail({ link: null, designCopy: "Slide 1" }));
-    expect(within(screen.getByRole("dialog")).queryByRole("link", { name: /docs\.google/ })).toBeNull();
-    expect(within(screen.getByRole("dialog")).getByText("Copywriting: Slide 1")).toBeTruthy();
+    await open(detail({ link: null, designCopy: "Slide 1", copywritingHeadline: undefined, copywritingBody: undefined, copywritingDescription: undefined }));
+    const empty = screen.getByRole("dialog");
+    expect(within(empty).getByText("Headline")).toBeTruthy();
+    expect(within(empty).getByText("Body")).toBeTruthy();
+    expect(within(empty).getByText("Description")).toBeTruthy();
+    expect(within(empty).getAllByText("—").length).toBeGreaterThanOrEqual(3);
   });
 
   it("shows Supporting Assets outside Revision", async () => {
-    await open(detail({ link: null, designCopy: "Slide 1", assets: { link: "https://example.com/assets", text: "Assets folder" } }));
+    await open(detail({
+      copywritingHeadline: "Slide 1",
+      supportingAssets: [
+        { url: "/uploads/photo.png", name: "photo.png", size: 2_400_000, type: "image/png" },
+        { url: "/uploads/old.pdf", name: "old.pdf", size: 2_400_000, type: "application/pdf" },
+      ],
+      assets: { link: null, text: "" },
+    }));
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("Copywriting: Slide 1")).toBeTruthy();
+    expect(within(dialog).getByText("Headline")).toBeTruthy();
+    expect(within(dialog).getByText("Slide 1")).toBeTruthy();
     expect(within(dialog).getByRole("heading", { name: "Copywriting & Supporting Assets" })).toBeTruthy();
-    expect(within(dialog).getByRole("link", { name: "Supporting Assets" }).getAttribute("href")).toBe("https://example.com/assets");
+    expect(within(dialog).getByRole("list", { name: "Supporting Assets" })).toBeTruthy();
+    expect(within(dialog).getByRole("img", { name: "photo.png" }).getAttribute("src")).toBe("http://api.test/uploads/photo.png");
+    expect(within(dialog).getByRole("link", { name: "photo.png" }).getAttribute("href")).toBe("http://api.test/uploads/photo.png");
+    expect(within(dialog).getByRole("link", { name: "Open photo.png" }).getAttribute("href")).toBe("http://api.test/uploads/photo.png");
+    expect(within(dialog).getByLabelText("PDF")).toBeTruthy();
+    expect(within(dialog).getByRole("link", { name: "old.pdf" }).getAttribute("href")).toBe("http://api.test/uploads/old.pdf");
+    expect(within(dialog).getAllByText("2.4 MB")).toHaveLength(2);
   });
 
   it("hides Supporting Assets in Marketing's Revision drawer", async () => {
-    await open(detail({ approvalStatus: "rejected", link: null, designCopy: "Slide 1", assets: { link: "https://example.com/assets", text: "Assets folder" } }), { canSubmitOwn: true, onRevise: vi.fn() });
+    await open(detail({
+      approvalStatus: "rejected",
+      copywritingHeadline: "Slide 1",
+      supportingAssets: [{ url: "/uploads/photo.png", name: "photo.png", size: 2_400_000, type: "image/png" }],
+    }), { canSubmitOwn: true, onRevise: vi.fn() });
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("Copywriting: Slide 1")).toBeTruthy();
+    expect(within(dialog).getByText("Headline")).toBeTruthy();
+    expect(within(dialog).getByText("Slide 1")).toBeTruthy();
     expect(within(dialog).getByRole("region", { name: "Copywriting" })).toBeTruthy();
     expect(within(dialog).queryByText(/Supporting Assets/i)).toBeNull();
     expect(within(dialog).queryByRole("link", { name: /Supporting Assets/i })).toBeNull();
+    expect(within(dialog).queryByText("photo.png")).toBeNull();
+    expect(within(dialog).queryByRole("img", { name: "photo.png" })).toBeNull();
   });
 
   it("hides Supporting Assets in Admin's rejected Revision drawer", async () => {
-    await open(detail({ approvalStatus: "rejected", link: null, designCopy: "Slide 1", assets: { link: "https://example.com/assets", text: "Assets folder" } }), { canEdit: false, canManage: false, canReview: true });
+    await open(detail({
+      approvalStatus: "rejected",
+      copywritingHeadline: "Slide 1",
+      supportingAssets: [{ url: "/uploads/photo.png", name: "photo.png", size: 2_400_000, type: "image/png" }],
+    }), { canEdit: false, canManage: false, canReview: true });
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("Copywriting: Slide 1")).toBeTruthy();
+    expect(within(dialog).getByText("Headline")).toBeTruthy();
+    expect(within(dialog).getByText("Slide 1")).toBeTruthy();
     expect(within(dialog).queryByText(/Supporting Assets/i)).toBeNull();
     expect(within(dialog).queryByRole("link", { name: /Supporting Assets/i })).toBeNull();
+    expect(within(dialog).queryByText("photo.png")).toBeNull();
+    expect(within(dialog).queryByRole("img", { name: "photo.png" })).toBeNull();
   });
 
   it("a caption over what its channel takes says by how much", async () => {
