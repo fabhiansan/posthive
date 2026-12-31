@@ -154,12 +154,21 @@ describe("parsePlanningXlsx: Copywriting per slide", () => {
     expect(parsed.candidateSheets).toEqual(["Content Plan", "Master code"]);
   });
 
-  it("still reads the old template (one Link Copywrite column) as one post per row, and its hidden Master code stays out", { timeout: 30_000 }, async () => {
-    const buffer = readFileSync(new URL("../../../../web/public/import-plan-template.xlsx", import.meta.url));
-    const parsed = await parsePlanningXlsx(buffer);
+  it("still reads an old two-row workbook (one Link Copywrite column) as one post per row, and its hidden Master code stays out", { timeout: 30_000 }, async () => {
+    const wb = new ExcelJS.Workbook();
+    const plan = wb.addWorksheet("Content Plan");
+    plan.addRow(["Category", "", "Content Title", "Link Copywrite", "Caption", "Aset Pendukung", "Post Date", "Platform", "PIC Content", "Content Review", "", "", "", "Status"]);
+    plan.addRow(["Content Pillar", "Content Category", "Content Title", "Link Copywrite", "Caption", "Aset Pendukung", "Post Date", "Platform", "PIC Content", "Acc by", "PIC Design", "Progress Content", "Link Output", "Status"]);
+    plan.addRow(["Promotional", "Case Study", "Old post", "https://docs.google.com/document/d/old", "Old caption", "", "10-03-2099", "LinkedIn", "Rina", "", "", "", "", "Draft"]);
+    const master = wb.addWorksheet("Master code");
+    for (let i = 0; i < 40; i += 1) master.addRow(["Promotional", `Category ${i}`]);
+    master.state = "hidden";
+    const parsed = await parsePlanningXlsx(Buffer.from(await wb.xlsx.writeBuffer()));
     expect(parsed.sheetName).toBe("Content Plan");
     expect(parsed.header.subHeaderRow).toBe(2);
     expect(parsed.columns.some((c) => c.field === "designCopy")).toBe(true);
+    expect(parsed.drafts).toHaveLength(1);
+    expect(parsed.drafts[0].extras.designCopy).toBe("https://docs.google.com/document/d/old");
     for (const d of parsed.drafts) expect(d.extras.postKey).toBeUndefined();
   });
 });
