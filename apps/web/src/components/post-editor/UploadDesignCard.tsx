@@ -145,7 +145,7 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, videoPoster
     <Card className="gap-4 border-0 p-5" role="region" aria-labelledby="upload-heading">
       <div className="flex items-baseline justify-between gap-3">
         <h2 id="upload-heading" className="type-body-sb-m text-fg">C · Upload design</h2>
-        <p className="min-w-0 truncate text-right type-body-r-xs text-muted">PNG, JPG, WEBP or a video · works with or without a template</p>
+        <p className="min-w-0 truncate text-right type-body-r-xs text-muted">PNG, JPG, WEBP or a video</p>
       </div>
 
       <div
@@ -294,17 +294,6 @@ export function UploadDesignCard({ format, mediaUrls, canvasDesigns, videoPoster
           </span>
         </label>
         {link ? <p role="alert" className="mt-1.5 type-body-r-xs text-red-600">{link}</p> : <p className="mt-1.5 type-body-r-xs text-muted">Kept on the post so reviewers can open the source file.</p>}
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="rounded-xl bg-red-50/60 px-4 py-3">
-          <p className="type-body-sb-xs text-fg">Workflow 1 · Using a template</p>
-          <p className="type-body-r-xs text-muted">Choose template → Customise in the Studio → Save to this draft</p>
-        </div>
-        <div className="rounded-xl bg-red-50/60 px-4 py-3">
-          <p className="type-body-sb-xs text-fg">Workflow 2 · Using an existing design</p>
-          <p className="type-body-r-xs text-muted">Skip the template and upload a finished PNG/JPG, or an MP4/MOV video</p>
-        </div>
       </div>
     </Card>
   );

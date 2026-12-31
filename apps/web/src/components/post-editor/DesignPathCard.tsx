@@ -68,7 +68,7 @@ export function DesignPathCard({ picked, onPick, initial, disabledA, disabledB, 
         <p className="type-body-r-xs text-muted">{approvalFlow ? "Choose one before sending to Admin" : "Choose one before scheduling"}</p>
       </div>
       <div role="radiogroup" aria-labelledby="path-heading" aria-invalid={invalid("designPath")} className="flex flex-col gap-3">
-        <Option path="A" on={shown === "A"} title="Use a template" hint="A template fits this content type. Pick one, then open it in the Studio." icon={<LayoutTemplateIcon className="size-5" />} reason={disabledA} locked={locked} onPick={() => onPick("A")} />
+        <Option path="A" on={shown === "A"} title="Your design" hint="Start from a template, or upload a finished design." icon={<LayoutTemplateIcon className="size-5" />} reason={disabledA} locked={locked} onPick={() => onPick("A")} />
         {shown === "A" && pathA}
         <Option path="B" on={shown === "B"} title="Assign to Designer" hint="No template yet? The designer gets the same copy and assets." icon={<PenToolIcon className="size-5" />} reason={disabledB} locked={locked} onPick={() => onPick("B")} />
         {shown === "B" && pathB}

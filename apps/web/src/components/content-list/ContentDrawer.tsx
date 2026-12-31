@@ -249,51 +249,52 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
 
                 <section aria-label={filter === "rejected" ? "Copywriting" : "Copywriting & Supporting Assets"}>
                   <h3 className="type-body-sb-s">{filter === "rejected" ? "Copywriting" : "Copywriting & Supporting Assets"}</h3>
-                  <div className={filter === "rejected" ? "mt-3 space-y-2" : "mt-3 grid gap-2 sm:grid-cols-2"}>
-                    <dl className="space-y-1.5 rounded-xl bg-bg p-3 type-body-r-xs">
-                      <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
-                        <dt className="type-body-sb-s text-muted">Headline</dt>
-                        <dd className="min-w-0 break-words whitespace-pre-wrap text-fg">{post.copywritingHeadline || "—"}</dd>
-                      </div>
-                      <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
-                        <dt className="type-body-sb-s text-muted">Body</dt>
-                        <dd className="min-w-0 break-words whitespace-pre-wrap text-fg">{post.copywritingBody || "—"}</dd>
-                      </div>
-                      <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
-                        <dt className="type-body-sb-s text-muted">Description</dt>
-                        <dd className="min-w-0 break-words whitespace-pre-wrap text-fg">{post.copywritingDescription || "—"}</dd>
-                      </div>
+                  {/* Stacked at the drawer's full width: a label over its value, like every other fact here, so a long Body never squeezes into a half column */}
+                  {post.copywritingHeadline || post.copywritingBody || post.copywritingDescription ? (
+                    <dl className="mt-3 grid gap-2">
+                      <InfoTile label="Headline"><span className="whitespace-pre-wrap type-body-r-s">{post.copywritingHeadline || "—"}</span></InfoTile>
+                      <InfoTile label="Body"><span className="whitespace-pre-wrap type-body-r-s">{post.copywritingBody || "—"}</span></InfoTile>
+                      <InfoTile label="Description"><span className="whitespace-pre-wrap type-body-r-s">{post.copywritingDescription || "—"}</span></InfoTile>
                     </dl>
-                    {filter !== "rejected" && (post.supportingAssets && post.supportingAssets.length > 0 ? (
-                      <ul aria-label="Supporting Assets" className="space-y-2 rounded-xl bg-bg p-2.5">
-                        {post.supportingAssets.map((asset, index) => {
-                          const href = assetUrl(asset.url);
-                          const photo = isSupportingPhoto(asset);
-                          return (
-                            <li key={`${asset.url}-${index}`} className="flex min-w-0 items-center gap-2.5">
-                              <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${asset.name}`} title={asset.name} className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-surface text-muted">
-                                {photo ? <img src={href} alt={asset.name} loading="lazy" className="size-full object-cover" /> : <FileTextIcon aria-label="PDF" className="size-5" />}
-                              </a>
-                              <div className="min-w-0 flex-1">
-                                <a href={href} target="_blank" rel="noopener noreferrer" className="block truncate type-body-sb-xs text-fg hover:underline">{asset.name}</a>
-                                <span className="block type-body-r-xxs text-muted">{assetSizeLabel(asset.size)}</span>
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    ) : post.assets?.link ? (
-                      <Button asChild variant="secondary" className="justify-start text-blue-700">
-                        <a href={post.assets.link} target="_blank" rel="noopener noreferrer">
-                          <FolderIcon />Supporting Assets<ExternalLinkIcon className="ml-auto" />
-                        </a>
-                      </Button>
-                    ) : post.assets?.text ? (
-                      <p className="rounded-xl bg-bg p-3 type-body-r-xs break-words text-muted">Supporting Assets: {post.assets.text}</p>
-                    ) : (
-                      <p className="rounded-xl bg-bg p-3 type-body-r-xs break-words text-muted">Supporting Assets: —</p>
-                    ))}
-                  </div>
+                  ) : (
+                    <p className="mt-3 rounded-xl bg-bg px-4 py-3 type-body-r-s text-muted">No copywriting yet.</p>
+                  )}
+                  {filter !== "rejected" && (
+                    <div className="mt-4">
+                      <p className="type-body-sb-xs text-muted">
+                        Supporting assets{post.supportingAssets && post.supportingAssets.length > 0 ? ` · ${post.supportingAssets.length}` : ""}
+                      </p>
+                      {post.supportingAssets && post.supportingAssets.length > 0 ? (
+                        <ul aria-label="Supporting Assets" className="mt-2 grid gap-2 sm:grid-cols-2">
+                          {post.supportingAssets.map((asset, index) => {
+                            const href = assetUrl(asset.url);
+                            const photo = isSupportingPhoto(asset);
+                            return (
+                              <li key={`${asset.url}-${index}`} className="flex min-w-0 items-center gap-2.5 rounded-xl bg-bg p-2.5">
+                                <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${asset.name}`} title={asset.name} className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-surface text-muted">
+                                  {photo ? <img src={href} alt={asset.name} loading="lazy" className="size-full object-cover" /> : <FileTextIcon aria-label="PDF" className="size-5" />}
+                                </a>
+                                <div className="min-w-0 flex-1">
+                                  <a href={href} target="_blank" rel="noopener noreferrer" className="block truncate type-body-sb-xs text-fg hover:underline">{asset.name}</a>
+                                  <span className="block type-body-r-xxs text-muted">{assetSizeLabel(asset.size)}</span>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      ) : post.assets?.link ? (
+                        <Button asChild variant="secondary" className="mt-2 w-full justify-start text-blue-700">
+                          <a href={post.assets.link} target="_blank" rel="noopener noreferrer">
+                            <FolderIcon />Supporting Assets<ExternalLinkIcon className="ml-auto" />
+                          </a>
+                        </Button>
+                      ) : post.assets?.text ? (
+                        <p className="mt-2 rounded-xl bg-bg px-4 py-3 type-body-r-s break-words text-fg">{post.assets.text}</p>
+                      ) : (
+                        <p className="mt-2 rounded-xl bg-bg px-4 py-3 type-body-r-s text-muted">No supporting assets.</p>
+                      )}
+                    </div>
+                  )}
                 </section>
                 </Card>
                 {!directUpload && <Card className="gap-4 p-4 sm:p-5">
@@ -305,7 +306,7 @@ export function ContentDrawer({ id, templates, canEdit, canManage, canReview, ca
                     </dl>
                   ) : (
                   <dl className="grid gap-3 sm:grid-cols-2">
-                    <InfoTile label="Design path">{post.designPath === "B" || post.designRequest ? "Path B · Assign to Designer" : post.designPath === "A" ? "Path A · Use a template" : "Not determined"}</InfoTile>
+                    <InfoTile label="Design path">{post.designPath === "B" || post.designRequest ? "Path B · Assign to Designer" : post.designPath === "A" ? "Path A · Your design" : "Not determined"}</InfoTile>
                     <InfoTile label="Designer (PIC)">{post.designRequest?.assignee ?? "Not assigned"}</InfoTile>
                     <InfoTile label="Design deadline">{post.designRequest?.deadline ? `${longDate(post.designRequest.deadline)} · ${timeWib(post.designRequest.deadline)}` : "Not set"}</InfoTile>
                     <InfoTile label="Reference">{post.designInfo?.referenceUrl ? <a href={post.designInfo.referenceUrl} target="_blank" rel="noopener noreferrer" className="break-all text-brand-800 underline">{post.designInfo.referenceUrl}</a> : "Not provided"}</InfoTile>

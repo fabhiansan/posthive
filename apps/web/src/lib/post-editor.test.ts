@@ -31,6 +31,7 @@ import {
   legacyNotes,
   PATH_PROBLEM,
   pathOf,
+  workflowOf,
   templateFormatProblem,
   templateFormatProblems,
   templatePostFormat,
@@ -320,6 +321,17 @@ describe("the design request on the page", () => {
     expect(pathOf(request({ status: "sent" }), true)).toBe("B");
     expect(pathOf(request({ status: "done" }), true)).toBe("B");
     expect(pathOf(null, true)).toBe("A");
+  });
+
+  it("the Path A workflow is worked out from what the post holds: a Studio design is a template, a saved Direct Upload or any file is direct, nothing is none", () => {
+    expect(workflowOf({ hasStudio: true, hasDirectUpload: false, hasMedia: true })).toBe("template");
+    expect(workflowOf({ hasStudio: false, hasDirectUpload: true, hasMedia: false })).toBe("direct");
+    expect(workflowOf({ hasStudio: false, hasDirectUpload: false, hasMedia: true })).toBe("direct");
+    expect(workflowOf({ hasStudio: false, hasDirectUpload: false, hasMedia: false })).toBeNull();
+  });
+
+  it("choosing a Path A workflow has its own sentence, and it is about the Design Path card", () => {
+    expect(PATH_PROBLEM.workflow).toBe("Choose Use a template or Direct Upload in the Design Path section before sending for approval.");
   });
 
   it("a template fixes the Content Format only when it is a carousel or a single image", () => {

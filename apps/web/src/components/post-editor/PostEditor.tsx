@@ -23,6 +23,7 @@ import { SupportingAssetsCard } from "./SupportingAssetsCard";
 import { DesignPathCard } from "./DesignPathCard";
 import { EditorMarksProvider } from "./editorMarks";
 import { DesignRequestForm } from "./DesignRequestForm";
+import { PathAWorkflowPicker } from "./PathAWorkflowPicker";
 import { PreviewCard } from "./PreviewCard";
 import { StatusStrip } from "./StatusStrip";
 import { TemplatePicker } from "./TemplatePicker";
@@ -124,6 +125,13 @@ export function PostEditor({ jobId = null, startedNew = false, revision = false 
                   locked={locked}
                   approvalFlow={editor.approvalFlow}
                   pathA={
+                    <PathAWorkflowPicker
+                      picked={editor.workflow}
+                      onPick={editor.pickWorkflow}
+                      disabledTemplate={editor.disabledTemplate}
+                      disabledDirect={editor.disabledDirect}
+                      locked={locked}
+                      template={
                     <TemplatePicker
                       templates={editor.templates ?? []}
                       loading={editor.templatesLoading}
@@ -146,6 +154,8 @@ export function PostEditor({ jobId = null, startedNew = false, revision = false 
                       }}
                       disabled={locked || editor.uploading}
                     />
+                      }
+                    />
                   }
                   pathB={
                     <DesignRequestForm
@@ -160,7 +170,7 @@ export function PostEditor({ jobId = null, startedNew = false, revision = false 
                   }
                 />}
 
-                {!editor.revision && !waitingForDesigner && (
+                {editor.showUpload && (
                 <UploadDesignCard
                   format={form.format}
                   mediaUrls={form.mediaUrls}

@@ -104,7 +104,7 @@ export function TemplatePicker({ templates, loading, format, formatExplicit, onP
     return (
       <div className="flex flex-col gap-4 rounded-xl bg-brand-100/50 p-4">
         <div>
-          <h3 className="type-body-sb-m text-fg">Path A · Your design</h3>
+          <h3 className="type-body-sb-m text-fg">Your template design</h3>
           <p className="type-body-r-xs text-muted">
             {saved
               ? `Saved from the Studio. Version ${saved.version} of your design.`

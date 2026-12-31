@@ -118,7 +118,13 @@ const button = (name: string | RegExp) => screen.getByRole("button", { name }) a
 // A category never picks a template or a path: Marketing chooses Path A, then the Case Study template
 const pickCaseStudy = async () => {
   await userEvent.click(screen.getByRole("radio", { name: /Path A/ }));
+  await userEvent.click(screen.getByRole("radio", { name: /Use a template/ }));
   await userEvent.click(await screen.findByRole("button", { name: /Case Study/ }));
+};
+// Path A has two workflows: the Direct Upload one opens no template and no Studio
+const pickDirect = async () => {
+  await userEvent.click(screen.getByRole("radio", { name: /Path A/ }));
+  await userEvent.click(screen.getByRole("radio", { name: /Direct Upload/ }));
 };
 const CASE = { ...STORED, category: "Case Study", pillar: "Promotional", format: "carousel", mediaUrls: [] };
 /** The pop-up that lists every reason the pressed button could not go on. Null while it is closed. */
@@ -373,11 +379,18 @@ describe("Edit Content: a button that cannot go on says why when it is pressed",
     await ready();
     const dateBox = () => document.getElementById("field-date")!;
     const channelBox = () => document.getElementById("field-accounts")!;
+    const pathBox = () => document.getElementById("field-designPath")!;
     const mediaBox = () => document.getElementById("field-media")!;
     expect(dateBox().className).not.toContain("ring-red-400");
     await userEvent.click(button("Schedule Post"));
     expect(dateBox().className).toContain("ring-red-400");
     expect(channelBox().className).toContain("ring-red-400");
+    // Upload design is hidden until a way to make the design is chosen: the missing file is marked on the Design Path card
+    expect(document.getElementById("field-media")).toBeNull();
+    expect(pathBox().className).toContain("ring-red-400");
+    await closeProblems();
+    await pickDirect();
+    await userEvent.click(button("Schedule Post"));
     expect(mediaBox().getAttribute("aria-invalid")).toBe("true");
     expect(mediaBox().className).toContain("border-red-400");
   });
@@ -1575,9 +1588,9 @@ describe("Edit Content: Path A, the template and the Studio", () => {
     render(<PostEditor jobId="p1" />);
     await ready();
     expect(screen.getByRole("radio", { name: /Path A/ }).getAttribute("aria-checked")).toBe("false");
-    expect(screen.queryByText("Path A · Your design")).toBeNull();
+    expect(screen.queryByText("Your template design")).toBeNull();
     await pickCaseStudy();
-    expect(await screen.findByText("Path A · Your design")).toBeTruthy();
+    expect(await screen.findByText("Your template design")).toBeTruthy();
     expect(screen.getByText("This post uses the Case Study template. Fields are still empty.")).toBeTruthy();
     expect(screen.getByText("Promotional · Carousel · 5 slides")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Change template" })).toBeTruthy();
@@ -1652,6 +1665,7 @@ describe("Edit Content: Path A, the template and the Studio", () => {
     await userEvent.type(screen.getByLabelText(/Content title/), "New idea");
     await userEvent.type(screen.getByLabelText(/Content description/), "A caption for the deck.");
     await userEvent.click(screen.getByRole("radio", { name: /Path A/ }));
+    await userEvent.click(screen.getByRole("radio", { name: /Use a template/ }));
     await userEvent.click(await screen.findByRole("button", { name: /Case Study/ }));
     await userEvent.click(await screen.findByRole("button", { name: "Continue in Studio" }));
     await waitFor(() => expect(calls("/jobs", "POST")).toHaveLength(1));
@@ -1711,7 +1725,7 @@ describe("Edit Content: Path A, the template and the Studio", () => {
     h.getInstance.mockResolvedValue({ instance: {} });
     render(<PostEditor jobId="p1" />);
     await ready();
-    expect(await screen.findByText("Path A · Your design")).toBeTruthy();
+    expect(await screen.findByText("Your template design")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Case Study/, pressed: true })).toBeNull();
     expect(screen.queryByLabelText("Search template")).toBeNull();
 
@@ -1720,16 +1734,19 @@ describe("Edit Content: Path A, the template and the Studio", () => {
     expect(screen.getByRole("button", { name: /Case Study/, pressed: true })).toBeTruthy();
 
     await userEvent.click(screen.getByRole("button", { name: "Back to my design" }));
-    expect(screen.getByText("Path A · Your design")).toBeTruthy();
+    expect(screen.getByText("Your template design")).toBeTruthy();
     expect(screen.queryByLabelText("Search template")).toBeNull();
   });
 
   it("a post with no template picked yet still shows the grid of templates", async () => {
+    current = job({ content: JSON.stringify({ ...STORED, mediaUrls: [] }) });
     render(<PostEditor jobId="p1" />); // STORED: the category Blog Post has no template
     await ready();
     await userEvent.click(screen.getByRole("radio", { name: /Path A/ }));
+    expect(screen.queryByLabelText("Search template")).toBeNull(); // no workflow yet: no grid, no Upload design
+    await userEvent.click(screen.getByRole("radio", { name: /Use a template/ }));
     expect(await screen.findByLabelText("Search template")).toBeTruthy();
-    expect(screen.queryByText("Path A · Your design")).toBeNull();
+    expect(screen.queryByText("Your template design")).toBeNull();
     expect(screen.queryByRole("button", { name: "Continue in Studio" })).toBeNull();
   });
 
@@ -2139,7 +2156,7 @@ describe("Edit Content: Direct Upload marker (designSource)", () => {
     render(<PostEditor />);
     await screen.findByRole("heading", { name: "Add Content" });
     await userEvent.type(screen.getByLabelText(/Content title/), "New idea");
-    await userEvent.click(screen.getByRole("radio", { name: /Use a template/ }));
+    await pickDirect();
     await upload();
     await waitFor(() => expect(button("Save as Draft").disabled).toBe(false));
     await userEvent.click(button("Save as Draft"));
@@ -2153,7 +2170,7 @@ describe("Edit Content: Direct Upload marker (designSource)", () => {
     render(<PostEditor />);
     await screen.findByRole("heading", { name: "Add Content" });
     await userEvent.type(screen.getByLabelText(/Content title/), "New idea");
-    await userEvent.click(screen.getByRole("radio", { name: /Use a template/ }));
+    await pickDirect();
     await userEvent.click(button("Save as Draft"));
     await waitFor(() => expect(calls("/jobs", "POST")).toHaveLength(1));
     expect(bodyOf("/jobs", "POST")).not.toHaveProperty("designSource");
@@ -2163,7 +2180,7 @@ describe("Edit Content: Direct Upload marker (designSource)", () => {
     withUpload();
     render(<PostEditor jobId="p1" />);
     await ready();
-    await userEvent.click(screen.getByRole("radio", { name: /Use a template/ }));
+    await pickDirect();
     await upload();
     await waitFor(() => expect(button("Save as Draft").disabled).toBe(false));
     await userEvent.click(button("Save as Draft"));
@@ -2178,7 +2195,7 @@ describe("Edit Content: Direct Upload marker (designSource)", () => {
   it("Edit: a text-only edit or a removed file never sends designSource", async () => {
     render(<PostEditor jobId="p1" />);
     await ready();
-    await userEvent.click(screen.getByRole("radio", { name: /Use a template/ }));
+    await pickDirect();
     await userEvent.type(screen.getByLabelText(/Content title/), "!");
     await userEvent.click(screen.getByRole("button", { name: "Remove file 1" }));
     await userEvent.click(button("Save as Draft"));
@@ -2382,7 +2399,9 @@ describe("Edit Content: the template and the Content Format stay together", () =
   const BLOG: DesignTemplate = { ...TEMPLATE, id: "ckdddddddddddddddddddddd", name: "Blog Post", category: "Blog Post", pillar: "Educational", format: "single", slides: null };
   const OLDER: DesignTemplate = { ...TEMPLATE, id: "ckeeeeeeeeeeeeeeeeeeeeeee", slides: 3, createdAt: "2026-01-01T03:00:00.000Z" };
   const format = () => formatSelect() as HTMLSelectElement;
-  const noFormat = () => job({ content: JSON.stringify({ ...STORED, format: undefined }) });
+  const noFormat = () => job({ content: JSON.stringify({ ...STORED, format: undefined, mediaUrls: [] }) });
+  // a post with an uploaded file is a Direct Upload: its template workflow is off, so the template tests start without files
+  const noFiles = () => job({ content: JSON.stringify({ ...STORED, mediaUrls: [] }) });
   const pickPath = (re: RegExp) => userEvent.click(screen.getByRole("radio", { name: re }));
   const pickBlog = async () => userEvent.click(await screen.findByRole("button", { name: /Blog Post/ }));
   const ask = () => screen.findByRole("alertdialog", { name: "Change the content format?" });
@@ -2404,6 +2423,7 @@ describe("Edit Content: the template and the Content Format stay together", () =
     render(<PostEditor jobId="p1" />);
     await ready();
     await pickPath(/Path A/);
+    await pickPath(/Use a template/);
     await userEvent.click(await screen.findByRole("button", { name: /Case Study/ }));
     expect(format().value).toBe("carousel");
     await userEvent.click(button("Change template"));
@@ -2424,6 +2444,7 @@ describe("Edit Content: the template and the Content Format stay together", () =
 
   it("a template that is not a carousel or a single image sets no format and asks nothing", async () => {
     templates = [{ ...TEMPLATE, format: "story" }];
+    current = noFiles();
     render(<PostEditor jobId="p1" />);
     await ready();
     await pickCaseStudy();
@@ -2433,6 +2454,7 @@ describe("Edit Content: the template and the Content Format stay together", () =
   });
 
   it("a template of another format than the one the person chose asks first; Continue sets the format and uses the template", async () => {
+    current = noFiles();
     render(<PostEditor jobId="p1" />); // STORED: single
     await ready();
     await pickCaseStudy();
@@ -2446,6 +2468,7 @@ describe("Edit Content: the template and the Content Format stay together", () =
   });
 
   it("Change template keeps the format, applies nothing and leaves the grid open", async () => {
+    current = noFiles();
     render(<PostEditor jobId="p1" />);
     await ready();
     await pickCaseStudy();
@@ -2458,6 +2481,7 @@ describe("Edit Content: the template and the Content Format stay together", () =
   });
 
   it("closing the question with Esc is the same as Change template", async () => {
+    current = noFiles();
     render(<PostEditor jobId="p1" />);
     await ready();
     await pickCaseStudy();
@@ -2474,6 +2498,7 @@ describe("Edit Content: the template and the Content Format stay together", () =
     render(<PostEditor jobId="p1" />);
     await ready();
     await pickPath(/Path A/);
+    await pickPath(/Use a template/);
     await pickBlog();
     const dialog = within(await ask());
     expect(dialog.getByText(/This template is for Single Image\/Video, but the content format is Carousel/)).toBeTruthy();
@@ -2489,6 +2514,7 @@ describe("Edit Content: the template and the Content Format stay together", () =
     render(<PostEditor jobId="p1" />);
     await ready();
     await pickPath(/Path A/);
+    await pickPath(/Use a template/);
     await userEvent.click(await screen.findByRole("button", { name: /3 slides/ }));
     expect(screen.getByText("Promotional · Carousel · 3 slides")).toBeTruthy();
     await userEvent.click(button("Continue in Studio"));
@@ -2500,6 +2526,7 @@ describe("Edit Content: the template and the Content Format stay together", () =
     render(<PostEditor jobId="p1" />);
     await ready();
     await pickPath(/Path A/);
+    await pickPath(/Use a template/);
     await userEvent.click(await screen.findByRole("button", { name: /Case Study/ }));
     await userEvent.selectOptions(format(), "single");
     expect((button("Continue in Studio")).disabled).toBe(true);
@@ -2533,7 +2560,7 @@ describe("Edit Content: the template and the Content Format stay together", () =
     render(<PostEditor />);
     await screen.findByRole("heading", { name: "Add Content" });
     await userEvent.type(screen.getByLabelText(/Content title/), "New idea");
-    await pickPath(/Path A/);
+    await pickDirect();
     await userEvent.upload(screen.getByLabelText("Choose design files"), new File(["x"], "d.png", { type: "image/png" }));
     await waitFor(() => expect(button("Save as Draft").disabled).toBe(false));
     await userEvent.click(button("Save as Draft"));
@@ -2549,6 +2576,7 @@ describe("Edit Content: the template and the Content Format stay together", () =
     await waitFor(() => expect(format().value).toBe("carousel"));
     expect(screen.getByRole("radio", { name: /Path A/ }).getAttribute("aria-checked")).toBe("false");
     await pickPath(/Path A/);
+    await pickPath(/Use a template/);
     expect(await screen.findByText("This post uses the Case Study template. Fields are still empty.")).toBeTruthy();
   });
 
@@ -2581,7 +2609,10 @@ describe("Edit Content: Direct Upload after a template was picked", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Remove file 1" })).toBeTruthy());
     expect(pickedCard()).toBeNull();
     expect(screen.queryByRole("button", { name: /Studio/ })).toBeNull();
-    expect(screen.getByLabelText("Search template")).toBeTruthy();
+    // the files moved Path A to Direct Upload: no template card, no grid, and Use a template says why it is off
+    expect(screen.queryByLabelText("Search template")).toBeNull();
+    expect(screen.getByRole("radio", { name: /Direct Upload/ }).getAttribute("aria-checked")).toBe("true");
+    expect((screen.getByRole("radio", { name: /Use a template/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(format().value).toBe("carousel");
     await userEvent.click(button("Save as Draft"));
     await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
@@ -2599,6 +2630,8 @@ describe("Edit Content: Direct Upload after a template was picked", () => {
     await upload();
     await waitFor(() => expect(screen.getByRole("button", { name: "Remove file 1" })).toBeTruthy());
     expect(format().value).toBe("carousel"); // not wiped
+    await userEvent.click(screen.getByRole("button", { name: "Remove file 1" }));
+    await userEvent.click(screen.getByRole("radio", { name: /Use a template/ }));
     await userEvent.click(await screen.findByRole("button", { name: /Blog Post/ }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(format().value).toBe("single");
@@ -2636,16 +2669,17 @@ describe("Edit Content: Direct Upload after a template was picked", () => {
     expect(body.content.canvasInstanceId).toBeUndefined();
   });
 
-  it("a template picked AFTER the files cannot open the Studio on the Direct Upload", async () => {
+  it("with files on the post the template workflow is off and says why, so the Studio can never open on a Direct Upload", async () => {
     current = job({ content: JSON.stringify(CASE) });
     render(<PostEditor jobId="p1" />);
     await ready();
-    await pickPathA();
+    await pickDirect();
     await upload();
     await waitFor(() => expect(screen.getByRole("button", { name: "Remove file 1" })).toBeTruthy());
-    await userEvent.click(await screen.findByRole("button", { name: /Case Study/ }));
-    expect(button("Continue in Studio").disabled).toBe(true);
-    expect(screen.getByText(/Remove the uploaded files to design it from a template/)).toBeTruthy();
+    const template = screen.getByRole("radio", { name: /Use a template/ }) as HTMLButtonElement;
+    expect(template.disabled).toBe(true);
+    expect(template.textContent).toContain("Remove the uploaded files to design it from a template");
+    expect(screen.queryByRole("button", { name: /Studio/ })).toBeNull();
     await userEvent.click(button("Save as Draft"));
     await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
     expect(JSON.stringify(bodyOf("/jobs/p1", "PATCH"))).not.toMatch(/canvas/);
@@ -2660,7 +2694,8 @@ describe("Edit Content: Direct Upload after a template was picked", () => {
     expect(screen.getByRole("radio", { name: /Path A/ }).getAttribute("aria-checked")).toBe("true");
     expect(pickedCard()).toBeNull();
     expect(screen.queryByRole("button", { name: /Studio/ })).toBeNull();
-    expect(screen.queryByText(/uploaded design/)).toBeNull();
+    expect(screen.getByRole("radio", { name: /Direct Upload/ }).getAttribute("aria-checked")).toBe("true");
+    expect((screen.getByRole("radio", { name: /Use a template/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(h.getInstance).not.toHaveBeenCalled();
     expect(h.createInstance).not.toHaveBeenCalled();
   });
@@ -2896,5 +2931,107 @@ describe("Edit Content: revision mode", () => {
     expect(calls("/jobs/p1/submissions/s1/review")).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "Save & Return to Revision" })).toBeNull();
     expect(button("Save as Draft")).toBeTruthy();
+  });
+});
+
+// Path A has two workflows (Use a template, Direct Upload); Upload design (card C) waits until one is chosen
+describe("Edit Content: Path A workflows and Upload design", () => {
+  const UPLOAD = "C · Upload design";
+  const empty = (extra: Record<string, unknown> = {}) => job({ content: JSON.stringify({ ...CASE, mediaUrls: [], ...extra }) });
+  const radio = (name: RegExp) => screen.getByRole("radio", { name }) as HTMLButtonElement;
+
+  it("a post with no design starts with no Path A choice and no Upload design", async () => {
+    current = empty();
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(screen.queryByText(UPLOAD)).toBeNull();
+    expect(screen.queryByRole("radio", { name: /Direct Upload/ })).toBeNull();
+  });
+
+  it("Path A offers Use a template and Direct Upload, and neither opens Upload design or the grid until picked", async () => {
+    current = empty();
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(radio(/Path A/));
+    expect(radio(/Use a template/).getAttribute("aria-checked")).toBe("false");
+    expect(radio(/Direct Upload/).getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByText(UPLOAD)).toBeNull();
+    expect(screen.queryByLabelText("Search template")).toBeNull();
+  });
+
+  it("Direct Upload shows Upload design and never the template grid or the Studio", async () => {
+    current = empty();
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(radio(/Path A/));
+    await userEvent.click(radio(/Direct Upload/));
+    expect(screen.getByText(UPLOAD)).toBeTruthy();
+    expect(screen.queryByLabelText("Search template")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Studio/ })).toBeNull();
+  });
+
+  it("Use a template shows the grid and Upload design", async () => {
+    current = empty();
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(radio(/Path A/));
+    await userEvent.click(radio(/Use a template/));
+    expect(await screen.findByLabelText("Search template")).toBeTruthy();
+    expect(screen.getByText(UPLOAD)).toBeTruthy();
+  });
+
+  it("a post with a Studio design opens on Use a template, and Direct Upload is off with its reason", async () => {
+    h.getInstance.mockResolvedValue({ instance: {} });
+    current = empty({ canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: TEMPLATE.id });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(radio(/Use a template/).getAttribute("aria-checked")).toBe("true");
+    expect(radio(/Direct Upload/).disabled).toBe(true);
+    expect(radio(/Direct Upload/).textContent).toContain("designed in the Studio");
+    expect(screen.getByText(UPLOAD)).toBeTruthy();
+  });
+
+  it("an old post with uploaded files and no marker opens on Direct Upload with Upload design shown", async () => {
+    current = job(); // STORED holds a file
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(radio(/Direct Upload/).getAttribute("aria-checked")).toBe("true");
+    expect(radio(/Use a template/).disabled).toBe(true);
+    expect(screen.getByText(UPLOAD)).toBeTruthy();
+  });
+
+  it("Path A with no workflow blocks Send for Approval with its own sentence, marked on the Design Path card", async () => {
+    current = empty();
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(radio(/Path A/));
+    await userEvent.click(button("Send for Approval"));
+    expect(within(screen.getByRole("dialog", { name: "Finish these first" })).getByText(PATH_PROBLEM.workflow)).toBeTruthy();
+    expect(document.getElementById("field-designPath")!.className).toContain("ring-red-400");
+    expect(calls("/jobs/p1/submit")).toHaveLength(0);
+  });
+
+  it("Path B still hides Upload design while the designer works, then shows it once the request is done", async () => {
+    current = job({ content: JSON.stringify({ ...CASE, mediaUrls: [] }), designRequest: request() });
+    const { unmount } = render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(screen.queryByText(UPLOAD)).toBeNull();
+    unmount();
+    current = job({ content: JSON.stringify({ ...CASE, mediaUrls: [] }), designRequest: request({ status: "done", figmaUrl: "https://www.figma.com/design/x" }) });
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    expect(screen.getByText(UPLOAD)).toBeTruthy();
+  });
+
+  it("Direct Upload: the template workflow is off once a file is added in this session", async () => {
+    current = empty();
+    render(<PostEditor jobId="p1" />);
+    await ready();
+    await userEvent.click(radio(/Path A/));
+    await userEvent.click(radio(/Direct Upload/));
+    await userEvent.upload(screen.getByLabelText("Choose design files"), new File(["x"], "d.png", { type: "image/png" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Remove file 1" })).toBeTruthy());
+    expect(radio(/Use a template/).disabled).toBe(true);
+    expect(radio(/Direct Upload/).getAttribute("aria-checked")).toBe("true");
   });
 });

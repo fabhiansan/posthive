@@ -29,6 +29,8 @@ import {
   type SupportingAsset,
   PATH_PROBLEM,
   pathOf,
+  workflowOf,
+  type PathAWorkflow,
   saveBlock,
   templateFormatProblems,
   templatePostFormat,
@@ -73,6 +75,8 @@ export function usePostEditor(jobId: string | null, revision = false) {
   const [form, setForm] = useState<PostForm>(EMPTY_FORM);
   const [briefDirty, setBriefDirty] = useState(false);
   const [pickedPath, setPickedPath] = useState<"A" | "B" | null>(null);
+  /** The Path A workflow picked in this session (never stored). Null: the one the post already holds stands, if any. */
+  const [pickedWorkflow, setPickedWorkflow] = useState<PathAWorkflow | null>(null);
   /** The template Marketing picked (or the page was opened with). undefined: nothing picked in this session, so the one the post already holds stands. A category never picks one. */
   const [pickedTemplateId, setPickedTemplateId] = useState<string | null | undefined>(undefined);
   /** Who set the Content Format: the person ("user": also what a saved post holds), a template picked while it was empty ("template"), or nobody (null). A template silently replaces only what it set itself. */
@@ -297,13 +301,29 @@ export function usePostEditor(jobId: string | null, revision = false) {
   }
 
   /** Where the Design Path card opens: from what the post holds (a request, a Studio design, a saved Direct Upload); never from a category or a template. */
-  const initialPath = pathOf(request, Boolean(stored.canvasInstanceId) || Boolean(stored.canvasTemplateId), job?.designSource === "direct_upload" || directSaved);
+  const initialPath = pathOf(request, Boolean(stored.canvasInstanceId) || Boolean(stored.canvasTemplateId), job?.designSource === "direct_upload" || directSaved || initial.mediaUrls.length > 0);
 
   // What the design request may do right now: only a plain draft can have one, and a post in review has nothing left to design
   const disabledB = status !== "draft" ? "Only a draft can be sent to a designer." : approvalStatus === "pending" ? "This post is in review. It can be designed again if the admin sends it back." : null;
   const disabledA = request?.status === "sent" ? "The design is with the designer. Cancel the request to use a template." : null;
   // Path B: the finished design comes from the designer, so nothing goes out (and Upload design stays hidden) until it is Done
   const waitingForDesigner = shownPath(pickedPath, initialPath, disabledA, disabledB) === "B" && request?.status !== "done" && request?.status !== "revision_submitted";
+
+  // Path A has two workflows. The one shown is the one picked in this session, else the one the post already holds (a Studio design, a saved Direct Upload or files it was loaded with).
+  const hasStudio = Boolean(stored.canvasInstanceId) || Boolean(stored.canvasTemplateId);
+  const workflow: PathAWorkflow | null =
+    pickedWorkflow ?? workflowOf({ hasStudio, hasDirectUpload: job?.designSource === "direct_upload" || directSaved, hasMedia: initial.mediaUrls.length > 0 });
+  // The two never share a post: files take the template off, a Studio design takes Direct Upload off (each says why)
+  const disabledTemplate = !hasStudio && form.mediaUrls.length > 0 ? "This post has an uploaded design. Remove the uploaded files to design it from a template." : null;
+  const disabledDirect = hasStudio ? "This post is designed in the Studio. Its saved design is shown in Upload design." : null;
+  // Upload design (card C) is hidden until a way to make the design is chosen: a Path A workflow, or Path B once the designer is done. Files the post already holds are never hidden.
+  const shownNow = shownPath(pickedPath, initialPath, disabledA, disabledB);
+  const showUpload = !revision && !waitingForDesigner && (shownNow === "B" || (shownNow === "A" && workflow !== null) || form.mediaUrls.length > 0);
+  /** Picks how Path A is made. Direct Upload drops a template picked in this session (never saved), so the Studio cannot open beside it. */
+  function pickWorkflow(next: PathAWorkflow) {
+    setPickedWorkflow(next);
+    if (next === "direct" && !hasStudio) setPickedTemplateId(null);
+  }
 
   const link = saveBlock(form, initial);
   // A template and a Content Format that do not fit are never saved or sent together (Path B has no template, so it is not asked there)
@@ -316,7 +336,7 @@ export function usePostEditor(jobId: string | null, revision = false) {
 
   /** Explicit marker for the server: Path A PICKED by the person (never inferred), no request or Template/Canvas link, some media, and not sent before. */
   const directUpload = (): { designSource?: "direct_upload" } =>
-    pickedPath === "A" && !disabledA &&
+    pickedPath === "A" && !disabledA && workflow === "direct" &&
     request === null &&
     !stored.canvasInstanceId && !stored.canvasTemplateId && form.canvasDesigns.length === 0 && job?.requiresApprovedSubmission !== true &&
     form.mediaUrls.length > 0 &&
@@ -336,7 +356,13 @@ export function usePostEditor(jobId: string | null, revision = false) {
       ? "This post has an uploaded design. Remove the uploaded files to design it from a template."
       : null;
   const studioBlock = sendFormatBlock ?? directBlock;
-  const pathState: "missing" | "conflict" | null = pathA && request !== null ? "conflict" : pathA || request !== null || pickedPath !== null ? null : "missing";
+  // Path A picked but neither workflow chosen (and nothing on the post says which) is its own problem, not a missing path
+  const pathState: "missing" | "conflict" | "workflow" | null =
+    pathA && request !== null ? "conflict"
+    : pathA || request !== null ? null
+    : pickedPath === null ? "missing"
+    : shownPath(pickedPath, initialPath, disabledA, disabledB) === "A" && workflow === null ? "workflow"
+    : null;
   // only Send for Approval needs a path: Save as Draft and scheduling without review do not ask
   const pathBlock = actions.primary?.kind === "submit" && pathState ? PATH_PROBLEM[pathState] : null;
   const primaryBlock =
@@ -354,10 +380,15 @@ export function usePostEditor(jobId: string | null, revision = false) {
   // filled. They are shown only once a button was pressed (`attempted`), so a new form does not open full of errors.
   const primaryKind = actions.primary?.kind ?? "save";
   const primaryFormatBlock = primaryKind === "save" ? formatBlock : sendFormatBlock;
-  const primaryProblems = useMemo(
-    () => actionProblems({ form, initial, missing: primaryKind === "submit" || primaryKind === "schedule" ? missing : [], kind: primaryKind, blocks: [primaryBlock, pathBlock, primaryFormatBlock] }),
-    [form, initial, missing, primaryKind, primaryBlock, pathBlock, primaryFormatBlock],
-  );
+  const primaryProblems = useMemo(() => {
+    const all = actionProblems({ form, initial, missing: primaryKind === "submit" || primaryKind === "schedule" ? missing : [], kind: primaryKind, blocks: [primaryBlock, pathBlock, primaryFormatBlock] });
+    if (showUpload) return all;
+    // Upload design is hidden until a way to make the design is chosen: a missing file is then the Design Path's to say, so the mark and the scroll land on a card that is there
+    const seen = new Set<string>();
+    return all
+      .map((p) => (p.field === "media" ? { field: "designPath" as const, text: pathBlock ?? "Choose how this design is made in the Design Path section, then upload it." } : p))
+      .filter((p) => !seen.has(p.text) && seen.add(p.text));
+  }, [form, initial, missing, primaryKind, primaryBlock, pathBlock, primaryFormatBlock, showUpload]);
   const draftProblems = useMemo(() => actionProblems({ form, initial, missing: [], kind: "draft", blocks: [formatBlock] }), [form, initial, formatBlock]);
   /** Which button was pressed last: its reasons mark the fields, and the pop-up lists them while it is `open`. */
   const [pressed, setPressed] = useState<"primary" | "draft" | null>(null);
@@ -554,7 +585,11 @@ export function usePostEditor(jobId: string | null, revision = false) {
   formRef.current = form;
   function setMedia(change: Pick<PostForm, "mediaUrls" | "canvasDesigns" | "videoPosters">) {
     const added = change.mediaUrls.some((u) => !formRef.current.mediaUrls.includes(u));
-    if (added && shownPath(pickedPath, initialPath, disabledA, disabledB) === "A" && request === null && !stored.canvasInstanceId && !stored.canvasTemplateId) setPickedTemplateId(null);
+    // Files added with no Studio design are a Direct Upload: the choice moves there, so the picker shows what the save will do
+    if (added && shownPath(pickedPath, initialPath, disabledA, disabledB) === "A" && request === null && !stored.canvasInstanceId && !stored.canvasTemplateId) {
+      setPickedTemplateId(null);
+      setPickedWorkflow("direct");
+    }
     set(change);
   }
 
@@ -622,7 +657,7 @@ export function usePostEditor(jobId: string | null, revision = false) {
   return {
     // state
     revision, job, stored, load, loadError, accounts, templates, templatesLoading: templatesState.loading, form, initial, set, dirty, uploading, setUploading, opening, setOpening,
-    pickedPath, setPickedPath, initialPath, pickTemplate, setMedia, formatBlock, studioBlock, formatExplicit: formatSource === "user", disabledA, disabledB, waitingForDesigner,
+    pickedPath, setPickedPath, initialPath, workflow, showUpload, pickWorkflow, disabledTemplate, disabledDirect, pickTemplate, setMedia, formatBlock, studioBlock, formatExplicit: formatSource === "user", disabledA, disabledB, waitingForDesigner,
     briefDirty, setBriefDirty, busy, request, setRequest: (r: DesignRequestView | null) => setJob((j) => (j ? { ...j, designRequest: r } : j)),
     designExport,
     // what the page may do

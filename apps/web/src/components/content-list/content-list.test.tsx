@@ -433,10 +433,35 @@ describe("ContentDrawer", () => {
     cleanup();
     await open(detail({ link: null, designCopy: "Slide 1", copywritingHeadline: undefined, copywritingBody: undefined, copywritingDescription: undefined }));
     const empty = screen.getByRole("dialog");
-    expect(within(empty).getByText("Headline")).toBeTruthy();
-    expect(within(empty).getByText("Body")).toBeTruthy();
-    expect(within(empty).getByText("Description")).toBeTruthy();
-    expect(within(empty).getAllByText("—").length).toBeGreaterThanOrEqual(3);
+    expect(within(empty).getByText("No copywriting yet.")).toBeTruthy();
+    expect(within(empty).queryByText("Headline")).toBeNull();
+  });
+
+  it("stacks Headline, Body and Description as label-over-value tiles at full width, and marks a missing one", async () => {
+    await open(detail({ copywritingHeadline: "A headline", copywritingBody: "Step 1\nStep 2", copywritingDescription: undefined }));
+    const dialog = screen.getByRole("dialog");
+    for (const label of ["Headline", "Body", "Description"]) expect(within(dialog).getByText(label).tagName).toBe("DT");
+    expect(within(dialog).getByText("A headline").closest("dd")).toBeTruthy();
+    expect(within(dialog).getByText(/Step 1/).closest("dd")!.textContent).toBe("Step 1\nStep 2");
+    expect(within(dialog).getByText("Description").closest("div")!.textContent).toContain("—");
+    // no side-by-side grid around the copy: the tiles are a single column
+    expect(within(dialog).getByText("Headline").closest("dl")!.className).not.toContain("sm:grid-cols-2");
+  });
+
+  it("says there are no supporting assets in one line, and counts them when there are some", async () => {
+    await open(detail({ copywritingHeadline: "Slide 1", supportingAssets: [], assets: { link: null, text: "" } }));
+    expect(within(screen.getByRole("dialog")).getByText("No supporting assets.")).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText("Supporting assets")).toBeTruthy();
+    cleanup();
+    await open(detail({
+      copywritingHeadline: "Slide 1",
+      supportingAssets: [
+        { url: "/uploads/a.png", name: "a.png", size: 1000, type: "image/png" },
+        { url: "/uploads/b.png", name: "b.png", size: 1000, type: "image/png" },
+      ],
+    }));
+    expect(within(screen.getByRole("dialog")).getByText("Supporting assets · 2")).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).queryByText("No supporting assets.")).toBeNull();
   });
 
   it("shows Supporting Assets outside Revision", async () => {

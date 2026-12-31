@@ -356,6 +356,15 @@ export function pathOf(request: DesignRequestView | null | undefined, hasStudio 
   return hasDirectUpload ? "A" : null;
 }
 
+/** How Path A is made: a template customised in the Studio, or a design uploaded as it is. */
+export type PathAWorkflow = "template" | "direct";
+
+/** The Path A workflow a post already holds: a Studio design wins, then a saved Direct Upload or any uploaded file; null when it holds neither. */
+export function workflowOf(post: { hasStudio: boolean; hasDirectUpload: boolean; hasMedia: boolean }): PathAWorkflow | null {
+  if (post.hasStudio) return "template";
+  return post.hasDirectUpload || post.hasMedia ? "direct" : null;
+}
+
 /** The Content Format a template fixes: a carousel or a single image. Any other template format (reel cover, story, video) or none fixes nothing (null). */
 export function templatePostFormat(format: string | null | undefined): PostFormat | null {
   return format === "carousel" || format === "single" ? format : null;
@@ -478,6 +487,7 @@ function fieldOfBlock(text: string): EditorField | null {
 export const PATH_PROBLEM = {
   missing: "Select Path A or Path B in the Design Path section before sending for approval.",
   conflict: "This post has both Path A and Path B design data, so it can't be sent. Keep only one Design Path before sending for approval.",
+  workflow: "Choose Use a template or Direct Upload in the Design Path section before sending for approval.",
 } as const;
 
 /** Where each field sits on the page: the element the page scrolls to and focuses (a field with no input of its own is a focusable wrapper). */
