@@ -41,7 +41,7 @@ import {
 } from "@/lib/importReview";
 
 interface PreviewResponse {
-  file: { name: string; format: "csv" | "xlsx"; sheetName: string | null; headerRow: number };
+  file: { name: string; format: "csv" | "xlsx"; sheetName: string | null; headerRow: number; subHeaderRow?: number | null };
   columns: FileColumn[];
   missingFields: PlanningField[];
   summary: { totalRows: number };
@@ -127,6 +127,7 @@ export default function ImportPlanPage() {
         rows: data.summary.totalRows,
         columns: data.columns.length,
         headerRow: data.file.headerRow,
+        subHeaderRow: data.file.subHeaderRow ?? null,
         sheetName: data.file.sheetName,
       });
       setColumns(data.columns);

@@ -61,6 +61,8 @@ interface SheetCandidate {
   matrix: SheetMatrix;
   header: PlanningHeader;
   dataRows: number;
+  /** A hidden sheet is a reference list (like Master code), never the plan unless nothing else is. */
+  hidden: boolean;
 }
 
 interface ConvertedCell {
@@ -314,6 +316,7 @@ export async function parsePlanningXlsx(
       matrix,
       header,
       dataRows: countDataRows(matrix.rows, header),
+      hidden: worksheet.state !== "visible",
     });
   }
 
@@ -323,7 +326,15 @@ export async function parsePlanningXlsx(
     throw new XlsxParseError(`${scope} has no rows to read.`);
   }
 
-  pool.sort((a, b) => candidateScore(b) - candidateScore(a) || a.name.localeCompare(b.name));
+  // A visible sheet before a hidden one, then the Content Plan sheet when it has rows, then the one with the most data
+  const isPlanSheet = (c: SheetCandidate) => c.dataRows > 0 && c.name.trim().toLowerCase() === "content plan";
+  pool.sort(
+    (a, b) =>
+      Number(a.hidden) - Number(b.hidden) ||
+      Number(isPlanSheet(b)) - Number(isPlanSheet(a)) ||
+      candidateScore(b) - candidateScore(a) ||
+      a.name.localeCompare(b.name),
+  );
   const selected = pool[0];
 
   // The user's choice replaces the guess before anything reads columns (links, date serials, formula warnings)

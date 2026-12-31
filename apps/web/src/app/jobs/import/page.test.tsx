@@ -350,3 +350,81 @@ describe("import plan: review, fix and confirm", () => {
     expect(screen.getByText("No file selected yet")).toBeTruthy();
   });
 });
+
+describe("import plan: grouped posts (Post Key)", () => {
+  const slides = [1, 2, 3].map((n) => ({ slide: n, sourceRow: 1 + n, headline: `H${n}`, body: `B${n}`, description: `D${n}` }));
+  const carousel = row(2, { details: { postKey: "PK-1", contentFormat: "carousel", slideCount: 3, slides, sourceRows: [2, 3, 4] } }, { title: "5 Habits", platforms: ["instagram"] });
+  const single = row(5, { details: { postKey: "PK-2", contentFormat: "single", slideCount: 1, slides: [slides[0]], sourceRows: [5] } }, { title: "Recap" });
+  const broken = row(6, { status: "invalid", errors: [{ field: "postKey", message: "Post Key PK-3 is used on two different posts." }], details: { postKey: "PK-3", slideCount: 2, sourceRows: [6, 7] } }, { title: "Mixed" });
+
+  async function toReview(rows: ServerRow[], file: Record<string, unknown> = {}) {
+    h.apiFetch.mockResolvedValue(previewOf(rows, { file: { name: "plan.xlsx", format: "xlsx", sheetName: "Plan", headerRow: 1, subHeaderRow: 2, ...file } }));
+    render(<ImportPlanPage />);
+    await upload();
+    await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    await userEvent.click(screen.getByRole("button", { name: /Continue to preview/ }));
+    await screen.findByRole("heading", { level: 1, name: "Review & fix your rows" });
+  }
+
+  it("the upload card names both header rows", async () => {
+    h.apiFetch.mockResolvedValue(previewOf([carousel], { file: { name: "plan.xlsx", format: "xlsx", sheetName: "Plan", headerRow: 1, subHeaderRow: 2 } }));
+    render(<ImportPlanPage />);
+    await upload();
+    expect(await screen.findByText(/Headers on rows 1–2/)).toBeTruthy();
+  });
+
+  it("one row per post shows its Post Key, slides and format; the commit sends the first file row of each group, once", async () => {
+    await toReview([carousel, single]);
+    expect(screen.getByText("Post Key: PK-1 · 3 slides · Carousel")).toBeTruthy();
+    expect(screen.getByText("Post Key: PK-2 · 1 slide · Single")).toBeTruthy();
+    expect(screen.getByText(/2 posts · 4 slides grouped by Post Key/)).toBeTruthy();
+    h.apiFetch.mockResolvedValueOnce({ summary: { totalRows: 2, created: 2 }, plan: { id: "cp9", name: "Q1" }, jobs: [] });
+    await userEvent.click(screen.getByRole("button", { name: "Confirm import (2)" }));
+    await screen.findByRole("heading", { level: 1, name: "Import complete" });
+    expect(calls("/jobs/import/commit")).toHaveLength(1);
+    const body = bodyOf(calls("/jobs/import/commit")[0]);
+    expect(JSON.parse(body.get("include") as string)).toEqual([2, 5]);
+    expect(JSON.parse(body.get("edits") as string)).toEqual({});
+  });
+
+  it("an invalid Post Key blocks the import, shows why, offers Exclude (no Fix), and excluding it lets the rest go", async () => {
+    await toReview([carousel, broken]);
+    expect(screen.getByText("Post Key PK-3 is used on two different posts")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Fix row 6" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Confirm import/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Exclude row 6" }));
+    expect(screen.getByRole("button", { name: "Confirm import (1)" })).toBeTruthy();
+  });
+
+  it("the Fix dialog of a Post Key problem lists the message and has no fields to edit", async () => {
+    await toReview([broken]);
+    await userEvent.click(screen.getByRole("button", { name: "Fix 1 record" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText("Post Key PK-3 is used on two different posts.")).toBeTruthy();
+    expect(dialog.queryByLabelText("Content title")).toBeNull();
+    expect(dialog.getByRole("button", { name: "Exclude row" })).toBeTruthy();
+  });
+
+  it("a commit refused for a group keeps the page and marks the row", async () => {
+    await toReview([carousel]);
+    h.apiFetch.mockRejectedValueOnce(
+      Object.assign(new Error("Some rows aren't valid yet. Nothing was saved."), {
+        status: 422,
+        data: { rows: [{ sourceRow: 2, errors: [{ field: "copywriting", message: "Slide 2 headline is too long." }] }] },
+      })
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Confirm import (1)" }));
+    expect(await screen.findByText("Slide 2 headline is too long")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Fix row 2" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Exclude row 2" })).toBeTruthy();
+  });
+
+  it("a legacy flat file looks as before: no grouping line, one commit with its own rows", async () => {
+    await toReview([row(2, {}, { title: "Plain" }), row(3, {}, { title: "Plain two" })]);
+    expect(screen.queryByText(/Post Key/)).toBeNull();
+    h.apiFetch.mockResolvedValueOnce({ summary: { totalRows: 2, created: 2 }, jobs: [] });
+    await userEvent.click(screen.getByRole("button", { name: "Confirm import (2)" }));
+    await screen.findByRole("heading", { level: 1, name: "Import complete" });
+    expect(JSON.parse(bodyOf(calls("/jobs/import/commit")[0]).get("include") as string)).toEqual([2, 3]);
+  });
+});

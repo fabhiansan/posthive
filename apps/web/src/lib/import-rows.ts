@@ -2,7 +2,7 @@
 // what to call a row, what to say under its title, which tab it is in, in what order, which
 // dates to suggest for a date that does not exist, and what the success screen counts.
 import { normalizeCategory } from "./contentTypes";
-import { IMPORT_PLATFORMS, duplicateIndex, isOnHold, issuesOf, type FieldIssue, type ReviewRow } from "./importReview";
+import { IMPORT_PLATFORMS, duplicateIndex, isEditableIssue, isOnHold, issuesOf, type FieldIssue, type ReviewRow } from "./importReview";
 import { platformLabel } from "./platforms";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -26,6 +26,7 @@ export type RowStatus =
   | "invalid-title"
   | "missing-info"
   | "unsupported-channel"
+  | "invalid-group"
   | "duplicate"
   | "excluded";
 
@@ -38,6 +39,8 @@ export interface RowState {
   tone: RowTone;
   /** The row is part of the batch and has something to fix. */
   needsAttention: boolean;
+  /** A problem of the row can be edited here. A grouping problem (Post Key, slides) is fixed in the file: the row can only be excluded. */
+  fixable: boolean;
   /** One line under the title, only when something is wrong or the row was set aside. */
   note: string | null;
 }
@@ -56,6 +59,14 @@ function channelNote(row: ReviewRow, issue: FieldIssue): string {
   return `"${named}" isn't a supported channel`;
 }
 
+const GROUP_LABELS: Partial<Record<FieldIssue["field"], string>> = {
+  postKey: "Invalid Post Key",
+  contentFormat: "Invalid format",
+  slide: "Invalid slide",
+  copywriting: "Invalid copywriting",
+  row: "Post Key conflict",
+};
+
 /** What a row is right now, from the importer's findings plus the user's edits. */
 export function rowState(
   row: ReviewRow,
@@ -65,7 +76,10 @@ export function rowState(
   index?: ReadonlyMap<string, number>,
 ): RowState {
   const { errors } = issuesOf(row, all, serverRowErrors, index);
+  return { ...describeRow(row, errors), fixable: errors.some(isEditableIssue) };
+}
 
+function describeRow(row: ReviewRow, errors: FieldIssue[]): Omit<RowState, "fixable"> {
   if (row.removed) {
     if (isOnHold(row)) return { status: "excluded", label: "Website · On hold", tone: "warning", needsAttention: false, note: "Website isn't connected yet" };
     const duplicate = row.duplicateKind !== null;
@@ -89,6 +103,9 @@ export function rowState(
   }
 
   const base = { tone: "danger" as const, needsAttention: true };
+  if (!isEditableIssue(first)) {
+    return { ...base, status: "invalid-group", label: GROUP_LABELS[first.field] ?? "Invalid Post Key", note: stripDot(first.message) };
+  }
   if (first.field === "postDate") {
     const unreadable = row.fields.postDate === "" && !row.details.rawPostDate;
     return unreadable
@@ -208,6 +225,25 @@ export const picOf = (row: ReviewRow): string | null => {
   const pic = row.details.picContent;
   return typeof pic === "string" && pic.trim() ? pic.trim() : null;
 };
+
+/** A grouped post (one Post Key over several file rows, one per slide): "Post Key: PK-1 · 3 slides · Carousel". Null for a plain row. */
+export function groupLabel(row: Pick<ReviewRow, "details">): string | null {
+  const { postKey, slideCount, contentFormat } = row.details;
+  const key = typeof postKey === "string" ? postKey.trim() : "";
+  if (!key) return null;
+  const parts = [`Post Key: ${key}`];
+  if (typeof slideCount === "number") parts.push(`${slideCount} ${slideCount === 1 ? "slide" : "slides"}`);
+  if (contentFormat) parts.push(contentFormat === "carousel" ? "Carousel" : "Single");
+  return parts.join(" · ");
+}
+
+/** "3 posts · 7 slides" for the posts that came from a Post Key; null when the file has none (a legacy plan). */
+export function groupSummary(rows: ReviewRow[]): string | null {
+  const grouped = rows.filter((r) => groupLabel(r) !== null);
+  if (grouped.length === 0) return null;
+  const slides = grouped.reduce((n, r) => n + (r.details.slideCount ?? 0), 0);
+  return `${grouped.length} ${grouped.length === 1 ? "post" : "posts"}${slides > 0 ? ` · ${slides} ${slides === 1 ? "slide" : "slides"}` : ""}`;
+}
 
 // ── A date that does not exist ──────────────────────────────────────────────
 

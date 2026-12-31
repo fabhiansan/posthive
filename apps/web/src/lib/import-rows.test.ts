@@ -4,6 +4,8 @@ import {
   classify,
   dateCell,
   formatPlanDate,
+  groupLabel,
+  groupSummary,
   inTab,
   pageNumbers,
   paginate,
@@ -37,7 +39,7 @@ describe("formatPlanDate", () => {
 describe("rowState", () => {
   it("a clean row is Valid and says nothing", () => {
     const [r] = rowsOf(server(1));
-    expect(rowState(r, [r])).toEqual({ status: "valid", label: "Valid", tone: "success", needsAttention: false, note: null });
+    expect(rowState(r, [r])).toEqual({ status: "valid", label: "Valid", tone: "success", needsAttention: false, fixable: false, note: null });
   });
 
   it("a date that is not on the calendar: Invalid date, with the cell the file had", () => {
@@ -100,7 +102,7 @@ describe("rowState", () => {
   it("a row that had a problem and is now fixed is 'Valid · Fixed'", () => {
     const [r] = rowsOf(server(9, { status: "invalid", errors: [{ field: "postDate", message: "x" }], details: { rawPostDate: "31/11/2026" } }, { postDate: "" }));
     const fixed = edit(r, { postDate: "2026-11-30" });
-    expect(rowState(fixed, [fixed])).toMatchObject({ status: "fixed", label: "Valid · Fixed", needsAttention: false, note: null });
+    expect(rowState(fixed, [fixed])).toMatchObject({ status: "fixed", label: "Valid · Fixed", needsAttention: false, fixable: false, note: null });
   });
 
   it("a row refused by the server stays marked until it is edited", () => {
@@ -303,5 +305,41 @@ describe("summarizeImport", () => {
 
   it("three channels read 'A, B & C'", () => {
     expect(summarizeImport(rowsOf(server(1, {}, { platforms: ["linkedin", "instagram", "website"] })), {}, today).channelsLine).toBe("LinkedIn, Instagram & Website");
+  });
+});
+
+describe("grouped posts (Post Key)", () => {
+  const details = { postKey: "PK-1", contentFormat: "carousel" as const, slideCount: 3, sourceRows: [2, 3, 4] };
+
+  it("names the Post Key, the slide count and the format; a flat row has no label", () => {
+    const [grouped, single, flat] = rowsOf(server(2, { details }), server(6, { details: { postKey: "PK-2", contentFormat: "single", slideCount: 1 } }), server(7));
+    expect(groupLabel(grouped)).toBe("Post Key: PK-1 · 3 slides · Carousel");
+    expect(groupLabel(single)).toBe("Post Key: PK-2 · 1 slide · Single");
+    expect(groupLabel(flat)).toBeNull();
+    expect(groupSummary([grouped, single, flat])).toBe("2 posts · 4 slides");
+    expect(groupSummary([flat])).toBeNull();
+  });
+
+  it("a Post Key problem is its own state: not fixable here, with its message as the note", () => {
+    const [r] = rowsOf(server(2, { status: "invalid", errors: [{ field: "postKey", message: "Post Key PK-1 is used on two different posts." }], details }));
+    expect(rowState(r, [r])).toEqual({ status: "invalid-group", label: "Invalid Post Key", tone: "danger", needsAttention: true, fixable: false, note: "Post Key PK-1 is used on two different posts" });
+    const [s] = rowsOf(server(3, { status: "invalid", errors: [{ field: "contentFormat", message: "Content Format must be Single or Carousel." }], details }));
+    expect(rowState(s, [s])).toMatchObject({ label: "Invalid format", fixable: false });
+    const [c] = rowsOf(server(4, { status: "invalid", errors: [{ field: "copywriting", message: "Headline is too long." }], details }));
+    expect(rowState(c, [c])).toMatchObject({ label: "Invalid copywriting", fixable: false });
+    const [m] = rowsOf(server(5, { status: "invalid", errors: [{ field: "row", message: "Rows 2 and 3 of PK-1 disagree on the date." }], details }));
+    expect(rowState(m, [m])).toMatchObject({ label: "Post Key conflict", fixable: false });
+  });
+
+  it("an editable problem beside a grouping problem keeps the row fixable, and the tabs count the group once", () => {
+    const rows = rowsOf(server(2, { status: "invalid", errors: [{ field: "title", message: "Content title is required." }, { field: "slide", message: "Slide 3 is missing." }], details }, { title: "" }), server(6));
+    const items = classify(rows);
+    expect(items[0].state).toMatchObject({ label: "Missing required info", fixable: true, needsAttention: true });
+    expect(tabCounts(items)).toEqual({ all: 2, valid: 1, attention: 1, excluded: 0 });
+  });
+
+  it("an excluded invalid group is just Excluded", () => {
+    const [r] = rowsOf(server(2, { status: "invalid", errors: [{ field: "postKey", message: "Duplicate." }], details }));
+    expect(rowState({ ...r, removed: true }, [r])).toMatchObject({ status: "excluded", needsAttention: false });
   });
 });

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import ExcelJS from "exceljs";
 import { ImportMappingError } from "./planningImport.js";
+import { reviewDrafts } from "./reviewRows.js";
 import { parsePlanningXlsx } from "./planningXlsx.js";
 
 async function workbook(sheets: Record<string, Array<Array<string | number | Date>>>): Promise<Buffer> {
@@ -99,5 +100,66 @@ describe("parsePlanningXlsx", () => {
   it("refuses a workbook with nothing in it", async () => {
     const buffer = await workbook({ Empty: [] });
     await expect(parsePlanningXlsx(buffer)).rejects.toThrow(/no rows/);
+  });
+});
+
+describe("parsePlanningXlsx: Copywriting per slide", () => {
+  const TOP = ["Category", "", "Content Title", "Post Key", "Content Format", "Slide", "Copywriting", "", "", "Caption", "Aset Pendukung", "Post Date", "Platform", "PIC Content", "Content Review", "", "", "", "Status"];
+  const SUB = ["Content Pillar", "Content Category", "", "", "", "", "Headline", "Body", "Desc", "", "", "", "", "", "Acc by", "PIC Design", "Progress Content", "Link Output", ""];
+  const row = (c: Record<number, string | number>) => Array.from({ length: 19 }, (_, i) => c[i] ?? "");
+
+  /** The approved-like sheet: merged group cells, vertically merged post cells, and a hidden reference sheet longer than the plan. */
+  async function approvedLike(): Promise<Buffer> {
+    const wb = new ExcelJS.Workbook();
+    const plan = wb.addWorksheet("Content Plan");
+    plan.addRow(TOP);
+    plan.addRow(SUB);
+    plan.addRow(row({ 0: "Promotional", 1: "Case Study", 2: "Launch", 3: "PK-1", 4: "Carousel", 5: 1, 6: "H1", 7: "B1", 8: "D1", 9: "Cap", 11: "10-03-2099", 12: "LinkedIn" }));
+    plan.addRow(row({ 5: 2, 6: "  H2\nline  ", 7: "", 8: "D2" }));
+    plan.addRow(row({ 0: "Promotional", 1: "Case Study", 2: "Solo", 3: "PK-2", 4: "Single Image", 5: 1, 6: "S", 11: "11-03-2099", 12: "Instagram" }));
+    plan.addRow(row({}));
+    for (const range of ["A1:B1", "G1:I1", "O1:R1", "C1:C2", "D1:D2", "C3:C4", "D3:D4", "E3:E4", "L3:L4", "M3:M4"]) plan.mergeCells(range);
+    const master = wb.addWorksheet("Master code");
+    for (let i = 0; i < 40; i += 1) master.addRow(["Promotional", `Category ${i}`]);
+    master.state = "hidden";
+    return Buffer.from(await wb.xlsx.writeBuffer());
+  }
+
+  it("reads merged group headers and merged post cells, and ignores the hidden Master code sheet", async () => {
+    const parsed = await parsePlanningXlsx(await approvedLike());
+    expect(parsed.sheetName).toBe("Content Plan");
+    expect(parsed.header).toMatchObject({ headerRow: 1, subHeaderRow: 2, dataStart: 2 });
+    expect(parsed.missingFields).toEqual([]);
+    expect(parsed.drafts.map((d) => [d.extras.postKey, d.sourceRow, d.extras.sourceRows, d.extras.contentFormat])).toEqual([
+      ["PK-1", 3, [3, 4], "carousel"],
+      ["PK-2", 5, [5], "single"],
+    ]);
+    expect(parsed.drafts[0].extras.slides).toEqual([
+      { slide: 1, headline: "H1", body: "B1", description: "D1", sourceRow: 3 },
+      { slide: 2, headline: "  H2\nline  ", body: "", description: "D2", sourceRow: 4 },
+    ]);
+    expect(parsed.drafts[0].fields).toMatchObject({ title: "Launch", postDate: "2099-03-10", platforms: ["linkedin"], caption: "Cap" });
+    expect(parsed.totalDataRows).toBe(3);
+    expect(reviewDrafts(parsed.drafts).map((r) => r.status)).toEqual(["valid", "valid"]);
+  });
+
+  it("does not let a hidden sheet beat the plan sheet when the headers are not recognised", async () => {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet("Content Plan").addRows([["Working Title", "When", "Where"], ["A post", "10-03-2099", "LinkedIn"]]);
+    const master = wb.addWorksheet("Master code");
+    master.addRows(Array.from({ length: 30 }, (_, i) => ["Promotional", `Category ${i}`]));
+    master.state = "hidden";
+    const parsed = await parsePlanningXlsx(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(parsed.sheetName).toBe("Content Plan");
+    expect(parsed.candidateSheets).toEqual(["Content Plan", "Master code"]);
+  });
+
+  it("still reads the old template (one Link Copywrite column) as one post per row, and its hidden Master code stays out", { timeout: 30_000 }, async () => {
+    const buffer = readFileSync(new URL("../../../../web/public/import-plan-template.xlsx", import.meta.url));
+    const parsed = await parsePlanningXlsx(buffer);
+    expect(parsed.sheetName).toBe("Content Plan");
+    expect(parsed.header.subHeaderRow).toBe(2);
+    expect(parsed.columns.some((c) => c.field === "designCopy")).toBe(true);
+    for (const d of parsed.drafts) expect(d.extras.postKey).toBeUndefined();
   });
 });

@@ -116,3 +116,14 @@ describe("PATCH /jobs/:id copywriting", () => {
     expect(h.calls.filter((c) => c.fn === "updateMany")).toHaveLength(0);
   });
 });
+
+describe("GET /jobs/:id on an imported post", () => {
+  it("returns the imported format and Copywriting in the content, as Edit Content reads them", async () => {
+    const copywriting = { version: 1, slides: [slide(), slide({ headline: "  H2\n", body: "" })] };
+    h.job = draft({ ...STORED, format: "carousel", postKey: "PK-1", sourceRows: [2, 3], copywriting });
+    const res = await app.inject({ method: "GET", url: "/jobs/p1" });
+    expect(res.statusCode).toBe(200);
+    const content = JSON.parse(res.json().content);
+    expect(content).toMatchObject({ format: "carousel", copywriting, designCopy: STORED.designCopy });
+  });
+});

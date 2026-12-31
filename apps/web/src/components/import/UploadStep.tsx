@@ -10,7 +10,7 @@ import { InlineAlert } from "@/components/InlineAlert";
 import { Spinner } from "@/components/Spinner";
 import { BRAND } from "@/lib/brand";
 import { cn } from "@/lib/cn";
-import { EXAMPLE_ROWS, EXPECTED_COLUMNS, FLEXIBLE_NOTE, MAX_FILE_MB, MAX_ROWS, formatBytes } from "@/lib/import-file";
+import { EXAMPLE_ROWS, EXPECTED_COLUMNS, FLEXIBLE_NOTE, GROUPING_NOTE, MAX_FILE_MB, MAX_ROWS, formatBytes } from "@/lib/import-file";
 
 /** The example's Caption column, shown only when the box has room for it. */
 const EXAMPLE_WIDE_ONLY = "hidden @min-[40rem]:table-cell";
@@ -26,6 +26,8 @@ export interface UploadedFile {
   rows: number;
   columns: number;
   headerRow: number;
+  /** The second row of a two-row header (group names above the columns), when the file has one. */
+  subHeaderRow?: number | null;
   /** The sheet read, for a workbook. */
   sheetName: string | null;
 }
@@ -93,7 +95,7 @@ export function UploadStep({ file, checking, error, onFile, onRemove, onDismissE
                 <div className="min-w-0 flex-1">
                   <p className="truncate type-body-sb-m">{file.name}</p>
                   <p className="type-body-r-xs text-muted">
-                    {formatBytes(file.size)} · {file.rows} {file.rows === 1 ? "row" : "rows"} detected · {file.columns} {file.columns === 1 ? "column" : "columns"} · Header on row {file.headerRow}
+                    {formatBytes(file.size)} · {file.rows} {file.rows === 1 ? "row" : "rows"} detected · {file.columns} {file.columns === 1 ? "column" : "columns"} · {file.subHeaderRow ? `Headers on rows ${file.headerRow}–${file.subHeaderRow}` : `Header on row ${file.headerRow}`}
                   </p>
                 </div>
                 <Badge variant="success">Ready to map</Badge>
@@ -173,15 +175,15 @@ export function UploadStep({ file, checking, error, onFile, onRemove, onDismissE
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   {Object.keys(EXAMPLE_ROWS[0]).map((h, i) => (
-                    <TableHead key={h} className={cn("whitespace-normal @min-[40rem]:whitespace-nowrap", i === 4 && EXAMPLE_WIDE_ONLY)}>{h}</TableHead>
+                    <TableHead key={h} className={cn("whitespace-normal @min-[40rem]:whitespace-nowrap", i >= 5 && EXAMPLE_WIDE_ONLY)}>{h}</TableHead>
                   ))}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {EXAMPLE_ROWS.map((row) => (
-                  <TableRow key={row["Content Title"]}>
+                  <TableRow key={`${row["Post Key"]}-${row.Slide}`}>
                     {Object.values(row).map((value, i) => (
-                      <TableCell key={i} className={cn(i === 0 ? "type-body-m-s" : "text-fg", i > 0 && i < 4 && "@min-[40rem]:whitespace-nowrap", i === 4 && EXAMPLE_WIDE_ONLY)}>{value || <span className="text-muted">—</span>}</TableCell>
+                      <TableCell key={i} className={cn(i === 0 ? "type-body-m-s" : "text-fg", i > 0 && i < 5 && "@min-[40rem]:whitespace-nowrap", i >= 5 && EXAMPLE_WIDE_ONLY)}>{value || <span className="text-muted">—</span>}</TableCell>
                     ))}
                   </TableRow>
                 ))}
@@ -217,7 +219,7 @@ export function UploadStep({ file, checking, error, onFile, onRemove, onDismissE
             {EXPECTED_COLUMNS.map((c) => (
               <li key={c.name} className="flex items-center justify-between gap-2">
                 <span className="rounded-lg bg-neutral-50 px-2 py-0.5 type-mono-r-xs text-fg">{c.name}</span>
-                <Badge variant={c.required ? "brand" : "default"}>{c.required ? "Required" : "Optional"}</Badge>
+                <Badge variant={c.required ? "brand" : "default"}>{c.required ? "Required" : c.legacy ? "Old format" : "Optional"}</Badge>
               </li>
             ))}
           </ul>
@@ -225,6 +227,9 @@ export function UploadStep({ file, checking, error, onFile, onRemove, onDismissE
 
         <InlineAlert tone="warning" role="status" icon={<InfoIcon />} title={FLEXIBLE_NOTE.title}>
           {FLEXIBLE_NOTE.body}
+        </InlineAlert>
+        <InlineAlert tone="warning" role="status" icon={<InfoIcon />} title={GROUPING_NOTE.title}>
+          {GROUPING_NOTE.body}
         </InlineAlert>
       </div>
     </div>

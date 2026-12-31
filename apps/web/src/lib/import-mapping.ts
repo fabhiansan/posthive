@@ -1,6 +1,6 @@
 // The "Map columns" step of the plan import: which column of the file is read as which field.
 // The field names mirror PLANNING_FIELDS in apps/api/src/lib/import/planningImport.ts.
-import type { ServerRow } from "./importReview";
+import { isEditableIssue, type ServerRow } from "./importReview";
 
 export type PlanningField =
   | "title"
@@ -18,7 +18,13 @@ export type PlanningField =
   | "reviewer"
   | "progress"
   | "outputUrl"
-  | "sourceStatus";
+  | "sourceStatus"
+  | "postKey"
+  | "contentFormat"
+  | "slide"
+  | "headline"
+  | "body"
+  | "description";
 
 /** A column of the uploaded file, as the preview returns it. */
 export interface FileColumn {
@@ -57,6 +63,13 @@ export const FIELDS: readonly FieldInfo[] = [
   { field: "progress", label: "Progress", required: false },
   { field: "outputUrl", label: "Output link", required: false },
   { field: "sourceStatus", label: "Source status", required: false },
+  // A post that spans several rows (one per slide) shares one Post Key
+  { field: "postKey", label: "Post Key", required: false },
+  { field: "contentFormat", label: "Content Format", required: false },
+  { field: "slide", label: "Slide", required: false },
+  { field: "headline", label: "Headline", required: false },
+  { field: "body", label: "Body", required: false },
+  { field: "description", label: "Description", required: false },
 ];
 
 const BY_FIELD = new Map(FIELDS.map((f) => [f.field, f]));
@@ -183,7 +196,7 @@ export function fieldChecks(columns: readonly FileColumn[], overrides: ColumnMap
   }));
 }
 
-export type DataCheckKind = "invalid-date" | "missing-value" | "unsupported-channel" | "duplicate";
+export type DataCheckKind = "invalid-date" | "missing-value" | "unsupported-channel" | "duplicate" | "post-key";
 
 export interface DataCheck {
   kind: DataCheckKind;
@@ -208,6 +221,7 @@ export function dataChecks(rows: readonly ServerRow[]): DataCheck[] {
     "missing-value": { count: 0, first: "" },
     "unsupported-channel": { count: 0, first: "" },
     duplicate: { count: 0, first: "" },
+    "post-key": { count: 0, first: "" },
   };
   const add = (kind: DataCheckKind, example: string) => {
     if (found[kind].count === 0) found[kind].first = example;
@@ -223,12 +237,14 @@ export function dataChecks(rows: readonly ServerRow[]): DataCheck[] {
     const date = row.errors.find((e) => e.field === "postDate");
     const channel = row.errors.find((e) => e.field === "platforms");
     const title = row.errors.find((e) => e.field === "title");
-    const raw = row.details.rawPostDate;
+    const group = row.errors.find((e) => !isEditableIssue(e));
+    const raw = row.details.rawPostDate as string | undefined;
     const dateMissing = date && !raw && row.fields.postDate === "";
     if (date && !dateMissing) add("invalid-date", `Row ${row.sourceRow} · "${raw ?? row.fields.postDate}" doesn't exist`);
     else if (title || dateMissing) {
       add("missing-value", `Row ${row.sourceRow} · ${title ? "Title" : "Publish date"} is empty`);
     } else if (channel) add("unsupported-channel", `Row ${row.sourceRow} · ${channel.message.replace(/\.$/, "")}`);
+    else if (group) add("post-key", `Row ${row.sourceRow} · ${group.message.replace(/\.$/, "")}`);
   }
 
   const out: DataCheck[] = [];
@@ -238,6 +254,7 @@ export function dataChecks(rows: readonly ServerRow[]): DataCheck[] {
   entry("invalid-date", plural(found["invalid-date"].count, "invalid date", "invalid dates"), "danger");
   entry("missing-value", plural(found["missing-value"].count, "missing required value", "missing required values"), "danger");
   entry("unsupported-channel", plural(found["unsupported-channel"].count, "unsupported channel", "unsupported channels"), "warning");
+  entry("post-key", plural(found["post-key"].count, "Post Key problem", "Post Key problems"), "danger");
   entry("duplicate", plural(found.duplicate.count, "possible duplicate", "possible duplicates"), "warning");
   return out;
 }

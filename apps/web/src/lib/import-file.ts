@@ -49,13 +49,18 @@ export function validateImportFile(file: { name: string; size: number }): string
 }
 
 /** The columns of the template (public/import-plan-template.xlsx), as the "Expected columns" card lists them. */
-export const EXPECTED_COLUMNS: ReadonlyArray<{ name: string; required: boolean }> = [
+export const EXPECTED_COLUMNS: ReadonlyArray<{ name: string; required: boolean; legacy?: boolean }> = [
   { name: "Content Title", required: true },
   { name: "Post Date", required: true },
   { name: "Platform", required: true },
+  { name: "Post Key", required: false },
+  { name: "Content Format", required: false },
+  { name: "Slide", required: false },
+  { name: "Headline", required: false },
+  { name: "Body", required: false },
+  { name: "Description", required: false },
   { name: "Content Pillar", required: false },
   { name: "Content Category", required: false },
-  { name: "Link Copywrite", required: false },
   { name: "Caption", required: false },
   { name: "Aset Pendukung", required: false },
   { name: "PIC Content", required: false },
@@ -64,15 +69,22 @@ export const EXPECTED_COLUMNS: ReadonlyArray<{ name: string; required: boolean }
   { name: "Progress Content", required: false },
   { name: "Link Output", required: false },
   { name: "Status", required: false },
+  // Files from before Post Key: still read, one row per post
+  { name: "Link Copywrite", required: false, legacy: true },
 ];
 
-/** Rows that show what a plan looks like (the template itself ships empty). */
-export const EXAMPLE_ROWS: ReadonlyArray<Record<"Content Title" | "Post Date" | "Platform" | "Content Category" | "Caption", string>> = [
-  { "Content Title": "5 Habits of Fast-Moving Content Teams", "Post Date": "18-11-2026", Platform: "Instagram", "Content Category": "Tips/How To", Caption: "Carousel on async approval habits" },
-  { "Content Title": "Year-End Product Recap", "Post Date": "24-11-2026", Platform: "LinkedIn", "Content Category": "Product Features", Caption: "Highlights of 2026 launches" },
-  { "Content Title": "Holiday Gift Guide", "Post Date": "02-12-2026", Platform: "Mirroring (LI&Ig)", "Content Category": "", Caption: "" },
+/** Rows that show what a plan looks like (the template itself ships empty): a post of several slides is one row per slide under one Post Key. */
+export const EXAMPLE_ROWS: ReadonlyArray<Record<"Post Key" | "Content Title" | "Post Date" | "Platform" | "Content Format" | "Slide" | "Headline", string>> = [
+  { "Post Key": "PK-1", "Content Title": "5 Habits of Fast-Moving Content Teams", "Post Date": "18-11-2026", Platform: "Instagram", "Content Format": "Carousel", Slide: "1", Headline: "Stop chasing approvals" },
+  { "Post Key": "PK-1", "Content Title": "5 Habits of Fast-Moving Content Teams", "Post Date": "18-11-2026", Platform: "Instagram", "Content Format": "Carousel", Slide: "2", Headline: "Approve in one place" },
+  { "Post Key": "PK-2", "Content Title": "Year-End Product Recap", "Post Date": "24-11-2026", Platform: "LinkedIn", "Content Format": "Single", Slide: "1", Headline: "Highlights of 2026 launches" },
 ];
 
+/** The rule behind the example: what makes rows one post. */
+export const GROUPING_NOTE = {
+  title: "One post, one Post Key",
+  body: "Rows that share a Post Key become one draft, one row per slide. Content Format, Slide, Headline, Body and Description fill its Copywriting per Slide. Files without a Post Key are read one row per post, as before.",
+};
 export const FLEXIBLE_NOTE = {
   title: "Dates & channels are flexible",
   body: 'Dates like 2026-11-18 or 18/11/2026 both work. "IG", "insta" and "Instagram" are all recognised.',

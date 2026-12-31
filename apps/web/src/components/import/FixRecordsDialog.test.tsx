@@ -154,4 +154,39 @@ describe("FixRecordsDialog", () => {
     expect(within(dialog()).getByText(/never silently removed/)).toBeTruthy();
     expect(within(dialog()).getByText("Changes apply to this import only.")).toBeTruthy();
   });
+
+  describe("grouped posts", () => {
+    const group = { postKey: "PK-1", contentFormat: "carousel" as const, slideCount: 3, sourceRows: [2, 3, 4] };
+    const grouped = buildReviewRows([
+      server(2, { status: "invalid", errors: [{ field: "postKey", message: "Post Key PK-1 is used on two different posts." }, { field: "slide", message: "Slide 2 is missing." }], details: group }, { title: "Carousel" }),
+      server(6, { status: "invalid", errors: [{ field: "title", message: "Content title is required." }, { field: "copywriting", message: "Headline is too long." }], details: { ...group, postKey: "PK-2" } }, { title: "" }),
+    ]);
+
+    it("a grouping-only row lists every problem, says where to fix it, and has no field to edit; it can be excluded", async () => {
+      const onSave = vi.fn();
+      render(<FixRecordsDialog open onOpenChange={vi.fn()} rows={grouped} fixing={[2]} serverErrors={new Map()} onSave={onSave} />);
+      const card = within(screen.getByRole("region", { name: "Row 2" }));
+      expect(card.getByText("Post Key: PK-1 · 3 slides · Carousel")).toBeTruthy();
+      expect(card.getByText("Post Key PK-1 is used on two different posts.")).toBeTruthy();
+      expect(card.getByText("Slide 2 is missing.")).toBeTruthy();
+      expect(card.getByText(/Correct this in your file/)).toBeTruthy();
+      expect(card.queryByLabelText("Content title")).toBeNull();
+      expect(within(dialog()).getByText("1 issue")).toBeTruthy();
+      await userEvent.click(card.getByRole("button", { name: "Exclude row" }));
+      expect(within(dialog()).getByText("All fixed")).toBeTruthy();
+      await userEvent.click(within(dialog()).getByRole("button", { name: "Save fixes" }));
+      expect(onSave).toHaveBeenCalledWith({}, [2]);
+    });
+
+    it("a row with an editable problem and a grouping one keeps its fields; fixing the title leaves the grouping problem open", async () => {
+      const onSave = vi.fn();
+      render(<FixRecordsDialog open onOpenChange={vi.fn()} rows={grouped} fixing={[6]} serverErrors={new Map()} onSave={onSave} />);
+      const card = within(screen.getByRole("region", { name: "Row 6" }));
+      await userEvent.type(card.getByLabelText("Content title"), "Now titled");
+      expect(card.getByText("Headline is too long.")).toBeTruthy();
+      expect(within(dialog()).getByText("1 issue")).toBeTruthy();
+      await userEvent.click(within(dialog()).getByRole("button", { name: "Save fixes" }));
+      expect(onSave).toHaveBeenCalledWith({ 6: { title: "Now titled" } }, []);
+    });
+  });
 });

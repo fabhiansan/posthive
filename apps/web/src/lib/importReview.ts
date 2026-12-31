@@ -7,8 +7,12 @@ import { normalizeCategory } from "./contentTypes";
 export const IMPORT_PLATFORMS = ["linkedin", "instagram"] as const;
 export const MAX_TITLE = 200;
 
-export type ImportField = "title" | "postDate" | "platforms" | "category" | "row";
+export type ImportField = "title" | "postDate" | "platforms" | "category" | "row" | "postKey" | "contentFormat" | "slide" | "copywriting";
 export interface FieldIssue { field: ImportField; message: string }
+
+/** The fields the review step can edit; a problem in any other field (Post Key, slides...) is fixed in the file or the row is excluded. */
+const EDITABLE_FIELDS: readonly ImportField[] = ["title", "postDate", "platforms", "category"];
+export const isEditableIssue = (issue: FieldIssue) => EDITABLE_FIELDS.includes(issue.field);
 
 /** The fields the review step lets the user change. */
 export interface ReviewFields {
@@ -30,7 +34,21 @@ export interface ServerRow {
   duplicateReason: string | null;
   /** "workspace": already imported before. "file": a copy of an earlier row of this file. */
   duplicateKind: "file" | "workspace" | null;
-  details: Record<string, string | number | null | undefined>;
+  details: RowDetails;
+}
+
+/** One slide of a grouped post (the rows of the file that share a Post Key). */
+export interface ImportSlide { slide: number; sourceRow: number; headline: string; body: string; description: string }
+
+/** What the preview knows about a row besides its fields. A grouped post (one Post Key) also carries its slides. */
+export interface RowDetails {
+  [key: string]: unknown;
+  postKey?: string | null;
+  contentFormat?: "single" | "carousel" | null;
+  slideCount?: number;
+  slides?: ImportSlide[];
+  /** Every file row of the group; `sourceRow` is the first. */
+  sourceRows?: number[];
 }
 
 export interface ReviewRow {
@@ -150,6 +168,11 @@ export function issuesOf(
 
   const fromServer = serverRowErrors?.get(row.sourceRow);
   if (fromServer && errors.length === 0 && sameKey(row.fields, row.original)) errors.push(...fromServer);
+
+  // Problems in the grouping itself (preview or a refused commit) stay until the file is fixed: no field here can change them
+  for (const issue of [...row.serverErrors, ...(fromServer ?? [])]) {
+    if (!isEditableIssue(issue) && !errors.some((e) => e.message === issue.message)) errors.push(issue);
+  }
 
   const warnings = [...row.warnings];
   const category = row.fields.category?.trim();

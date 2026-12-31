@@ -31,6 +31,7 @@ import {
 } from "../lib/import/reviewRows.js";
 import { MAX_XLSX_SCAN_COLUMNS, XlsxParseError, parsePlanningXlsx } from "../lib/import/planningXlsx.js";
 import { logActivityFor } from "../lib/postActivity.js";
+import { postCopywritingSchema } from "../lib/copywriting.js";
 
 class ImportUploadError extends Error {
   readonly statusCode: number;
@@ -302,6 +303,7 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
         const existing = await existingImportKeys(workspaceId, parsed.drafts, undefined);
         const reviewed = reviewDrafts(parsed.drafts, { existingKeys: existing });
         const draftByRow = new Map(parsed.drafts.map((draft) => [draft.sourceRow, draft]));
+        const grouped = parsed.header.columns.postKey !== undefined && parsed.missingFields.length === 0;
 
         const rows = reviewed.map((row) => {
           const draft = draftByRow.get(row.sourceRow) as PlanningDraft;
@@ -315,6 +317,15 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
             duplicateKind: row.duplicateKind ?? null,
             // Columns the review does not edit, shown for context
             details: {
+              ...(draft.extras.postKey === undefined
+                ? {}
+                : {
+                    postKey: draft.extras.postKey,
+                    contentFormat: draft.extras.contentFormat ?? null,
+                    slideCount: draft.extras.slides?.length ?? 0,
+                    slides: draft.extras.slides ?? [],
+                    sourceRows: draft.extras.sourceRows ?? [draft.sourceRow],
+                  }),
               platformLabel: draft.platformLabel ?? "",
               // The date cell as the file had it, when it could not be read (the fix dialog suggests dates from it)
               rawPostDate: draft.rawPostDate ?? null,
@@ -353,7 +364,9 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
           // Required fields no column is read as; no row is read until they are mapped
           missingFields: parsed.missingFields,
           summary: {
-            totalRows: parsed.totalDataRows,
+            // A file with a Post Key column: a row here is a post (its slides are file rows), so totalRows counts posts
+            totalRows: grouped ? rows.length : parsed.totalDataRows,
+            ...(grouped ? { sourceRows: parsed.totalDataRows } : {}),
             validRows: rows.filter((r) => r.status === "valid").length,
             invalidRows: rows.filter((r) => r.status === "invalid").length,
             duplicateRows: rows.filter((r) => r.status === "duplicate").length,
@@ -401,6 +414,18 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
         const barred = new Set(await accountsNotAllowed(userId, workspaceId, accounts.map((a) => a.id)));
         const usable = barred.size === 0 ? accounts : accounts.filter((a) => !barred.has(a.id));
 
+        // A grouped post saves its format and Copywriting: checked against the same schema as Edit Content before anything is written
+        const copy = new Map<number, { format: "single" | "carousel"; copywriting: unknown }>();
+        const badCopy: RowErrors[] = [];
+        for (const row of plan.rows) {
+          if (row.extras.postKey === undefined) continue;
+          const slides = (row.extras.slides ?? []).map(({ headline, body, description }) => ({ headline, body, description }));
+          const checked = postCopywritingSchema.safeParse({ version: 1, slides });
+          if (checked.success && row.extras.contentFormat) copy.set(row.sourceRow, { format: row.extras.contentFormat, copywriting: checked.data });
+          else badCopy.push({ sourceRow: row.sourceRow, errors: [{ field: "copywriting", message: `Post Key "${row.extras.postKey}": the Copywriting isn't valid.` }] });
+        }
+        if (badCopy.length > 0) return refuse(badCopy, 422);
+
         const importedAtDate = new Date();
         const importedAt = importedAtDate.toISOString();
         const planName = upload.planName ?? defaultPlanName(plan.rows.map((r) => r.scheduledFor)) ?? "Imported plan";
@@ -440,6 +465,9 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
                   outputUrl: row.extras.outputUrl,
                   sourceStatus: row.extras.sourceStatus,
                   sourceRow: row.sourceRow,
+                  ...(copy.has(row.sourceRow)
+                    ? { postKey: row.extras.postKey, sourceRows: row.extras.sourceRows, ...copy.get(row.sourceRow) }
+                    : {}),
                   importSource: {
                     fileName: upload.filename,
                     importedAt,
@@ -490,7 +518,7 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
         await logActivityFor({ workspaceId, postJobIds: created.map((c) => c.id), actorId: userId, entries: [{ action: "created" }] });
 
         return reply.status(201).send({
-          summary: { totalRows: parsed.totalDataRows, created: created.length },
+          summary: { totalRows: copy.size > 0 ? plan.rows.length : parsed.totalDataRows, created: created.length },
           plan: { id: planId, name: planName },
           jobs: created,
         });

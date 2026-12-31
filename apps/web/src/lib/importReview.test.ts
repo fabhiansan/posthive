@@ -189,3 +189,37 @@ describe("duplicateIndex", () => {
     expect(performance.now() - t).toBeLessThan(500);
   });
 });
+
+describe("grouped posts (Post Key)", () => {
+  const group = { postKey: "PK-1", contentFormat: "carousel" as const, slideCount: 3, sourceRows: [2, 3, 4] };
+  const bad = (field: "postKey" | "contentFormat" | "slide" | "copywriting" | "row", message: string) =>
+    server(2, { status: "invalid", errors: [{ field, message }], details: group });
+
+  it("keeps the group's details and the first file row, and sends that row in the commit", () => {
+    const rows = buildReviewRows([server(2, { details: group }), server(6)]);
+    expect(rows[0].details).toMatchObject({ postKey: "PK-1", slideCount: 3, sourceRows: [2, 3, 4] });
+    rows[1] = edit(rows[1], { title: "Renamed" });
+    expect(buildCommitPayload(rows)).toEqual({ include: [2, 6], edits: { 6: { title: "Renamed" } } });
+  });
+
+  it.each(["postKey", "contentFormat", "slide", "copywriting", "row"] as const)("a %s problem of the file stays: no field edit clears it, and it blocks the import", (field) => {
+    const rows = buildReviewRows([bad(field, "Fix the file.")]);
+    expect(issuesOf(rows[0], rows).errors).toEqual([{ field, message: "Fix the file." }]);
+    const edited = [edit(rows[0], { title: "Another title", caption: "x" })];
+    expect(issuesOf(edited[0], edited).errors).toEqual([{ field, message: "Fix the file." }]);
+    expect(canImport(rows)).toBe(false);
+    expect(reviewSummary(rows).needsFix).toBe(1);
+  });
+
+  it("an excluded group no longer blocks the import", () => {
+    const rows = buildReviewRows([bad("postKey", "Duplicate Post Key."), server(6)]);
+    rows[0] = { ...rows[0], removed: true };
+    expect(canImport(rows)).toBe(true);
+  });
+
+  it("a refused commit's Post Key problem is shown too, with an editable one beside it", () => {
+    const rows = buildReviewRows([server(2, { details: group })]);
+    const refused = new Map([[2, [{ field: "slide" as const, message: "Slide 2 is missing." }, { field: "title" as const, message: "Already imported." }]]]);
+    expect(issuesOf(rows[0], rows, refused).errors.map((e) => e.field)).toEqual(["slide", "title"]);
+  });
+});

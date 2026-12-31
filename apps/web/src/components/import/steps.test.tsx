@@ -132,6 +132,18 @@ describe("UploadStep", () => {
     expect(screen.getByRole("progressbar", { name: "Upload progress" })).toBeTruthy();
   });
 
+  it("a two-row header names both rows; the expected columns and example show Post Key and slides, and the old format stays listed", () => {
+    render(<UploadStep {...props} file={{ ...file, headerRow: 1, subHeaderRow: 2 }} />);
+    expect(screen.getByText(/Headers on rows 1–2/)).toBeTruthy();
+    const expected = within(screen.getByRole("heading", { name: "Expected columns" }).closest("section")!);
+    for (const name of ["Post Key", "Content Format", "Slide", "Headline", "Body", "Description"]) expect(expected.getByText(name)).toBeTruthy();
+    expect(expected.getByText("Link Copywrite")).toBeTruthy();
+    expect(expected.getByText("Old format")).toBeTruthy();
+    const example = within(screen.getByRole("table", { name: "Example plan rows" }));
+    expect(example.getAllByText("PK-1")).toHaveLength(2);
+    expect(screen.getByText("One post, one Post Key")).toBeTruthy();
+  });
+
   it("a workbook shows the sheet instead of the encoding", () => {
     render(<UploadStep {...props} file={{ ...file, name: "plan.xlsx", format: "xlsx", sheetName: "Content Plan" }} />);
     expect(screen.getByText("Sheet: Content Plan")).toBeTruthy();
@@ -451,6 +463,41 @@ describe("ReviewStep", () => {
     const none = buildReviewRows([server(1, { status: "duplicate", duplicateReason: "Already imported into this workspace.", duplicateKind: "workspace" })]);
     show(none);
     expect(screen.getByRole("alert").textContent).toContain("Nothing to import yet");
+  });
+
+  describe("grouped posts (Post Key)", () => {
+    const slides = [1, 2, 3].map((n) => ({ slide: n, sourceRow: 1 + n, headline: `H${n}`, body: "", description: "" }));
+    const grouped = (n: number, key: string, patch: Partial<ServerRow> = {}, fields: Partial<ReviewFields> = {}) =>
+      server(n, { details: { postKey: key, contentFormat: "carousel", slideCount: 3, slides, sourceRows: [2, 3, 4] }, ...patch }, fields);
+
+    it("each grouped row says its Post Key, slide count and format; a flat row says nothing of the kind", () => {
+      show(buildReviewRows([grouped(2, "PK-1", {}, { title: "Carousel post" }), server(6, { details: { postKey: "PK-2", contentFormat: "single", slideCount: 1 } }, { title: "Single post" }), server(7, {}, { title: "Legacy" })]));
+      expect(screen.getByText("Post Key: PK-1 · 3 slides · Carousel")).toBeTruthy();
+      expect(screen.getByText("Post Key: PK-2 · 1 slide · Single")).toBeTruthy();
+      expect(screen.getAllByText(/Post Key:/)).toHaveLength(2);
+      expect(screen.getByText(/2 posts · 4 slides grouped by Post Key/)).toBeTruthy();
+    });
+
+    it("a legacy file shows no grouping line at all", () => {
+      show(buildReviewRows([server(2), server(3)]));
+      expect(screen.queryByText(/Post Key/)).toBeNull();
+    });
+
+    it("a Post Key problem is shown with its message, and offers Exclude, not a Fix that cannot edit it", async () => {
+      const h = handlers();
+      show(buildReviewRows([grouped(2, "PK-1", { status: "invalid", errors: [{ field: "postKey", message: "Post Key PK-1 has two Slide 2 rows." }] })]), h);
+      expect(screen.getByText("Post Key PK-1 has two Slide 2 rows")).toBeTruthy();
+      expect(screen.getAllByText("Invalid Post Key").length).toBeGreaterThan(0);
+      expect(screen.getByRole("alert").textContent).toContain("correct it in your file");
+      expect(screen.queryByRole("button", { name: "Fix row 2" })).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Exclude row 2" }));
+      expect(h.onExclude).toHaveBeenCalledWith(2);
+    });
+
+    it("a row with an editable problem still offers Fix, even beside a Post Key problem", () => {
+      show(buildReviewRows([grouped(2, "PK-1", { status: "invalid", errors: [{ field: "title", message: "Content title is required." }, { field: "slide", message: "Slide 3 is missing." }] }, { title: "" })]));
+      expect(screen.getByRole("button", { name: "Fix row 2" })).toBeTruthy();
+    });
   });
 
   describe("pages", () => {

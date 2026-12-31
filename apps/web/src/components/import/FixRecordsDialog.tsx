@@ -10,8 +10,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { DatePicker } from "@/components/DatePicker";
 import { FormField } from "@/components/FormField";
 import { cn } from "@/lib/cn";
-import { formatPlanDate, rowState, suggestDates } from "@/lib/import-rows";
-import { IMPORT_PLATFORMS, duplicateIndex, issuesOf, type FieldIssue, type ReviewFields, type ReviewRow } from "@/lib/importReview";
+import { formatPlanDate, groupLabel, rowState, suggestDates } from "@/lib/import-rows";
+import { IMPORT_PLATFORMS, duplicateIndex, isEditableIssue, issuesOf, type FieldIssue, type ReviewFields, type ReviewRow } from "@/lib/importReview";
 import { platformLabel } from "@/lib/platforms";
 
 export type RowFixes = Record<number, Partial<ReviewFields>>;
@@ -127,6 +127,11 @@ function FixCard({ row, all, index, serverErrors, onChange, onExclude, onRestore
   // Suggest only while the date is still the file's unreadable one
   const suggestion = !row.fields.postDate && raw ? suggestDates(raw) : null;
   const title = row.fields.title.trim();
+  const group = groupLabel(row);
+  // Post Key / slide problems have no field here: they are told, and fixed in the file (or the row is excluded)
+  const fileIssues = errors.filter((e) => !isEditableIssue(e));
+  // Fields stay while the row had something editable to fix (fixing it must not make them vanish under the cursor)
+  const editable = fileIssues.length === 0 || [...row.serverErrors, ...(serverErrors.get(row.sourceRow) ?? [])].some(isEditableIssue);
 
   if (row.removed) {
     return (
@@ -154,13 +159,23 @@ function FixCard({ row, all, index, serverErrors, onChange, onExclude, onRestore
           <p className={cn("type-body-r-xs", fixed ? "text-green-700" : "text-red-600")}>
             Row {row.sourceRow} · {fixed ? "Looks good now" : state.label}
           </p>
+          {group && <p className="type-body-r-xs text-muted">{group}</p>}
         </div>
         <Button variant="ghost" size="sm" className="shrink-0 text-red-600 hover:text-red-600" onClick={onExclude}>
           Exclude row
         </Button>
       </div>
 
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      {fileIssues.length > 0 && (
+        <ul aria-label={`Problems in the file for row ${row.sourceRow}`} className="mt-3 list-disc space-y-1 pl-5 type-body-r-xs text-red-600">
+          {fileIssues.map((e) => (
+            <li key={e.message}>{e.message}</li>
+          ))}
+          <li className="list-none text-muted">Correct this in your file and upload it again, or exclude the row.</li>
+        </ul>
+      )}
+
+      {editable && <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <FormField label="Content title" error={at("title")} className="sm:col-span-2">
           {(c) => <Input {...c} value={row.fields.title} maxLength={250} onChange={(e) => onChange({ title: e.target.value })} />}
         </FormField>
@@ -190,7 +205,7 @@ function FixCard({ row, all, index, serverErrors, onChange, onExclude, onRestore
             <DatePicker value={row.fields.postDate} onChange={(v) => onChange({ postDate: v })} placeholder="Pick a date" />
           </div>
         </FormField>
-      </div>
+      </div>}
 
       {suggestion && (
         <div className="mt-2 flex flex-wrap items-center gap-2 type-body-r-xs text-red-600">

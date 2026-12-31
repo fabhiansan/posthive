@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { CsvParseError, parseCsvWithDelimiters, type CsvDelimiter } from "./csv.js";
-import type { PlanningDraft } from "./reviewRows.js";
+import { checkGroupedPost, normalizeContentFormat, parseSlideNumber, type ImportSlide } from "./importSlides.js";
+import type { ImportFieldError, PlanningDraft, PlanningExtras } from "./reviewRows.js";
 
 export const MAX_IMPORT_ROWS = 1000;
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
@@ -12,6 +13,12 @@ export const PLANNING_FIELDS = [
   "title",
   "pillar",
   "category",
+  "postKey",
+  "contentFormat",
+  "slide",
+  "headline",
+  "body",
+  "description",
   "designCopy",
   "caption",
   "assetNotes",
@@ -36,7 +43,13 @@ const HEADER_ALIASES: Record<PlanningField, string[]> = {
   title: ["content title", "title", "post title", "judul konten", "judul"],
   pillar: ["content pillar", "main content pillar", "pillar", "pilar konten", "pilar"],
   category: ["content category", "content categories", "kategori konten", "kategori"],
-  designCopy: ["link copywrite", "link copywriter", "link copy", "copywrite", "copywriter", "design copy", "copy desain"],
+  postKey: ["post key", "postkey", "post_key"],
+  contentFormat: ["content format", "format", "post format"],
+  slide: ["slide", "slide number", "slide no"],
+  headline: ["headline"],
+  body: ["body"],
+  description: ["desc", "description"],
+  designCopy: ["link copywrite", "link copywriting", "design copywriting", "link copywriter", "link copy", "copywrite", "copywriter", "design copy", "copy desain"],
   caption: ["caption", "caption copy", "copy caption", "caption text", "teks caption"],
   assetNotes: ["aset pendukung", "asset pendukung", "supporting asset", "supporting assets", "asset notes"],
   postDate: ["post date", "tanggal post", "tanggal", "date"],
@@ -159,6 +172,20 @@ export interface PlanningRowsParseOptions {
   rowWarnings?: (sourceRow: number, row: string[]) => string[];
 }
 
+/** The post-level fields: in a grouped file every row of a post repeats them (or leaves them blank), so they must agree. */
+const META_FIELDS = PLANNING_FIELDS.filter(
+  (field) => !["postKey", "slide", "headline", "body", "description"].includes(field),
+);
+const META_LABEL: Partial<Record<PlanningField, string>> = {
+  title: "Content Title", pillar: "Content Pillar", category: "Content Category", contentFormat: "Content Format",
+  designCopy: "Link Copywrite", caption: "Caption", assetNotes: "Aset Pendukung", postDate: "Post Date", platform: "Platform",
+  picContent: "PIC Content", contentReview: "Content Review", approvedBy: "Acc by", reviewer: "Reviewer", picDesign: "PIC Design",
+  progress: "Progress Content", outputUrl: "Link Output", sourceStatus: "Status",
+};
+const META_ERROR_FIELD: Partial<Record<PlanningField, ImportFieldError["field"]>> = {
+  title: "title", category: "category", contentFormat: "contentFormat", postDate: "postDate", platform: "platforms",
+};
+
 function normalizeHeader(value: string): string {
   return value
     .replace(/^\uFEFF/, "")
@@ -237,12 +264,9 @@ function looksLikeSubHeaderRow(
     (column): column is number => column !== undefined,
   );
 
-  const recognized = requiredColumns.filter((column) => {
-    const header = normalizeHeader(row[column] ?? "");
-    return header !== "" && FIELD_BY_ALIAS.has(header);
-  }).length;
-
-  return recognized >= 2;
+  // Every filled required cell is a header name (a merged cell repeats it, a CSV leaves the others blank)
+  const filled = requiredColumns.map((column) => normalizeHeader(row[column] ?? "")).filter((header) => header !== "");
+  return filled.length > 0 && filled.every((header) => FIELD_BY_ALIAS.has(header));
 }
 
 /**
@@ -289,6 +313,21 @@ export function findPlanningHeader(rows: string[][]): PlanningHeader | null {
       columns,
       recognizedColumns: Object.keys(columns).length,
       labels: headerLabels(rows[rowIndex], useSubHeader ? nextRow : undefined),
+    };
+  }
+
+  // No single row holds all three required headers: they may be split over a two-row header (the group row and the
+  // sub row), for example a CSV whose merged cells came out blank.
+  for (let rowIndex = 0; rowIndex < limit - 1; rowIndex += 1) {
+    const columns = mapHeaderColumns(rows[rowIndex], rows[rowIndex + 1]);
+    if (columns.title === undefined || columns.postDate === undefined || columns.platform === undefined) continue;
+    return {
+      headerRow: rowIndex + 1,
+      subHeaderRow: rowIndex + 2,
+      dataStart: rowIndex + 2,
+      columns,
+      recognizedColumns: Object.keys(columns).length,
+      labels: headerLabels(rows[rowIndex], rows[rowIndex + 1]),
     };
   }
 
@@ -566,14 +605,19 @@ export function parsePlanningRows(
     };
   }
 
-  for (let index = 0; index < dataRows.length; index += 1) {
-    const row = dataRows[index];
-    if (isBlankRow(row)) continue;
+  const grouped = header.columns.postKey !== undefined;
+  const seenFile = new Set<string>();
 
-    const sourceRow = header.dataStart + index + 1;
-    const title = cleanCell(getCell(row, header.columns, "title"));
-    const postDateRaw = cleanCell(getCell(row, header.columns, "postDate"));
-    const platformRaw = cleanCell(getCell(row, header.columns, "platform"));
+  /** One post: a plain row of a legacy file, or every row of one Post Key. `get` reads a field of it. */
+  const addRecord = (
+    sourceRow: number,
+    get: (field: PlanningField) => string,
+    extraWarnings: string[],
+    group?: { extras: Pick<PlanningExtras, "postKey" | "contentFormat" | "slides" | "sourceRows">; errors: ImportFieldError[] },
+  ) => {
+    const title = cleanCell(get("title"));
+    const postDateRaw = cleanCell(get("postDate"));
+    const platformRaw = cleanCell(get("platform"));
 
     const errors: string[] = [];
     if (!title) errors.push("Content title is required.");
@@ -592,35 +636,39 @@ export function parsePlanningRows(
     if (parsedPlatforms.error) errors.push(parsedPlatforms.error);
     else if (onHold) errors.push("Website isn't connected yet.");
 
-    const extraWarnings = options.rowWarnings?.(sourceRow, row) ?? [];
+    const draftContentReview = nullable(cleanCell(get("contentReview")));
+    const draftApprovedBy = nullable(cleanCell(get("approvedBy")));
+    const extras: PlanningExtras = {
+      designCopy: get("designCopy"),
+      assetNotes: cleanCell(get("assetNotes")),
+      pillar: nullable(cleanCell(get("pillar"))),
+      picContent: nullable(cleanCell(get("picContent"))),
+      contentReview: draftContentReview,
+      approvedBy: draftApprovedBy,
+      reviewer: draftApprovedBy ?? draftContentReview ?? nullable(cleanCell(get("reviewer"))),
+      picDesign: nullable(cleanCell(get("picDesign"))),
+      progress: nullable(cleanCell(get("progress"))),
+      outputUrl: nullable(cleanCell(get("outputUrl"))),
+      sourceStatus: nullable(cleanCell(get("sourceStatus"))),
+      ...group?.extras,
+    };
+    const groupMessages = group
+      ? [...group.errors, ...checkGroupedPost(extras, group.errors)].map((e) => e.message)
+      : [];
 
-    const draftContentReview = nullable(cleanCell(getCell(row, header.columns, "contentReview")));
-    const draftApprovedBy = nullable(cleanCell(getCell(row, header.columns, "approvedBy")));
     drafts.push({
       sourceRow,
       fields: {
         title,
         postDate: parsedDate?.date ?? "",
         platforms,
-        category: nullable(cleanCell(getCell(row, header.columns, "category"))),
-        caption: cleanCell(getCell(row, header.columns, "caption")),
+        category: nullable(cleanCell(get("category"))),
+        caption: cleanCell(get("caption")),
       },
-      extras: {
-        designCopy: getCell(row, header.columns, "designCopy"),
-        assetNotes: cleanCell(getCell(row, header.columns, "assetNotes")),
-        pillar: nullable(cleanCell(getCell(row, header.columns, "pillar"))),
-        picContent: nullable(cleanCell(getCell(row, header.columns, "picContent"))),
-        contentReview: draftContentReview,
-        approvedBy: draftApprovedBy,
-        reviewer: draftApprovedBy ?? draftContentReview ?? nullable(cleanCell(getCell(row, header.columns, "reviewer"))),
-        picDesign: nullable(cleanCell(getCell(row, header.columns, "picDesign"))),
-        progress: nullable(cleanCell(getCell(row, header.columns, "progress"))),
-        outputUrl: nullable(cleanCell(getCell(row, header.columns, "outputUrl"))),
-        sourceStatus: nullable(cleanCell(getCell(row, header.columns, "sourceStatus"))),
-      },
+      extras,
       warnings: [
         ...(parsedDate?.warning ? [parsedDate.warning] : []),
-        ...(isPublishedInFile(getCell(row, header.columns, "sourceStatus"))
+        ...(isPublishedInFile(get("sourceStatus"))
           ?["The source status is Published; it is still saved as a draft."]
           : []),
         ...extraWarnings,
@@ -633,15 +681,16 @@ export function parsePlanningRows(
       ...(parsedDate && platforms.length !== parsedPlatforms.platforms.length
         ? { legacyImportKey: makeImportKey(title, parsedDate.date, parsedPlatforms.platforms) }
         : {}),
+      ...(group && group.errors.length > 0 ? { groupErrors: group.errors } : {}),
     });
 
-    if (errors.length > 0 || !parsedDate) {
+    if (errors.length > 0 || groupMessages.length > 0 || !parsedDate) {
       invalidRows.push({
         sourceRow,
         title,
-        reason: [...errors, ...extraWarnings].join(" "),
+        reason: [...errors, ...groupMessages, ...extraWarnings].join(" "),
       });
-      continue;
+      return;
     }
 
     const warnings: string[] = [];
@@ -650,16 +699,16 @@ export function parsePlanningRows(
       warnings.push("The publish date is in the past; the draft is saved as an archive.");
     }
 
-    const sourceStatus = nullable(cleanCell(getCell(row, header.columns, "sourceStatus")));
+    const sourceStatus = nullable(cleanCell(get("sourceStatus")));
     if (isPublishedInFile(sourceStatus)) {
       warnings.push("The source status is Published; it is still saved as a draft.");
     }
 
     if (extraWarnings.length > 0) warnings.push(...extraWarnings);
 
-    const contentReview = nullable(cleanCell(getCell(row, header.columns, "contentReview")));
-    const approvedBy = nullable(cleanCell(getCell(row, header.columns, "approvedBy")));
-    const reviewer = approvedBy ?? contentReview ?? nullable(cleanCell(getCell(row, header.columns, "reviewer")));
+    const contentReview = nullable(cleanCell(get("contentReview")));
+    const approvedBy = nullable(cleanCell(get("approvedBy")));
+    const reviewer = approvedBy ?? contentReview ?? nullable(cleanCell(get("reviewer")));
 
     const importKey = makeImportKey(title, parsedDate.date, platforms);
     const duplicateOf = seenKeys.get(importKey);
@@ -670,7 +719,7 @@ export function parsePlanningRows(
         title,
         reason: `Same as row ${duplicateOf} in this file.`,
       });
-      continue;
+      return;
     }
     seenKeys.set(importKey, sourceRow);
 
@@ -683,21 +732,118 @@ export function parsePlanningRows(
       platforms,
       platformLabel: parsedPlatforms.label,
       // Preserve the raw cell exactly (including line breaks) for future Figma placeholders.
-      designCopy: getCell(row, header.columns, "designCopy"),
-      caption: cleanCell(getCell(row, header.columns, "caption")),
-      assetNotes: cleanCell(getCell(row, header.columns, "assetNotes")),
-      pillar: nullable(cleanCell(getCell(row, header.columns, "pillar"))),
-      category: nullable(cleanCell(getCell(row, header.columns, "category"))),
-      picContent: nullable(cleanCell(getCell(row, header.columns, "picContent"))),
+      designCopy: get("designCopy"),
+      caption: cleanCell(get("caption")),
+      assetNotes: cleanCell(get("assetNotes")),
+      pillar: nullable(cleanCell(get("pillar"))),
+      category: nullable(cleanCell(get("category"))),
+      picContent: nullable(cleanCell(get("picContent"))),
       contentReview,
       approvedBy,
       reviewer,
-      picDesign: nullable(cleanCell(getCell(row, header.columns, "picDesign"))),
-      progress: nullable(cleanCell(getCell(row, header.columns, "progress"))),
-      outputUrl: nullable(cleanCell(getCell(row, header.columns, "outputUrl"))),
+      picDesign: nullable(cleanCell(get("picDesign"))),
+      progress: nullable(cleanCell(get("progress"))),
+      outputUrl: nullable(cleanCell(get("outputUrl"))),
       sourceStatus,
       warnings,
     });
+  };
+
+  if (!grouped) {
+    for (let index = 0; index < dataRows.length; index += 1) {
+      const row = dataRows[index];
+      if (isBlankRow(row)) continue;
+      const sourceRow = header.dataStart + index + 1;
+      addRecord(sourceRow, (field) => getCell(row, header.columns, field), options.rowWarnings?.(sourceRow, row) ?? []);
+    }
+  } else {
+    // One post per Post Key, in the order the keys first appear; its rows are its slides.
+    interface Group { key: string; orphan: string | null; rows: Array<{ sourceRow: number; row: string[] }>; slides: Set<number> }
+    const groups: Group[] = [];
+    const byKey = new Map<string, Group>();
+    let previous: Group | null = null;
+    for (let index = 0; index < dataRows.length; index += 1) {
+      const row = dataRows[index];
+      if (isBlankRow(row)) continue;
+      const sourceRow = header.dataStart + index + 1;
+      const key = cleanCell(getCell(row, header.columns, "postKey"));
+      let group: Group | undefined = key ? byKey.get(key) : undefined;
+      if (!key) {
+        // A blank Post Key is a merged or repeated cell: only another slide of the post above may leave it blank
+        const slide = parseSlideNumber(cleanCell(getCell(row, header.columns, "slide")));
+        if (previous && !previous.orphan && slide !== null && !previous.slides.has(slide)) group = previous;
+        else {
+          group = { key: "", orphan: `Row ${sourceRow} has no Post Key. Fill the Post Key column (it may be blank only on another slide of the post above).`, rows: [], slides: new Set() };
+          groups.push(group);
+        }
+      } else if (!group) {
+        group = { key, orphan: null, rows: [], slides: new Set() };
+        byKey.set(key, group);
+        groups.push(group);
+      }
+      group.rows.push({ sourceRow, row });
+      const slideOfRow = parseSlideNumber(cleanCell(getCell(row, header.columns, "slide")));
+      if (slideOfRow !== null) group.slides.add(slideOfRow);
+      previous = group;
+    }
+
+    for (const group of groups) {
+      const label = group.key ? `Post Key "${group.key}"` : `Row ${group.rows[0].sourceRow}`;
+      const errors: ImportFieldError[] = group.orphan ? [{ field: "postKey", message: group.orphan }] : [];
+
+      // Repeated post cells may be blank (merged cells, CSV): the first filled one wins and a filled one that disagrees is an error
+      const merged = {} as Record<PlanningField, string>;
+      for (const field of META_FIELDS) {
+        const filled = group.rows
+          .map((r) => ({ sourceRow: r.sourceRow, raw: getCell(r.row, header.columns, field) }))
+          .filter((c) => c.raw.trim() !== "");
+        merged[field] = filled[0]?.raw ?? "";
+        if (filled.length < 2) continue;
+        const same = (raw: string) => (field === "contentFormat" ? normalizeContentFormat(raw) ?? raw.trim().toLowerCase() : raw.trim());
+        const other = filled.find((c) => same(c.raw) !== same(filled[0].raw));
+        if (other) {
+          const shown = (raw: string) => (raw.trim().length > 60 ? `${raw.trim().slice(0, 60)}…` : raw.trim());
+          errors.push({
+            field: META_ERROR_FIELD[field] ?? "row",
+            message: `${label}: ${META_LABEL[field] ?? field} is "${shown(filled[0].raw)}" on row ${filled[0].sourceRow} but "${shown(other.raw)}" on row ${other.sourceRow}. Make the rows of one post agree, or leave the repeated cells blank.`,
+          });
+        }
+      }
+
+      const rawFormat = cleanCell(merged.contentFormat);
+      const contentFormat = normalizeContentFormat(rawFormat);
+      if (!rawFormat) errors.push({ field: "contentFormat", message: `${label}: Content Format is required (Single Image or Carousel).` });
+      else if (!contentFormat) errors.push({ field: "contentFormat", message: `${label}: Content Format "${rawFormat}" isn't recognised. Use Single Image or Carousel.` });
+
+      const slides: ImportSlide[] = [];
+      for (const { sourceRow, row } of group.rows) {
+        const rawSlide = cleanCell(getCell(row, header.columns, "slide"));
+        const slide = parseSlideNumber(rawSlide);
+        if (slide === null) {
+          errors.push({
+            field: "slide",
+            message: `${label}, row ${sourceRow}: ${rawSlide ? `Slide "${rawSlide}" isn't a whole number from 1 up` : "Slide is blank"}. Use 1 for a single image, 1 to N for a carousel.`,
+          });
+          continue;
+        }
+        // The text is kept exactly as written: no trim, no cut, empty is fine
+        slides.push({
+          slide,
+          headline: getCell(row, header.columns, "headline"),
+          body: getCell(row, header.columns, "body"),
+          description: getCell(row, header.columns, "description"),
+          sourceRow,
+        });
+      }
+      slides.sort((a, b) => a.slide - b.slide);
+
+      const sourceRows = group.rows.map((r) => r.sourceRow);
+      const rowWarnings = [...new Set(group.rows.flatMap((r) => options.rowWarnings?.(r.sourceRow, r.row) ?? []))];
+      addRecord(sourceRows[0], (field) => merged[field] ?? "", rowWarnings, {
+        extras: { postKey: group.key, contentFormat, slides, sourceRows },
+        errors,
+      });
+    }
   }
 
   return {

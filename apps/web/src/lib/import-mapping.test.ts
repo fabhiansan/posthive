@@ -4,7 +4,10 @@ import {
   columnStatus,
   currentFields,
   dataChecks,
+  FIELDS,
   fieldChecks,
+  fieldLabel,
+  REQUIRED_FIELDS,
   mappingChanged,
   mappingToSend,
   summarizeMapping,
@@ -173,5 +176,32 @@ describe("data checks", () => {
     const checks = dataChecks([both]);
     expect(checks).toHaveLength(1);
     expect(checks[0].kind).toBe("missing-value");
+  });
+});
+
+describe("Post Key fields", () => {
+  it("are listed, optional and writable one column each", () => {
+    const labels = Object.fromEntries(FIELDS.map((f) => [f.field, f.label]));
+    expect(labels).toMatchObject({ postKey: "Post Key", contentFormat: "Content Format", slide: "Slide", headline: "Headline", body: "Body", description: "Description" });
+    for (const f of ["postKey", "contentFormat", "slide", "headline", "body", "description"] as const) {
+      expect(FIELDS.find((x) => x.field === f)?.required).toBe(false);
+      expect(fieldLabel(f)).toBe(labels[f]);
+    }
+    expect(REQUIRED_FIELDS).toEqual(["title", "postDate", "platform"]);
+  });
+
+  it("an existing column can be read as one, and the column that had it lets go", () => {
+    const withKey: FileColumn[] = [...columns, { index: 8, label: "Group", sample: "PK-1", field: "postKey" }];
+    expect(assignField(withKey, {}, 7, "postKey")).toEqual({ 7: "postKey", 8: null });
+    expect(assignField(columns, {}, 1, "headline")).toEqual({ 1: "headline" });
+    expect(fieldChecks(withKey, {}).map((f) => f.label)).toContain("Post Key");
+  });
+
+  it("a Post Key problem is its own data check, with the row and the message", () => {
+    const grouped: ServerRow = {
+      sourceRow: 5, status: "invalid", fields: { title: "T", postDate: "2099-03-10", platforms: ["linkedin"], category: null, caption: "" },
+      errors: [{ field: "postKey", message: "Post Key PK-1 is used on two different posts." }], warnings: [], duplicateReason: null, duplicateKind: null, details: { postKey: "PK-1" },
+    };
+    expect(dataChecks([grouped])).toEqual([{ kind: "post-key", title: "1 Post Key problem", example: "Row 5 · Post Key PK-1 is used on two different posts", count: 1, tone: "danger" }]);
   });
 });

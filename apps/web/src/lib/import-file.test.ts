@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EXPECTED_COLUMNS, MAX_FILE_BYTES, STEPS, STEP_HEADINGS, formatBytes, stepIndex, validateImportFile } from "./import-file";
+import { EXAMPLE_ROWS, EXPECTED_COLUMNS, MAX_FILE_BYTES, STEPS, STEP_HEADINGS, formatBytes, stepIndex, validateImportFile } from "./import-file";
 
 describe("validateImportFile", () => {
   const file = (name: string, size = 1000) => ({ name, size });
@@ -49,5 +49,18 @@ describe("expected columns", () => {
   it("require exactly the three the importer cannot do without, first", () => {
     expect(EXPECTED_COLUMNS.filter((c) => c.required).map((c) => c.name)).toEqual(["Content Title", "Post Date", "Platform"]);
     expect(EXPECTED_COLUMNS.slice(0, 3).every((c) => c.required)).toBe(true);
+  });
+});
+
+describe("grouped plan structure", () => {
+  it("lists Post Key and the slide columns as optional, the old copy link as the old format, and never asks for more than the three", () => {
+    const names = EXPECTED_COLUMNS.map((c) => c.name);
+    expect(names.slice(3, 9)).toEqual(["Post Key", "Content Format", "Slide", "Headline", "Body", "Description"]);
+    expect(EXPECTED_COLUMNS.find((c) => c.name === "Link Copywrite")).toMatchObject({ required: false, legacy: true });
+    expect(EXPECTED_COLUMNS.filter((c) => c.required)).toHaveLength(3);
+  });
+
+  it("the example is one post of several slides under one Post Key, plus a single", () => {
+    expect(EXAMPLE_ROWS.map((r) => `${r["Post Key"]}:${r.Slide}:${r["Content Format"]}`)).toEqual(["PK-1:1:Carousel", "PK-1:2:Carousel", "PK-2:1:Single"]);
   });
 });

@@ -3,6 +3,7 @@
 // server never trusts what the browser says is valid).
 import { normalizeCategory, pillarFor, type Category, type Pillar } from "../contentTypes.js";
 import { makeImportKey } from "./planningImport.js";
+import { checkGroupedPost, type ImportSlide } from "./importSlides.js";
 
 /** The channels an import can target. Website is on hold until it can be connected (the file parser sets it aside). */
 export const IMPORT_PLATFORMS = ["linkedin", "instagram"] as const;
@@ -10,7 +11,7 @@ export const MAX_TITLE = 200;
 export const MAX_CAPTION = 10_000;
 export const MAX_CATEGORY = 100;
 
-export type ImportField = "title" | "postDate" | "platforms" | "category" | "row";
+export type ImportField = "title" | "postDate" | "platforms" | "category" | "row" | "postKey" | "contentFormat" | "slide" | "copywriting";
 export interface ImportFieldError { field: ImportField; message: string }
 
 /** The fields the review table lets the user change. */
@@ -36,6 +37,13 @@ export interface PlanningExtras {
   progress: string | null;
   outputUrl: string | null;
   sourceStatus: string | null;
+  /** Only a file with a Post Key column: the post is every row sharing this key (one row per slide). "" = a row with no key. */
+  postKey?: string;
+  contentFormat?: "single" | "carousel" | null;
+  /** Copywriting per slide, sorted by slide number. */
+  slides?: ImportSlide[];
+  /** Every file row of the post, in file order (the first is the draft's sourceRow). */
+  sourceRows?: number[];
 }
 
 /** One row of the uploaded file as parsed, valid or not. */
@@ -54,6 +62,8 @@ export interface PlanningDraft {
   onHold?: "website";
   /** The key an import from before Website was held gave this row (the file's channels with Website). */
   legacyImportKey?: string;
+  /** Problems of a grouped post found while reading the file (no key, rows that disagree, a bad slide number). */
+  groupErrors?: ImportFieldError[];
 }
 
 export type PlanningEdits = Record<number, Partial<PlanningFields>>;
@@ -157,7 +167,9 @@ function evaluate(drafts: PlanningDraft[], options: ReviewOptions) {
   return drafts.map((draft) => {
     const { fields, file } = applyEdits(draft, options.edits);
     const check = validatePlanFields(fields, file);
-    const included = include ? include.has(draft.sourceRow) : true;
+    const groupErrors = draft.groupErrors ?? [];
+    check.errors.push(...groupErrors, ...checkGroupedPost(draft.extras, groupErrors));
+    const included = include ? [draft.sourceRow, ...(draft.extras.sourceRows ?? [])].some((r) => include.has(r)) : true;
     const warnings = [...draft.warnings, ...check.warnings];
     const row: ReviewedRow = {
       sourceRow: draft.sourceRow,
@@ -227,7 +239,7 @@ export function commitFromDrafts(
     return { ok: false, rowErrors: [{ sourceRow: 0, errors: [{ field: "row", message: "Pick at least one row to import." }] }] };
   }
   const evaluated = evaluate(drafts, options);
-  const known = new Set(drafts.map((d) => d.sourceRow));
+  const known = new Set(drafts.flatMap((d) => [d.sourceRow, ...(d.extras.sourceRows ?? [])]));
   const rowErrors: RowErrors[] = [];
   const rows: ImportRow[] = [];
 

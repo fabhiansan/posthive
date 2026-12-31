@@ -17,6 +17,8 @@ import {
   categoryLabel,
   channelCell,
   dateCell,
+  groupLabel,
+  groupSummary,
   inFileOrder,
   inTab,
   paginate,
@@ -82,6 +84,9 @@ export function ReviewStep({ file, items, locked, fixedCount, onEditMapping, onE
   }, [page, view.page]);
 
   const allGood = counts.attention === 0 && counts.valid > 0;
+  const grouped = groupSummary(items.map((i) => i.row));
+  // A Post Key problem cannot be edited here: say where it is fixed
+  const needsFile = items.some((i) => i.state.needsAttention && !i.state.fixable);
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -93,6 +98,7 @@ export function ReviewStep({ file, items, locked, fixedCount, onEditMapping, onE
           <p className="truncate type-body-sb-m">{file.name}</p>
           <p className="type-body-r-xs text-muted">
             {formatBytes(file.size)} · {file.rows} {file.rows === 1 ? "row" : "rows"} · {file.mappedColumns} of {file.totalColumns} columns mapped
+            {grouped && ` · ${grouped} grouped by Post Key`}
           </p>
         </div>
         <Button variant="secondary" onClick={onEditMapping} disabled={locked}>
@@ -110,6 +116,7 @@ export function ReviewStep({ file, items, locked, fixedCount, onEditMapping, onE
       {counts.attention > 0 ? (
         <InlineAlert tone="danger" title={`${counts.attention} ${counts.attention === 1 ? "row needs" : "rows need"} your attention before import`}>
           Fix them, or exclude them; excluded rows stay in the Excluded tab and can be included again any time.
+          {needsFile && " A Post Key problem can't be edited here: correct it in your file and upload it again, or exclude that post."}
         </InlineAlert>
       ) : allGood ? (
         <InlineAlert tone="success" title="All records are ready to import">
@@ -209,6 +216,7 @@ function ReviewRowView({ item, locked, onExclude, onInclude, onFix }: {
   const category = categoryLabel(row.fields.category);
   const pic = picOf(row);
   const title = row.fields.title.trim();
+  const group = groupLabel(row);
 
   return (
     <TableRow
@@ -226,6 +234,11 @@ function ReviewRowView({ item, locked, onExclude, onInclude, onFix }: {
       <TableCell className="type-mono-r-xs text-muted">{row.sourceRow}</TableCell>
       <TableCell className="min-w-40 whitespace-normal @min-[46rem]:max-w-72">
         <p className={cn("type-body-m-s", !title && "text-muted")}>{title || "Untitled"}</p>
+        {group && (
+          <p className="type-body-r-xs text-muted" title={row.details.sourceRows?.length ? `File rows ${row.details.sourceRows.join(", ")}` : undefined}>
+            {group}
+          </p>
+        )}
         <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 type-body-r-xs text-muted @min-[46rem]:hidden">
           <ChannelView channel={channel} />
           <span aria-hidden="true">·</span>
@@ -266,7 +279,7 @@ function ReviewRowView({ item, locked, onExclude, onInclude, onFix }: {
           <Button variant="ghost" size="sm" disabled={locked} onClick={() => onInclude(row.sourceRow)} aria-label={`Include row ${row.sourceRow}`}>
             Include
           </Button>
-        ) : state.needsAttention ? (
+        ) : state.needsAttention && state.fixable ? (
           <Button variant="ghost" size="sm" disabled={locked} onClick={() => onFix(row.sourceRow)} aria-label={`Fix row ${row.sourceRow}`}>
             Fix
           </Button>

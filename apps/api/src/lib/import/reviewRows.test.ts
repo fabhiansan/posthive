@@ -189,3 +189,54 @@ describe("commitFromDrafts", () => {
     expect(r).toMatchObject({ ok: false, rowErrors: [{ sourceRow: 99 }] });
   });
 });
+
+describe("grouped posts (Post Key + slides)", () => {
+  const slide = (n: number, patch: Record<string, string> = {}) => ({ slide: n, headline: `h${n}`, body: "", description: "", sourceRow: 10 + n, ...patch });
+  const grouped = (sourceRow: number, slides: ReturnType<typeof slide>[], patch: Partial<PlanningDraft["extras"]> = {}, fieldsPatch: Partial<PlanningDraft["fields"]> = {}): PlanningDraft => {
+    const d = draft(sourceRow, fieldsPatch);
+    d.extras = { ...d.extras, postKey: `K${sourceRow}`, contentFormat: "carousel", slides, sourceRows: slides.map((s) => s.sourceRow), ...patch };
+    return d;
+  };
+
+  it("passes a post whose slides run 1..N and whose copy is storable", () => {
+    expect(reviewDrafts([grouped(11, [slide(1), slide(2)])])[0]).toMatchObject({ status: "valid", errors: [] });
+  });
+
+  it("names the Post Key and the rows of every slide problem, in the preview and on commit", () => {
+    const bad = grouped(11, [slide(1), slide(3)], {}, { title: "Other" });
+    expect(reviewDrafts([bad])[0].errors).toEqual([{ field: "slide", message: expect.stringMatching(/Post Key "K11".*slide 2 is missing/) }]);
+    const plan = commitFromDrafts([bad], { include: [11] });
+    expect(!plan.ok && plan.rowErrors[0].errors[0].field).toBe("slide");
+  });
+
+  it("a Single Image holds slide 1 only; no format is an error", () => {
+    expect(reviewDrafts([grouped(11, [slide(1)], { contentFormat: "single" })])[0].status).toBe("valid");
+    expect(reviewDrafts([grouped(11, [slide(1), slide(2)], { contentFormat: "single" })])[0].errors[0]).toMatchObject({ field: "slide" });
+    expect(reviewDrafts([grouped(11, [slide(1), slide(2)], { contentFormat: null })])[0].errors).toEqual([{ field: "contentFormat", message: expect.stringMatching(/Post Key "K11": Content Format is required/) }]);
+  });
+
+  it("copy over 5000 characters or with a NUL is refused with its slide and row", () => {
+    const errors = reviewDrafts([grouped(11, [slide(1), slide(2, { description: "x".repeat(5001), headline: "a\u0000" })])])[0].errors;
+    expect(errors.map((e) => e.field)).toEqual(["copywriting", "copywriting"]);
+    expect(errors[0].message).toMatch(/slide 2 \(row 12\): Headline contains a character that cannot be stored/);
+    expect(errors[1].message).toMatch(/slide 2 \(row 12\): Desc has 5001 characters/);
+  });
+
+  it("an error the parser already found is not said twice, and still blocks the post", () => {
+    const d = grouped(11, [slide(1)], { contentFormat: null });
+    d.groupErrors = [{ field: "contentFormat", message: 'Post Key "K11": Content Format "Reel" isn\'t recognised.' }];
+    expect(reviewDrafts([d])[0].errors).toHaveLength(1);
+  });
+
+  it("include matches any source row of the post, and the post is saved once", () => {
+    const g = grouped(11, [slide(1), slide(2)]);
+    expect(reviewDrafts([g], { include: [12] })[0].included).toBe(true);
+    const plan = commitFromDrafts([g], { include: [11, 12] });
+    expect(plan.ok && plan.rows).toHaveLength(1);
+    expect(plan.ok && plan.rows[0].extras.slides).toHaveLength(2);
+  });
+
+  it("a plain draft keeps its old behaviour: no grouped check at all", () => {
+    expect(reviewDrafts([draft(2)])[0]).toMatchObject({ status: "valid", errors: [] });
+  });
+});

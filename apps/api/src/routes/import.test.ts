@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import multipart from "@fastify/multipart";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeActivity } from "../lib/fakeActivity.js";
+import { parseStoredCopywriting, readPostFormat } from "../lib/copywriting.js";
 
 const h = vi.hoisted(() => ({
   accounts: [] as Array<{ id: string; platform: string; displayName: string }>,
@@ -241,5 +242,109 @@ describe("POST /jobs/import/commit", () => {
     expect(res.statusCode).toBe(422);
     expect(res.json()).toMatchObject({ error: "Some rows aren't valid yet. Nothing was saved.", code: "IMPORT_INVALID" });
     expect(h.created).toEqual([]);
+  });
+});
+
+describe("Copywriting per slide import", () => {
+  const csvText = [
+    "Content Title,Post Key,Content Format,Slide,Headline,Body,Desc,Caption,Link Copywrite,Post Date,Platform",
+    '"Launch",PK-2,Carousel,2,"  H2\nline  ",,D2,Cap,https://doc/1,10-03-2099,LinkedIn', // 2
+    ",,,1,H1,B1,D1,,,,", // 3: PK-2 slide 1, listed after slide 2
+    "Solo,PK-1,Single Image,1,S,,,Cap2,,11-03-2099,Instagram", // 4
+  ].join("\n");
+  const grouped = { name: "plan.csv", text: csvText };
+  const content = (i: number) => JSON.parse((h.created[i] as { data: { content: string } }).data.content) as Record<string, unknown>;
+
+  it("previews one row per post with its slides and source rows, and keeps the old detail fields", async () => {
+    const res = await post("/jobs/import/preview", grouped);
+    expect(res.statusCode).toBe(200);
+    const json = res.json();
+    expect(json.columns.map((c: { field: string }) => c.field)).toEqual(["title", "postKey", "contentFormat", "slide", "headline", "body", "description", "caption", "designCopy", "postDate", "platform"]);
+    expect(json.summary).toMatchObject({ totalRows: 2, sourceRows: 3, validRows: 2, invalidRows: 0 });
+    expect(json.rows.map((r: { sourceRow: number }) => r.sourceRow)).toEqual([2, 4]);
+    expect(json.rows[0].details).toMatchObject({
+      postKey: "PK-2",
+      contentFormat: "carousel",
+      slideCount: 2,
+      sourceRows: [2, 3],
+      designCopyPreview: "https://doc/1",
+      slides: [
+        { slide: 1, headline: "H1", body: "B1", description: "D1", sourceRow: 3 },
+        { slide: 2, headline: "  H2\nline  ", body: "", description: "D2", sourceRow: 2 },
+      ],
+    });
+  });
+
+  it("keeps an invalid post in the preview, with the Post Key in the message", async () => {
+    const bad = { name: "plan.csv", text: "Content Title,Post Key,Content Format,Slide,Post Date,Platform\nA,K1,Carousel,1,10-03-2099,LinkedIn\nA,K1,Carousel,3,10-03-2099,LinkedIn" };
+    const json = (await post("/jobs/import/preview", bad)).json();
+    expect(json.rows).toHaveLength(1);
+    expect(json.rows[0]).toMatchObject({ status: "invalid", sourceRow: 2, errors: [{ field: "slide", message: expect.stringMatching(/Post Key "K1".*slide 2 is missing/) }] });
+    expect(json.summary).toMatchObject({ totalRows: 1, sourceRows: 2, invalidRows: 1 });
+  });
+
+  it("saves one draft per Post Key with the canonical Copywriting, the format and the Basic Info", async () => {
+    h.accounts = [{ id: "li-1", platform: "linkedin", displayName: "LinkedIn" }];
+    const res = await post("/jobs/import/commit", grouped, { include: "[3,4]" }); // 3 is the other row of PK-2
+    expect(res.statusCode).toBe(201);
+    expect(res.json().summary).toEqual({ totalRows: 2, created: 2 });
+    expect(h.created).toHaveLength(2);
+    expect(content(0)).toMatchObject({
+      title: "Launch",
+      text: "Cap",
+      format: "carousel",
+      postKey: "PK-2",
+      sourceRow: 2,
+      sourceRows: [2, 3],
+      designCopy: "https://doc/1",
+      designCopySource: "Link Copywrite",
+      platforms: ["linkedin"],
+      platformLabel: "LinkedIn",
+      copywriting: {
+        version: 1,
+        slides: [
+          { headline: "H1", body: "B1", description: "D1" },
+          { headline: "  H2\nline  ", body: "", description: "D2" },
+        ],
+      },
+    });
+    expect(content(1)).toMatchObject({ title: "Solo", format: "single", copywriting: { version: 1, slides: [{ headline: "S", body: "", description: "" }] } });
+    expect(Object.keys((content(0).copywriting as { slides: object[] }).slides[0])).toEqual(["headline", "body", "description"]);
+    expect((h.created[0] as { data: { importKey: string } }).data.importKey).toBeTruthy();
+    expect(fakeActivity.rows).toHaveLength(2);
+    // what Edit Content reads back is accepted by the same schema the editor saves with
+    expect(parseStoredCopywriting(content(0).copywriting).ok).toBe(true);
+    expect(readPostFormat(content(0).format)).toBe("carousel");
+  });
+
+  it("an include of two rows of the same post still saves it once", async () => {
+    const res = await post("/jobs/import/commit", grouped, { include: "[2,3]" });
+    expect(res.statusCode).toBe(201);
+    expect(h.created).toHaveLength(1);
+  });
+
+  it("refuses the whole batch, saving nothing, when one included post is invalid or a duplicate", async () => {
+    const bad = { name: "plan.csv", text: "Content Title,Post Key,Content Format,Slide,Post Date,Platform\nA,K1,Single Image,1,10-03-2099,LinkedIn\nB,K2,Carousel,1,11-03-2099,LinkedIn" };
+    const res = await post("/jobs/import/commit", bad, { include: "[2,3]" });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().rows).toEqual([{ sourceRow: 3, errors: [expect.objectContaining({ field: "slide" })] }]);
+    expect(h.created).toEqual([]);
+    expect(fakeActivity.rows).toHaveLength(0);
+
+    const twin = { name: "plan.csv", text: "Content Title,Post Key,Content Format,Slide,Post Date,Platform\nA,K1,Single Image,1,10-03-2099,LinkedIn\nA,K2,Single Image,1,10-03-2099,LinkedIn" };
+    const dup = await post("/jobs/import/commit", twin, { include: "[2,3]" });
+    expect(dup.statusCode).toBe(422);
+    expect(dup.json().rows[0]).toMatchObject({ sourceRow: 3, errors: [{ message: "Same as row 2 in this file." }] });
+    expect(h.created).toEqual([]);
+  });
+
+  it("a legacy file (Link Copywriting, no Post Key) saves one draft per row with no Copywriting and no format", async () => {
+    const legacy = { name: "plan.csv", text: "Content Title,Link Copywriting,Post Date,Platform,Headline\nA,https://doc/9,10-03-2099,LinkedIn,h\nB,\"line1\nline2\",11-03-2099,LinkedIn,h" };
+    const res = await post("/jobs/import/commit", legacy, { include: "[2,3]" });
+    expect(res.statusCode).toBe(201);
+    expect(h.created).toHaveLength(2);
+    expect(content(0)).toMatchObject({ designCopy: "https://doc/9", designCopySource: "Link Copywrite" });
+    expect(content(1).designCopy).toBe("line1\nline2");
+    for (const i of [0, 1]) for (const key of ["copywriting", "format", "postKey", "sourceRows"]) expect(content(i)).not.toHaveProperty(key);
   });
 });
