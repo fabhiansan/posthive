@@ -7,7 +7,9 @@ import { prisma } from "../prisma.js";
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../accountAccess.js";
 import { pillarFor } from "../contentTypes.js";
 import type { StorageAdapter } from "../storage.js";
-import type { AiTextProvider } from "../ai/provider.js";
+import { AiProviderError, type AiTextProvider } from "../ai/provider.js";
+import { fitCopywriting } from "../ai/assistantCopywriting.js";
+import type { PostCopywriting } from "../copywriting.js";
 
 import { buildOnePostPrompt, runOnePostStep, type OnePostChatMessage } from "../ai/onePost.js";
 import { createPostJob } from "../createPostJob.js";
@@ -100,12 +102,13 @@ export interface OnePostProposal {
   caption: string;
   keyPoints: string[];
   photoSuggestions: string[];
+  copywriting: PostCopywriting;
   suggestedTemplateId: string | null;
   suggestedTemplate: TemplateSnapshot | null;
 }
 
 const proposalOf = (
-  p: Pick<OnePostProposalInput, "title" | "category" | "format" | "caption" | "keyPoints" | "photoSuggestions">,
+  p: Pick<OnePostProposalInput, "title" | "category" | "format" | "caption" | "keyPoints" | "photoSuggestions" | "copywriting">,
   template: ContextTemplate | null,
 ): OnePostProposal => {
   const snap = template ? snapshotTemplate(template) : null;
@@ -117,6 +120,7 @@ const proposalOf = (
     caption: p.caption,
     keyPoints: p.keyPoints,
     photoSuggestions: p.photoSuggestions,
+    copywriting: p.copywriting,
     suggestedTemplateId: snap?.id ?? null,
     suggestedTemplate: snap,
   };
@@ -155,6 +159,12 @@ export async function chatOnePost(env: AiEnv, input: OnePostChatInput): Promise<
   const caption = keep("caption", ai.proposal.caption);
   const keyPoints = keep("keyPoints", ai.proposal.keyPoints);
   const photoSuggestions = keep("photoSuggestions", ai.proposal.photoSuggestions);
+  // The person's own Copywriting is kept as typed (a count that does not fit their format is theirs to fix before Create draft); the
+  // model's is already fitted to ITS format, so it must still fit the final one (e.g. the person kept "carousel" but the model wrote one slide).
+  const kept = keep("copywriting", ai.proposal.copywriting);
+  const fitted = fitCopywriting(format, kept);
+  if (!fitted && !(current && manual.has("copywriting"))) throw new AiProviderError("invalid_response");
+  const copywriting = fitted ?? kept;
 
   // The server owns the suggestion (the first compatible template); the model never names one.
   const compatible = compatibleTemplates(templates, selected.platforms, category, format);
@@ -171,7 +181,7 @@ export async function chatOnePost(env: AiEnv, input: OnePostChatInput): Promise<
   return {
     status: ai.status,
     reply: ai.reply,
-    proposal: proposalOf({ title, category, format, caption, keyPoints, photoSuggestions }, chosen),
+    proposal: proposalOf({ title, category, format, caption, keyPoints, photoSuggestions, copywriting }, chosen),
     preserved,
   };
 }
@@ -191,13 +201,18 @@ export async function createOnePostDraft(env: DraftEnv, body: OnePostDraftBody) 
     if (!fits) fail(400, "TEMPLATE_UNAVAILABLE", "The suggested template is no longer available for these accounts. Choose another template or none.");
   }
 
-  // Key points, photo suggestions and the template are guidance only; the PostJob stores the common post fields.
+  // A single image keeps its first slide; a carousel needs 2 to 20 (a draft is never created with Copywriting its format cannot use).
+  const copywriting = fitCopywriting(body.format, body.copywriting);
+  if (!copywriting) fail(400, "INVALID_REQUEST", "A carousel needs 2 to 20 slides of Copywriting.");
+
+  // Key points, photo suggestions and the template are guidance only; the PostJob stores the common post fields and the Copywriting per Slide.
   const content = {
     title: body.title,
     text: body.caption,
     pillar: pillarFor(body.category),
     category: body.category,
     format: body.format,
+    copywriting: copywriting as PostCopywriting,
   };
   const id = newDraftId();
   let made;
@@ -232,7 +247,7 @@ const newDraftId = () => ONE_POST_ID_PREFIX + randomBytes(16).toString("hex");
 
 // shortcut: this is NOT request idempotency (no client key in the schema). Only drafts created by One Post (the id prefix) of the same
 // person and workspace are candidates, so a manual, Plan the Quarter, imported or duplicated draft is never returned. Within 2 minutes a
-// One Post draft with the same title, caption, category, format and accounts counts as a retry: an identical one made ON PURPOSE in that
+// One Post draft with the same title, caption, category, format, Copywriting and accounts counts as a retry: an identical one made ON PURPOSE in that
 // window returns the first. Upgrade to a client-supplied key if that bites.
 const DUPLICATE_WINDOW_MS = 2 * 60_000;
 
@@ -244,7 +259,7 @@ async function rejectDuplicate(
   tx: Prisma.TransactionClient,
   env: Env,
   newId: string,
-  content: { title: string; text: string; category: string; format: string },
+  content: { title: string; text: string; category: string; format: string; copywriting: PostCopywriting },
   accountIds: readonly string[],
 ): Promise<void> {
   if (!process.env.DATABASE_URL?.startsWith("file:")) {
@@ -264,7 +279,8 @@ async function rejectDuplicate(
     if (p.targets.map((t) => t.accountId).sort().join(",") !== wanted) return false;
     try {
       const c = JSON.parse(p.content) as Record<string, unknown>;
-      return c.title === content.title && c.text === content.text && c.category === content.category && c.format === content.format;
+      return c.title === content.title && c.text === content.text && c.category === content.category && c.format === content.format &&
+        JSON.stringify(c.copywriting) === JSON.stringify(content.copywriting);
     } catch {
       return false;
     }

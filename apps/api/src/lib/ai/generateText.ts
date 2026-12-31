@@ -139,6 +139,7 @@ export const AI_ERRORS: Record<AiErrorKind, { status: number; code: string; erro
   invalid_response: { status: 502, code: "AI_INVALID_RESPONSE", error: "The AI service returned an unexpected response. Please try again." },
   empty_result: { status: 502, code: "AI_EMPTY_RESULT", error: "The AI service didn't return any suggestions. Please try again." },
   cancelled: { status: 499, code: "REQUEST_CANCELLED", error: "The request was cancelled." },
+  truncated: { status: 502, code: "AI_RESPONSE_TRUNCATED", error: "The AI's answer was cut off because it was too long. Lower posts per week or try fewer platforms, then try again." },
 };
 
 export const AI_FALLBACK_ERROR = { status: 500, code: "AI_GENERATION_FAILED", error: "Couldn't generate text. Please try again." };

@@ -9,6 +9,12 @@ export const ITEM_FORMATS = ["single", "carousel"] as const;
 export type ItemFormat = (typeof ITEM_FORMATS)[number];
 export const SCOPES = ["all_platforms", "per_platform"] as const;
 export type Scope = (typeof SCOPES)[number];
+/** The language of the plan's CONTENT (titles, key messages, captions, Copywriting). The chat's own language is separate and Bahasa by default. */
+export const CONTENT_LANGUAGES = ["en", "id"] as const;
+export type ContentLanguage = (typeof CONTENT_LANGUAGES)[number];
+export const DEFAULT_CONTENT_LANGUAGE: ContentLanguage = "en";
+/** A stored value, or the default for a plan saved before this setting existed (no migration). */
+export const contentLanguageOf = (v: unknown): ContentLanguage => (v === "id" || v === "en" ? v : DEFAULT_CONTENT_LANGUAGE);
 
 // "Ask Me Anything" belongs to no pillar and a plan item needs one, so it is not planned (decision: docs in the migration report).
 export const PLAN_CATEGORIES = CATEGORIES.filter((c) => pillarFor(c) !== null) as Category[];
@@ -32,12 +38,13 @@ export interface Settings {
   postsPerWeek: number | null;
   frequencyScope: Scope | null;
   objective: string | null;
+  contentLanguage: ContentLanguage;
   brandContext: Brand;
 }
 export type StoredDraftSettings = Settings & { suggestedFields: string[] };
 
 export const emptyDraftSettings = (): StoredDraftSettings => ({
-  quarter: null, platforms: [], accountsByPlatform: {}, postsPerWeek: null, frequencyScope: null, objective: null, brandContext: { ...EMPTY_BRAND }, suggestedFields: [],
+  quarter: null, platforms: [], accountsByPlatform: {}, postsPerWeek: null, frequencyScope: null, objective: null, contentLanguage: DEFAULT_CONTENT_LANGUAGE, brandContext: { ...EMPTY_BRAND }, suggestedFields: [],
 });
 
 const text = (max: number) => z.string().trim().max(max);
@@ -50,6 +57,7 @@ export const settingsPatchSchema = z.object({
   postsPerWeek: z.number().int().min(FREQUENCY.min).max(FREQUENCY.max).nullable().optional(),
   frequencyScope: z.enum(SCOPES).nullable().optional(),
   objective: text(1000).nullable().optional().transform((v) => (v ? v : v === undefined ? undefined : null)),
+  contentLanguage: z.enum(CONTENT_LANGUAGES).optional(),
   brandContext: brandSchema.optional(),
 }).strict();
 export type SettingsPatch = z.infer<typeof settingsPatchSchema>;
@@ -61,7 +69,7 @@ export function mergeSettings(current: StoredDraftSettings, patch: SettingsPatch
     const rest = next.suggestedFields.filter((f) => f !== key);
     next.suggestedFields = source === "ai" ? [...rest, key] : rest;
   };
-  for (const key of ["quarter", "platforms", "accountsByPlatform", "postsPerWeek", "frequencyScope", "objective"] as const) {
+  for (const key of ["quarter", "platforms", "accountsByPlatform", "postsPerWeek", "frequencyScope", "objective", "contentLanguage"] as const) {
     if (patch[key] === undefined) continue;
     (next as unknown as Record<string, unknown>)[key] = patch[key];
     touch(key);
@@ -137,7 +145,7 @@ export function validateConfirmable(
   if (s.postsPerWeek === null || s.postsPerWeek < FREQUENCY.min || s.postsPerWeek > FREQUENCY.max) return bad(`Posts per week must be ${FREQUENCY.min} to ${FREQUENCY.max}.`);
   if (!s.frequencyScope) return bad("Choose how the frequency counts: across all platforms or per platform.");
   if (!s.objective?.trim()) return bad("Add the primary objective of this quarter.");
-  return { ok: true, settings: { ...s, quarter: s.quarter, accountsByPlatform, postsPerWeek: s.postsPerWeek, frequencyScope: s.frequencyScope, objective: s.objective.trim() } };
+  return { ok: true, settings: { ...s, quarter: s.quarter, accountsByPlatform, postsPerWeek: s.postsPerWeek, frequencyScope: s.frequencyScope, objective: s.objective.trim(), contentLanguage: contentLanguageOf(s.contentLanguage) } };
 }
 
 /** An AI suggestion cut down to what is eligible: anything else is dropped, never kept as a "suggestion". */

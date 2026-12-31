@@ -12,8 +12,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { CopywritingCard } from "@/components/post-editor/CopywritingCard";
 import { cn } from "@/lib/cn";
 import { CATEGORIES, PILLARS, pillarFor, type Category } from "@/lib/contentTypes";
+import type { PostCopywriting } from "@/lib/copywriting";
 import {
   compatibleOnePostTemplates, manualFieldLabel, ONE_POST_CAPTION_MAX, ONE_POST_FORMAT_OPTIONS, onePostDraftProblem, platformsForAccounts,
   type OnePostContext, type OnePostField, type OnePostFormat, type OnePostProposal,
@@ -120,7 +122,7 @@ interface Props {
   /** Only the draft creation: drives the button's spinner. */
   creating: boolean;
   error: string | null;
-  onEdit: (field: OnePostField, value: string | string[] | OnePostFormat | null) => void;
+  onEdit: (field: OnePostField, value: string | string[] | OnePostFormat | PostCopywriting | null) => void;
   onAccounts: (ids: string[]) => void;
   onCreate: () => void;
 }
@@ -299,6 +301,10 @@ export function OnePostDraftPanel({ context, proposal, accountIds, preservedFiel
         />
 
         <PhotoChecklist key={JSON.stringify(proposal.photoSuggestions)} items={proposal.photoSuggestions} disabled={!canManage} />
+
+        <div className="border-t border-border pt-4">
+          <CopywritingCard copywriting={proposal.copywriting} format={proposal.format} locked={locked} onChange={(next) => onEdit("copywriting", next)} />
+        </div>
 
         {preservedFields.length > 0 && (
           <InlineAlert tone="info">Your manual edits were kept: {preservedFields.map(manualFieldLabel).join(", ")}.</InlineAlert>

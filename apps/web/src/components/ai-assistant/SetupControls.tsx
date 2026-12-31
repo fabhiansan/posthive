@@ -7,7 +7,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/cn";
-import { quarterText, type BrandContext, type FrequencyScope, type PlanContext, type PlanDetail, type SettingsPatch } from "@/lib/planQuarter";
+import { CONTENT_LANGUAGE_OPTIONS, contentLanguageOf, quarterText, type BrandContext, type ContentLanguage, type FrequencyScope, type PlanContext, type PlanDetail, type SettingsPatch } from "@/lib/planQuarter";
 
 type Draft = PlanDetail["draftSettings"];
 
@@ -197,6 +197,17 @@ export function SetupControls({ plan, context, canManage, saving, error, onPatch
       </fieldset>
 
       <TextSetting id="pq-objective" label="Primary objective" multiline value={d.objective ?? ""} suggested={isSuggested(d, "objective")} disabled={off} placeholder="What this quarter's content should achieve" onCommit={(v) => onPatch(() => ({ objective: v }))} />
+
+      <div>
+        <label htmlFor="pq-content-language" className="type-body-sb-xs text-muted">
+          Content language
+          <SuggestedBadge show={isSuggested(d, "contentLanguage")} />
+        </label>
+        <NativeSelect id="pq-content-language" containerClassName="mt-1.5" value={contentLanguageOf(d.contentLanguage)} disabled={off} onChange={(e) => { const contentLanguage = e.target.value as ContentLanguage; onPatch(() => ({ contentLanguage })); }}>
+          {CONTENT_LANGUAGE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </NativeSelect>
+        <p className="mt-1 type-body-r-xs text-muted">The language the plan&apos;s titles, key messages, captions and Copywriting are written in.</p>
+      </div>
 
       <fieldset className="flex flex-col gap-3">
         <legend className="type-body-sb-xs text-muted">Brand context for this plan</legend>

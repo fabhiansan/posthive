@@ -1,6 +1,6 @@
 import type { AiConfig } from "./config.js";
 
-export type AiErrorKind = "timeout" | "rate_limited" | "unavailable" | "invalid_response" | "empty_result" | "cancelled";
+export type AiErrorKind = "timeout" | "rate_limited" | "unavailable" | "invalid_response" | "empty_result" | "cancelled" | "truncated";
 
 /** A provider failure with a kind the route maps to a safe message. The message never holds the key or the provider's body. */
 export class AiProviderError extends Error {
@@ -20,9 +20,10 @@ export interface AiImageInput {
 export interface AiTextProvider {
   /**
    * Sends one system + user instruction (and optional images) and returns the model's raw text. Throws AiProviderError.
-   * `signal` cancels the upstream request ("cancelled"); `timeoutMs` overrides the default timeout for this call ("timeout").
+   * `signal` cancels the upstream request ("cancelled"); `timeoutMs` overrides the default timeout for this call ("timeout"); `maxTokens` caps the answer
+   * (an answer the provider cut off at that cap is "truncated", never returned as partial text).
    */
-  complete(input: { system: string; user: string; images?: readonly AiImageInput[]; signal?: AbortSignal; timeoutMs?: number }): Promise<string>;
+  complete(input: { system: string; user: string; images?: readonly AiImageInput[]; signal?: AbortSignal; timeoutMs?: number; maxTokens?: number }): Promise<string>;
 }
 
 export interface AiProviderOptions {
@@ -54,7 +55,7 @@ export function createOpenAiCompatibleProvider(
   opts: AiProviderOptions = {},
 ): AiTextProvider {
   return {
-    async complete({ system, user, images, signal, timeoutMs }) {
+    async complete({ system, user, images, signal, timeoutMs, maxTokens }) {
       const endpoint = chatCompletionsUrl(config.baseUrl);
       if (!endpoint) throw new AiProviderError("unavailable");
       if (signal?.aborted) throw new AiProviderError("cancelled");
@@ -82,6 +83,7 @@ export function createOpenAiCompatibleProvider(
               { role: "system", content: system },
               { role: "user", content: userContent },
             ],
+            ...(maxTokens ? { max_tokens: maxTokens } : {}),
           }),
           signal: ctrl.signal,
         });
@@ -94,7 +96,9 @@ export function createOpenAiCompatibleProvider(
           if (ctrl.signal.aborted) throw new AiProviderError(aborted());
           throw new AiProviderError("invalid_response");
         }
-        const content = (body as { choices?: Array<{ message?: { content?: unknown } }> } | null)?.choices?.[0]?.message?.content;
+        const choice = (body as { choices?: Array<{ message?: { content?: unknown }; finish_reason?: unknown }> } | null)?.choices?.[0];
+        if (choice?.finish_reason === "length" || choice?.finish_reason === "max_tokens") throw new AiProviderError("truncated");
+        const content = choice?.message?.content;
         if (typeof content !== "string") throw new AiProviderError("invalid_response");
         if (!content.trim()) throw new AiProviderError("empty_result");
         return content;

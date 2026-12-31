@@ -27,14 +27,14 @@ const PLAN = {
   items: [], pendingRevision: null, revisions: [], createdAt: NOW, updatedAt: NOW,
   messages: [{ id: "m1", role: "assistant", content: "Hi! Which quarter are we planning?", createdAt: NOW }],
   brandContext: null,
-  draftSettings: { quarter: "2027-Q1", platforms: [], accountsByPlatform: {}, postsPerWeek: null, frequencyScope: null, objective: null, brandContext: BRAND, suggestedFields: [] },
+  draftSettings: { quarter: "2027-Q1", platforms: [], accountsByPlatform: {}, postsPerWeek: null, frequencyScope: null, objective: null, contentLanguage: "en", brandContext: BRAND, suggestedFields: [] },
 };
 const PLAN_CONTEXT = {
   canView: true, canManage: true, workspace: { id: "ws-1", name: "Stub Workspace" },
   quarter: { current: "2027-Q1", options: ["2027-Q1", "2027-Q2"], suggested: "2027-Q1" },
   platforms: [{ platform: "linkedin", label: "LinkedIn", accounts: [{ id: "a1", displayName: "Stub LinkedIn", platform: "linkedin" }] }],
   templates: [],
-  suggestedDefaults: { quarter: "2027-Q1", platforms: [], accountsByPlatform: {}, postsPerWeek: null, frequencyScope: null, objective: null, brandContext: BRAND },
+  suggestedDefaults: { quarter: "2027-Q1", platforms: [], accountsByPlatform: {}, postsPerWeek: null, frequencyScope: null, objective: null, contentLanguage: "en", brandContext: BRAND },
   frequency: { min: 1, max: 7 },
 };
 const ONE_POST_CONTEXT = {
@@ -44,7 +44,7 @@ const ONE_POST_CONTEXT = {
 };
 const PROPOSAL = {
   title: "Port safety", pillar: "Educational", category: "Tips/How To", format: "single", caption: "Wear PPE on the dock.",
-  keyPoints: ["PPE first"], photoSuggestions: ["Dock at dawn"], suggestedTemplateId: null, suggestedTemplate: null,
+  keyPoints: ["PPE first"], photoSuggestions: ["Dock at dawn"], copywriting: { version: 1, slides: [{ headline: "Safety first", body: "Wear PPE.", description: "Stay safe" }] }, suggestedTemplateId: null, suggestedTemplate: null,
 };
 
 /** Answers every API call of /assistant in the browser. `drafts` decides what POST /one-post/drafts does. */
@@ -113,7 +113,7 @@ async function reachCreateStep(page) {
   pass("opens /assistant on Plan a quarter with both mode buttons enabled");
 
   await modes.onePost.click();
-  await page.getByText(/What would you like to post/).waitFor();
+  await page.getByText(/Apa yang ingin kamu posting/).waitFor();
   check(await planContent(page).count() === 0, "Plan content is gone after switching to One post");
   check((await modes.onePost.getAttribute("aria-pressed")) === "true", "One post is pressed after the switch");
   pass("switching modes works when no creation is in flight");

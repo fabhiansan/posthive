@@ -13,6 +13,8 @@ const h = vi.hoisted(() => ({
   jobs: [] as unknown[],
   templates: [] as Row[],
   platforms: [] as Row[],
+  /** accounts of the workspace that are not eligible now (a reconnect is due, or access was lost) */
+  otherAccounts: [] as Row[],
 }));
 
 // an in-memory database (only what the plan code asks of Prisma)
@@ -79,6 +81,7 @@ vi.mock("../lib/planQuarter/data.js", () => ({
     const platforms = requireTemplate ? h.platforms.filter((p) => h.templates.some((t) => isUsableTemplateForPlatform(t as never, p.platform))) : h.platforms;
     return { platforms, templates: h.templates };
   },
+  loadAccountLabels: async () => [...h.platforms.flatMap((p) => p.accounts.map((a: Row) => ({ id: a.id, platform: p.platform, displayName: a.displayName }))), ...h.otherAccounts],
   loadTemplates: async (_ws: string, ids?: string[]) => h.templates.filter((t) => !ids || ids.includes(t.id)),
   loadOccupancy: async () => ({ occupancy: { hard: new Map(), soft: new Map() }, hard: 0, soft: 0 }),
 }));
@@ -126,6 +129,7 @@ beforeEach(() => {
   h.jobs = [];
   h.templates = [{ id: "t1", name: "Tips carousel", pillar: "Educational", category: "Tips/How To", format: "carousel", platforms: ["instagram"], previewUrl: null }];
   h.platforms = [{ platform: "instagram", label: "Instagram", accounts: [{ id: "a1", displayName: "IG", platform: "instagram" }] }];
+  h.otherAccounts = [];
   vi.mocked(createPostJob).mockClear();
   answer = () => "{}";
   fetchMock = vi.fn(async (_url: unknown, init?: { body?: string }) => completion(answer(String(init?.body ?? ""))));
@@ -199,6 +203,45 @@ describe("collecting and confirming", () => {
     const plan = (await call("GET", `/plans/${id}`)).json().plan;
     expect(plan).toMatchObject({ status: "collecting", items: [], pendingRevision: null, version: 1 });
     expect(plan.messages[0].role).toBe("assistant");
+    expect(plan.messages[0].content).toMatch(/^Ceritakan kuartal/); // the assistant's own messages default to Bahasa Indonesia
+    expect(plan.draftSettings.contentLanguage).toBe("en"); // the content defaults to English
+  });
+
+  it("offers English as the default content language, and keeps it separate from the chat's language", async () => {
+    const ctx = await call("GET", "/context");
+    expect(ctx.json().suggestedDefaults.contentLanguage).toBe("en");
+  });
+
+  it("saves a person's content language, refuses an unknown one, and reads a plan saved before the setting as English", async () => {
+    const id = await newPlan();
+    const set = await call("PATCH", `/plans/${id}/settings`, { contentLanguage: "id" });
+    expect(set.json().plan.draftSettings).toMatchObject({ contentLanguage: "id", suggestedFields: [] });
+    expect((await call("PATCH", `/plans/${id}/settings`, { contentLanguage: "fr" })).statusCode).toBe(400);
+    delete h.db.plans[0].draftSettings.contentLanguage; // an older stored plan: no migration
+    expect((await call("GET", `/plans/${id}`)).json().plan.draftSettings.contentLanguage).toBe("en");
+  });
+
+  it("tells the chat model to answer in Bahasa Indonesia and to set the content language only on an explicit request", async () => {
+    const id = await newPlan();
+    queue(JSON.stringify({ reply: "Baik, konten dalam Bahasa Indonesia.", settings: { contentLanguage: "id" } }));
+    const res = await call("POST", `/plans/${id}/chat`, { message: "Tolong buat kontennya dalam Bahasa Indonesia" });
+    expect(res.json().plan.draftSettings).toMatchObject({ contentLanguage: "id", suggestedFields: ["contentLanguage"] });
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sent.messages[0].content).toContain('Write "reply" and "summary" in Bahasa Indonesia by default');
+    expect(sent.messages[0].content).toContain('"contentLanguage"? ("en" | "id")');
+    expect(sent.messages[0].content).toContain("ONLY when the person explicitly asks");
+    expect(sent.messages[0].content).toContain("never HTML, links, buttons or action syntax");
+    expect(JSON.parse(sent.messages[1].content).currentSettings.contentLanguage).toBe("en");
+  });
+
+  it("does not let the AI change a content language the person chose, and ignores a repeat of the current one", async () => {
+    const id = await newPlan();
+    await call("PATCH", `/plans/${id}/settings`, { contentLanguage: "id" });
+    queue(JSON.stringify({ reply: "ok", settings: { contentLanguage: "en" } }));
+    expect((await call("POST", `/plans/${id}/chat`, { message: "x" })).json().plan.draftSettings).toMatchObject({ contentLanguage: "id", suggestedFields: [] });
+    const other = await newPlan();
+    queue(JSON.stringify({ reply: "ok", settings: { contentLanguage: "en" } }));
+    expect((await call("POST", `/plans/${other}/chat`, { message: "x" })).json().plan.draftSettings).toMatchObject({ contentLanguage: "en", suggestedFields: [] });
   });
 
   it("answers 503 when AI is off, before doing anything", async () => {
@@ -253,7 +296,7 @@ describe("collecting and confirming", () => {
     expect(chatted.draftSettings).toMatchObject({ quarter: "2027-Q1", postsPerWeek: 2, objective: "Grow" });
     expect(chatted.confirmedSettings).toBeNull();
 
-    queue(itemsAnswer(26));
+    queue(itemsAnswer(15), itemsAnswer(11)); // 26 slots are asked for in two batches
     const res = await call("POST", `/plans/${id}/confirm`); // no body: the web may send none; the stored card is what is confirmed
     expect(res.statusCode).toBe(200);
     const plan = res.json().plan;
@@ -294,10 +337,30 @@ describe("collecting and confirming", () => {
     expect(plan.items.every((i: { plannedDate: string; platform: string; accountIds: string[] }) => /^2027-0[1-3]-\d\d$/.test(i.plannedDate) && i.platform === "instagram" && i.accountIds[0] === "a1")).toBe(true);
     expect(plan.items[0]).toMatchObject({ pillar: "Educational", lifecycleStatus: "planned", suggestedTemplate: null, manualFields: [] });
     expect(plan.distributionExplanation).toMatch(/not based on Analytics/);
+    expect(plan.confirmedSettings.contentLanguage).toBe("en");
+    expect(plan.messages.map((m: { content: string }) => m.content)).toEqual(expect.arrayContaining(["Pengaturan dikonfirmasi. Saya sedang menyusun rencana Anda."]));
+    expect(plan.messages.find((m: { kind?: string }) => m.kind === "plan_ready").content).toMatch(/^Rencana Anda sudah siap: 13 item\./);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     // confirming twice never regenerates
     expect((await call("POST", `/plans/${id}/confirm`, {})).statusCode).toBe(409);
     expect((await call("POST", `/plans/${id}/generate`)).json().code).toBe("PLAN_STATE");
+  });
+
+  it("writes the plan's items in the confirmed content language: English by default, Indonesian on request", async () => {
+    const id = await newPlan();
+    queue(itemsAnswer());
+    await call("POST", `/plans/${id}/confirm`, { settings: SETTINGS });
+    const en = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(en.messages[0].content).toContain("written in English");
+    expect(JSON.parse(en.messages[1].content).contentLanguage).toBe("en");
+
+    const second = await newPlan();
+    queue(itemsAnswer());
+    const res = await call("POST", `/plans/${second}/confirm`, { settings: { ...SETTINGS, contentLanguage: "id" } });
+    expect(res.json().plan.confirmedSettings.contentLanguage).toBe("id");
+    const idn = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(idn.messages[0].content).toContain("written in Indonesian (Bahasa Indonesia)");
+    expect(JSON.parse(idn.messages[1].content).contentLanguage).toBe("id");
   });
 
   it("leaves the plan confirmed with no items when the AI fails, and /generate retries", async () => {
@@ -385,6 +448,107 @@ describe("collecting and confirming", () => {
     expect(h.db.plans[0].status).toBe("confirmed");
     expect((await call("GET", `/plans/${id}`)).json().plan).toMatchObject({ status: "confirmed", items: [] });
     expect(createPostJob).not.toHaveBeenCalled();
+  });
+});
+
+describe("a big plan is written in batches", () => {
+  const BATCH = { ...SETTINGS, postsPerWeek: 2 }; // 26 slots: batches of 15 and 11
+  const slotsOf = (body: string) => JSON.parse(JSON.parse(body).messages[1].content).slots as Array<{ slot: number; plannedDate: string; platform: string }>;
+  const answerFor = (body: string, skip: number[] = []) =>
+    JSON.stringify({ items: slotsOf(body).filter((s) => !skip.includes(s.slot)).map((s) => ({ slot: s.slot, category: "Tips/How To", title: `D${s.plannedDate}`, format: "single", keyMessage: "K" })) });
+  const confirmBatch = async () => {
+    const id = await newPlan();
+    return { id, res: await call("POST", `/plans/${id}/confirm`, { settings: BATCH }) };
+  };
+  const nothingStored = (id: string) => {
+    expect(h.db.items).toHaveLength(0);
+    expect(h.db.plans.find((p) => p.id === id)!.status).toBe("confirmed");
+  };
+
+  it("splits the slots in order into calls of at most 15, with local slot numbers, a token cap and no account ids", async () => {
+    answer = (body) => answerFor(body);
+    const { id, res } = await confirmBatch();
+    expect(res.statusCode).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const sent = fetchMock.mock.calls.map((c) => c[1].body as string);
+    expect(sent.map((b) => slotsOf(b).length)).toEqual([15, 11]);
+    expect(sent.map((b) => slotsOf(b).map((s) => s.slot))).toEqual([Array.from({ length: 15 }, (_, i) => i), Array.from({ length: 11 }, (_, i) => i)]);
+    for (const b of sent) {
+      expect(JSON.parse(b).max_tokens).toBe(4096);
+      expect(b).not.toContain("a1");
+      expect(b).not.toContain("orderIndex");
+      expect(JSON.parse(JSON.parse(b).messages[1].content)).toMatchObject({ quarter: "2027-Q1", objective: "Grow", contentLanguage: "en" });
+    }
+    const items = itemsOf(id);
+    expect(items).toHaveLength(26);
+    expect(items.map((i) => i.title)).toEqual(items.map((i) => `D${i.plannedDate}`)); // each answer landed on its own slot
+    expect(items.map((i) => i.plannedDate)).toEqual([...items.map((i) => i.plannedDate)].sort());
+    expect(items.every((i) => i.accountIds[0] === "a1")).toBe(true);
+  });
+
+  it("asks once more for only the missing slots, renumbered, and merges them back into place", async () => {
+    let first = true;
+    answer = (body) => {
+      const skip = first && slotsOf(body).length === 15 ? [3, 7] : [];
+      if (skip.length) first = false;
+      return answerFor(body, skip);
+    };
+    const { id, res } = await confirmBatch();
+    expect(res.statusCode).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const repair = slotsOf(fetchMock.mock.calls[2][1].body);
+    expect(repair.map((s) => s.slot)).toEqual([0, 1]);
+    const items = itemsOf(id);
+    expect(items).toHaveLength(26);
+    expect(repair.map((s) => s.plannedDate)).toEqual([items[3].plannedDate, items[7].plannedDate]);
+    expect(items.map((i) => i.title)).toEqual(items.map((i) => `D${i.plannedDate}`));
+  });
+
+  it("fails with the plan answer sentence, stores nothing and makes only one repair call when a slot is still missing", async () => {
+    answer = (body) => answerFor(body, slotsOf(body).length === 15 ? [3] : slotsOf(body).length === 1 ? [0] : []);
+    const { id, res } = await confirmBatch();
+    expect(res.statusCode).toBe(502);
+    expect(res.json()).toEqual({ error: "The AI returned an incomplete or unusable plan answer. Try again, or lower posts per week or choose fewer platforms.", code: "AI_INVALID_RESPONSE" });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    nothingStored(id);
+    // the same plan retries and the shared error table was not changed
+    answer = (body) => answerFor(body);
+    expect((await call("POST", `/plans/${id}/generate`)).statusCode).toBe(200);
+    expect(itemsOf(id)).toHaveLength(26);
+  });
+
+  it("does not repair an answer that cannot be read at all", async () => {
+    answer = () => "not json";
+    const { id, res } = await confirmBatch();
+    expect(res.statusCode).toBe(502);
+    expect(res.json().code).toBe("AI_INVALID_RESPONSE");
+    expect(fetchMock).toHaveBeenCalledTimes(2); // one per batch, no repair
+    nothingStored(id);
+  });
+
+  it("answers an answer that was cut off with AI_RESPONSE_TRUNCATED, and never stores the batches that did arrive", async () => {
+    fetchMock.mockImplementation(async (_u: unknown, init?: { body?: string }) => {
+      const body = String(init?.body ?? "");
+      const cut = slotsOf(body).length === 11;
+      return new Response(JSON.stringify({ choices: [{ finish_reason: cut ? "length" : "stop", message: { content: cut ? '{"items":[{"slot":0' : answerFor(body) } }] }), { status: 200 });
+    });
+    const { id, res } = await confirmBatch();
+    expect(res.statusCode).toBe(502);
+    expect(res.json()).toEqual({ error: "The AI's answer was cut off because it was too long. Lower posts per week or try fewer platforms, then try again.", code: "AI_RESPONSE_TRUNCATED" });
+    expect(res.body).not.toContain("slot");
+    nothingStored(id);
+  });
+
+  it("refuses a plan of more than 300 items before any AI call, and keeps it confirmed", async () => {
+    const platforms = ["instagram", "linkedin", "facebook", "threads"];
+    h.platforms = platforms.map((p) => ({ platform: p, label: p, accounts: [{ id: `acc-${p}`, displayName: p, platform: p }] }));
+    h.templates = [{ ...h.templates[0], platforms }];
+    const id = await newPlan();
+    const res = await call("POST", `/plans/${id}/confirm`, { settings: { ...SETTINGS, platforms, accountsByPlatform: Object.fromEntries(platforms.map((p) => [p, [`acc-${p}`]])), postsPerWeek: 7 } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: expect.stringMatching(/^This plan would create \d+ items\. Lower posts per week or choose fewer platforms\.$/), code: "PLAN_TOO_LARGE" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    nothingStored(id);
   });
 });
 
@@ -534,7 +698,8 @@ describe("AI revisions", () => {
 });
 
 describe("creating drafts", () => {
-  const copy = JSON.stringify({ caption: "A caption", cta: "Read more", hashtags: ["geo"] });
+  const COPYWRITING = { version: 1, slides: [{ headline: "Headline", body: "Body", description: "Description" }] };
+  const copy = JSON.stringify({ caption: "A caption", cta: "Read more", hashtags: ["geo"], copywriting: COPYWRITING });
   /** The gateway answers by the item's title: valid copy for T0, a broken answer for T1 until `fixed` is set. */
   const answerByTitle = (state: { fixed: boolean }) => { answer = (body) => (body.includes("T1") && !state.fixed ? "nope" : copy); };
 
@@ -557,7 +722,7 @@ describe("creating drafts", () => {
     // the draft is plain: a draft, no date, no media, caption + cta + hashtags
     expect(createPostJob).toHaveBeenCalledTimes(1);
     const body = vi.mocked(createPostJob).mock.calls[0][0].body as Record<string, any>;
-    expect(body).toMatchObject({ draft: true, accountIds: ["a1"], content: { title: "T0", pillar: "Educational", category: "Tips/How To", format: "single", text: "A caption\n\nRead more\n\n#geo" } });
+    expect(body).toMatchObject({ draft: true, accountIds: ["a1"], content: { title: "T0", pillar: "Educational", category: "Tips/How To", format: "single", text: "A caption\n\nRead more\n\n#geo", copywriting: COPYWRITING } });
     expect(body.scheduledFor).toBeUndefined();
     expect(body.content.mediaUrls).toBeUndefined();
     expect(plan.items.find((i: { id: string }) => i.id === i0.id)).toMatchObject({ lifecycleStatus: "draft_created", draftPostJobId: results[0].draft.id });
@@ -575,6 +740,59 @@ describe("creating drafts", () => {
     expect(again.json().results[0].draft.id).toBe(results[0].draft.id);
     expect(createPostJob).toHaveBeenCalledTimes(2);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("stores Copywriting per Slide with the draft: one slide for a single image, every slide of a carousel, in the plan's content language", async () => {
+    const id = await newPlan();
+    await call("PATCH", `/plans/${id}/settings`, { ...SETTINGS, contentLanguage: "id" });
+    queue(itemsAnswer(13, { format: "carousel" }));
+    await call("POST", `/plans/${id}/confirm`, {});
+    const [i0] = itemsOf(id);
+    const slides = [1, 2, 3].map((n) => ({ headline: `H${n}`, body: `B${n}`, description: `D${n}` }));
+    answer = () => JSON.stringify({ caption: "Keterangan", cta: null, hashtags: [], copywriting: { version: 1, slides } });
+    fetchMock.mockClear();
+    const res = await call("POST", `/plans/${id}/drafts`, { itemIds: [i0.id] });
+    expect(res.json().results[0].status).toBe("draft_created");
+    expect((vi.mocked(createPostJob).mock.calls[0][0].body as Record<string, any>).content).toMatchObject({ format: "carousel", copywriting: { version: 1, slides } });
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sent.messages[0].content).toContain("written in Indonesian (Bahasa Indonesia)");
+    expect(sent.messages[0].content).toContain("EVERY slide");
+    expect(JSON.parse(sent.messages[1].content)).toMatchObject({ contentLanguage: "id", post: { format: "carousel" } });
+  });
+
+  it("reads a plan confirmed before the content language existed as English when it writes the copy", async () => {
+    const id = await activePlan();
+    delete h.db.plans.find((p) => p.id === id)!.confirmedSettings.contentLanguage;
+    const [i0] = itemsOf(id);
+    answer = () => copy;
+    fetchMock.mockClear();
+    expect((await call("POST", `/plans/${id}/drafts`, { itemIds: [i0.id] })).json().results[0].status).toBe("draft_created");
+    expect(JSON.parse(JSON.parse(fetchMock.mock.calls[0][1].body).messages[1].content).contentLanguage).toBe("en");
+  });
+
+  const ONE_SLIDE = { headline: "H", body: "B", description: "D" };
+  it.each([
+    ["missing", "single", { caption: "C" }],
+    ["a blank field", "single", { caption: "C", copywriting: { version: 1, slides: [{ ...ONE_SLIDE, headline: " " }] } }],
+    ["one slide for a carousel", "carousel", { caption: "C", copywriting: { version: 1, slides: [ONE_SLIDE] } }],
+  ])("fails the item, creating no draft, when the copy's Copywriting is %s", async (_label, format, reply) => {
+    const id = await newPlan();
+    await call("PATCH", `/plans/${id}/settings`, SETTINGS);
+    queue(itemsAnswer(13, { format }));
+    await call("POST", `/plans/${id}/confirm`, {});
+    const [i0] = itemsOf(id);
+    answer = () => JSON.stringify(reply);
+    const res = await call("POST", `/plans/${id}/drafts`, { itemIds: [i0.id] });
+    expect(res.json().results[0]).toMatchObject({ status: "failed", error: { code: "AI_INVALID_RESPONSE" } });
+    expect(createPostJob).not.toHaveBeenCalled();
+  });
+
+  it("keeps only the first slide of a single image's Copywriting", async () => {
+    const id = await activePlan();
+    const [i0] = itemsOf(id);
+    answer = () => JSON.stringify({ caption: "C", copywriting: { version: 1, slides: [ONE_SLIDE, { ...ONE_SLIDE, headline: "H2" }] } });
+    expect((await call("POST", `/plans/${id}/drafts`, { itemIds: [i0.id] })).json().results[0].status).toBe("draft_created");
+    expect((vi.mocked(createPostJob).mock.calls[0][0].body as Record<string, any>).content.copywriting).toEqual({ version: 1, slides: [ONE_SLIDE] });
   });
 
   it("moves the plan's version (and updatedAt) on a create, a failure and a retry, but not when every item already has its draft", async () => {
@@ -643,5 +861,95 @@ describe("creating drafts", () => {
     h.role = "owner";
     h.approval = true;
     expect((await call("POST", `/plans/${id}/drafts`, { itemIds: ["x"] })).statusCode).toBe(403);
+  });
+});
+
+describe("account ids stay out of the AI and out of the chat", () => {
+  const ig = (id: string, displayName: string) => ({ id, displayName, platform: "instagram" });
+  const several = () => { h.platforms = [{ platform: "instagram", label: "Instagram", accounts: [ig("a1", "IG"), ig("a2", "IG Two"), ig("a3", "Shared"), ig("a4", "shared ")] }]; };
+  const sentOf = (n = 0) => { const body = JSON.parse(fetchMock.mock.calls[n][1].body); return { system: body.messages[0].content as string, user: body.messages[1].content as string }; };
+  const pending = (id: string) => h.db.plans.find((p) => p.id === id)!;
+
+  it("sends the chat model refs and names, no id, and shows it the history by name", async () => {
+    several();
+    const id = await newPlan();
+    await call("PATCH", `/plans/${id}/settings`, { platforms: ["instagram"], accountsByPlatform: { instagram: ["a1"] } });
+    pending(id).messages.push({ id: "old", role: "assistant", content: "Akun a1 dan a2 sudah dipilih.", createdAt: new Date().toISOString() });
+    queue(JSON.stringify({ reply: "Saya pakai a2 (account_2) untuk Reels." }));
+    const res = await call("POST", `/plans/${id}/chat`, { message: "lanjut" });
+    expect(res.statusCode).toBe(200);
+    const { system, user } = sentOf();
+    const data = JSON.parse(user);
+    expect(data.available.platforms[0].accounts).toEqual([
+      { ref: "account_1", displayName: "IG" }, { ref: "account_2", displayName: "IG Two" }, { ref: "account_3", displayName: "Shared" }, { ref: "account_4", displayName: "shared " },
+    ]);
+    expect(data.currentSettings.accountsByPlatform).toEqual({ instagram: ["account_1"] });
+    expect(data.conversation.at(-1).content).toBe("Akun IG dan IG Two sudah dipilih.");
+    expect(user).not.toMatch(/"a[1-4]"|\ba[1-4]\b/);
+    expect(system).toContain("Never write an account id or an account ref there");
+    expect(system).toContain("list their display names");
+    // the reply that names an id or a ref is stored and returned with the account's name
+    const said = res.json().plan.messages.at(-1).content;
+    expect(said).toBe("Saya pakai IG Two (IG Two) untuk Reels.");
+    expect(pending(id).messages.at(-1).content).toBe(said);
+    expect(pending(id).draftSettings.accountsByPlatform).toEqual({ instagram: ["a1"] }); // the real ids stay in storage
+  });
+
+  it("maps the model's refs, ids and unique names back to real ids, once each, and never guesses an ambiguous name", async () => {
+    several();
+    const id = await newPlan();
+    queue(JSON.stringify({ reply: "ok", settings: { platforms: ["instagram"], accountsByPlatform: { instagram: ["account_2", "a1", " ig two ", "Shared", "unknown", "account_1"] } } }));
+    const res = await call("POST", `/plans/${id}/chat`, { message: "pakai akun IG" });
+    expect(res.json().plan.draftSettings.accountsByPlatform).toEqual({ instagram: ["a2", "a1"] });
+    expect(pending(id).draftSettings.accountsByPlatform).toEqual({ instagram: ["a2", "a1"] });
+  });
+
+  it("keeps several accounts of one platform apart when they are named by ref", async () => {
+    several();
+    const id = await newPlan();
+    queue(JSON.stringify({ reply: "ok", settings: { platforms: ["instagram"], accountsByPlatform: { instagram: ["account_3", "account_4"] } } }));
+    expect((await call("POST", `/plans/${id}/chat`, { message: "x" })).json().plan.draftSettings.accountsByPlatform).toEqual({ instagram: ["a3", "a4"] });
+  });
+
+  it("sends the items prompt slots with no account ids and no order index, and still stores the real ids", async () => {
+    const id = await activePlan();
+    const { user } = sentOf();
+    const slots = JSON.parse(user).slots;
+    expect(slots).toHaveLength(13);
+    expect(Object.keys(slots[0]).sort()).toEqual(["plannedDate", "platform", "slot"]);
+    expect(user).not.toMatch(/accountIds|orderIndex|"a1"/);
+    expect(itemsOf(id).every((i) => i.accountIds[0] === "a1")).toBe(true);
+  });
+
+  it("sends the revision prompt items with no account ids, cleans the summary everywhere, and keeps the real ids in the proposal", async () => {
+    const id = await activePlan();
+    const [a] = itemsOf(id);
+    fetchMock.mockClear();
+    queue(JSON.stringify({ summary: `Ditambah untuk a1${"\\"}ndan account_9`, additions: [{ plannedDate: "2027-02-01", platform: "instagram", category: "Case Study", title: "New", format: "single", keyMessage: "k" }], updates: [{ itemId: a.id, changes: { title: "AI title" } }] }));
+    const res = await call("POST", `/plans/${id}/revisions`, { instruction: "tambah" });
+    expect(res.statusCode).toBe(200);
+    const { user } = sentOf();
+    expect(JSON.parse(user).items[0]).not.toHaveProperty("accountIds");
+    expect(user).not.toMatch(/accountIds|"a1"/);
+    expect(res.json().plan.messages.at(-1).content).toBe("Ditambah untuk IG\ndan account_9"); // only a known ref or id is rewritten; a line break is a real one
+    expect(h.db.revisions[0].summary).toBe("Ditambah untuk IG\ndan account_9");
+    expect(h.db.revisions[0].proposal.additions[0].accountIds).toEqual(["a1"]);
+    expect(res.json().revision.summary.additions[0].accountIds).toEqual(["a1"]);
+  });
+
+  it("shows an old stored message by account name when the plan is read, and leaves the stored rows alone", async () => {
+    const id = await newPlan();
+    h.otherAccounts = [{ id: "a10", platform: "instagram", displayName: "Ten" }]; // a workspace account that is not eligible now
+    const stored = [
+      { id: "m1", role: "assistant", content: "Akun a1, a10, a1x dan a100 dipakai; account_1 juga.", createdAt: "2026-12-01T00:00:00.000Z" },
+      { id: "m2", role: "user", content: "pakai a1", createdAt: "2026-12-01T00:00:01.000Z" },
+    ];
+    pending(id).messages = structuredClone(stored);
+    const read = (await call("GET", `/plans/${id}`)).json().plan.messages;
+    expect(read.map((m: { content: string }) => m.content)).toEqual(["Akun IG, Ten, a1x dan a100 dipakai; account_1 juga.", "pakai a1"]);
+    expect(pending(id).messages).toEqual(stored);
+    // every route that describes the plan goes through the same read
+    const after = (await call("PATCH", `/plans/${id}/settings`, { postsPerWeek: 2 })).json().plan.messages;
+    expect(after[0].content).toBe("Akun IG, Ten, a1x dan a100 dipakai; account_1 juga.");
   });
 });

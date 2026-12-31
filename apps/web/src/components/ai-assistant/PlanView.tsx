@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
-  accountNames, createDrafts, FORMAT_LABEL, formatPlanDate, groupByMonth, LIFECYCLE_LABEL, lifecycleCounts, planQuarterErrorMessage, platformLabel,
+  accountNames, createDrafts, DRAFT_BATCH_SIZE, FORMAT_LABEL, formatPlanDate, groupByMonth, LIFECYCLE_LABEL, lifecycleCounts, planQuarterErrorMessage, platformLabel,
   quarterText, type DraftCreationResult, type Lifecycle, type PlanContext, type PlanDetail, type PlanItem,
 } from "@/lib/planQuarter";
 import { ItemSheet } from "./ItemSheet";
@@ -52,14 +52,20 @@ export function PlanView({ plan, context, canManage, onPlan }: Props) {
   async function run(ids: string[]) {
     setBusy(true);
     setError(null);
+    // The server takes at most DRAFT_BATCH_SIZE items a call: a bigger selection goes one chunk after another, each chunk's plan shown as it lands
+    const all: DraftCreationResult[] = [];
     try {
-      const res = await createDrafts(plan.id, ids);
-      onPlan(res.plan);
-      setResults(res.results);
-      // What became a draft leaves the selection; what failed stays ticked for a retry
-      const done = new Set(res.results.filter((r) => r.status !== "failed").map((r) => r.itemId));
-      setSelected((cur) => new Set([...cur].filter((id) => !done.has(id))));
+      for (let i = 0; i < ids.length; i += DRAFT_BATCH_SIZE) {
+        const res = await createDrafts(plan.id, ids.slice(i, i + DRAFT_BATCH_SIZE));
+        onPlan(res.plan);
+        all.push(...res.results);
+        setResults([...all]);
+        // What became a draft leaves the selection; what failed stays ticked for a retry
+        const done = new Set(res.results.filter((r) => r.status !== "failed").map((r) => r.itemId));
+        setSelected((cur) => new Set([...cur].filter((id) => !done.has(id))));
+      }
     } catch (e) {
+      // A failed chunk stops the run: the chunks after it were never sent and stay ticked
       setError(planQuarterErrorMessage(e, "Couldn't create the drafts. Try again."));
     } finally {
       setBusy(false);

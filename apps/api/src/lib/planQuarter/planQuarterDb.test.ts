@@ -100,7 +100,11 @@ function stubAi(override?: (kind: "chat" | "items" | "revision" | "copy", user: 
       if (kind === "items") {
         return JSON.stringify({ items: data.slots.map((s: { slot: number }) => ({ slot: s.slot, category: "Product Features", title: `Item ${s.slot + 1}`, format: "single", keyMessage: `Message ${s.slot + 1}`, suggestedTemplateId: null })) });
       }
-      if (kind === "copy") return JSON.stringify({ caption: `Caption for ${data.post.title}`, cta: "Learn more", hashtags: ["lilt"] });
+      if (kind === "copy") {
+        // Copywriting per Slide fits the post's format: 1 slide for a single, 3 for a carousel
+        const slides = Array.from({ length: data.post.format === "carousel" ? 3 : 1 }, (_, n) => ({ headline: `H${n + 1}`, body: `B${n + 1}`, description: `D${n + 1}` }));
+        return JSON.stringify({ caption: `Caption for ${data.post.title}`, cta: "Learn more", hashtags: ["lilt"], copywriting: { version: 1, slides } });
+      }
       throw new Error(`unexpected AI step ${kind}`);
     },
   };
@@ -526,7 +530,7 @@ describe.skipIf(!URL)("Plan the Quarter on PostgreSQL", () => {
     const job = await db.postJob.findUniqueOrThrow({ where: { id: row.draftPostJobId! }, include: { targets: true } });
     expect(job).toMatchObject({ status: "draft", scheduledFor: null, workspaceId: WS1, userId: U.mkt });
     expect(job.targets.map((t) => t.accountId)).toEqual([A1]);
-    expect(JSON.parse(job.content)).toMatchObject({ title: "Race single draft", pillar: "Promotional", category: "Product Features", format: "single", text: expect.stringContaining("Caption for Race single draft") });
+    expect(JSON.parse(job.content)).toMatchObject({ title: "Race single draft", pillar: "Promotional", category: "Product Features", format: "single", text: expect.stringContaining("Caption for Race single draft"), copywriting: { version: 1, slides: [{ headline: "H1", body: "B1", description: "D1" }] } });
     // asking again is answered, never a second draft
     const again = await createDrafts(draftEnv(ai), await plan(p.id), [items[0].id]);
     expect(again.results[0]).toMatchObject({ status: "already_created", draft: { id: job.id } });
@@ -550,6 +554,9 @@ describe.skipIf(!URL)("Plan the Quarter on PostgreSQL", () => {
     expect(retry.results.map((r) => r.status)).toEqual(["already_created", "draft_created", "already_created"]);
     expect(await Promise.all(["Batch A", "Batch B (fails once)", "Batch C"].map(jobsTitled))).toEqual([1, 1, 1]);
     expect((await itemRow(items[1].id))).toMatchObject({ lifecycleStatus: "draft_created", draftErrorCode: null });
+    // the retried draft carries its Basic Info and Copywriting per Slide like the first one
+    const retried = await db.postJob.findUniqueOrThrow({ where: { id: (await itemRow(items[1].id)).draftPostJobId! } });
+    expect(JSON.parse(retried.content)).toMatchObject({ title: "Batch B (fails once)", format: "single", copywriting: { version: 1, slides: [{ headline: "H1" }] } });
   }, 30_000);
 
   it("drafts: if the link to the item cannot be written, the post is rolled back with it (no orphan draft)", async () => {

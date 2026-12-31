@@ -3,13 +3,14 @@
 // format and every selected account's platform.
 import { z } from "zod";
 import { CATEGORIES } from "../contentTypes.js";
+import { postCopywritingSchema } from "../copywriting.js";
 import type { ContextTemplate } from "../planQuarter/core.js";
 
 export const ONE_POST_FORMATS = ["single", "carousel"] as const;
 export type OnePostFormat = (typeof ONE_POST_FORMATS)[number];
 
 /** The fields of a proposal a person may edit, and an AI revision must not overwrite by hand. */
-export const ONE_POST_FIELDS = ["title", "category", "format", "caption", "keyPoints", "photoSuggestions", "suggestedTemplateId"] as const;
+export const ONE_POST_FIELDS = ["title", "category", "format", "caption", "keyPoints", "photoSuggestions", "copywriting", "suggestedTemplateId"] as const;
 export type OnePostField = (typeof ONE_POST_FIELDS)[number];
 
 export const TITLE_MAX = 200;
@@ -29,6 +30,8 @@ export const onePostProposalInputSchema = z
     caption: z.string().trim().min(1).max(CAPTION_MAX),
     keyPoints: listOfText,
     photoSuggestions: listOfText,
+    // Valid shape only (empty fields are the person's to fill); the slide count for the format is fitted by the service.
+    copywriting: postCopywritingSchema,
     suggestedTemplateId: templateId.nullable().optional().default(null),
   });
 export type OnePostProposalInput = z.infer<typeof onePostProposalInputSchema>;
@@ -51,6 +54,7 @@ export const onePostDraftBodySchema = z.object({
   caption: z.string().trim().min(1).max(CAPTION_MAX),
   keyPoints: listOfText.default([]),
   photoSuggestions: listOfText.default([]),
+  copywriting: postCopywritingSchema,
   suggestedTemplateId: templateId.nullable().optional().default(null),
   accountIds: z.array(z.string().trim().min(1).max(ID_MAX)).min(1).max(50),
 });

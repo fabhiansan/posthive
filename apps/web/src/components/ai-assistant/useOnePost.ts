@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pillarFor, type Category } from "@/lib/contentTypes";
+import type { PostCopywriting } from "@/lib/copywriting";
 import {
   chooseTemplate, compatibleOnePostTemplates, createOnePostDraft, getOnePostContext, onePostDraftProblem, onePostErrorMessage, platformsForAccounts, proposalInputOf, sendOnePostChat,
   type OnePostAccount, type OnePostContext, type OnePostField, type OnePostFormat, type OnePostProposal,
@@ -14,7 +15,8 @@ export interface OnePostMessage {
   createdAt: string;
 }
 
-const GREETING_TEXT = "What would you like to post? Tell me the idea and anything I should keep in mind.";
+// Default chat replies are in Bahasa Indonesia, so the opening line is too; every label and button stays English.
+const GREETING_TEXT = "Apa yang ingin kamu posting? Ceritakan idenya dan hal apa pun yang perlu saya perhatikan.";
 const greeting = (): OnePostMessage => ({
   id: "hello",
   role: "assistant",
@@ -107,7 +109,7 @@ export function useOnePost() {
   );
 
   const editField = useCallback(
-    (field: OnePostField, value: string | string[] | OnePostFormat | null) => {
+    (field: OnePostField, value: string | string[] | OnePostFormat | PostCopywriting | null) => {
       if (!proposal || draft) return;
       setDraftError(null);
       setPreservedFields([]);
@@ -125,6 +127,9 @@ export function useOnePost() {
           break;
         case "photoSuggestions":
           base.photoSuggestions = value as string[];
+          break;
+        case "copywriting":
+          base.copywriting = value as PostCopywriting;
           break;
         case "category": {
           const category = value as Category;

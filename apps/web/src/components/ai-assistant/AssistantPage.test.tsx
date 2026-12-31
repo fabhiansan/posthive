@@ -28,7 +28,7 @@ const context = (patch: Partial<PlanContext> = {}): PlanContext => ({
     { id: "t1", name: "Blog Post", pillar: "Educational", category: "Blog Post", format: "single", platforms: ["linkedin"] },
     { id: "t2", name: "Story Cards", pillar: "Educational", category: "Blog Post", format: "carousel", platforms: ["linkedin"] },
   ],
-  suggestedDefaults: { quarter: "2027-Q1", platforms: [], accountsByPlatform: {}, postsPerWeek: null, frequencyScope: null, objective: null, brandContext: BRAND },
+  suggestedDefaults: { quarter: "2027-Q1", platforms: [], accountsByPlatform: {}, postsPerWeek: null, frequencyScope: null, objective: null, contentLanguage: "en", brandContext: BRAND },
   frequency: { min: 1, max: 7 },
   ...patch,
 });
@@ -41,7 +41,7 @@ const collecting = (patch: Partial<PlanDetail["draftSettings"]> = {}): PlanDetai
   status: "collecting",
   confirmedSettings: null,
   messages: [message("m1", "assistant", "Hi! Which quarter are we planning?")],
-  draftSettings: { quarter: "2027-Q1", platforms: ["linkedin"], accountsByPlatform: { linkedin: ["a1"] }, postsPerWeek: 2, frequencyScope: null, objective: null, brandContext: BRAND, suggestedFields: ["platforms", "postsPerWeek"], ...patch },
+  draftSettings: { quarter: "2027-Q1", platforms: ["linkedin"], accountsByPlatform: { linkedin: ["a1"] }, postsPerWeek: 2, frequencyScope: null, objective: null, contentLanguage: "en", brandContext: BRAND, suggestedFields: ["platforms", "postsPerWeek"], ...patch },
 });
 
 const item = (id: string, patch: Partial<PlanItem> = {}): PlanItem => ({
@@ -54,7 +54,7 @@ const active = (items: PlanItem[], patch: Partial<PlanDetail> = {}): PlanDetail 
   status: "active",
   quarter: "2027-Q1",
   period: { start: "2027-01-01", end: "2027-03-31" },
-  confirmedSettings: { quarter: "2027-Q1", periodStart: "2027-01-01", periodEnd: "2027-03-31", platforms: ["linkedin"], accountsByPlatform: { linkedin: ["a1", "a2"] }, postsPerWeek: 2, frequencyScope: "per_platform", objective: "Grow awareness", brandContext: BRAND },
+  confirmedSettings: { quarter: "2027-Q1", periodStart: "2027-01-01", periodEnd: "2027-03-31", platforms: ["linkedin"], accountsByPlatform: { linkedin: ["a1", "a2"] }, postsPerWeek: 2, frequencyScope: "per_platform", objective: "Grow awareness", contentLanguage: "en", brandContext: BRAND },
   distributionExplanation: "Posts are spread evenly across the quarter. Not based on Analytics.",
   items,
   ...patch,
@@ -268,7 +268,7 @@ describe("guided collection and confirmation", () => {
 
     await user.click(confirm);
     await waitFor(() => expect(api.last("POST /plans/p1/confirm")).toEqual({
-      settings: { quarter: "2027-Q1", platforms: ["linkedin"], accountsByPlatform: { linkedin: ["a1"] }, postsPerWeek: 2, frequencyScope: "per_platform", objective: "Grow", brandContext: BRAND },
+      settings: { quarter: "2027-Q1", platforms: ["linkedin"], accountsByPlatform: { linkedin: ["a1"] }, postsPerWeek: 2, frequencyScope: "per_platform", objective: "Grow", contentLanguage: "en", brandContext: BRAND },
     }));
     // no manual edit was forced: nothing was saved before the confirm
     expect(api.calls.some((c) => c.key === "PATCH /plans/p1/settings")).toBe(false);
@@ -276,6 +276,58 @@ describe("guided collection and confirmation", () => {
     expect(await screen.findByText("Choose at least one LinkedIn account.")).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "Plan settings confirmation" })).getAllByText("Suggested").length).toBeGreaterThanOrEqual(3);
     expect(screen.getByRole("heading", { name: "Confirm your plan settings" })).toBeTruthy();
+  });
+
+  it("Content language defaults to English, saves Bahasa Indonesia through PATCH, shows it on the card and confirms it; the labels stay English", async () => {
+    let plan = collecting({ frequencyScope: "per_platform", objective: "Grow", suggestedFields: [] });
+    const api = serve({
+      "GET /context": () => context(),
+      "GET /plans": () => listOf(plan),
+      "GET /plans/p1": () => ({ plan }),
+      "PATCH /plans/p1/settings": (b) => ({ plan: (plan = { ...plan, draftSettings: { ...plan.draftSettings, ...(b as object) } }) }),
+      "POST /plans/p1/confirm": () => ({ plan: active([item("i1")]) }),
+    });
+    const user = userEvent.setup();
+    render(<AssistantPage />);
+    await user.click(await screen.findByRole("button", { name: "Tell me basics" }));
+    const form = await screen.findByRole("form", { name: "Plan settings" });
+    const select = within(form).getByLabelText("Content language") as HTMLSelectElement;
+    expect(select.value).toBe("en");
+    expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([["en", "English"], ["id", "Bahasa Indonesia"]]);
+    // every other label is untouched: no auto-translation
+    for (const label of ["Planning quarter", "Primary objective", "Brand description"]) expect(within(form).getByLabelText(label)).toBeTruthy();
+    const card = screen.getByRole("region", { name: "Plan settings confirmation" });
+    expect(within(card).getByText("Content language")).toBeTruthy();
+    expect(within(card).getByText("English")).toBeTruthy();
+
+    await user.selectOptions(select, "id");
+    await waitFor(() => expect(api.last("PATCH /plans/p1/settings")).toEqual({ contentLanguage: "id" }));
+    await waitFor(() => expect((within(form).getByLabelText("Content language") as HTMLSelectElement).value).toBe("id"));
+    expect(within(card).getByText("Bahasa Indonesia")).toBeTruthy();
+
+    await user.click(within(card).getByRole("button", { name: "Confirm & Create Plan" }));
+    await waitFor(() => expect(api.last("POST /plans/p1/confirm")).toMatchObject({ settings: { contentLanguage: "id", quarter: "2027-Q1" } }));
+    expect(await screen.findByRole("table", { name: "Proposed plan items" })).toBeTruthy();
+  });
+
+  it("reads a plan with no stored Content language as English, and marks a suggested Bahasa Indonesia as Suggested", async () => {
+    const old = collecting({ suggestedFields: [] });
+    delete (old.draftSettings as { contentLanguage?: string }).contentLanguage;
+    serve({ "GET /context": () => context(), "GET /plans": () => listOf(old), "GET /plans/p1": () => ({ plan: old }) });
+    const user = userEvent.setup();
+    const first = render(<AssistantPage />);
+    await user.click(await screen.findByRole("button", { name: "Tell me basics" }));
+    expect((within(await screen.findByRole("form", { name: "Plan settings" })).getByLabelText("Content language") as HTMLSelectElement).value).toBe("en");
+    first.unmount();
+
+    const suggested = collecting({ contentLanguage: "id", suggestedFields: ["contentLanguage"] });
+    serve({ "GET /context": () => context(), "GET /plans": () => listOf(suggested), "GET /plans/p1": () => ({ plan: suggested }) });
+    render(<AssistantPage />);
+    await user.click(await screen.findByRole("button", { name: "Tell me basics" }));
+    const form = await screen.findByRole("form", { name: "Plan settings" });
+    expect((within(form).getByLabelText(/^Content language/) as HTMLSelectElement).value).toBe("id");
+    expect(within(form).getAllByText("Suggested")).toHaveLength(1);
+    expect(within(screen.getByRole("region", { name: "Plan settings confirmation" })).getByText("Bahasa Indonesia")).toBeTruthy();
   });
 
   it("a role the server turns away (designer) sees the safe message and nothing is created", async () => {
@@ -449,7 +501,11 @@ describe("generated items reach the screen and stay", () => {
     expect(screen.queryByRole("table", { name: "Proposed plan items" })).toBeNull();
   });
 
-  it("a failed generation shows the error and keeps Retry plan generation; a failed retry keeps it too, and a later one lists the items", async () => {
+  it.each([
+    ["AI_INVALID_RESPONSE", /incomplete or unusable plan answer/],
+    ["AI_RESPONSE_TRUNCATED", /answer was cut off because the plan was too long/],
+    ["PLAN_TOO_LARGE", /too many posts to generate at once/],
+  ])("a failed generation (%s) shows an actionable error and keeps Retry plan generation; a failed retry keeps it too, and a later one lists the items", async (code, message) => {
     let plan = collecting({ frequencyScope: "per_platform", objective: "Grow", suggestedFields: [] });
     const confirmed: PlanDetail = { ...plan, status: "confirmed", confirmedSettings: active([]).confirmedSettings };
     let tries = 0;
@@ -459,19 +515,20 @@ describe("generated items reach the screen and stay", () => {
       "GET /plans/p1": () => ({ plan }),
       "POST /plans/p1/confirm": () => {
         plan = confirmed;
-        return fail(502, { error: "bad", code: "AI_INVALID_RESPONSE" });
+        return fail(502, { error: "provider said sk-secret", code });
       },
-      "POST /plans/p1/generate": () => (tries++ === 0 ? fail(502, { error: "bad", code: "AI_INVALID_RESPONSE" }) : { plan: (plan = generated()) }),
+      "POST /plans/p1/generate": () => (tries++ === 0 ? fail(502, { error: "provider said sk-secret", code }) : { plan: (plan = generated()) }),
     });
     const user = userEvent.setup();
     render(<AssistantPage />);
     await user.click(await screen.findByRole("button", { name: "Confirm & Create Plan" }));
-    expect(await screen.findByText(/sent back something we couldn't use/)).toBeTruthy();
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.queryByText(/sk-secret/)).toBeNull();
     expect(screen.queryByRole("table", { name: "Proposed plan items" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Retry plan generation" }));
     await waitFor(() => expect(tries).toBe(1));
-    expect(await screen.findByText(/sent back something we couldn't use/)).toBeTruthy();
+    expect(await screen.findByText(message)).toBeTruthy();
     expect(screen.queryByRole("table", { name: "Proposed plan items" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Retry plan generation" }));
@@ -524,6 +581,68 @@ describe("create drafts", () => {
     expect((screen.getByRole("button", { name: "Create drafts (0)" }) as HTMLButtonElement).disabled).toBe(true);
     // a draft-created row cannot be ticked
     expect((within(screen.getByRole("table", { name: "Proposed plan items" })).getByRole("checkbox", { name: "Select Post i1" }) as HTMLInputElement).disabled).toBe(true);
+  });
+
+  describe("a selection above the server's 50-item limit", () => {
+    const many = (n: number) => Array.from({ length: n }, (_, k) => item(`i${String(k + 1).padStart(2, "0")}`));
+    const idsOf = (body: unknown) => (body as { itemIds: string[] }).itemIds;
+    const created = (id: string): DraftCreationResult => ({ itemId: id, status: "draft_created", draft: { id: `job-${id}`, editUrl: `/jobs/job-${id}/edit` } });
+    const openMany = async (items: PlanItem[], drafts: Handler) => {
+      const api = serve({ "GET /context": () => context(), "GET /plans": () => listOf(active(items)), "GET /plans/p1": () => ({ plan: active(items) }), "POST /plans/p1/drafts": drafts });
+      const user = userEvent.setup();
+      render(<AssistantPage />);
+      const table = await screen.findByRole("table", { name: "Proposed plan items" });
+      await user.click(within(table).getByRole("checkbox", { name: "Select all items" }));
+      return { api, user };
+    };
+
+    it("sends 60 items as sequential requests of at most 50, merges the results and keeps only the failed one ticked", async () => {
+      const items = many(60);
+      let inFlight = 0;
+      let overlap = false;
+      const { api, user } = await openMany(items, async (body: unknown) => {
+        // every handler runs to its end before the next call starts: a second call while one is open would show here
+        inFlight++;
+        overlap ||= inFlight > 1;
+        await Promise.resolve();
+        inFlight--;
+        const ids = idsOf(body);
+        return { plan: active(items), results: ids.map((id): DraftCreationResult => (id === "i03" ? { itemId: id, status: "failed", error: { code: "X", message: "Nope." } } : id === "i55" ? { itemId: id, status: "already_created", draft: { id: "j55", editUrl: "/jobs/j55/edit" } } : created(id))) };
+      });
+      await user.click(screen.getByRole("button", { name: "Create drafts (60)" }));
+      const results = await screen.findByRole("region", { name: "Draft creation results" });
+      await within(results).findByText("59 drafts created, 1 failed");
+
+      const posts = api.calls.filter((c) => c.key === "POST /plans/p1/drafts");
+      expect(posts.map((c) => idsOf(c.body).length)).toEqual([50, 10]);
+      expect(posts.flatMap((c) => idsOf(c.body))).toEqual(items.map((i) => i.id));
+      expect(overlap).toBe(false);
+      expect(within(results).getByText("Draft was already created")).toBeTruthy();
+      expect(within(results).getByText(/Nope\./)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Create drafts (1)" })).toBeTruthy();
+    });
+
+    it("stops at a failed chunk: the earlier chunk stays shown, the later items stay ticked and the error is a safe sentence", async () => {
+      const items = many(60);
+      let n = 0;
+      const { api } = await openMany(items, (body: unknown) =>
+        n++ === 0 ? { plan: active(items), results: idsOf(body).map(created) } : fail(502, { error: "provider said sk-secret", code: "AI_PROVIDER_UNAVAILABLE" }),
+      );
+      await userEvent.setup().click(screen.getByRole("button", { name: "Create drafts (60)" }));
+      expect(await screen.findByText(/isn't available right now/)).toBeTruthy();
+      expect(screen.queryByText(/sk-secret/)).toBeNull();
+      expect(api.calls.filter((c) => c.key === "POST /plans/p1/drafts")).toHaveLength(2);
+      expect(within(screen.getByRole("region", { name: "Draft creation results" })).getByText("50 drafts created, 0 failed")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Create drafts (10)" })).toBeTruthy();
+    });
+
+    it("keeps one request for exactly 50 items", async () => {
+      const items = many(50);
+      const { api, user } = await openMany(items, (body: unknown) => ({ plan: active(items), results: idsOf(body).map(created) }));
+      await user.click(screen.getByRole("button", { name: "Create drafts (50)" }));
+      await screen.findByText("50 drafts created, 0 failed");
+      expect(api.calls.filter((c) => c.key === "POST /plans/p1/drafts").map((c) => idsOf(c.body).length)).toEqual([50]);
+    });
   });
 
   it("a reload starts with nothing selected and no results", async () => {
@@ -784,7 +903,7 @@ describe("assistant modes", () => {
     await user.click(onePostMode);
     expect(planMode.getAttribute("aria-pressed")).toBe("false");
     expect(onePostMode.getAttribute("aria-pressed")).toBe("true");
-    expect(await screen.findByText(/What would you like to post/)).toBeTruthy();
+    expect(await screen.findByText(/Apa yang ingin kamu posting/)).toBeTruthy();
     expect(screen.getByText("One post from scratch", { selector: "p" })).toBeTruthy();
     expect(api.calls.some((c) => c.key === "GET /one-post/context")).toBe(true);
     expect(screen.queryByRole("heading", { name: "Plan the Quarter with AI" })).toBeNull();
@@ -798,6 +917,7 @@ describe("assistant modes", () => {
     const proposal = {
       title: "Port safety", pillar: "Educational", category: "Tips/How To", format: "single", caption: "Wear PPE.",
       keyPoints: [], photoSuggestions: [], suggestedTemplateId: null, suggestedTemplate: null,
+      copywriting: { version: 1, slides: [{ headline: "Safety first", body: "Wear PPE.", description: "Stay safe" }] },
     };
     const start = async (drafts: () => Promise<unknown>) => {
       serve({
@@ -881,7 +1001,7 @@ describe("assistant modes", () => {
     expect(screen.queryByText("Who is this for?")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "One post from scratch" }));
-    expect(await screen.findByText(/What would you like to post/)).toBeTruthy();
+    expect(await screen.findByText(/Apa yang ingin kamu posting/)).toBeTruthy();
     expect(screen.queryByText("Who is this for?")).toBeNull();
     expect(api.calls.filter((c) => c.key === "GET /one-post/context")).toHaveLength(2);
   });

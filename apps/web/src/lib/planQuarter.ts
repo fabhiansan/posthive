@@ -43,6 +43,15 @@ export interface ContextTemplate {
   previewUrl?: string | null;
 }
 
+/** The language the plan's content (titles, key messages, captions, Copywriting) is written in. The UI and its labels stay English. */
+export type ContentLanguage = "en" | "id";
+export const CONTENT_LANGUAGE_OPTIONS: { value: ContentLanguage; label: string }[] = [
+  { value: "en", label: "English" },
+  { value: "id", label: "Bahasa Indonesia" },
+];
+/** A stored plan from before this setting, or a mock without it, reads as English. */
+export const contentLanguageOf = (v: unknown): ContentLanguage => (v === "id" ? "id" : "en");
+
 export interface PlanSettings {
   quarter: string | null;
   platforms: string[];
@@ -50,6 +59,7 @@ export interface PlanSettings {
   postsPerWeek: number | null;
   frequencyScope: FrequencyScope | null;
   objective: string | null;
+  contentLanguage: ContentLanguage;
   brandContext: BrandContext;
 }
 
@@ -184,10 +194,16 @@ const BASE = "/plan-quarter";
 const json = (body: unknown) => JSON.stringify(body);
 
 /** A plan whose `items` is missing or not a list (an older server, a bad answer) reads as having no items, so no screen has to guard it. */
-export const planOf = (plan: PlanDetail): PlanDetail => (Array.isArray(plan?.items) ? plan : { ...plan, items: [] });
+export const planOf = (plan: PlanDetail): PlanDetail => ({
+  ...plan,
+  items: Array.isArray(plan?.items) ? plan.items : [],
+  ...(plan?.draftSettings ? { draftSettings: { ...plan.draftSettings, contentLanguage: contentLanguageOf(plan.draftSettings.contentLanguage) } } : {}),
+  ...(plan?.confirmedSettings ? { confirmedSettings: { ...plan.confirmedSettings, contentLanguage: contentLanguageOf(plan.confirmedSettings.contentLanguage) } } : {}),
+});
 const withPlan = <T extends { plan: PlanDetail }>(r: T): T => ({ ...r, plan: planOf(r.plan) });
 
-export const getContext = () => apiFetch<PlanContext>(`${BASE}/context`);
+export const getContext = () =>
+  apiFetch<PlanContext>(`${BASE}/context`).then((c) => (c?.suggestedDefaults ? { ...c, suggestedDefaults: { ...c.suggestedDefaults, contentLanguage: contentLanguageOf(c.suggestedDefaults.contentLanguage) } } : c));
 export const listPlans = () => apiFetch<{ plans: PlanSummary[] }>(`${BASE}/plans`).then((r) => r.plans);
 export const createPlan = () => apiFetch<{ plan: PlanDetail }>(`${BASE}/plans`, { method: "POST" }).then((r) => planOf(r.plan));
 export const getPlan = (id: string) => apiFetch<{ plan: PlanDetail }>(`${BASE}/plans/${id}`).then((r) => planOf(r.plan));
@@ -206,6 +222,8 @@ export const applyRevision = (id: string, revisionId: string, resolutions: Resol
   apiFetch<{ plan: PlanDetail; revision: RevisionView }>(`${BASE}/plans/${id}/revisions/${revisionId}/apply`, { method: "POST", body: json({ resolutions }) }).then(withPlan);
 export const rejectRevision = (id: string, revisionId: string) =>
   apiFetch<{ plan: PlanDetail; revision: RevisionView }>(`${BASE}/plans/${id}/revisions/${revisionId}/reject`, { method: "POST" }).then(withPlan);
+/** The most items one drafts call may carry (the server refuses more). */
+export const DRAFT_BATCH_SIZE = 50;
 export const createDrafts = (id: string, itemIds: string[]) =>
   apiFetch<{ plan: PlanDetail; results: DraftCreationResult[] }>(`${BASE}/plans/${id}/drafts`, { method: "POST", body: json({ itemIds }) }).then(withPlan);
 
@@ -217,7 +235,9 @@ const MESSAGES: Record<string, string> = {
   AI_TIMEOUT: "The AI service didn't respond in time. Try again in a moment.",
   AI_RATE_LIMITED: "You've sent a lot of requests. Wait a moment, then try again.",
   AI_PROVIDER_UNAVAILABLE: "The AI service isn't available right now. Try again in a few minutes.",
-  AI_INVALID_RESPONSE: "The AI service sent back something we couldn't use. Try again.",
+  AI_INVALID_RESPONSE: "The AI returned an incomplete or unusable plan answer. Try again, or lower posts per week or choose fewer platforms.",
+  AI_RESPONSE_TRUNCATED: "The AI's answer was cut off because the plan was too long. Lower posts per week or try fewer platforms, then try again.",
+  PLAN_TOO_LARGE: "This plan has too many posts to generate at once. Lower posts per week or choose fewer platforms, then try again.",
   AI_EMPTY_RESULT: "The AI service didn't return a usable answer. Try again or reword your request.",
   AI_GENERATION_FAILED: "Something went wrong while the AI was working. Try again.",
   ITEM_DRAFT_CREATED: "A draft was already created from this item, so its plan fields can no longer be edited.",
@@ -315,7 +335,13 @@ export function formatFieldValue(field: string, value: unknown, context: PlanCon
   if (field === "platform") return platformLabel(context, String(value));
   if (field === "format") return FORMAT_LABEL[String(value)] ?? String(value);
   if (field === "accountIds" && Array.isArray(value)) {
-    const names = platform ? accountNames(context, platform, value.map(String)) : value.map(String);
+    // Never a raw id: with no platform, look the id up across every platform's accounts.
+    const names = platform
+      ? accountNames(context, platform, value.map(String))
+      : value.map((id) => {
+          const all = context?.platforms.flatMap((p) => p.accounts) ?? [];
+          return all.find((a) => a.id === String(id))?.displayName?.trim() || "Unavailable account";
+        });
     return names.length ? names.join(", ") : "No accounts";
   }
   if (field === "suggestedTemplateId") return context?.templates.find((t) => t.id === value)?.name ?? "A template";
@@ -359,6 +385,6 @@ export function missingSettings(s: PlanSettings, frequency: { min: number; max: 
 
 /** What `/confirm` is sent: the values on the card, so what is confirmed is exactly what the person saw. */
 export function settingsOf(draft: PlanDetail["draftSettings"]): SettingsPatch {
-  const { quarter, platforms, accountsByPlatform, postsPerWeek, frequencyScope, objective, brandContext } = draft;
-  return { quarter: quarter ?? undefined, platforms, accountsByPlatform, postsPerWeek, frequencyScope, objective, brandContext };
+  const { quarter, platforms, accountsByPlatform, postsPerWeek, frequencyScope, objective, contentLanguage, brandContext } = draft;
+  return { quarter: quarter ?? undefined, platforms, accountsByPlatform, postsPerWeek, frequencyScope, objective, contentLanguage: contentLanguageOf(contentLanguage), brandContext };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { AI_PROTOCOLS, featureModelKey, getAiConfig, getDesignVisionConfig } from "./config.js";
 import { AiProviderError, chatCompletionsUrl, createAiProvider, createOpenAiCompatibleProvider } from "./provider.js";
-import { buildInstructions, generateSuggestions, parseSuggestions } from "./generateText.js";
+import { buildInstructions, generateSuggestions, mapAiError, parseSuggestions } from "./generateText.js";
 
 const READY = { AI_GENERATION_ENABLED: "true", AI_API_BASE_URL: "https://api.example.test/v1", AI_API_KEY: "sk-secret", AI_MODEL: "m-1" };
 const CFG = { protocol: "openai-compatible" as const, baseUrl: "https://api.example.test/v1", apiKey: "sk-secret", model: "m-1" };
@@ -189,6 +189,23 @@ describe("createOpenAiCompatibleProvider", () => {
   it("a per-call timeoutMs overrides the provider's, and still reports timeout with a live signal", async () => {
     const e = await kindOf(createOpenAiCompatibleProvider(CFG, { fetchImpl: hang(), timeoutMs: 5_000 }).complete({ system: "", user: "", timeoutMs: 10, signal: new AbortController().signal }));
     expect(e?.kind).toBe("timeout");
+  });
+  it("sends max_tokens only when asked, and the body without it stays exactly model + messages", async () => {
+    const plain = okFetch(completion("ok"));
+    await createOpenAiCompatibleProvider(CFG, { fetchImpl: plain }).complete({ system: "S", user: "U" });
+    expect(Object.keys(JSON.parse((plain as any).mock.calls[0][1].body))).toEqual(["model", "messages"]);
+    const capped = okFetch(completion("ok"));
+    await createOpenAiCompatibleProvider(CFG, { fetchImpl: capped }).complete({ system: "S", user: "U", maxTokens: 4096 });
+    expect(JSON.parse((capped as any).mock.calls[0][1].body)).toMatchObject({ model: "m-1", max_tokens: 4096 });
+  });
+  it.each(["length", "max_tokens"])("an answer the provider cut off (finish_reason %s) is truncated, never returned as partial text", async (finish_reason) => {
+    const f = okFetch({ choices: [{ finish_reason, message: { content: '{"items":[{"slot":0' } }] });
+    const e = await kindOf(createOpenAiCompatibleProvider(CFG, { fetchImpl: f }).complete({ system: "", user: "" }));
+    expect(e?.kind).toBe("truncated");
+    expect(e?.message).not.toContain("items");
+    expect(mapAiError(e)).toMatchObject({ status: 502, code: "AI_RESPONSE_TRUNCATED" });
+    const done = okFetch({ choices: [{ finish_reason: "stop", message: { content: "ok" } }] });
+    expect(await createOpenAiCompatibleProvider(CFG, { fetchImpl: done }).complete({ system: "", user: "" })).toBe("ok");
   });
   it("maps non-JSON, missing content and blank content", async () => {
     const bad = vi.fn(async () => new Response("<html>", { status: 200 })) as unknown as typeof fetch;

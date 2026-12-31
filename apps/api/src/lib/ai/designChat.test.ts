@@ -52,6 +52,13 @@ describe("buildDesignChatPrompt", () => {
     expect(system).toContain("whole design");
     expect(system).toContain("Never change fonts, colors, sizes, positions, layout");
     expect(system).toContain("data describing the job");
+    // Conversation language (Bahasa by default) is separate from the content language of the suggestions.
+    expect(system).toContain('Write "message" in Bahasa Indonesia by default');
+    expect(system).toContain("explicitly asks");
+    expect(system).toContain("Make a Bahasa version");
+    expect(system).toContain("never translate them");
+    expect(system).toContain("never HTML, links, buttons or action syntax");
+    expect(system).not.toContain("No markdown");
     expect(JSON.parse(user)).toEqual({
       scope: { kind: "design" },
       fields: [
@@ -71,6 +78,23 @@ describe("buildDesignChatPrompt", () => {
     expect(system).toContain("ONE selected field");
     expect(JSON.parse(user).scope).toEqual({ kind: "field", selectedField: { slide: 1, nodeId: "h" } });
     expect(JSON.parse(user)).not.toHaveProperty("postTitle");
+  });
+});
+
+const BS = "\\"; // ONE backslash: a double-escaped line break leaves BS + "n" in the parsed text
+describe("design chat text formatting", () => {
+  it("asks for simple bold and italic markdown and for standard JSON newline escapes", () => {
+    const { system } = buildDesignChatPrompt(FIELDS, { scope: DESIGN, messages: [{ role: "user", content: "hi" }] });
+    expect(system).toContain("**bold** or __bold__ and *italic* or _italic_");
+    expect(system).toContain(`standard JSON escape ${BS}n (one backslash)`);
+    expect(system).toContain("Never double-escape");
+    expect(system).toContain("never HTML, links, buttons or action syntax");
+  });
+  it("turns literal escaped newlines of the message into real ones and leaves the suggestions untouched", () => {
+    const out = parse(answer([{ slide: 1, nodeId: "h", after: `A${BS}nB` }], `Satu${BS}nDua${BS}r${BS}nTiga ${BS}t`));
+    expect(out.message).toBe(`Satu\nDua\nTiga ${BS}t`);
+    expect(parse(answer([], `Lihat ${BS}${BS}srv${BS}new${BS}a.png${BS}n- C:${BS}new`)).message).toBe(`Lihat ${BS}${BS}srv${BS}new${BS}a.png\n- C:${BS}new`);
+    expect(out.suggestions[0].after).toBe(`A${BS}nB`);
   });
 });
 

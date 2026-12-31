@@ -20,9 +20,12 @@ const accounts = [
   { id: "a3", platform: "linkedin", displayName: "LI 2" },
 ];
 
+const slide = (n: number) => ({ headline: `H${n}`, body: `B${n}`, description: `D${n}` });
+const copy = (count: number) => ({ version: 1 as const, slides: Array.from({ length: count }, (_, i) => slide(i + 1)) });
+
 const proposal = (patch: Partial<OnePostProposal> = {}): OnePostProposal => ({
   title: " Port safety ", pillar: "Educational", category: "Tips/How To", format: "single",
-  caption: " Wear PPE. ", keyPoints: [" PPE ", ""], photoSuggestions: [" Dock "], suggestedTemplateId: "t1", suggestedTemplate: null, ...patch,
+  caption: " Wear PPE. ", keyPoints: [" PPE ", ""], photoSuggestions: [" Dock "], copywriting: copy(1), suggestedTemplateId: "t1", suggestedTemplate: null, ...patch,
 });
 
 const fail = (status: number, data?: Record<string, unknown>) => Object.assign(new Error("x"), { status, data });
@@ -84,8 +87,24 @@ describe("template and account rules", () => {
   it("sends trimmed proposal fields without derived/display fields", () => {
     expect(proposalInputOf(proposal())).toEqual({
       title: "Port safety", category: "Tips/How To", format: "single", caption: "Wear PPE.",
-      keyPoints: ["PPE"], photoSuggestions: ["Dock"], suggestedTemplateId: "t1",
+      keyPoints: ["PPE"], photoSuggestions: ["Dock"], copywriting: copy(1), suggestedTemplateId: "t1",
     });
+  });
+
+  it("sends a single post's first slide only and a carousel every slide", () => {
+    expect(proposalInputOf(proposal({ format: "single", copywriting: copy(3) })).copywriting).toEqual(copy(1));
+    expect(proposalInputOf(proposal({ format: "carousel", copywriting: copy(3) })).copywriting).toEqual(copy(3));
+  });
+
+  it("reads a chat proposal's Copywriting strictly: missing or damaged is one empty slide, a valid one is kept", async () => {
+    const empty = { version: 1, slides: [{ headline: "", body: "", description: "" }] };
+    const chat = { messages: [], proposal: null, manualFields: [], accountIds: [] };
+    h.apiFetch.mockResolvedValueOnce({ status: "proposed", reply: "ok", proposal: proposal({ copywriting: undefined as never }) });
+    expect((await sendOnePostChat(chat)).proposal?.copywriting).toEqual(empty);
+    h.apiFetch.mockResolvedValueOnce({ status: "proposed", reply: "ok", proposal: proposal({ copywriting: { version: 2, slides: [] } as never }) });
+    expect((await sendOnePostChat(chat)).proposal?.copywriting).toEqual(empty);
+    h.apiFetch.mockResolvedValueOnce({ status: "proposed", reply: "ok", proposal: proposal({ format: "carousel", copywriting: copy(3) }) });
+    expect((await sendOnePostChat(chat)).proposal?.copywriting).toEqual(copy(3));
   });
 });
 
@@ -100,6 +119,17 @@ describe("onePostDraftProblem", () => {
     expect(onePostDraftProblem(proposal({ caption: "" }), ids)).toMatch(/Add a caption/);
     expect(onePostDraftProblem(proposal({ category: "Nope" as never }), ids)).toMatch(/category/);
     expect(onePostDraftProblem(proposal({ format: "reel" as never }), ids)).toMatch(/format/);
+  });
+
+  it("needs valid Copywriting: a single post any valid value, a carousel 2 to 20 slides", () => {
+    expect(onePostDraftProblem(proposal({ format: "single", copywriting: copy(3) }), ids)).toBeNull();
+    expect(onePostDraftProblem(proposal({ copywriting: undefined as never }), ids)).toMatch(/Copywriting/);
+    expect(onePostDraftProblem(proposal({ copywriting: { version: 1, slides: [] } }), ids)).toMatch(/Copywriting/);
+    expect(onePostDraftProblem(proposal({ copywriting: { version: 1, slides: [{ headline: "x".repeat(5001), body: "", description: "" }] } }), ids)).toMatch(/Copywriting/);
+    expect(onePostDraftProblem(proposal({ format: "carousel", copywriting: copy(1) }), ids)).toMatch(/2 to 20 slides.*now 1/);
+    expect(onePostDraftProblem(proposal({ format: "carousel", copywriting: copy(2) }), ids)).toBeNull();
+    expect(onePostDraftProblem(proposal({ format: "carousel", copywriting: copy(20) }), ids)).toBeNull();
+    expect(onePostDraftProblem(proposal({ format: "carousel", copywriting: copy(21) }), ids)).toMatch(/Copywriting/);
   });
 
   it("mirrors the server bounds on the trimmed values", () => {

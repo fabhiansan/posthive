@@ -3,18 +3,21 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type QuarterPlan, type QuarterPlanItem } from "@prisma/client";
 import { prisma } from "../prisma.js";
-import type { AiTextProvider } from "../ai/provider.js";
-import { buildChatPrompt, buildItemsPrompt, buildRevisionPrompt, parseChatReply, parseItems, parseRevision, runStep } from "../ai/planQuarter.js";
+import { AiProviderError, type AiTextProvider } from "../ai/provider.js";
+import {
+  accountRedactor, buildChatPrompt, buildItemsPrompt, buildRevisionPrompt, parseChatReply, parseItemsBatch, parseRevision, promptAccounts, resolveAccountChoices, runStep, settingsForPrompt,
+  type GeneratedItem, type ItemsInput,
+} from "../ai/planQuarter.js";
 import { wibKey } from "../dashboardData.js";
 import { platformName } from "../publishError.js";
 import { quarterLabel } from "../quarter.js";
 import {
-  FREQUENCY, emptyDraftSettings, itemPatchSchema, mergeSettings, pillarOfCategory, quarterOptions, quarterPeriod, refusal, sameValue, templateFits,
+  DEFAULT_CONTENT_LANGUAGE, FREQUENCY, emptyDraftSettings, itemPatchSchema, mergeSettings, pillarOfCategory, quarterOptions, quarterPeriod, refusal, sameValue, templateFits,
   sanitizeSuggestion, validateConfirmable, valuesOf, type ContextTemplate, type ItemPatch, type Refusal, type SettingsPatch, type StoredDraftSettings,
 } from "./core.js";
-import { loadEligible, loadOccupancy, loadTemplates } from "./data.js";
+import { loadAccountLabels, loadEligible, loadOccupancy, loadTemplates } from "./data.js";
 import { buildProposal, planMutations, type Conflict, type Resolution, type RevisionItem } from "./revision.js";
-import { computeSlots, explainDistribution } from "./schedule.js";
+import { computeSlots, explainDistribution, type Slot } from "./schedule.js";
 import { confirmedSettingsOf, draftSettingsOf, messagesOf, proposalOf, toPlanDetail, toPlanSummary, toRevisionView, type PlanMessage } from "./view.js";
 
 export class PlanError extends Error {
@@ -54,12 +57,17 @@ export async function findPlan(workspaceId: string, planId: string): Promise<Qua
 }
 
 export async function detail(plan: QuarterPlan) {
-  const [items, revisions] = await Promise.all([
+  const [items, revisions, labels] = await Promise.all([
     prisma.quarterPlanItem.findMany({ where: { planId: plan.id }, orderBy: [{ plannedDate: "asc" }, { orderIndex: "asc" }] }),
     prisma.quarterPlanRevision.findMany({ where: { planId: plan.id }, orderBy: { createdAt: "desc" }, take: REVISIONS_SHOWN }),
+    loadAccountLabels(plan.workspaceId),
   ]);
   // the plan row may have moved on since it was read: the caller passes the row it wants described
-  return toPlanDetail(plan, items, revisions);
+  const view = toPlanDetail(plan, items, revisions);
+  // a message stored before replies were cleaned may still name an account by id: shown by name, the stored row is not changed.
+  // shortcut: the id of an account that was removed has no name to show and stays as stored.
+  const redact = accountRedactor(labels);
+  return { ...view, messages: view.messages.map((m) => (m.role === "assistant" ? { ...m, content: redact(m.content) } : m)) };
 }
 
 /** Re-reads the plan and describes it. */
@@ -105,7 +113,7 @@ export async function createPlan(env: Env) {
       workspaceId: env.workspaceId,
       createdById: env.userId,
       draftSettings: emptyDraftSettings() as unknown as Prisma.InputJsonValue,
-      messages: [message("assistant", "Tell me about the quarter you want to plan: the period, your main objective and your brand. I'll ask for anything I still need.", "greeting")] as unknown as Prisma.InputJsonValue,
+      messages: [message("assistant", "Ceritakan kuartal yang ingin Anda rencanakan: periodenya, tujuan utama, dan brand Anda. Saya akan menanyakan hal lain yang masih saya butuhkan.", "greeting")] as unknown as Prisma.InputJsonValue,
     },
   });
   return detail(plan);
@@ -133,6 +141,9 @@ function suggestionOnly(current: StoredDraftSettings, patch: SettingsPatch): Set
   for (const key of ["quarter", "platforms", "accountsByPlatform", "postsPerWeek", "frequencyScope", "objective"] as const) {
     if (key in out && !isEmptyValue(current[key]) && !current.suggestedFields.includes(key)) delete out[key];
   }
+  // The default English is not "set by the person": the AI may move it to Indonesian when asked in the chat. A value the person chose stays.
+  if (current.contentLanguage !== DEFAULT_CONTENT_LANGUAGE && !current.suggestedFields.includes("contentLanguage")) delete out.contentLanguage;
+  if (out.contentLanguage === current.contentLanguage) delete out.contentLanguage; // nothing to suggest
   if (patch.brandContext) {
     const mine = current.suggestedFields.includes("brandContext") ? {} : current.brandContext;
     const fill = Object.fromEntries(Object.entries(patch.brandContext).filter(([k]) => isEmptyValue((mine as Record<string, unknown>)[k])));
@@ -143,29 +154,32 @@ function suggestionOnly(current: StoredDraftSettings, patch: SettingsPatch): Set
 
 export async function chat(env: AiEnv, plan: QuarterPlan, userText: string) {
   assertStatus(plan, "collecting", "This plan is already confirmed.");
-  const { platforms } = await loadEligible(env.workspaceId, env.userId, env.now);
+  const [{ platforms }, labels] = await Promise.all([loadEligible(env.workspaceId, env.userId, env.now), loadAccountLabels(env.workspaceId)]);
   const current = draftSettingsOf(plan);
+  // the model sees refs and names, never an account id; ids in older messages are shown to it by name too
+  const accounts = promptAccounts(platforms);
+  const redact = accountRedactor([...labels, ...accounts], accounts);
   const reply = await runStep(
     env.ai,
     buildChatPrompt({
-      history: messagesOf(plan).slice(-HISTORY_SENT).map((m) => ({ role: m.role, content: m.content })),
+      history: messagesOf(plan).slice(-HISTORY_SENT).map((m) => ({ role: m.role, content: m.role === "assistant" ? redact(m.content) : m.content })),
       message: userText,
       available: {
         quarters: quarterOptions(env.now).options,
-        platforms: platforms.map((p) => ({ platform: p.platform, accounts: p.accounts.map((a) => ({ id: a.id, displayName: a.displayName })) })),
+        platforms: platforms.map((p) => ({ platform: p.platform, accounts: accounts.filter((a) => a.platform === p.platform).map((a) => ({ ref: a.ref, displayName: a.displayName })) })),
         postsPerWeek: { ...FREQUENCY },
       },
-      current,
+      current: settingsForPrompt(current, accounts),
     }),
     parseChatReply,
   );
-  const suggestion = reply.settings ? suggestionOnly(current, sanitizeSuggestion(reply.settings, platforms, env.now)) : {};
+  const suggestion = reply.settings ? suggestionOnly(current, sanitizeSuggestion(resolveAccountChoices(reply.settings, accounts), platforms, env.now)) : {};
   const next = mergeSettings(current, suggestion, "ai");
   const done = await prisma.quarterPlan.updateMany({
     where: { id: plan.id, status: "collecting", version: plan.version },
     data: {
       draftSettings: next as unknown as Prisma.InputJsonValue,
-      messages: appended(plan, message("user", userText), message("assistant", reply.reply)) as unknown as Prisma.InputJsonValue,
+      messages: appended(plan, message("user", userText), message("assistant", redact(reply.reply))) as unknown as Prisma.InputJsonValue,
       version: { increment: 1 },
     },
   });
@@ -192,13 +206,51 @@ export async function confirm(env: AiEnv, plan: QuarterPlan, patch?: SettingsPat
       confirmedSettings: confirmed as unknown as Prisma.InputJsonValue,
       brandContext: checked.settings.brandContext as unknown as Prisma.InputJsonValue,
       status: "confirmed",
-      messages: appended(plan, message("assistant", "Settings confirmed. I'm drafting your plan now.")) as unknown as Prisma.InputJsonValue,
+      messages: appended(plan, message("assistant", "Pengaturan dikonfirmasi. Saya sedang menyusun rencana Anda.")) as unknown as Prisma.InputJsonValue,
       version: { increment: 1 },
     },
   });
   if (done.count === 0) stateError(STATE_CHANGED);
   // a failure from here leaves the plan confirmed with no items: the person retries through /generate
   return generate(env, await findPlan(env.workspaceId, plan.id));
+}
+
+/** A plan with more items than this is refused before any AI call. */
+export const PLAN_ITEMS_MAX = 300;
+/** Slots per AI call: a whole quarter in one answer is too long to come back complete. */
+export const PLAN_BATCH_MAX = 15;
+const BATCH_PARALLEL = 3;
+const BATCH_MAX_TOKENS = 4096;
+
+type ItemsBase = Omit<ItemsInput, "slots" | "templates">;
+
+/** One batch: its slots are numbered 0..k-1 for the model; the items missing from a readable answer are asked once more, then it fails. */
+async function generateBatch(ai: AiTextProvider, base: ItemsBase, slots: Slot[], templates: ContextTemplate[]): Promise<GeneratedItem[]> {
+  const platforms = new Set(slots.map((s) => s.platform));
+  const fitting = templates.filter((t) => t.platforms.some((p) => platforms.has(p)));
+  const ask = (asked: Slot[]) => ai.complete({ ...buildItemsPrompt({ ...base, slots: asked, templates: fitting }), maxTokens: BATCH_MAX_TOKENS });
+  const first = parseItemsBatch(await ask(slots), slots, fitting);
+  const items = first.items;
+  if (first.missing.length > 0) {
+    const asked = first.missing.map((at) => slots[at]);
+    const raw = await ask(asked);
+    // an empty repair is the same as a repair that did not fill the holes
+    const again = (() => { try { return parseItemsBatch(raw, asked, fitting); } catch { throw new AiProviderError("invalid_response"); } })();
+    first.missing.forEach((at, i) => { items[at] = again.items[i]; });
+  }
+  if (items.some((it) => !it)) throw new AiProviderError("invalid_response");
+  return items as GeneratedItem[];
+}
+
+/** The items of every slot, in slot order. Nothing is returned (so nothing is written) unless every batch is complete. */
+async function generateItems(ai: AiTextProvider, base: ItemsBase, slots: Slot[], templates: ContextTemplate[]): Promise<GeneratedItem[]> {
+  const batches: Slot[][] = [];
+  for (let i = 0; i < slots.length; i += PLAN_BATCH_MAX) batches.push(slots.slice(i, i + PLAN_BATCH_MAX));
+  const out: GeneratedItem[] = [];
+  for (let i = 0; i < batches.length; i += BATCH_PARALLEL) {
+    for (const items of await Promise.all(batches.slice(i, i + BATCH_PARALLEL).map((b) => generateBatch(ai, base, b, templates)))) out.push(...items);
+  }
+  return out;
 }
 
 export async function generate(env: AiEnv, plan: QuarterPlan) {
@@ -226,10 +278,14 @@ export async function generate(env: AiEnv, plan: QuarterPlan) {
   });
   if (result.slots.length === 0) fail(400, "INVALID_REQUEST", "There are no days left in this quarter to plan.");
 
-  const generated = await runStep(
+  // before any AI call: a plan this big cannot be written reliably, and the plan stays confirmed
+  if (result.slots.length > PLAN_ITEMS_MAX) fail(400, "PLAN_TOO_LARGE", `This plan would create ${result.slots.length} items. Lower posts per week or choose fewer platforms.`);
+
+  const generated = await generateItems(
     env.ai,
-    buildItemsPrompt({ quarter: confirmed.quarter, objective: confirmed.objective ?? "", brand: confirmed.brandContext, slots: result.slots, templates }),
-    (raw) => parseItems(raw, result.slots, templates),
+    { quarter: confirmed.quarter, objective: confirmed.objective ?? "", contentLanguage: confirmed.contentLanguage, brand: confirmed.brandContext },
+    result.slots,
+    templates,
   );
   const explanation = explainDistribution({
     quarterLabel: quarterLabel(confirmed.quarter as never), from, to: confirmed.periodEnd, postsPerWeek: confirmed.postsPerWeek, scope: confirmed.frequencyScope,
@@ -261,7 +317,7 @@ export async function generate(env: AiEnv, plan: QuarterPlan) {
       data: {
         status: "active",
         distributionExplanation: explanation,
-        messages: appended(plan, message("assistant", `Your plan is ready: ${result.slots.length} items. ${explanation}`, "plan_ready")) as unknown as Prisma.InputJsonValue,
+        messages: appended(plan, message("assistant", `Rencana Anda sudah siap: ${result.slots.length} item. ${explanation}`, "plan_ready")) as unknown as Prisma.InputJsonValue,
         version: { increment: 1 },
       },
     });
@@ -338,21 +394,27 @@ export async function requestRevision(env: AiEnv, plan: QuarterPlan, instruction
   if (!confirmed) return stateError("The plan is not confirmed.");
   const open = await prisma.quarterPlanRevision.findFirst({ where: { planId: plan.id, status: "proposed" }, select: { id: true } });
   if (open) fail(409, "REVISION_PENDING", "A proposed change is still waiting. Apply or discard it first.");
-  const [items, templates] = await Promise.all([prisma.quarterPlanItem.findMany({ where: { planId: plan.id }, orderBy: [{ plannedDate: "asc" }, { orderIndex: "asc" }] }), loadTemplates(env.workspaceId)]);
+  const [items, templates, labels] = await Promise.all([
+    prisma.quarterPlanItem.findMany({ where: { planId: plan.id }, orderBy: [{ plannedDate: "asc" }, { orderIndex: "asc" }] }),
+    loadTemplates(env.workspaceId),
+    loadAccountLabels(env.workspaceId),
+  ]);
   const period = { start: confirmed.periodStart, end: confirmed.periodEnd };
 
   const raw = await runStep(
     env.ai,
     buildRevisionPrompt({
-      instruction, quarter: confirmed.quarter ?? "", period, objective: confirmed.objective ?? "", brand: confirmed.brandContext,
+      instruction, quarter: confirmed.quarter ?? "", period, objective: confirmed.objective ?? "", contentLanguage: confirmed.contentLanguage, brand: confirmed.brandContext,
       platforms: confirmed.platforms.map((platform) => ({ platform })),
-      items: items.map((i) => ({ id: i.id, ...valuesOf(i), lifecycleStatus: i.lifecycleStatus })),
+      // the model may not change accounts (AI_FIELDS), so their ids are not sent
+      items: items.map((i) => { const { accountIds: _accounts, ...values } = valuesOf(i); return { id: i.id, ...values, lifecycleStatus: i.lifecycleStatus }; }),
       templates,
     }),
     parseRevision,
   );
   const proposal = buildProposal(raw, { items: itemsOf(items), templates, accountsByPlatform: confirmed.accountsByPlatform, period });
-  const reply = raw.summary || (proposal ? "Here are the changes I propose." : "I found nothing to change for that request.");
+  const summary = accountRedactor(labels)(raw.summary);
+  const reply = summary || (proposal ? "Berikut perubahan yang saya usulkan." : "Tidak ada yang perlu diubah untuk permintaan itu.");
 
   const revision = await prisma.$transaction(async (tx) => {
     await lockPlan(tx, plan.id);
@@ -361,7 +423,7 @@ export async function requestRevision(env: AiEnv, plan: QuarterPlan, instruction
     await tx.quarterPlan.update({ where: { id: plan.id }, data: { messages: appended(plan, message("user", instruction), message("assistant", reply, "revision")) as unknown as Prisma.InputJsonValue } });
     if (!proposal) return null;
     return tx.quarterPlanRevision.create({
-      data: { planId: plan.id, instruction, basePlanVersion: plan.version, proposal: proposal as unknown as Prisma.InputJsonValue, summary: raw.summary, createdById: env.userId },
+      data: { planId: plan.id, instruction, basePlanVersion: plan.version, proposal: proposal as unknown as Prisma.InputJsonValue, summary, createdById: env.userId },
     });
   }, { timeout: 30_000 });
   const after = await fresh(plan.workspaceId, plan.id);

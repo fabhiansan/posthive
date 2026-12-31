@@ -41,7 +41,26 @@ describe("schemas and snapshot", () => {
   const proposal = {
     title: "Port safety", category: "Case Study", format: "single", caption: "Wear PPE.",
     keyPoints: ["PPE"], photoSuggestions: ["Dock at dawn"], suggestedTemplateId: null,
+    copywriting: { version: 1, slides: [{ headline: "H", body: "B", description: "D" }] },
   };
+
+  it("requires a valid copywriting shape (empty fields allowed for manual editing) and never trusts extra keys", () => {
+    const empty = { version: 1, slides: [{ headline: "", body: "", description: "" }] };
+    expect(onePostDraftBodySchema.safeParse({ ...proposal, accountIds: ["a1"], copywriting: empty }).success).toBe(true);
+    const { copywriting: _omit, ...without } = proposal;
+    expect(onePostDraftBodySchema.safeParse({ ...without, accountIds: ["a1"] }).success).toBe(false);
+    for (const bad of [
+      { version: 2, slides: empty.slides },
+      { version: 1, slides: [] },
+      { version: 1, slides: Array(21).fill(empty.slides[0]) },
+      { version: 1, slides: [{ headline: "x".repeat(5001), body: "", description: "" }] },
+      { version: 1, slides: [{ headline: "", body: "", description: "", extra: "x" }] },
+    ]) {
+      expect(onePostDraftBodySchema.safeParse({ ...proposal, accountIds: ["a1"], copywriting: bad }).success).toBe(false);
+      expect(onePostChatSchema.safeParse({ messages: [{ role: "user", content: "x" }], proposal: { ...proposal, copywriting: bad } }).success).toBe(false);
+    }
+    expect(onePostChatSchema.safeParse({ messages: [{ role: "user", content: "x" }], proposal, manualFields: ["copywriting"] }).success).toBe(true);
+  });
 
   it("accepts a proposal and gives defaults for omitted optional fields", () => {
     expect(onePostDraftBodySchema.parse({ ...proposal, accountIds: ["a1"] })).toMatchObject({ suggestedTemplateId: null, keyPoints: ["PPE"] });

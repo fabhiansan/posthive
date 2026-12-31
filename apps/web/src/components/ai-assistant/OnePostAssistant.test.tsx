@@ -27,6 +27,8 @@ const ctx = (patch: Partial<OnePostContext> = {}): OnePostContext => ({
   ...patch,
 });
 
+const copy = (count: number) => ({ version: 1 as const, slides: Array.from({ length: count }, (_, i) => ({ headline: `Headline ${i + 1}`, body: `Body ${i + 1}`, description: `Description ${i + 1}` })) });
+
 const proposal = (patch: Partial<OnePostProposal> = {}): OnePostProposal => ({
   title: "Port safety",
   pillar: "Educational",
@@ -35,6 +37,7 @@ const proposal = (patch: Partial<OnePostProposal> = {}): OnePostProposal => ({
   caption: "Wear PPE on the dock.",
   keyPoints: ["PPE first", "Check weather"],
   photoSuggestions: ["Dock at dawn"],
+  copywriting: copy(1),
   suggestedTemplateId: null,
   suggestedTemplate: null,
   ...patch,
@@ -95,7 +98,7 @@ describe("chat-first workflow", () => {
     });
     const user = userEvent.setup();
     render(<OnePostAssistant />);
-    expect(await screen.findByText(/What would you like to post/)).toBeTruthy();
+    expect(await screen.findByText(/Apa yang ingin kamu posting/)).toBeTruthy();
     expect(screen.getByText("No draft yet")).toBeTruthy();
     expect(screen.queryByLabelText("Caption draft")).toBeNull();
 
@@ -134,7 +137,7 @@ describe("chat-first workflow", () => {
     expect(await screen.findByText(/AI service isn't available/)).toBeTruthy();
     expect(screen.queryByText(/provider raw secret/)).toBeNull();
     expect(box.value).toBe("Hello there");
-    expect(screen.getByText(/What would you like to post/)).toBeTruthy();
+    expect(screen.getByText(/Apa yang ingin kamu posting/)).toBeTruthy();
   });
 });
 
@@ -156,7 +159,7 @@ describe("proposed draft panel", () => {
     const form = screen.getByRole("form", { name: "Proposed draft" });
     expect(within(form).getByRole("heading", { name: "Draft post" })).toBeTruthy();
     expect(within(form).getByText("From this chat")).toBeTruthy();
-    const order = ["Draft post", "Title", "Pillar · format", "Channels", "Suggested template", "Caption draft", "Key Points", "Photos to add", "Create draft"];
+    const order = ["Draft post", "Title", "Pillar · format", "Channels", "Suggested template", "Caption draft", "Key Points", "Photos to add", "Copywriting per slide", "Create draft"];
     const text = form.textContent ?? "";
     const indexes = order.map((label) => text.indexOf(label));
     expect(indexes.every((i) => i >= 0)).toBe(true);
@@ -214,6 +217,7 @@ describe("proposed draft panel", () => {
       caption: "Wear PPE on the dock.",
       keyPoints: ["PPE first", "Check weather"],
       photoSuggestions: ["Dock at dawn"],
+      copywriting: copy(1),
       suggestedTemplateId: "t1",
       accountIds: ["a1", "a2"],
     }]);
@@ -405,6 +409,144 @@ describe("proposed draft panel", () => {
   });
 });
 
+describe("Copywriting per slide", () => {
+  const pickFirstAccount = (panel: HTMLElement, user: ReturnType<typeof userEvent.setup>) =>
+    user.click(within(within(panel).getByRole("group", { name: "Channels" })).getByRole("button", { name: /Bhumi Warih/ }));
+  const copyRegion = (panel: HTMLElement) => within(panel).getByRole("region", { name: "Copywriting per slide" });
+  const field = (panel: HTMLElement, label: string) => within(copyRegion(panel)).getByLabelText(label) as HTMLInputElement | HTMLTextAreaElement;
+
+  it("shows one slide for a single post and every slide of a carousel, each editable", async () => {
+    const single = await openProposal();
+    expect(within(copyRegion(single.panel)).getByText("One slide")).toBeTruthy();
+    expect(within(copyRegion(single.panel)).getAllByRole("button", { name: /^Slide \d+$/ })).toHaveLength(1);
+    expect(field(single.panel, "Headline").value).toBe("Headline 1");
+    expect(field(single.panel, "Body").value).toBe("Body 1");
+    expect(field(single.panel, "Description").value).toBe("Description 1");
+    expect((within(copyRegion(single.panel)).getByRole("button", { name: "Add Slide" }) as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+
+    const carousel = await openProposal({}, proposed({ format: "carousel", copywriting: copy(3) }));
+    expect(within(copyRegion(carousel.panel)).getByText("3 slides")).toBeTruthy();
+    expect(within(copyRegion(carousel.panel)).getAllByRole("button", { name: /^Slide \d+$/ })).toHaveLength(3);
+    await carousel.user.click(within(copyRegion(carousel.panel)).getByRole("button", { name: "Slide 3" }));
+    expect(field(carousel.panel, "Headline").value).toBe("Headline 3");
+    expect(field(carousel.panel, "Body").value).toBe("Body 3");
+    expect((within(copyRegion(carousel.panel)).getByRole("button", { name: "Add Slide" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("marks a Copywriting edit as manual, keeps it through a chat revision and creates the draft with it and the Basic Information", async () => {
+    let revision: Record<string, any> | null = null;
+    let n = 0;
+    const { api, user, panel } = await openProposal({
+      "POST /one-post/chat": (body) => {
+        if (n++ === 0) return proposed();
+        revision = body as Record<string, any>;
+        return { ...proposed({ caption: "A shorter caption.", copywriting: revision.proposal.copywriting }, ["copywriting"]), reply: "Siap, sudah diperbarui." };
+      },
+      "POST /one-post/drafts": () => ({ draft: { id: "job30", editUrl: "/jobs/job30/edit" } }),
+    });
+    await pickFirstAccount(panel, user);
+    const headline = field(panel, "Headline");
+    await user.clear(headline);
+    await user.type(headline, "My headline");
+
+    await user.type(screen.getByLabelText("Message to the AI Assistant"), "Persingkat");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Siap, sudah diperbarui.")).toBeTruthy();
+    await waitFor(() => expect(revision).not.toBeNull());
+    expect(revision!.manualFields).toEqual(["copywriting"]);
+    expect(revision!.proposal.copywriting).toEqual({ version: 1, slides: [{ headline: "My headline", body: "Body 1", description: "Description 1" }] });
+    await waitFor(() => expect((within(panel).getByLabelText("Caption draft") as HTMLTextAreaElement).value).toBe("A shorter caption."));
+    expect(field(panel, "Headline").value).toBe("My headline");
+    expect(within(panel).getByText(/Your manual edits were kept: Copywriting per slide/)).toBeTruthy();
+
+    await user.click(within(panel).getByRole("button", { name: "Create draft" }));
+    expect(await screen.findByText(/Draft created/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open draft" }).getAttribute("href")).toBe("/jobs/job30/edit");
+    expect(api.bodies("POST /one-post/drafts")).toEqual([{
+      title: "Port safety", category: "Tips/How To", format: "single", caption: "A shorter caption.",
+      keyPoints: ["PPE first", "Check weather"], photoSuggestions: ["Dock at dawn"],
+      copywriting: { version: 1, slides: [{ headline: "My headline", body: "Body 1", description: "Description 1" }] },
+      suggestedTemplateId: null, accountIds: ["a1"],
+    }]);
+    // locked once created
+    expect(field(panel, "Headline").matches(":disabled")).toBe(true);
+  });
+
+  it("sends only the first slide of a single post and all slides of a carousel", async () => {
+    const single = await openProposal({ "POST /one-post/drafts": () => ({ draft: { id: "job31", editUrl: "/jobs/job31/edit" } }) }, proposed({ copywriting: copy(3) }));
+    await pickFirstAccount(single.panel, single.user);
+    await single.user.click(within(single.panel).getByRole("button", { name: "Create draft" }));
+    expect(await screen.findByText(/Draft created/)).toBeTruthy();
+    expect((single.api.bodies("POST /one-post/drafts")[0] as Record<string, any>).copywriting).toEqual(copy(1));
+    cleanup();
+
+    const carousel = await openProposal({ "POST /one-post/drafts": () => ({ draft: { id: "job32", editUrl: "/jobs/job32/edit" } }) }, proposed({ format: "carousel", copywriting: copy(3) }));
+    await pickFirstAccount(carousel.panel, carousel.user);
+    await carousel.user.click(within(carousel.panel).getByRole("button", { name: "Create draft" }));
+    expect(await screen.findByText(/Draft created/)).toBeTruthy();
+    expect((carousel.api.bodies("POST /one-post/drafts")[0] as Record<string, any>).copywriting).toEqual(copy(3));
+  });
+
+  it("blocks Create draft for a carousel with fewer than 2 slides until a slide is added", async () => {
+    const { api, user, panel } = await openProposal(
+      { "POST /one-post/drafts": () => ({ draft: { id: "job33", editUrl: "/jobs/job33/edit" } }) },
+      proposed({ format: "carousel", copywriting: copy(1) }),
+    );
+    await pickFirstAccount(panel, user);
+    const create = within(panel).getByRole("button", { name: "Create draft" }) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    expect(document.getElementById(create.getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/2 to 20 slides.*now 1/);
+    fireEvent.submit(create.closest("form")!);
+    expect(api.bodies("POST /one-post/drafts")).toHaveLength(0);
+
+    await user.click(within(copyRegion(panel)).getByRole("button", { name: "Add Slide" }));
+    expect(within(copyRegion(panel)).getByText("2 slides")).toBeTruthy();
+    expect(create.disabled).toBe(false);
+  });
+});
+
+describe("chat language and actions", () => {
+  it("greets in Bahasa Indonesia while every label and placeholder stays English", async () => {
+    serve({ "GET /one-post/context": () => ctx() });
+    render(<OnePostAssistant />);
+    expect(await screen.findByText(/Apa yang ingin kamu posting/)).toBeTruthy();
+    expect(screen.queryByText(/What would you like to post/)).toBeNull();
+    expect((screen.getByLabelText("Message to the AI Assistant") as HTMLTextAreaElement).placeholder).toBe("Ask the assistant");
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+  });
+
+  it("never turns words in a reply into an action button", async () => {
+    serve({
+      "GET /one-post/context": () => ctx(),
+      "POST /one-post/chat": () => ({ status: "need_more_info", reply: "Setelah siap, tekan Create draft atau Buat draft ya." }),
+    });
+    const user = userEvent.setup();
+    render(<OnePostAssistant />);
+    await user.type(await screen.findByLabelText("Message to the AI Assistant"), "Ide");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/tekan Create draft/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /create draft|buat draft/i })).toBeNull();
+    expect(screen.queryByRole("form", { name: "Proposed draft" })).toBeNull();
+  });
+
+  it("renders a reply with literal backslash-n and bold as blocks and emphasis, with no text-made buttons", async () => {
+    serve({
+      "GET /one-post/context": () => ctx(),
+      "POST /one-post/chat": () => ({ status: "need_more_info", reply: String.raw`**Pick one**\n\n- Option A\n- Option B\n\n[Create draft](javascript:alert(1))` }),
+    });
+    const user = userEvent.setup();
+    render(<OnePostAssistant />);
+    await user.type(await screen.findByLabelText("Message to the AI Assistant"), "Ide");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect((await screen.findByText("Pick one")).tagName).toBe("STRONG");
+    expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Option A", "Option B"]);
+    expect(document.body.textContent).not.toContain("\\n");
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.queryByRole("button", { name: /create draft/i })).toBeNull();
+  });
+});
+
 describe("Create draft: reason, Enter and errors", () => {
   const created = { "POST /one-post/drafts": () => ({ draft: { id: "job20", editUrl: "/jobs/job20/edit" } }) };
   const pickFirstAccount = (panel: HTMLElement, user: ReturnType<typeof userEvent.setup>) =>
@@ -471,7 +613,7 @@ describe("Create draft: reason, Enter and errors", () => {
     expect(screen.getByRole("link", { name: "Open draft" }).getAttribute("href")).toBe("/jobs/job20/edit");
     expect(api.bodies("POST /one-post/drafts")).toEqual([{
       title: "Port safety", category: "Tips/How To", format: "single", caption: "Wear PPE on the dock.",
-      keyPoints: ["PPE first", "Check weather"], photoSuggestions: ["Dock at dawn"], suggestedTemplateId: "t1", accountIds: ["a1"],
+      keyPoints: ["PPE first", "Check weather"], photoSuggestions: ["Dock at dawn"], copywriting: copy(1), suggestedTemplateId: "t1", accountIds: ["a1"],
     }]);
   });
 

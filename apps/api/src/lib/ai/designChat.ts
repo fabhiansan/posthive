@@ -7,6 +7,7 @@ import { canvasDocument, manifestSchema } from "../canvas.js";
 import type { CopyPage } from "../canvasCopywriting.js";
 import { BINDING_LABELS, isStorableText } from "../copywriting.js";
 import { effectiveMax } from "./designField.js";
+import { ASSISTANT_FORMAT_RULE, normalizeAssistantNewlines } from "./assistantText.js";
 import { AiProviderError, type AiTextProvider } from "./provider.js";
 
 export const CHAT_MESSAGES_MAX = 12;
@@ -126,8 +127,11 @@ export function resolveChatScope(pages: readonly CopyPage[], fields: readonly Ch
 export function buildDesignChatPrompt(fields: readonly ChatField[], opts: { scope: ChatScope; messages: DesignChatRequest["messages"]; context?: ChatContext }): { system: string; user: string } {
   const system = [
     "You are the assistant of ONE social media design. You discuss this design and propose new wording for its text fields.",
-    'Reply with JSON only, exactly in this shape: {"message":"...","suggestions":[{"slide":1,"nodeId":"...","after":"..."}]}. No markdown, no extra keys.',
-    '"message" is your helpful reply to the latest user message: plain text, not empty, at most 2000 characters.',
+    'Reply with JSON only, exactly in this shape: {"message":"...","suggestions":[{"slide":1,"nodeId":"...","after":"..."}]}. No extra keys.',
+    '"message" is your helpful reply to the latest user message: not empty, at most 2000 characters. ' + ASSISTANT_FORMAT_RULE,
+    'Write "message" in Bahasa Indonesia by default. Use another conversation language only when the person explicitly asks for it in the chat.',
+    "Keep each suggestion \"after\" in the language of the field's current text and the post content. Switch or translate the content language only when the person explicitly asks (for example \"Make a Bahasa version\"). The conversation language and the content language are independent.",
+    'Keep JSON keys, nodeIds, field and binding labels, error codes and UI labels exactly as supplied (English); never translate them.',
     '"suggestions" lists the text fields you propose to change, each with the slide, the nodeId (copied exactly from the fields list) and the full new text in "after". Use an empty list when nothing should change, and at most one suggestion per field.',
     "Only propose changes to the text of the fields listed with kind text. Never change fonts, colors, sizes, positions, layout or any field that is not listed. Photos can be discussed but not suggested.",
     "Every \"after\" must be at most the field's limit in characters (5000 when its limit is null), must not be empty and must differ from the field's current text.",
@@ -195,7 +199,7 @@ export function parseDesignChatResult(raw: string, fields: readonly ChatField[],
     seen.add(key);
     suggestions.push({ id: `s-${randomUUID()}`, slide: field.slide, nodeId: field.nodeId, field: field.label, before: field.text, after: text, limit: field.limit });
   }
-  return { message: reply, suggestions };
+  return { message: normalizeAssistantNewlines(reply), suggestions };
 }
 
 export async function runDesignChat(

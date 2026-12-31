@@ -4,6 +4,7 @@
 // for each. Receiving an answer changes nothing; every change goes through `state.apply` (one Undo step, all or none).
 import { useEffect, useRef, useState } from "react";
 import { SparklesIcon } from "lucide-react";
+import { AssistantMessageText } from "@/components/assistant/AssistantMessageText";
 import { InlineAlert } from "@/components/InlineAlert";
 import { Spinner } from "@/components/Spinner";
 import { Button } from "@/components/ui/button";
@@ -65,7 +66,7 @@ function Message({ entry, state, multiSlide }: { entry: ChatEntry; state: Design
   const error = state.applyErrors[entry.id];
   return (
     <div className="mr-4 flex flex-col gap-2 self-start rounded-2xl rounded-bl-sm border border-border px-3 py-2" data-testid="chat-answer">
-      {entry.content !== "" && <p className="break-words whitespace-pre-wrap type-body-r-s text-fg">{entry.content}</p>}
+      {entry.content !== "" && <div className="type-body-r-s text-fg"><AssistantMessageText text={entry.content} /></div>}
       {entry.suggestions.length > 0 && (
         <ul className="flex flex-col gap-2">
           {entry.suggestions.map((s) => (

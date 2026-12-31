@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { SendIcon } from "lucide-react";
+import { AssistantMessageText } from "@/components/assistant/AssistantMessageText";
 import { InlineAlert } from "@/components/InlineAlert";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -57,11 +58,11 @@ export function OnePostChat({ messages, proposalExists, disabled, sending, onSen
             <div
               data-role={m.role}
               className={cn(
-                "max-w-[90%] rounded-2xl px-3.5 py-2.5 type-body-r-s whitespace-pre-wrap",
-                m.role === "user" ? "bg-accent text-accent-fg" : "border border-border bg-bg text-fg",
+                "max-w-[90%] rounded-2xl px-3.5 py-2.5 type-body-r-s",
+                m.role === "user" ? "bg-accent text-accent-fg whitespace-pre-wrap" : "border border-border bg-bg text-fg",
               )}
             >
-              {m.content}
+              {m.role === "user" ? m.content : <AssistantMessageText text={m.content} />}
             </div>
             <span className="type-body-r-xs text-muted">{m.role === "user" ? "You" : "AI Assistant"} · {formatTime(new Date(m.createdAt))} WIB</span>
           </div>

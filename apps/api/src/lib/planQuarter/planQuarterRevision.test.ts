@@ -1,7 +1,7 @@
 // Plan the Quarter: AI proposals, the conflicts they cause against the CURRENT plan, and what applying writes.
 import { describe, expect, it } from "vitest";
 import { AiProviderError } from "../ai/provider.js";
-import { parseCopy, parseItems, parseRevision } from "../ai/planQuarter.js";
+import { parseCopy, parseItems, parseItemsBatch, parseRevision } from "../ai/planQuarter.js";
 import { buildProposal, conflictsOf, planMutations, type Proposal, type RevisionItem } from "./revision.js";
 import type { ContextTemplate } from "./core.js";
 import { toItemView } from "./view.js";
@@ -148,12 +148,40 @@ describe("the AI's answers are parsed strictly", () => {
     const out = parseItems(JSON.stringify({ items: [row({ format: "carousel", suggestedTemplateId: "t1" }), row()] }), slots, templates);
     expect(out[0].suggestedTemplateId).toBe("t1");
   });
+  describe("a batch of a big plan is read one item at a time", () => {
+    const three = [{ platform: "instagram" }, { platform: "instagram" }, { platform: "instagram" }];
+    it("keeps the valid items and lists the slots that are malformed, out of range, repeated or absent", () => {
+      const raw = JSON.stringify({ items: [row({ slot: 0 }), row({ slot: 1, category: "Nope" }), row({ slot: 9 }), row({ slot: 2, title: " " })] });
+      const out = parseItemsBatch(raw, three, templates);
+      expect(out.missing).toEqual([1, 2]);
+      expect(out.items[0]).toMatchObject({ category: "Tips/How To", suggestedTemplateId: null });
+      const dup = parseItemsBatch(JSON.stringify({ items: [row({ slot: 0 }), row({ slot: 0 }), row({ slot: 1 }), row({ slot: 2 })] }), three, templates);
+      expect(dup.missing).toEqual([0]); // a slot named twice is ambiguous
+    });
+    it("normalizes like the strict parser and returns no missing slot for a full answer", () => {
+      const out = parseItemsBatch(JSON.stringify({ items: [row({ category: " tips/how to ", format: "Carousel", suggestedTemplateId: "t1" }), row(), row()] }), three, templates);
+      expect(out.missing).toEqual([]);
+      expect(out.items[0]).toMatchObject({ category: "Tips/How To", format: "carousel", suggestedTemplateId: "t1" });
+    });
+    it.each([["not JSON", "hello"], ["a wrong root", "[]"], ["no items list", "{}"], ["an empty list", '{"items":[]}'], ["a truncated answer", '{"items":[{"slot":0,"cat']])("throws for %s, so nothing is repaired", (_n, body) => {
+      expect(() => parseItemsBatch(body, three, templates)).toThrow(AiProviderError);
+    });
+  });
   it("reads a stored item with NULL array columns as empty lists instead of crashing the plan", () => {
     const stored = { ...item(), accountIds: null, manualFields: null, suggestedTemplateSnapshot: null, draftPostJobId: null, draftErrorCode: null, createdAt: new Date(0), updatedAt: new Date(0), orderIndex: 0 };
     expect(toItemView(stored as never)).toMatchObject({ accountIds: [], manualFields: [], suggestedTemplate: null });
   });
   it("cleans the hashtags of a draft's copy", () => {
-    expect(parseCopy('{"caption":" Hi ","cta":"","hashtags":["#One","two words"]}')).toEqual({ caption: "Hi", cta: null, hashtags: ["One", "twowords"] });
-    expect(() => parseCopy('{"caption":""}')).toThrow(AiProviderError);
+    const cw = { version: 1, slides: [{ headline: "H", body: "B", description: "D" }] };
+    const raw = (o: object) => JSON.stringify({ caption: " Hi ", cta: "", hashtags: ["#One", "two words"], ...o });
+    expect(parseCopy(raw({ copywriting: cw }), "single")).toEqual({ caption: "Hi", cta: null, hashtags: ["One", "twowords"], copywriting: cw });
+    expect(() => parseCopy('{"caption":""}', "single")).toThrow(AiProviderError);
+    // Copywriting is required and must fit the format
+    expect(() => parseCopy(raw({}), "single")).toThrow(AiProviderError);
+    expect(() => parseCopy(raw({ copywriting: cw }), "carousel")).toThrow(AiProviderError);
+    expect(() => parseCopy(raw({ copywriting: cw }), "reel")).toThrow(AiProviderError);
+    const two = { version: 1, slides: [cw.slides[0], cw.slides[0]] };
+    expect(parseCopy(raw({ copywriting: two }), "carousel").copywriting.slides).toHaveLength(2);
+    expect(parseCopy(raw({ copywriting: two }), "single").copywriting.slides).toHaveLength(1);
   });
 });

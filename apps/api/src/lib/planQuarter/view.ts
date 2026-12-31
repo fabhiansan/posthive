@@ -1,7 +1,7 @@
 // Plan the Quarter: a stored plan as the web reads it (the contract in apps/web/src/lib/planQuarter.ts). Rows hold facts; the
 // conflicts of a proposal are decided here on every read from the CURRENT items, never stored.
 import type { QuarterPlan, QuarterPlanItem, QuarterPlanRevision } from "@prisma/client";
-import { emptyDraftSettings, quarterPeriod, type Settings, type StoredDraftSettings } from "./core.js";
+import { contentLanguageOf, emptyDraftSettings, quarterPeriod, type Settings, type StoredDraftSettings } from "./core.js";
 import { conflictsOf, type Proposal, type RevisionItem } from "./revision.js";
 import { isQuarterKey } from "../quarter.js";
 
@@ -9,9 +9,15 @@ export interface PlanMessage { id: string; role: "assistant" | "user"; content: 
 
 const asObject = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 export const messagesOf = (plan: Pick<QuarterPlan, "messages">): PlanMessage[] => (Array.isArray(plan.messages) ? (plan.messages as unknown as PlanMessage[]) : []);
-export const draftSettingsOf = (plan: Pick<QuarterPlan, "draftSettings">): StoredDraftSettings => ({ ...emptyDraftSettings(), ...asObject(plan.draftSettings) }) as StoredDraftSettings;
+export const draftSettingsOf = (plan: Pick<QuarterPlan, "draftSettings">): StoredDraftSettings => {
+  const stored = asObject(plan.draftSettings);
+  return { ...emptyDraftSettings(), ...stored, contentLanguage: contentLanguageOf(stored.contentLanguage) } as StoredDraftSettings;
+};
+// A plan saved before the content language existed has none stored: it reads as the default (English), so no migration.
 export const confirmedSettingsOf = (plan: Pick<QuarterPlan, "confirmedSettings">): (Settings & { periodStart: string; periodEnd: string }) | null =>
-  plan.confirmedSettings ? (plan.confirmedSettings as unknown as Settings & { periodStart: string; periodEnd: string }) : null;
+  plan.confirmedSettings
+    ? { ...(plan.confirmedSettings as unknown as Settings & { periodStart: string; periodEnd: string }), contentLanguage: contentLanguageOf(asObject(plan.confirmedSettings).contentLanguage) }
+    : null;
 
 export const quarterOfPlan = (plan: Pick<QuarterPlan, "draftSettings" | "confirmedSettings">): string | null =>
   confirmedSettingsOf(plan)?.quarter ?? draftSettingsOf(plan).quarter ?? null;

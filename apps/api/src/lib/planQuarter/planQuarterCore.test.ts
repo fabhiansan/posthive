@@ -65,6 +65,13 @@ describe("AI suggestions and the person's answers", () => {
     expect(person.suggestedFields).toEqual(["brandContext"]);
     expect(person.brandContext.tone).toBe("warm");
   });
+  it("defaults the content language to English, and keeps a chosen one through confirmation", () => {
+    expect(emptyDraftSettings().contentLanguage).toBe("en");
+    const id = mergeSettings(emptyDraftSettings(), { contentLanguage: "id" }, "ai");
+    expect(id).toMatchObject({ contentLanguage: "id", suggestedFields: ["contentLanguage"] });
+    const out = validateConfirmable({ ...ready(), contentLanguage: "id" } as never, platforms, NOW);
+    expect(out.ok && out.settings.contentLanguage).toBe("id");
+  });
   it("drops what is not eligible from a suggestion", () => {
     const out = sanitizeSuggestion({ quarter: "2020-Q1", platforms: ["instagram", "tiktok"], accountsByPlatform: { instagram: ["a1", "nope"], tiktok: ["x"] } }, platforms, NOW);
     expect(out.quarter).toBeUndefined();

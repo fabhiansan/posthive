@@ -4,7 +4,7 @@ import { useState } from "react";
 import { LoaderCircleIcon } from "lucide-react";
 import { InlineAlert } from "@/components/InlineAlert";
 import { Button } from "@/components/ui/button";
-import { missingSettings, planQuarterErrorMessage, platformLabel, accountNames, quarterText, type PlanContext, type PlanDetail } from "@/lib/planQuarter";
+import { CONTENT_LANGUAGE_OPTIONS, contentLanguageOf, missingSettings, planQuarterErrorMessage, platformLabel, accountNames, quarterText, type PlanContext, type PlanDetail } from "@/lib/planQuarter";
 import { isSuggested, SuggestedBadge } from "./SetupControls";
 
 const SCOPE_TEXT = { all_platforms: "across all selected platforms", per_platform: "per platform" } as const;
@@ -78,6 +78,7 @@ export function ConfirmCard({ plan, context, canManage, onConfirm, onRetry }: Pr
           {plan.period && <span className="block type-body-r-xs text-muted">{plan.period.start} to {plan.period.end} (WIB)</span>}
         </Row>
         <Row label="Objective" suggested={mark("objective")}>{s.objective?.trim() || <span className="text-muted">Not set yet</span>}</Row>
+        <Row label="Content language" suggested={mark("contentLanguage")}>{CONTENT_LANGUAGE_OPTIONS.find((o) => o.value === contentLanguageOf(s.contentLanguage))?.label}</Row>
         <Row label="Brand context" suggested={mark("brandContext")}>
           <ul className="flex flex-col gap-1">
             {BRAND_LABELS.map(([key, label]) => (

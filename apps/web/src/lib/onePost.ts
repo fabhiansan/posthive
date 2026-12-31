@@ -2,11 +2,12 @@
 // uncreated proposal live in the page session; the server owns every rule and persists a draft only when Create draft is clicked.
 import { apiFetch, errorText } from "@/lib/api";
 import { CATEGORIES, type Category } from "@/lib/contentTypes";
+import { activeCopySlides, COPYWRITING_MAX_SLIDES, readCopywriting, type PostCopywriting } from "@/lib/copywriting";
 import { errorCode, type ContextTemplate } from "@/lib/planQuarter";
 
 export type OnePostFormat = "single" | "carousel";
-export type OnePostField = "title" | "category" | "format" | "caption" | "keyPoints" | "photoSuggestions" | "suggestedTemplateId";
-export const ONE_POST_FIELDS: readonly OnePostField[] = ["title", "category", "format", "caption", "keyPoints", "photoSuggestions", "suggestedTemplateId"];
+export type OnePostField = "title" | "category" | "format" | "caption" | "keyPoints" | "photoSuggestions" | "copywriting" | "suggestedTemplateId";
+export const ONE_POST_FIELDS: readonly OnePostField[] = ["title", "category", "format", "caption", "keyPoints", "photoSuggestions", "copywriting", "suggestedTemplateId"];
 
 export const ONE_POST_FORMAT_OPTIONS: { value: OnePostFormat; label: string }[] = [
   { value: "single", label: "Single post" },
@@ -45,6 +46,8 @@ export interface OnePostProposal {
   caption: string;
   keyPoints: string[];
   photoSuggestions: string[];
+  /** Copywriting per Slide: the text ON the design. A single post has one slide, a carousel 2 to 20. */
+  copywriting: PostCopywriting;
   suggestedTemplateId: string | null;
   suggestedTemplate: OnePostTemplateSnapshot | null;
 }
@@ -56,6 +59,7 @@ export interface OnePostProposalInput {
   caption: string;
   keyPoints: string[];
   photoSuggestions: string[];
+  copywriting: PostCopywriting;
   suggestedTemplateId: string | null;
 }
 
@@ -89,8 +93,11 @@ export interface OnePostDraftResponse {
 // ── API ─────────────────────────────────────────────────────────────────────
 
 export const getOnePostContext = () => apiFetch<OnePostContext>("/one-post/context");
+// A proposal's Copywriting that is missing or not the strict shape reads as one empty slide (the page never throws on it).
 export const sendOnePostChat = (body: OnePostChatBody) =>
-  apiFetch<OnePostChatResponse>("/one-post/chat", { method: "POST", body: JSON.stringify(body) });
+  apiFetch<OnePostChatResponse>("/one-post/chat", { method: "POST", body: JSON.stringify(body) }).then((res) =>
+    res.proposal ? { ...res, proposal: { ...res.proposal, copywriting: readCopywriting(res.proposal.copywriting).copywriting } } : res,
+  );
 export const createOnePostDraft = (body: OnePostDraftBody) =>
   apiFetch<OnePostDraftResponse>("/one-post/drafts", { method: "POST", body: JSON.stringify(body) });
 
@@ -99,8 +106,14 @@ export const createOnePostDraft = (body: OnePostDraftBody) =>
 export const manualFieldLabel = (field: string): string =>
   ({
     title: "Title", category: "Pillar / category", format: "Format", caption: "Caption",
-    keyPoints: "Key Points", photoSuggestions: "Photos", suggestedTemplateId: "Suggested template",
+    keyPoints: "Key Points", photoSuggestions: "Photos", copywriting: "Copywriting per slide", suggestedTemplateId: "Suggested template",
   } as Record<string, string>)[field] ?? field;
+
+/** The Copywriting as sent: a single post sends its first slide only, a carousel all of its slides (the server fits it again). */
+export const copywritingForSend = (format: OnePostFormat, c: PostCopywriting): PostCopywriting => ({
+  version: 1,
+  slides: activeCopySlides(format, c ?? { version: 1, slides: [] }).map((s) => ({ headline: s.headline, body: s.body, description: s.description })),
+});
 
 export function proposalInputOf(p: OnePostProposal): OnePostProposalInput {
   return {
@@ -110,6 +123,7 @@ export function proposalInputOf(p: OnePostProposal): OnePostProposalInput {
     caption: p.caption.trim(),
     keyPoints: p.keyPoints.map((k) => k.trim()).filter(Boolean),
     photoSuggestions: p.photoSuggestions.map((s) => s.trim()).filter(Boolean),
+    copywriting: copywritingForSend(p.format, p.copywriting),
     suggestedTemplateId: p.suggestedTemplateId,
   };
 }
@@ -130,6 +144,10 @@ export function onePostDraftProblem(p: OnePostProposal, accountIds: readonly str
   if (!ONE_POST_FORMAT_OPTIONS.some((f) => f.value === input.format)) return "Choose a format to create the draft.";
   if (!input.caption) return "Add a caption to create the draft.";
   if (input.caption.length > ONE_POST_CAPTION_MAX) return `Shorten the caption to ${ONE_POST_CAPTION_MAX} characters or fewer (now ${input.caption.length}).`;
+  if (!p.copywriting || readCopywriting(p.copywriting).damaged) return "Fix the Copywriting per slide to create the draft.";
+  if (input.format === "carousel" && (p.copywriting.slides.length < 2 || p.copywriting.slides.length > COPYWRITING_MAX_SLIDES)) {
+    return `A carousel needs 2 to ${COPYWRITING_MAX_SLIDES} slides of Copywriting (now ${p.copywriting.slides.length}). Use Add Slide in Copywriting per slide.`;
+  }
   for (const [label, list] of [["Key Points", input.keyPoints], ["Photos to add", input.photoSuggestions]] as const) {
     if (list.length > ONE_POST_LIST_MAX) return `${label} can have at most ${ONE_POST_LIST_MAX} items (now ${list.length}).`;
     if (list.some((item) => item.length > ONE_POST_LIST_ITEM_MAX)) return `Each item in ${label} must be ${ONE_POST_LIST_ITEM_MAX} characters or fewer.`;

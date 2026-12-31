@@ -75,13 +75,15 @@ export async function planQuarterRoutes(app: FastifyInstance, opts: { storage: S
   }
 
   /** Runs a handler and turns a refusal or an AI failure into its answer. Anything else is a real error (500). */
-  async function guard(req: FastifyRequest, reply: FastifyReply, run: () => Promise<unknown>, status = 200) {
+  async function guard(req: FastifyRequest, reply: FastifyReply, run: () => Promise<unknown>, status = 200, writesItems = false) {
     try {
       return reply.status(status).send(await run());
     } catch (err) {
       if (err instanceof PlanError) return reply.status(err.refusal.status).send({ ...err.refusal.body, ...err.extra });
       if (err instanceof AiProviderError) {
-        const m = mapAiError(err);
+        const m = { ...mapAiError(err) };
+        // writing the plan's items: a half-usable answer says what to change, not the generic sentence
+        if (writesItems && err.kind === "invalid_response") m.error = "The AI returned an incomplete or unusable plan answer. Try again, or lower posts per week or choose fewer platforms.";
         req.log.warn({ code: m.code }, "AI planning failed"); // never the error object: it could carry provider text
         return reply.status(m.status).send({ error: m.error, code: m.code });
       }
@@ -148,7 +150,7 @@ export async function planQuarterRoutes(app: FastifyInstance, opts: { storage: S
     if (!c) return reply;
     const env = ai(reply, c.env);
     if (!env) return reply;
-    return guard(req, reply, async () => ({ plan: await confirm(env, await findPlan(c.env.workspaceId, p.data.id), b.data?.settings) }));
+    return guard(req, reply, async () => ({ plan: await confirm(env, await findPlan(c.env.workspaceId, p.data.id), b.data?.settings) }), 200, true);
   });
 
   app.post("/plan-quarter/plans/:id/generate", heavy, async (req, reply) => {
@@ -158,7 +160,7 @@ export async function planQuarterRoutes(app: FastifyInstance, opts: { storage: S
     if (!c) return reply;
     const env = ai(reply, c.env);
     if (!env) return reply;
-    return guard(req, reply, async () => ({ plan: await generate(env, await findPlan(c.env.workspaceId, p.data.id)) }));
+    return guard(req, reply, async () => ({ plan: await generate(env, await findPlan(c.env.workspaceId, p.data.id)) }), 200, true);
   });
 
   app.patch("/plan-quarter/plans/:id/items/:itemId", write, async (req, reply) => {

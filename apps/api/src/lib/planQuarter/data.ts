@@ -8,6 +8,7 @@ import { isLibraryVisible } from "../templates.js";
 import { platformName } from "../publishError.js";
 import { addDays, wibKey, wibStart } from "../dashboardData.js";
 import { isUsableTemplateForPlatform, type ContextAccount, type ContextPlatform, type ContextTemplate } from "./core.js";
+import type { AccountLabel } from "../ai/planQuarter.js";
 import type { Occupancy } from "./schedule.js";
 
 const TEMPLATE_LIMIT = 500;
@@ -60,6 +61,13 @@ export async function loadEligible(
     .filter(([platform]) => !requireTemplate || templates.some((t) => isUsableTemplateForPlatform(t, platform)))
     .map(([platform, list]) => ({ platform, label: platformName(platform), accounts: list }));
   return { platforms, templates };
+}
+
+const LABEL_LIMIT = 1000;
+
+/** Every account of the workspace by id with its display name only (no credentials): turns an id found in assistant text into a name. */
+export async function loadAccountLabels(workspaceId: string): Promise<AccountLabel[]> {
+  return prisma.account.findMany({ where: { workspaceId }, take: LABEL_LIMIT, select: { id: true, platform: true, displayName: true } });
 }
 
 const HARD_STATUSES = ["pending", "running", "done", "comment_done", "post_done"];

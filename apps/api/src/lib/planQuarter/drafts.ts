@@ -90,8 +90,9 @@ async function one(
           brand: confirmed.brandContext, objective: confirmed.objective ?? "", platform: item.platform,
           item: { title: item.title, pillar: item.pillar, category: item.category, format: item.format, keyMessage: item.keyMessage },
           templateGuideline: guideline,
+          contentLanguage: confirmed.contentLanguage,
         }),
-        parseCopy,
+        (raw) => parseCopy(raw, item.format),
       );
     } catch (err) {
       const m = mapAiError(err);
@@ -106,7 +107,7 @@ async function one(
       body: {
         draft: true,
         accountIds: item.accountIds,
-        content: { text: draftText(copy), title: item.title, pillar: item.pillar, category: item.category, format: item.format },
+        content: { text: draftText(copy), title: item.title, pillar: item.pillar, category: item.category, format: item.format, copywriting: copy.copywriting },
       },
       onCreated: async (tx, job) => {
         const linked = await tx.quarterPlanItem.updateMany({

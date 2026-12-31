@@ -149,6 +149,9 @@ afterEach(() => {
 const call = (method: "GET" | "POST", url: string, payload?: object) =>
   app.inject({ method, url: `/one-post${url}`, ...(payload ? { payload } : {}) });
 
+const slide = (n: number) => ({ headline: `Headline ${n}`, body: `Body ${n}`, description: `Description ${n}` });
+const COPY1 = { version: 1, slides: [slide(1)] };
+const COPY3 = { version: 1, slides: [slide(1), slide(2), slide(3)] };
 const PROPOSAL = {
   title: "Port safety",
   category: "Tips/How To",
@@ -156,6 +159,7 @@ const PROPOSAL = {
   caption: "Wear PPE on the dock.",
   keyPoints: ["PPE first"],
   photoSuggestions: ["Dock at dawn"],
+  copywriting: COPY1,
 };
 const proposedAnswer = (patch: Record<string, unknown> = {}, top: Record<string, unknown> = {}) =>
   JSON.stringify({ status: "proposed", reply: "Here is a proposed draft.", proposal: { ...PROPOSAL, ...patch }, ...top });
@@ -167,7 +171,7 @@ const chatBody = (over: Record<string, unknown> = {}) => ({
 const ONE_POST_ID = /^cop_[0-9a-f]{32}$/;
 const validDraft = (over: Record<string, unknown> = {}) => ({
   title: "Port safety", category: "Case Study", format: "single", caption: "Wear PPE on the dock.",
-  keyPoints: ["PPE"], photoSuggestions: ["Dock at dawn"], suggestedTemplateId: "t3", accountIds: ["a1", "a2"], ...over,
+  keyPoints: ["PPE"], photoSuggestions: ["Dock at dawn"], copywriting: COPY1, suggestedTemplateId: "t3", accountIds: ["a1", "a2"], ...over,
 });
 
 describe("who may do what", () => {
@@ -274,6 +278,7 @@ describe("chat: collecting, proposing and validating the AI answer", () => {
         caption: "Wear PPE on the dock.",
         keyPoints: ["PPE first"],
         photoSuggestions: ["Dock at dawn"],
+        copywriting: COPY1,
         suggestedTemplateId: "t1",
         suggestedTemplate: { id: "t1", name: "Tips both", previewUrl: null, format: "single", platforms: ["instagram", "linkedin"], category: "Tips/How To" },
       },
@@ -339,6 +344,9 @@ describe("chat: collecting, proposing and validating the AI answer", () => {
     ["an unknown category", proposedAnswer({ category: "Nope" })],
     ["an unsupported format", proposedAnswer({ format: "reel" })],
     ["missing keyPoints", JSON.stringify({ status: "proposed", reply: "hi", proposal: { ...PROPOSAL, keyPoints: undefined } })],
+    ["missing copywriting", proposedAnswer({ copywriting: undefined })],
+    ["a blank copywriting field", proposedAnswer({ copywriting: { version: 1, slides: [{ ...slide(1), body: " " }] } })],
+    ["a carousel with one slide", proposedAnswer({ format: "carousel" })],
   ])("rejects malformed AI output: %s", async (_label, raw) => {
     queue(raw);
     const res = await call("POST", "/chat", chatBody());
@@ -357,11 +365,12 @@ describe("chat: collecting, proposing and validating the AI answer", () => {
       caption: "A shorter caption.",
       keyPoints: ["AI point"],
       photoSuggestions: ["AI photo"],
+      copywriting: COPY3,
     }));
     const res = await call("POST", "/chat", chatBody({
       proposal: {
         title: "My title", category: "Tips/How To", format: "single", caption: "Old caption",
-        keyPoints: ["Mine"], photoSuggestions: ["Mine photo"], suggestedTemplateId: "t1",
+        keyPoints: ["Mine"], photoSuggestions: ["Mine photo"], copywriting: COPY1, suggestedTemplateId: "t1",
       },
       manualFields: ["title", "format", "suggestedTemplateId"],
       accountIds: ["a1", "a2"],
@@ -377,9 +386,44 @@ describe("chat: collecting, proposing and validating the AI answer", () => {
       caption: "A shorter caption.",
       keyPoints: ["AI point"],
       photoSuggestions: ["AI photo"],
+      copywriting: { version: 1, slides: [slide(1)] }, // the person kept "single": the model's carousel copy is cut to its first slide
       suggestedTemplateId: null, // the old Tips template no longer fits Case Study; never kept as an invalid suggestion
     });
     expect([...body.preserved].sort()).toEqual(["format", "title"]);
+  });
+
+  it("preserves the person's own copywriting and reports it", async () => {
+    const mine = { version: 1, slides: [{ headline: "Mine", body: "", description: "Mine too" }] };
+    queue(proposedAnswer({ copywriting: COPY1, caption: "New caption." }));
+    const res = await call("POST", "/chat", chatBody({
+      proposal: { ...PROPOSAL, copywriting: mine, suggestedTemplateId: null },
+      manualFields: ["copywriting"],
+    }));
+    expect(res.statusCode).toBe(200);
+    expect(res.json().proposal.copywriting).toEqual(mine);
+    expect(res.json().proposal.caption).toBe("New caption.");
+    expect(res.json().preserved).toEqual(["copywriting"]);
+    // what the model sees: the person's copywriting is listed as a manual field
+    expect(JSON.parse(JSON.parse(fetchMock.mock.calls[0][1].body).messages[1].content).manualFields).toEqual(["copywriting"]);
+  });
+
+  it("answers 502 when the person kept a carousel but the model wrote a single slide for it", async () => {
+    queue(proposedAnswer({ format: "single", copywriting: COPY1 }));
+    const res = await call("POST", "/chat", chatBody({
+      proposal: { ...PROPOSAL, format: "carousel", copywriting: COPY3, suggestedTemplateId: null },
+      manualFields: ["format"],
+    }));
+    expect(res.statusCode).toBe(502);
+    expect(res.json().code).toBe("AI_INVALID_RESPONSE");
+  });
+
+  it("sends the language rules and the copywriting contract to the model", async () => {
+    queue(proposedAnswer());
+    await call("POST", "/chat", chatBody({ messages: [{ role: "user", content: "Buat postingan tentang keselamatan pelabuhan" }] }));
+    const system = JSON.parse(fetchMock.mock.calls[0][1].body).messages[0].content as string;
+    expect(system).toContain("Bahasa Indonesia by default");
+    expect(system).toContain("English by default");
+    expect(system).toContain("copywriting");
   });
 
   it("respects a manually chosen No template even when compatible templates exist", async () => {
@@ -453,7 +497,7 @@ describe("create draft", () => {
       body: {
         draft: true,
         accountIds: ["a1", "a2"],
-        content: { title: "Port safety", text: "Wear PPE on the dock.", pillar: "Promotional", category: "Case Study", format: "single" },
+        content: { title: "Port safety", text: "Wear PPE on the dock.", pillar: "Promotional", category: "Case Study", format: "single", copywriting: COPY1 },
       },
     });
     const body = input.body as Row;
@@ -485,11 +529,44 @@ describe("create draft", () => {
     expect(h.createCalls).toHaveLength(0);
   });
 
-  it.each(["single", "carousel"])("creates a %s draft on both editor platforms", async (format) => {
-    const res = await call("POST", "/drafts", validDraft({ format, suggestedTemplateId: null, accountIds: ["a1", "a2"] }));
+  it.each([["single", COPY1], ["carousel", COPY3]])("creates a %s draft on both editor platforms", async (format, copywriting) => {
+    const res = await call("POST", "/drafts", validDraft({ format, copywriting, suggestedTemplateId: null, accountIds: ["a1", "a2"] }));
     expect(res.statusCode).toBe(200);
     expect(h.createCalls).toHaveLength(1);
-    expect((h.createCalls[0].body as Row).content).toMatchObject({ format });
+    expect((h.createCalls[0].body as Row).content).toMatchObject({ format, copywriting });
+    expect(res.json().draft.editUrl).toBe(`/jobs/${res.json().draft.id}/edit`);
+  });
+
+  it("stores a single draft's first slide only, and a person's empty fields as they are", async () => {
+    const empty = { headline: "", body: "", description: "" };
+    const res = await call("POST", "/drafts", validDraft({ copywriting: { version: 1, slides: [empty, slide(2)] } }));
+    expect(res.statusCode).toBe(200);
+    expect((h.createCalls[0].body as Row).content.copywriting).toEqual({ version: 1, slides: [empty] });
+  });
+
+  it("refuses a carousel with fewer than 2 or more than 20 slides, and a malformed copywriting, creating nothing", async () => {
+    const many = (n: number) => ({ version: 1, slides: Array.from({ length: n }, (_, i) => slide(i + 1)) });
+    for (const body of [
+      validDraft({ format: "carousel", suggestedTemplateId: null, copywriting: COPY1 }),
+      validDraft({ format: "carousel", suggestedTemplateId: null, copywriting: many(21) }),
+      validDraft({ copywriting: { version: 1, slides: [] } }),
+      validDraft({ copywriting: { version: 1, slides: [{ headline: "x" }] } }),
+      validDraft({ copywriting: undefined }),
+    ]) {
+      const res = await call("POST", "/drafts", body);
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe("INVALID_REQUEST");
+    }
+    expect(h.createCalls).toHaveLength(0);
+    const twenty = await call("POST", "/drafts", validDraft({ format: "carousel", suggestedTemplateId: null, copywriting: many(20) }));
+    expect(twenty.statusCode).toBe(200);
+  });
+
+  it("does not treat a draft with different copywriting as a retry", async () => {
+    const first = await call("POST", "/drafts", validDraft());
+    const edited = await call("POST", "/drafts", validDraft({ copywriting: { version: 1, slides: [{ ...slide(1), headline: "Edited" }] } }));
+    expect(edited.json().draft.id).not.toBe(first.json().draft.id);
+    expect(h.drafts).toHaveLength(2);
   });
 
   it("refuses an account of a platform the editor does not support, before createPostJob", async () => {
@@ -536,7 +613,7 @@ describe("create draft", () => {
     await call("POST", "/drafts", validDraft());
     const text = await call("POST", "/drafts", validDraft({ caption: "Another caption." }));
     const accounts = await call("POST", "/drafts", validDraft({ accountIds: ["a1"] }));
-    const format = await call("POST", "/drafts", validDraft({ format: "carousel", suggestedTemplateId: null }));
+    const format = await call("POST", "/drafts", validDraft({ format: "carousel", copywriting: COPY3, suggestedTemplateId: null }));
     const ids = [text, accounts, format].map((r) => r.json().draft.id);
     expect(new Set([...ids, h.drafts[0].id]).size).toBe(4);
     ids.forEach((id) => expect(id).toMatch(ONE_POST_ID));

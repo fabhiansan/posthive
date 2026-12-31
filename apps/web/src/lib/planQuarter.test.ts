@@ -55,6 +55,19 @@ describe("planQuarterErrorMessage", () => {
     expect(planQuarterErrorMessage(fail(503, { code: "AI_NOT_CONFIGURED" }))).not.toMatch(/sk-/);
   });
 
+  it("gives an actionable sentence for a truncated, too-large or unusable plan answer, never the server's words", () => {
+    const truncated = planQuarterErrorMessage(fail(502, { error: "finish_reason=length sk-secret", code: "AI_RESPONSE_TRUNCATED" }));
+    expect(truncated).toBe("The AI's answer was cut off because the plan was too long. Lower posts per week or try fewer platforms, then try again.");
+    const large = planQuarterErrorMessage(fail(400, { error: "item_count 412 > 300", code: "PLAN_TOO_LARGE" }));
+    expect(large).toBe("This plan has too many posts to generate at once. Lower posts per week or choose fewer platforms, then try again.");
+    const invalid = planQuarterErrorMessage(fail(502, { error: "bad json at 0x12", code: "AI_INVALID_RESPONSE" }));
+    expect(invalid).toBe("The AI returned an incomplete or unusable plan answer. Try again, or lower posts per week or choose fewer platforms.");
+    for (const m of [truncated, large, invalid]) expect(m).not.toMatch(/sk-secret|finish_reason|item_count|0x12/);
+    // the other mappings did not move
+    expect(planQuarterErrorMessage(fail(504, { code: "AI_TIMEOUT" }))).toMatch(/in time/);
+    expect(planQuarterErrorMessage(fail(502, { code: "AI_EMPTY_RESULT" }))).toMatch(/didn't return a usable answer/);
+  });
+
   it("falls back by status, then to a short server sentence, then to the generic line", () => {
     expect(planQuarterErrorMessage(fail(null))).toMatch(/reach the server/);
     expect(planQuarterErrorMessage(fail(403, {}))).toMatch(/Marketing/);
@@ -97,13 +110,16 @@ describe("display helpers", () => {
   it("names platforms, accounts and templates in a revision's values", () => {
     expect(formatFieldValue("platform", "linkedin", ctx)).toBe("LinkedIn");
     expect(formatFieldValue("accountIds", ["a1", "zz"], ctx, "linkedin")).toBe("Bhumi, Unavailable account");
+    expect(formatFieldValue("accountIds", ["a1", "zz"], ctx)).toBe("Bhumi, Unavailable account");
+    expect(formatFieldValue("accountIds", ["a1", "zz"], ctx)).not.toMatch(/a1|zz/);
+    expect(formatFieldValue("accountIds", ["zz"], null)).toBe("Unavailable account");
     expect(formatFieldValue("suggestedTemplateId", "t1", ctx)).toBe("Blog Post");
     expect(formatFieldValue("suggestedTemplateId", null, ctx)).toBe("No template");
     expect(formatFieldValue("format", "carousel", ctx)).toBe("Carousel");
   });
 
   it("lists what is still missing before the plan can be confirmed", () => {
-    const base = { quarter: "2027-Q1", platforms: ["linkedin"], accountsByPlatform: { linkedin: ["a1"] }, postsPerWeek: 2, frequencyScope: "per_platform" as const, objective: "Grow", brandContext: { brandDescription: "", targetAudience: "", tone: "", keyMessages: "" } };
+    const base = { quarter: "2027-Q1", platforms: ["linkedin"], accountsByPlatform: { linkedin: ["a1"] }, postsPerWeek: 2, frequencyScope: "per_platform" as const, objective: "Grow", contentLanguage: "en" as const, brandContext: { brandDescription: "", targetAudience: "", tone: "", keyMessages: "" } };
     const f = { min: 1, max: 7 };
     expect(missingSettings(base, f)).toEqual([]);
     expect(missingSettings({ ...base, accountsByPlatform: { linkedin: [] }, postsPerWeek: 9, frequencyScope: null, objective: " " }, f)).toEqual([

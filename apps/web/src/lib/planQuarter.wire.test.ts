@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  applyRevision, conflictsFromError, confirmPlan, createPlan, errorCode, generatePlan, planQuarterErrorMessage, rejectRevision, settingsOf,
+  applyRevision, conflictsFromError, confirmPlan, createDrafts, createPlan, errorCode, generatePlan, planQuarterErrorMessage, rejectRevision, settingsOf,
 } from "./planQuarter";
 
 // The real apiFetch with only the network stubbed: what actually goes over the wire (no live call).
@@ -36,7 +36,7 @@ describe("plan-quarter requests over the real apiFetch", () => {
   it("confirms with the exact settings of the card as JSON, suggested values included", async () => {
     const draft = {
       quarter: "2027-Q1", platforms: ["linkedin"], accountsByPlatform: { linkedin: ["a1"] }, postsPerWeek: 3, frequencyScope: "per_platform" as const,
-      objective: "Grow", brandContext: { brandDescription: "B", targetAudience: "A", tone: "T", keyMessages: "K" }, suggestedFields: ["platforms", "postsPerWeek", "objective"],
+      objective: "Grow", contentLanguage: "id" as const, brandContext: { brandDescription: "B", targetAudience: "A", tone: "T", keyMessages: "K" }, suggestedFields: ["platforms", "postsPerWeek", "objective"],
     };
     const fetchMock = stub(answer(200, { plan: { id: "p1" } }));
     await confirmPlan("p1", settingsOf(draft));
@@ -44,7 +44,7 @@ describe("plan-quarter requests over the real apiFetch", () => {
     expect(s).toMatchObject({ method: "POST", contentType: "application/json" });
     // suggestedFields is the server's own marker: never sent back
     expect(JSON.parse(String(s.body))).toEqual({
-      settings: { quarter: "2027-Q1", platforms: ["linkedin"], accountsByPlatform: { linkedin: ["a1"] }, postsPerWeek: 3, frequencyScope: "per_platform", objective: "Grow", brandContext: draft.brandContext },
+      settings: { quarter: "2027-Q1", platforms: ["linkedin"], accountsByPlatform: { linkedin: ["a1"] }, postsPerWeek: 3, frequencyScope: "per_platform", objective: "Grow", contentLanguage: "id", brandContext: draft.brandContext },
     });
   });
 
@@ -65,5 +65,29 @@ describe("plan-quarter requests over the real apiFetch", () => {
     expect(planQuarterErrorMessage(decided)).toBe("This proposal was already applied or discarded.");
     const timeout = await generatePlan("p1").catch((e) => e);
     expect(planQuarterErrorMessage(timeout)).toMatch(/didn't respond in time/);
+  });
+
+  it("reads the new envelope codes off the wire into actionable sentences", async () => {
+    stub(
+      answer(502, { error: "raw provider body sk-secret", code: "AI_RESPONSE_TRUNCATED" }),
+      answer(400, { error: "too many", code: "PLAN_TOO_LARGE" }),
+      answer(502, { error: "bad", code: "AI_INVALID_RESPONSE" }),
+    );
+    const truncated = await generatePlan("p1").catch((e) => e);
+    expect(errorCode(truncated)).toBe("AI_RESPONSE_TRUNCATED");
+    expect(planQuarterErrorMessage(truncated)).toMatch(/cut off because the plan was too long/);
+    expect(planQuarterErrorMessage(truncated)).not.toMatch(/sk-secret/);
+    const large = await confirmPlan("p1").catch((e) => e);
+    expect(errorCode(large)).toBe("PLAN_TOO_LARGE");
+    expect(planQuarterErrorMessage(large)).toMatch(/too many posts to generate at once/);
+    const invalid = await generatePlan("p1").catch((e) => e);
+    expect(planQuarterErrorMessage(invalid)).toMatch(/incomplete or unusable plan answer/);
+  });
+
+  it("sends the draft ids exactly as given (the 50-item chunking is the screen's job)", async () => {
+    const fetchMock = stub(answer(200, { plan: { id: "p1" }, results: [] }));
+    await createDrafts("p1", ["i1", "i2"]);
+    expect(sent(fetchMock)).toMatchObject({ url: expect.stringContaining("/plan-quarter/plans/p1/drafts"), method: "POST" });
+    expect(JSON.parse(String(sent(fetchMock).body))).toEqual({ itemIds: ["i1", "i2"] });
   });
 });

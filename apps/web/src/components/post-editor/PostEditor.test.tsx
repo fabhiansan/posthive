@@ -1435,6 +1435,54 @@ describe("Edit Content: Path B, the design request", () => {
     });
   });
 
+  describe("a draft made from a Plan Quarter item", () => {
+    const slide = (n: number) => ({ headline: `Headline ${n}`, body: `Body ${n}`, description: `Description ${n}` });
+    const planDraft = (format: "single" | "carousel", slides: number) =>
+      job({ content: JSON.stringify({ title: "Why data leads", text: "Plan caption.", pillar: "Educational", category: "Blog Post", format, copywriting: { version: 1, slides: Array.from({ length: slides }, (_, i) => slide(i + 1)) } }) });
+
+    it("opens a single post with its title, caption, format and the one slide of copy, and saves a hand edit as the whole copywriting value", async () => {
+      current = planDraft("single", 1);
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      expect((screen.getByLabelText(/Content title/) as HTMLInputElement).value).toBe("Why data leads");
+      expect((screen.getByLabelText(/Content description \/ caption/) as HTMLTextAreaElement).value).toBe("Plan caption.");
+      expect(formatSelect().value).toBe("single");
+      expect(screen.getByText("One slide")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Slide 2" })).toBeNull();
+      expect((screen.getByLabelText("Headline") as HTMLInputElement).value).toBe("Headline 1");
+      expect((screen.getByLabelText("Body") as HTMLTextAreaElement).value).toBe("Body 1");
+      expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("Description 1");
+
+      await userEvent.type(screen.getByLabelText("Headline"), "!");
+      await userEvent.click(button("Save as Draft"));
+      await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
+      expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ copywriting: { version: 1, slides: [{ ...slide(1), headline: "Headline 1!" }] } });
+    });
+
+    it("opens a carousel with every sequential slide, and editing slide 2 saves all three in order", async () => {
+      current = planDraft("carousel", 3);
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      expect(formatSelect().value).toBe("carousel");
+      expect(screen.getByText("3 slides")).toBeTruthy();
+      const chips = within(screen.getByRole("group", { name: "Slides" })).getAllByRole("button").map((b) => b.textContent?.trim());
+      expect(chips.slice(0, 3)).toEqual(["Slide 1", "Slide 2", "Slide 3"]);
+      for (const n of [1, 2, 3]) {
+        await userEvent.click(screen.getByRole("button", { name: `Slide ${n}` }));
+        expect((screen.getByLabelText("Headline") as HTMLInputElement).value).toBe(`Headline ${n}`);
+        expect((screen.getByLabelText("Body") as HTMLTextAreaElement).value).toBe(`Body ${n}`);
+        expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe(`Description ${n}`);
+      }
+
+      await userEvent.click(screen.getByRole("button", { name: "Slide 2" }));
+      await userEvent.clear(screen.getByLabelText("Body"));
+      await userEvent.type(screen.getByLabelText("Body"), "Edited");
+      await userEvent.click(button("Save as Draft"));
+      await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
+      expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ copywriting: { version: 1, slides: [slide(1), { ...slide(2), body: "Edited" }, slide(3)] } });
+    });
+  });
+
   it("an empty designer list says so and Send stays off", async () => {
     designers = [];
     await openPathB();
