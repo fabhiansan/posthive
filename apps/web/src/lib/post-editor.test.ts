@@ -31,6 +31,9 @@ import {
   legacyNotes,
   PATH_PROBLEM,
   pathOf,
+  templateFormatProblem,
+  templateFormatProblems,
+  templatePostFormat,
   requestLine,
   saveBlock,
   scheduleBlock,
@@ -305,20 +308,64 @@ describe("the design request on the page", () => {
     expect(requestLine({ assignee: "Rina Sari", deadline: null })).toBe("Rina S. · no deadline");
   });
 
-  it("the path is worked out: a request is B, else a template for the category is A, else none", () => {
-    expect(pathOf(request(), true)).toBe("B");
-    expect(pathOf(null, true)).toBe("A");
-    expect(pathOf(undefined, false)).toBeNull();
+  it("the path is worked out from what the post holds: a request is B, a saved Direct Upload is A, a category or template alone is none", () => {
+    expect(pathOf(request())).toBe("B");
+    expect(pathOf(null, false, true)).toBe("A");
+    expect(pathOf(undefined)).toBeNull();
   });
 
   it("a Studio design is Path A even when an old brief was cancelled, but a request the designer has or finished stays B", () => {
-    expect(pathOf(request({ status: "draft" }), false, true)).toBe("A");
-    expect(pathOf(request({ status: "draft" }), false, false)).toBe("B");
-    expect(pathOf(request({ status: "sent" }), false, true)).toBe("B");
-    expect(pathOf(request({ status: "done" }), false, true)).toBe("B");
-    expect(pathOf(null, false, true)).toBe("A");
+    expect(pathOf(request({ status: "draft" }), true)).toBe("A");
+    expect(pathOf(request({ status: "draft" }), false)).toBe("B");
+    expect(pathOf(request({ status: "sent" }), true)).toBe("B");
+    expect(pathOf(request({ status: "done" }), true)).toBe("B");
+    expect(pathOf(null, true)).toBe("A");
   });
 
+  it("a template fixes the Content Format only when it is a carousel or a single image", () => {
+    expect(templatePostFormat("carousel")).toBe("carousel");
+    expect(templatePostFormat("single")).toBe("single");
+    expect(templatePostFormat("story")).toBeNull();
+    expect(templatePostFormat(null)).toBeNull();
+  });
+
+  it("a template and a Content Format that do not fit are a problem, both ways; no template, no format or a free template is none", () => {
+    expect(templateFormatProblem({ format: "carousel" }, "single")).toContain("This template is for Carousel");
+    expect(templateFormatProblem({ format: "single" }, "carousel")).toContain("This template is for Single Image/Video");
+    expect(templateFormatProblem({ format: "carousel" }, "carousel")).toBeNull();
+    expect(templateFormatProblem({ format: "carousel" }, "")).toBeNull();
+    expect(templateFormatProblem({ format: "story" }, "single")).toBeNull();
+    expect(templateFormatProblem(null, "single")).toBeNull();
+  });
+  describe("templateFormatProblems: a post stored with a pair that did not fit", () => {
+    const CAR = { id: "car", format: "carousel" };
+    const ONE = { id: "one", format: "single" };
+    const legacy = { storedTemplate: CAR, baselineFormat: "single" as const };
+    it("not legacy (new post, no stored template, a fitting pair): save and send are the same rule", () => {
+      const bad = templateFormatProblem(CAR, "single");
+      expect(templateFormatProblems({ template: CAR, storedTemplate: null, format: "single", baselineFormat: "" })).toEqual({ save: bad, send: bad });
+      expect(templateFormatProblems({ template: CAR, storedTemplate: CAR, format: "single", baselineFormat: "carousel" })).toEqual({ save: bad, send: bad });
+      expect(templateFormatProblems({ template: CAR, storedTemplate: CAR, format: "carousel", baselineFormat: "carousel" })).toEqual({ save: null, send: null });
+    });
+    it("legacy, left as stored: saving is free, sending is not", () => {
+      const r = templateFormatProblems({ ...legacy, template: CAR, format: "single" });
+      expect(r.save).toBeNull();
+      expect(r.send).toContain("This template is for Carousel");
+      expect(templateFormatProblems({ ...legacy, template: null, format: "single" }).save).toBeNull(); // category changed: the stored link stays
+    });
+    it("legacy, format changed: a fitting one frees both, an unfitting one (or none) is judged against the stored template", () => {
+      expect(templateFormatProblems({ ...legacy, template: CAR, format: "carousel" })).toEqual({ save: null, send: null });
+      expect(templateFormatProblems({ ...legacy, template: CAR, format: "" })).toEqual({ save: null, send: null });
+      // the other way round: a single-image template stored with a carousel post
+      const other = { storedTemplate: ONE, baselineFormat: "carousel" as const, template: ONE };
+      expect(templateFormatProblems({ ...other, format: "carousel" })).toEqual({ save: null, send: expect.stringContaining("Single Image/Video") });
+      expect(templateFormatProblems({ ...other, format: "single" })).toEqual({ save: null, send: null });
+    });
+    it("legacy, another template staged: it must fit the format for saving, and the stored one still blocks sending", () => {
+      expect(templateFormatProblems({ ...legacy, template: ONE, format: "single" })).toEqual({ save: null, send: expect.stringContaining("This template is for Carousel") });
+      expect(templateFormatProblems({ ...legacy, template: ONE, format: "carousel" }).save).toContain("This template is for Single Image/Video");
+    });
+  });
   it("Submit is blocked while the request is with the designer, naming them; a saved brief does not block", () => {
     const sent = submitBlock({ approvalStatus: null, contentChanged: false, request: request() });
     expect(sent).toContain("Waiting for the design from Rina S.");

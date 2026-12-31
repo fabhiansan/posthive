@@ -28,6 +28,12 @@ const h = vi.hoisted(() => ({
   present: null as null | Array<{ id: string; accountId: string; status: string }>,
   /** the post's newest submission as the PATCH / submit read it (status, content, commentText, targets, instanceVersion) */
   latest: null as null | Record<string, unknown>,
+  /** the templates the workspace holds (id, format, workspaceId): the format/template guard reads them in ONE query */
+  templates: [] as Array<{ id: string; format: string | null; workspaceId: string }>,
+  /** the templates as the TRANSACTION reads them (the committed state under the lock); null = the same as `templates` */
+  txTemplatesOverride: null as null | Array<{ id: string; format: string | null; workspaceId: string }>,
+  /** the post content as the transaction reads it under the lock; null = the stored one */
+  txContent: null as null | string,
 }));
 
 // who may post to which account is tested in lib/accountAccess.test.ts; here nobody is limited to a group
@@ -61,6 +67,12 @@ vi.mock("../lib/prisma.js", () => {
         findUniqueOrThrow: async (args?: { where?: { id?: string } }) => reread(args?.where?.id),
       },
       workspace: { findUnique: record("workspace.findUnique", () => ({ approvalRequired: true, plan: "pro" })) },
+      template: {
+        findMany: record("template.findMany", (args) => {
+          const where = (args as { where: { id: { in: string[] }; workspaceId: string } }).where;
+          return h.templates.filter((t) => where.id.in.includes(t.id) && t.workspaceId === where.workspaceId).map(({ id, format }) => ({ id, format }));
+        }),
+      },
       // The rejected branch reads the newest submission (a Canvas correction or a changed snapshot can prove itself); PATCH reads its status.
       contentSubmission: { findFirst: record("contentSubmission.findFirst", () => h.latest) },
       postJobTarget: { findMany: record("target.findMany", () => []), deleteMany: record("target.deleteMany", () => ({})), createMany: record("target.createMany", () => ({})) },
@@ -80,9 +92,10 @@ vi.mock("../lib/prisma.js", () => {
         create: record("create", (args) => ({ id: "new", ...(args as { data: object }).data })),
         update: record("update", (args) => {
           if (h.updateError) throw h.updateError;
-          return { id: "p1", ...(args as { data: object }).data };
+          return { id: "p1", content: h.txContent ?? h.job?.content, ...(args as { data: object }).data };
         }),
-        findFirst: async () => (h.job ? { content: h.job.content } : null),
+        // the content as the transaction reads it under the lock (default: the stored one; txContent = a write that landed after the route's first read)
+        findFirst: async () => (h.job ? { content: h.txContent ?? h.job.content } : null),
         // the PATCH's guarded write, and the re-read of the post that it and the submit make in the same transaction
         updateMany: record("updateMany", () => ({ count: h.raced ? 0 : 1 })),
         findUniqueOrThrow: async (args?: { where?: { id?: string } }) => reread(args?.where?.id),
@@ -106,7 +119,10 @@ vi.mock("../lib/prisma.js", () => {
       },
       revisionStudioLink: { findMany: async () => [] }, // a resubmitted post clears its Revision Studio links
       reviewCommentDraft: { deleteMany: async () => ({ count: 0 }) },
-      template: { findMany: async () => [] },
+      template: { findMany: record("template.findMany", (args) => {
+        const where = (args as { where: { id: { in: string[] }; workspaceId: string } }).where;
+        return (h.txTemplatesOverride ?? h.templates).filter((t) => where.id.in.includes(t.id) && t.workspaceId === where.workspaceId).map(({ id, format }) => ({ id, format }));
+      }) },
       legacyTemplateMedia: { findMany: async () => [] },
     };
   }
@@ -174,6 +190,9 @@ beforeEach(() => {
   h.freshById = {};
   h.present = null;
   h.latest = null;
+  h.templates = [];
+  h.txTemplatesOverride = null;
+  h.txContent = null;
   storage.delete.mockClear();
 });
 
@@ -1622,5 +1641,244 @@ describe("PATCH /jobs/:id: designSource", () => {
     const res = await patch({ designSource: "template" });
     expect(res.statusCode).toBe(400);
     expect(call("updateMany")).toHaveLength(0);
+  });
+});
+
+describe("Content Format vs template format: an incompatible pair is never saved or sent", () => {
+  const TPL = "ckbbbbbbbbbbbbbbbbbbbbbbb";
+  const ids = ["ckaaaaaaaaaaaaaaaaaaaaaaa", "ckccccccccccccccccccccccc"];
+  const body = (extra: Record<string, unknown> = {}) => JSON.stringify({ title: "T", text: "Caption", category: "Blog Post", format: "single", mediaUrls: ["/uploads/a.jpg"], ...extra });
+  const linked = (extra: Record<string, unknown> = {}, row: Record<string, unknown> = {}) => draft({ content: body({ canvasTemplateId: TPL, ...extra }), ...row });
+  const tpl = (format: string | null, workspaceId = "ws-1") => { h.templates = [{ id: TPL, format, workspaceId }]; };
+  const refusedBody = (word: string, other: string) => ({ error: `This post is ${word} but its template is ${other}. Change the Content Format or pick another template.`, code: "FORMAT_MISMATCH" });
+  const nothingWritten = () => {
+    expect(call("updateMany")).toHaveLength(0);
+    expect(call("update")).toHaveLength(0);
+    expect(call("create")).toHaveLength(0);
+    expect(fakeActivity.rows).toHaveLength(0);
+    expect(storage.delete).not.toHaveBeenCalled();
+  };
+
+  describe("PATCH /jobs/:id", () => {
+    it("a matching template format is saved (single/single and carousel/carousel)", async () => {
+      tpl("single");
+      h.job = draft({ content: body() }); // the pair changes (a template is linked): one lookup, inside the write transaction
+      expect((await patch({ canvasTemplateId: TPL })).statusCode).toBe(200);
+      tpl("carousel");
+      h.job = draft({ content: body({ format: "carousel" }) });
+      expect((await patch({ canvasTemplateId: TPL })).statusCode).toBe(200);
+      expect(call("template.findMany")).toHaveLength(2); // one lookup per save that changes the pair
+      h.calls = [];
+      h.job = linked({ format: "carousel" });
+      expect((await patch({ text: "Edited again" })).statusCode).toBe(200); // the pair is untouched: no lookup at all
+      expect(call("template.findMany")).toHaveLength(0);
+    });
+
+    it("changing the format to the other one is refused 422 FORMAT_MISMATCH, nothing written (single template, carousel post)", async () => {
+      tpl("single");
+      h.job = linked();
+      const res = await patch({ format: "carousel" });
+      expect([res.statusCode, res.json()]).toEqual([422, refusedBody("Carousel", "Single Image")]);
+      nothingWritten();
+    });
+
+    it("changing the format to the other one is refused (carousel template, single post)", async () => {
+      tpl("carousel");
+      h.job = linked({ format: "carousel" });
+      const res = await patch({ format: "single" });
+      expect([res.statusCode, res.json()]).toEqual([422, refusedBody("Single Image", "Carousel")]);
+      nothingWritten();
+    });
+
+    it("linking the post to a template of the other format is refused", async () => {
+      tpl("carousel");
+      h.job = draft({ content: body() });
+      const res = await patch({ canvasTemplateId: TPL });
+      expect([res.statusCode, res.json().code]).toEqual([422, "FORMAT_MISMATCH"]);
+      nothingWritten();
+    });
+
+    it("a template of another format kind (reel_cover, story, video, null) never blocks", async () => {
+      for (const format of ["reel_cover", "story", "video", null]) {
+        h.calls = [];
+        tpl(format);
+        h.job = linked();
+        expect((await patch({ format: "carousel" })).statusCode, String(format)).toBe(200);
+      }
+    });
+
+    it("a missing, deleted or other-workspace template never blocks", async () => {
+      h.templates = [];
+      h.job = linked();
+      expect((await patch({ format: "carousel" })).statusCode).toBe(200);
+      tpl("single", "ws-2");
+      h.job = linked();
+      expect((await patch({ format: "carousel" })).statusCode).toBe(200);
+    });
+
+    it("a post with no format yet, or no template (Direct Upload), is not checked: no template query", async () => {
+      tpl("carousel");
+      h.job = draft({ designSource: "direct_upload", content: body() });
+      expect((await patch({ text: "Edited" })).statusCode).toBe(200);
+      h.job = linked({ format: undefined });
+      expect((await patch({ text: "No format yet" })).statusCode).toBe(200);
+      expect(call("template.findMany")).toHaveLength(0);
+    });
+
+    describe("a post that already holds a mismatch (legacy: a template edited later, an old save)", () => {
+      const TPL2 = "ckdddddddddddddddddddddd";
+      const legacy = () => { tpl("carousel"); h.job = linked(); }; // single post, carousel template
+
+      it("an unrelated edit (title, caption, media, category) is saved: the stored pair is untouched", async () => {
+        legacy();
+        const res = await patch({ title: "New title", text: "New caption", mediaUrls: ["/uploads/a.jpg"], category: "Blog Post" });
+        expect(res.statusCode).toBe(200);
+        const content = JSON.parse((call("updateMany")[0].args as { data: { content: string } }).data.content);
+        expect(content).toMatchObject({ title: "New title", format: "single", canvasTemplateId: TPL });
+        expect(fakeActivity.rows.length).toBeGreaterThan(0);
+      });
+
+      it("sending the same format and template again is no change either", async () => {
+        legacy();
+        expect((await patch({ format: "single", canvasTemplateId: TPL, text: "Same pair" })).statusCode).toBe(200);
+      });
+
+      it("moving it to another incompatible pair is refused, nothing written", async () => {
+        legacy();
+        h.templates = [{ id: TPL, format: "carousel", workspaceId: "ws-1" }, { id: TPL2, format: "carousel", workspaceId: "ws-1" }];
+        const res = await patch({ canvasTemplateId: TPL2 });
+        expect([res.statusCode, res.json().code]).toEqual([422, "FORMAT_MISMATCH"]);
+        nothingWritten();
+        // and the other side: a carousel post on a single template (legacy) switched to a format that still contradicts another template
+        h.calls = [];
+        h.templates = [{ id: TPL, format: "single", workspaceId: "ws-1" }, { id: TPL2, format: "single", workspaceId: "ws-1" }];
+        h.job = linked({ format: "carousel" });
+        const other = await patch({ canvasTemplateId: TPL2 });
+        expect([other.statusCode, other.json().code]).toEqual([422, "FORMAT_MISMATCH"]);
+        nothingWritten();
+      });
+
+      it("fixing it is saved: the format follows the template, the template is cleared, or another compatible template is picked", async () => {
+        legacy();
+        expect((await patch({ format: "carousel" })).statusCode).toBe(200);
+        legacy();
+        expect((await patch({ canvasTemplateId: null })).statusCode).toBe(200);
+        legacy();
+        h.templates.push({ id: TPL2, format: "single", workspaceId: "ws-1" });
+        expect((await patch({ canvasTemplateId: TPL2 })).statusCode).toBe(200);
+      });
+
+      it("a post with no stored mismatch can never be given one (the format is read from the row the write holds)", async () => {
+        tpl("carousel");
+        h.job = draft({ content: body({ format: "carousel", canvasTemplateId: TPL }) });
+        const res = await patch({ format: "single" });
+        expect([res.statusCode, res.json().code]).toEqual([422, "FORMAT_MISMATCH"]);
+        nothingWritten();
+      });
+    });
+
+    describe("judged on the row and template the write holds, not on the first read", () => {
+      it("a PATCH that was compatible with the first read is refused when the row changed under the lock (no write, no activity, no upload released)", async () => {
+        tpl("carousel");
+        h.job = draft({ content: body({ format: "carousel" }) }); // first read: carousel, no template: {format:"single"} looks fine
+        h.txContent = body({ format: "carousel", canvasTemplateId: TPL }); // under the lock: a concurrent PATCH linked the carousel template
+        const res = await patch({ format: "single", mediaUrls: ["/uploads/a.jpg", "/uploads/new.jpg"] });
+        expect([res.statusCode, res.json().code]).toEqual([422, "FORMAT_MISMATCH"]);
+        nothingWritten();
+        expect(call("upload.deleteMany")).toHaveLength(0);
+      });
+
+      it("a template that became the other format since the first read refuses a post being linked to it", async () => {
+        tpl("single");
+        h.txTemplatesOverride = [{ id: TPL, format: "carousel", workspaceId: "ws-1" }];
+        h.job = draft({ content: body() });
+        const res = await patch({ canvasTemplateId: TPL });
+        expect([res.statusCode, res.json().code]).toEqual([422, "FORMAT_MISMATCH"]);
+        nothingWritten();
+      });
+    });
+  });
+
+  describe("POST /jobs/:id/submit", () => {
+    beforeEach(() => { h.approval = true; });
+
+    it("a legacy mismatch is refused before anything is written: no snapshot, no activity, no e-mail", async () => {
+      tpl("carousel");
+      h.job = linked();
+      const res = await submit();
+      expect([res.statusCode, res.json()]).toEqual([422, refusedBody("Single Image", "Carousel")]);
+      nothingWritten();
+      expect(call("contentSubmission.create")).toHaveLength(0);
+      expect(emailed.calls).toHaveLength(0);
+    });
+
+    it("a matching template is sent as before", async () => {
+      tpl("single");
+      h.job = linked();
+      expect((await submit()).statusCode).toBe(200);
+    });
+
+    it("a missing template and a Direct Upload post are sent as before", async () => {
+      h.job = linked();
+      expect((await submit()).statusCode).toBe(200);
+      h.job = sendable();
+      expect((await submit()).statusCode).toBe(200);
+    });
+  });
+
+  describe("POST /jobs/submit-bulk", () => {
+    beforeEach(() => { h.approval = true; });
+    const bulk = () => app.inject({ method: "POST", url: "/jobs/submit-bulk", payload: { ids } });
+
+    it("a mismatched post is skipped with the message, the matching and the Direct Upload ones go; ONE template query", async () => {
+      tpl("carousel");
+      h.jobs = [linked({}, { id: ids[0] }), sendable({ id: ids[1] })];
+      const json = (await bulk()).json();
+      expect(json.submitted).toEqual([ids[1]]);
+      expect(json.skipped).toEqual([expect.objectContaining({ id: ids[0], reason: refusedBody("Single Image", "Carousel").error })]);
+      expect(call("template.findMany")).toHaveLength(1);
+      expect(call("contentSubmission.create").map((c) => (c.args as { data: { postJobId: string } }).data.postJobId)).toEqual([ids[1]]);
+    });
+
+    it("a matching template is sent", async () => {
+      tpl("single");
+      h.jobs = [linked({}, { id: ids[0] })];
+      expect((await bulk()).json().submitted).toEqual([ids[0]]);
+    });
+
+    it("a template that changed after the batch check is refused in the post's own transaction: skipped, no snapshot", async () => {
+      tpl("single"); // the batch check passes...
+      h.txTemplatesOverride = [{ id: TPL, format: "carousel", workspaceId: "ws-1" }]; // ...the template is a carousel by the time the write holds the row
+      h.jobs = [linked({}, { id: ids[0] }), sendable({ id: ids[1] })];
+      const json = (await bulk()).json();
+      expect(json.submitted).toEqual([ids[1]]);
+      expect(json.skipped).toEqual([expect.objectContaining({ id: ids[0], reason: refusedBody("Single Image", "Carousel").error })]);
+      expect(call("contentSubmission.create").map((c) => (c.args as { data: { postJobId: string } }).data.postJobId)).toEqual([ids[1]]);
+    });
+  });
+
+  describe("fresh checks in the write transaction", () => {
+    it("submit: a template that turned into the other format after the first read refuses 422 and writes no snapshot, activity or e-mail", async () => {
+      h.approval = true;
+      tpl("single");
+      h.txTemplatesOverride = [{ id: TPL, format: "carousel", workspaceId: "ws-1" }];
+      h.job = linked();
+      const res = await submit();
+      expect([res.statusCode, res.json()]).toEqual([422, refusedBody("Single Image", "Carousel")]);
+      expect(call("contentSubmission.create")).toHaveLength(0);
+      expect(fakeActivity.rows).toHaveLength(0);
+      expect(emailed.calls).toHaveLength(0);
+    });
+
+    it("submit: content that changed to a mismatch after the first read refuses 422 (the row the write holds is judged, not the early read)", async () => {
+      h.approval = true;
+      tpl("carousel");
+      h.job = sendable(); // read as single with no template ...
+      h.txContent = body({ canvasTemplateId: TPL }); // ... but a PATCH linked the carousel template before the write took the row
+      const res = await submit();
+      expect([res.statusCode, res.json().code]).toEqual([422, "FORMAT_MISMATCH"]);
+      expect(call("contentSubmission.create")).toHaveLength(0);
+      expect(fakeActivity.rows).toHaveLength(0);
+    });
   });
 });

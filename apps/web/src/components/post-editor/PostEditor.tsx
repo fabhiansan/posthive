@@ -13,7 +13,7 @@ import { useWorkspace } from "@/context/WorkspaceContext";
 import { apiFetch } from "@/lib/api";
 import { canManageAccounts } from "@/lib/permissions";
 import { designExportImages, designPreviewsOf } from "@/lib/designExport";
-import { crumbLabel, pathOf, scheduledOf, studioReadiness } from "@/lib/post-editor";
+import { crumbLabel, scheduledOf, studioReadiness } from "@/lib/post-editor";
 import { isPastQuarter } from "@/lib/quarter";
 import { ActionBar } from "./ActionBar";
 import { BasicInfoCard } from "./BasicInfoCard";
@@ -118,7 +118,7 @@ export function PostEditor({ jobId = null, startedNew = false, revision = false 
                 {!editor.revision && <DesignPathCard
                   picked={pickedPath}
                   onPick={setPickedPath}
-                  initial={pathOf(request, editor.template !== null, Boolean(stored.canvasInstanceId))}
+                  initial={editor.initialPath}
                   disabledA={disabledA}
                   disabledB={disabledB}
                   locked={locked}
@@ -127,9 +127,11 @@ export function PostEditor({ jobId = null, startedNew = false, revision = false 
                     <TemplatePicker
                       templates={editor.templates ?? []}
                       loading={editor.templatesLoading}
-                      category={form.category}
+                      format={form.format}
+                      formatExplicit={editor.formatExplicit}
                       picked={editor.template}
-                      onPick={(t) => set({ pillar: t.pillar, category: t.category })}
+                      studioBlock={editor.studioBlock}
+                      onPick={editor.pickTemplate}
                       canvasInstanceId={stored.canvasInstanceId ?? null}
                       canvasTemplateId={stored.canvasTemplateId ?? null}
                       savedPreviews={savedPreviews}
@@ -167,7 +169,7 @@ export function PostEditor({ jobId = null, startedNew = false, revision = false 
                   platforms={accounts.filter((a) => form.accountIds.includes(a.id)).map((a) => a.platform)}
                   designFigmaUrl={form.designFigmaUrl}
                   designExport={editor.designExport}
-                  onMedia={(change) => set(change)}
+                  onMedia={editor.setMedia}
                   onFigma={(designFigmaUrl) => set({ designFigmaUrl })}
                   onDetachExport={editor.detachDesignExport}
                   onBusy={editor.setUploading}

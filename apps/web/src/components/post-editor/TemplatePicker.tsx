@@ -8,8 +8,10 @@ import { TemplateCover } from "@/components/templates/TemplateCover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { cn } from "@/lib/cn";
-import { PILLARS, normalizeCategory } from "@/lib/contentTypes";
+import { PILLARS } from "@/lib/contentTypes";
+import { FORMAT_LABEL, templatePostFormat, type PostFormat } from "@/lib/post-editor";
 import { FORMATS, NO_FILTERS, filterTemplates, subLine, type LibraryFilters } from "@/lib/template-library";
 import type { DesignExport, DesignExportFormat } from "@/lib/designExport";
 import type { DesignTemplate } from "@/lib/templates";
@@ -19,11 +21,15 @@ type Props = {
   /** The published templates (Marketing is sent nothing else). */
   templates: DesignTemplate[];
   loading: boolean;
-  /** The category the post has, which is the picked template. */
-  category: string | null;
+  /** The Content Format of the form, and whether the person chose it (a format a template set by itself is replaced without asking). */
+  format: PostFormat | "";
+  formatExplicit: boolean;
+  /** Called with the exact template; the page also sets the Content Format to the template's, after the person agreed when that replaces their choice. */
   onPick: (template: DesignTemplate) => void;
-  /** The template of the post's category, for the Studio button. */
+  /** The template the person picked (or the post already holds), for the Studio button. */
   picked: DesignTemplate | null;
+  /** Why the Studio cannot open now (the template and the Content Format do not fit); shown and the button stays off. */
+  studioBlock?: string | null;
   canvasInstanceId: string | null;
   canvasTemplateId: string | null;
   /**
@@ -54,16 +60,40 @@ function exportLine(e: DesignExport): string {
   return `${e.format === "carousel" ? `${count(e.slides, "slide", "slides")} · ` : ""}${kinds} exported`;
 }
 
-/** Path A: pick one of the published templates, then open it in the Studio. Picking only fills the pillar and the category. */
-export function TemplatePicker({ templates, loading, category, onPick, picked, canvasInstanceId, canvasTemplateId, savedPreviews, savedExport, readiness, save, onOpened, onBusy, disabled }: Props) {
+/** Path A: pick one of the published templates, then open it in the Studio. Picking fills the pillar, the category and the format the template fixes. */
+export function TemplatePicker({ templates, loading, format, formatExplicit, onPick, picked, studioBlock, canvasInstanceId, canvasTemplateId, savedPreviews, savedExport, readiness, save, onOpened, onBusy, disabled }: Props) {
   const [filters, setFilters] = useState<LibraryFilters>(NO_FILTERS);
   const [chip, setChip] = useState(ALL);
+  // A template whose format differs from the one the person chose waits here for their answer
+  const [asking, setAsking] = useState<DesignTemplate | null>(null);
+  const wanted = templatePostFormat(asking?.format);
+  const choose = (t: DesignTemplate) => {
+    const next = templatePostFormat(t.format);
+    if (next && format && format !== next && formatExplicit) return setAsking(t);
+    onPick(t);
+    setChanging(false);
+  };
+  const dialog = (
+    <ConfirmDialog
+      open={asking !== null}
+      onOpenChange={(open) => { if (!open) setAsking(null); }}
+      tone="default"
+      title="Change the content format?"
+      description={wanted && format ? `This template is for ${FORMAT_LABEL[wanted]}, but the content format is ${FORMAT_LABEL[format]}. Continue to set the content format to ${FORMAT_LABEL[wanted]} and use this template, or choose another template.` : undefined}
+      confirmLabel="Continue"
+      cancelLabel="Change template"
+      onConfirm={() => {
+        if (asking) onPick(asking);
+        setChanging(false);
+        setAsking(null);
+      }}
+    />
+  );
 
   // the chips are the categories of the templates that pass the other filters
   const passing = useMemo(() => filterTemplates(templates, filters), [templates, filters]);
   const categories = useMemo(() => [...new Set(passing.map((t) => t.category))], [passing]);
   const shown = chip === ALL ? passing : passing.filter((t) => t.category === chip);
-  const current = normalizeCategory(category);
   // The post already has its design from this template: show that design, not the choice of templates again (a person who
   // left and came back, or logged in again, finds their work). "Change template" opens the grid.
   const [changing, setChanging] = useState(false);
@@ -102,9 +132,11 @@ export function TemplatePicker({ templates, loading, category, onPick, picked, c
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" disabled={disabled} onClick={() => setChanging(true)}>Change template</Button>
-            <StudioButton template={picked} label="Continue in Studio" canvasInstanceId={canvasInstanceId} canvasTemplateId={canvasTemplateId} save={save} onOpened={onOpened} onBusy={onBusy} disabled={disabled} />
+            <StudioButton template={picked} label="Continue in Studio" canvasInstanceId={canvasInstanceId} canvasTemplateId={canvasTemplateId} save={save} onOpened={onOpened} onBusy={onBusy} disabled={disabled || Boolean(studioBlock)} />
           </div>
         </div>
+        {studioBlock && <p role="alert" className="type-body-r-xs text-red-600">{studioBlock}</p>}
+        {dialog}
       </div>
     );
   }
@@ -131,8 +163,8 @@ export function TemplatePicker({ templates, loading, category, onPick, picked, c
           </NativeSelect>
         </label>
         <label className="block rounded-xl bg-surface px-3 py-2">
-          <span className="block type-body-r-xxs text-muted">Content format</span>
-          <NativeSelect value={filters.format} onChange={(e) => { setFilters({ ...filters, format: e.target.value as LibraryFilters["format"] }); setChip(ALL); }} className="border-0 bg-transparent p-0 pr-7" aria-label="Content format">
+          <span className="block type-body-r-xxs text-muted">Template format</span>
+          <NativeSelect value={filters.format} onChange={(e) => { setFilters({ ...filters, format: e.target.value as LibraryFilters["format"] }); setChip(ALL); }} className="border-0 bg-transparent p-0 pr-7" aria-label="Template format">
             <NativeSelectOption value={ALL}>All formats</NativeSelectOption>
             {FORMATS.map((f) => <NativeSelectOption key={f.value} value={f.value}>{f.label}</NativeSelectOption>)}
           </NativeSelect>
@@ -163,14 +195,14 @@ export function TemplatePicker({ templates, loading, category, onPick, picked, c
       ) : (
         <ul className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {shown.map((t) => {
-            const on = current !== null && normalizeCategory(t.category) === current;
+            const on = picked?.id === t.id;
             return (
               <li key={t.id}>
                 <button
                   type="button"
                   aria-pressed={on}
                   disabled={disabled}
-                  onClick={() => { onPick(t); setChanging(false); }}
+                  onClick={() => choose(t)}
                   className={cn("relative flex h-full w-full cursor-pointer flex-col gap-2 rounded-xl border bg-surface p-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60", on ? "border-brand-500 ring-1 ring-brand-500" : "border-border hover:bg-neutral-50")}
                 >
                   <TemplateCover template={t} previewImage={savedPreviews[t.id]} className="aspect-4/5" />
@@ -197,6 +229,8 @@ export function TemplatePicker({ templates, loading, category, onPick, picked, c
         </p>
         {!picked && <p className="type-body-r-xs text-muted">Pick a template to open it in the Studio.</p>}
       </div>
+      {studioBlock && <p role="alert" className="type-body-r-xs text-red-600">{studioBlock}</p>}
+      {dialog}
     </div>
   );
 }

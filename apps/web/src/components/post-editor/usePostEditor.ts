@@ -30,6 +30,8 @@ import {
   PATH_PROBLEM,
   pathOf,
   saveBlock,
+  templateFormatProblems,
+  templatePostFormat,
   scheduleBlock,
   scheduledOf,
   submitBlock,
@@ -40,7 +42,7 @@ import {
 } from "@/lib/post-editor";
 import { useUnsavedChanges } from "@/lib/session";
 import { missingMessage } from "@/lib/submitReadiness";
-import { templatesByCategory } from "@/lib/templates";
+import type { DesignTemplate } from "@/lib/templates";
 import { trackEvent } from "@/lib/track";
 import { usePermissions } from "@/lib/usePermissions";
 import { useTemplates } from "@/lib/useTemplates";
@@ -71,6 +73,10 @@ export function usePostEditor(jobId: string | null, revision = false) {
   const [form, setForm] = useState<PostForm>(EMPTY_FORM);
   const [briefDirty, setBriefDirty] = useState(false);
   const [pickedPath, setPickedPath] = useState<"A" | "B" | null>(null);
+  /** The template Marketing picked (or the page was opened with). undefined: nothing picked in this session, so the one the post already holds stands. A category never picks one. */
+  const [pickedTemplateId, setPickedTemplateId] = useState<string | null | undefined>(undefined);
+  /** Who set the Content Format: the person ("user": also what a saved post holds), a template picked while it was empty ("template"), or nobody (null). A template silently replaces only what it set itself. */
+  const [formatSource, setFormatSource] = useState<"user" | "template" | null>(null);
   /** Direct Upload was saved on the post in this session (the reload may not carry it), so it is not sent again. */
   const [directSaved, setDirectSaved] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -89,6 +95,7 @@ export function usePostEditor(jobId: string | null, revision = false) {
     setJob(j);
     setInitial(f);
     setForm(f);
+    setFormatSource(f.format ? "user" : null);
   }, []);
 
   useEffect(() => {
@@ -201,9 +208,12 @@ export function usePostEditor(jobId: string | null, revision = false) {
     if (!requested) return;
     const tpl = templates.find((t) => t.id === requested);
     if (tpl) {
-      const fill = { pillar: tpl.pillar, category: tpl.category as string };
+      const format = templatePostFormat(tpl.format);
+      const fill = { pillar: tpl.pillar, category: tpl.category as string, ...(format ? { format } : {}) };
       setInitial((f) => ({ ...f, ...fill }));
       setForm((f) => ({ ...f, ...fill }));
+      setPickedTemplateId(tpl.id);
+      if (format) setFormatSource("template");
     }
     params.delete("template");
     const rest = params.toString();
@@ -227,7 +237,12 @@ export function usePostEditor(jobId: string | null, revision = false) {
     setJob((j) => (j ? { ...j, content: JSON.stringify({ ...parseContent(j.content), supportingAssets: server }) } : j));
   }
 
-  const set = useCallback((patch: Partial<PostForm>) => setForm((f) => ({ ...f, ...patch })), []);
+  /** A change by the person: choosing a Content Format makes it theirs, so a template picked later asks before it replaces it. */
+  const set = useCallback((patch: Partial<PostForm>) => {
+    if ("format" in patch) setFormatSource(patch.format ? "user" : null);
+    if ("category" in patch) setPickedTemplateId(null); // a category never keeps (or picks) a template
+    setForm((f) => ({ ...f, ...patch }));
+  }, []);
 
   const changes = useMemo(() => changedFields(initial, form), [initial, form]);
   const dirty = Object.keys(changes).length > 0 || briefDirty;
@@ -265,16 +280,39 @@ export function usePostEditor(jobId: string | null, revision = false) {
     canReview: perms.canReview,
     canSubmitOwn: perms.canSubmitOwn || (approvalFlow && perms.canEditContent && !perms.canReview),
   });
-  const category = normalizeCategory(form.category);
-  const template = category && templates ? templatesByCategory(templates).get(category) ?? null : null;
+  // The template is the one picked (or the post already holds), never one a category implies; it stands only while the category is its own.
+  const templateId = pickedTemplateId !== undefined ? pickedTemplateId : stored.canvasTemplateId ?? null;
+  const chosen = templateId && templates ? templates.find((t) => t.id === templateId) ?? null : null;
+  const template = chosen && normalizeCategory(chosen.category) === normalizeCategory(form.category) ? chosen : null;
+
+  /**
+   * Picks exactly this template: it fills the pillar and the category, and sets the Content Format when the template fixes one. The caller has
+   * already asked when that would replace a format the person chose (TemplatePicker); a format a template set itself is replaced without asking.
+   */
+  function pickTemplate(t: DesignTemplate) {
+    const format = templatePostFormat(t.format);
+    setPickedTemplateId(t.id);
+    setForm((f) => ({ ...f, pillar: t.pillar, category: t.category, ...(format ? { format } : {}) }));
+    if (format && !(form.format === format && formatSource === "user")) setFormatSource("template");
+  }
+
+  /** Where the Design Path card opens: from what the post holds (a request, a Studio design, a saved Direct Upload); never from a category or a template. */
+  const initialPath = pathOf(request, Boolean(stored.canvasInstanceId) || Boolean(stored.canvasTemplateId), job?.designSource === "direct_upload" || directSaved);
 
   // What the design request may do right now: only a plain draft can have one, and a post in review has nothing left to design
   const disabledB = status !== "draft" ? "Only a draft can be sent to a designer." : approvalStatus === "pending" ? "This post is in review. It can be designed again if the admin sends it back." : null;
   const disabledA = request?.status === "sent" ? "The design is with the designer. Cancel the request to use a template." : null;
   // Path B: the finished design comes from the designer, so nothing goes out (and Upload design stays hidden) until it is Done
-  const waitingForDesigner = shownPath(pickedPath, pathOf(request, template !== null, Boolean(stored.canvasInstanceId)), disabledA, disabledB) === "B" && request?.status !== "done" && request?.status !== "revision_submitted";
+  const waitingForDesigner = shownPath(pickedPath, initialPath, disabledA, disabledB) === "B" && request?.status !== "done" && request?.status !== "revision_submitted";
 
   const link = saveBlock(form, initial);
+  // A template and a Content Format that do not fit are never saved or sent together (Path B has no template, so it is not asked there)
+  // (a post stored with a pair that did not fit keeps saving unrelated edits, but is never sent until it fits: templateFormatProblems)
+  const storedTemplate = !isNew && stored.canvasTemplateId && templates ? templates.find((t) => t.id === stored.canvasTemplateId) ?? null : null;
+  const skipFormat = revision || shownPath(pickedPath, initialPath, disabledA, disabledB) === "B";
+  const formatProblems = templateFormatProblems({ template, storedTemplate, format: form.format, baselineFormat: initial.format });
+  const formatBlock = skipFormat ? null : formatProblems.save;
+  const sendFormatBlock = skipFormat ? null : formatProblems.send;
 
   /** Explicit marker for the server: Path A PICKED by the person (never inferred), no request or Template/Canvas link, some media, and not sent before. */
   const directUpload = (): { designSource?: "direct_upload" } =>
@@ -292,6 +330,12 @@ export function usePostEditor(jobId: string | null, revision = false) {
    */
   const pathA = Boolean(stored.canvasInstanceId) || Boolean(stored.canvasTemplateId) || form.canvasDesigns.length > 0 || job?.requiresApprovedSubmission === true ||
     job?.designSource === "direct_upload" || directSaved || Boolean(directUpload().designSource);
+  // A template picked next to uploaded design files never opens the Studio: it would put a template link on a Direct Upload (the two never share a post)
+  const directBlock =
+    template && !stored.canvasInstanceId && !stored.canvasTemplateId && form.mediaUrls.length > 0 && (Boolean(directUpload().designSource) || job?.designSource === "direct_upload" || directSaved)
+      ? "This post has an uploaded design. Remove the uploaded files to design it from a template."
+      : null;
+  const studioBlock = sendFormatBlock ?? directBlock;
   const pathState: "missing" | "conflict" | null = pathA && request !== null ? "conflict" : pathA || request !== null || pickedPath !== null ? null : "missing";
   // only Send for Approval needs a path: Save as Draft and scheduling without review do not ask
   const pathBlock = actions.primary?.kind === "submit" && pathState ? PATH_PROBLEM[pathState] : null;
@@ -309,11 +353,12 @@ export function usePostEditor(jobId: string | null, revision = false) {
   // Every reason the main button and Save as Draft cannot go on, with the field it belongs to. Worked out live, so a mark goes as its field is
   // filled. They are shown only once a button was pressed (`attempted`), so a new form does not open full of errors.
   const primaryKind = actions.primary?.kind ?? "save";
+  const primaryFormatBlock = primaryKind === "save" ? formatBlock : sendFormatBlock;
   const primaryProblems = useMemo(
-    () => actionProblems({ form, initial, missing: primaryKind === "submit" || primaryKind === "schedule" ? missing : [], kind: primaryKind, blocks: [primaryBlock, pathBlock] }),
-    [form, initial, missing, primaryKind, primaryBlock, pathBlock],
+    () => actionProblems({ form, initial, missing: primaryKind === "submit" || primaryKind === "schedule" ? missing : [], kind: primaryKind, blocks: [primaryBlock, pathBlock, primaryFormatBlock] }),
+    [form, initial, missing, primaryKind, primaryBlock, pathBlock, primaryFormatBlock],
   );
-  const draftProblems = useMemo(() => actionProblems({ form, initial, missing: [], kind: "draft", blocks: [] }), [form, initial]);
+  const draftProblems = useMemo(() => actionProblems({ form, initial, missing: [], kind: "draft", blocks: [formatBlock] }), [form, initial, formatBlock]);
   /** Which button was pressed last: its reasons mark the fields, and the pop-up lists them while it is `open`. */
   const [pressed, setPressed] = useState<"primary" | "draft" | null>(null);
   const [open, setOpen] = useState(false);
@@ -501,6 +546,18 @@ export function usePostEditor(jobId: string | null, revision = false) {
     return id;
   }
 
+  /**
+   * Design files added on Path A are a Direct Upload: a template picked before is dropped (never persisted, so nothing stored changes), or the
+   * save would carry a Direct Upload marker beside a template the Studio could still open. The files, the format and who set it stay as they are.
+   */
+  const formRef = useRef(form);
+  formRef.current = form;
+  function setMedia(change: Pick<PostForm, "mediaUrls" | "canvasDesigns" | "videoPosters">) {
+    const added = change.mediaUrls.some((u) => !formRef.current.mediaUrls.includes(u));
+    if (added && shownPath(pickedPath, initialPath, disabledA, disabledB) === "A" && request === null && !stored.canvasInstanceId && !stored.canvasTemplateId) setPickedTemplateId(null);
+    set(change);
+  }
+
   /** The Studio saved a design on the post: kept in the page's copy, so the form's unsaved edits are not reset. */
   function noteCanvas(ids: { canvasInstanceId: string; canvasTemplateId: string }) {
     setJob((j) => (j ? { ...j, content: JSON.stringify({ ...parseContent(j.content), ...ids }) } : j));
@@ -565,7 +622,7 @@ export function usePostEditor(jobId: string | null, revision = false) {
   return {
     // state
     revision, job, stored, load, loadError, accounts, templates, templatesLoading: templatesState.loading, form, initial, set, dirty, uploading, setUploading, opening, setOpening,
-    pickedPath, setPickedPath, disabledA, disabledB, waitingForDesigner,
+    pickedPath, setPickedPath, initialPath, pickTemplate, setMedia, formatBlock, studioBlock, formatExplicit: formatSource === "user", disabledA, disabledB, waitingForDesigner,
     briefDirty, setBriefDirty, busy, request, setRequest: (r: DesignRequestView | null) => setJob((j) => (j ? { ...j, designRequest: r } : j)),
     designExport,
     // what the page may do

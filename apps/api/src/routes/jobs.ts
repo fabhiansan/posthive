@@ -51,6 +51,7 @@ import { ALREADY_ANSWERED, SUBMISSION_MISSING, TARGET_SELECT, approvePost, conte
 
 import { postCopywritingSchema } from "../lib/copywriting.js";
 import { legacyPdfProblem, supportingAssetsSchema } from "../lib/supportingAssets.js";
+import { FormatMismatch, templateFormatEditRefusal, templateFormatRefusal, templateFormatRefusals } from "../lib/postTemplateFormat.js";
 import { createPostJob, canvasDesignsBody, contentType, designLink, designSourceBody, designSourceInvalid, hasCanvasLink, hasMedia, perAccountOverrideSchema, videoPostersBody } from "../lib/createPostJob.js";
 
 /**
@@ -481,6 +482,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       const merged: Record<string, unknown> = { ...existing, ...changes, ...(type ?? {}) };
       if (Array.isArray(merged.canvasDesigns) && merged.canvasDesigns.length === 0) delete merged.canvasDesigns; // no design left: no key left
       if (Object.keys(videoPostersOf(merged)).length === 0) delete merged.videoPosters;
+      // (A Content Format that contradicts the post's template is refused in the write transaction, under the post's lock: see FormatMismatch.)
       // The Studio writes content.canvasExport from its own tab (POST /jobs/:id/design-export). This form never edits that
       // key, so carry the stored one over: a save that read the content before the Studio's write must not drop the export.
       const latest = await prisma.postJob.findFirst({ where: { id, workspaceId }, select: { content: true } });
@@ -583,6 +585,10 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
             const merged: Record<string, unknown> = { ...base, ...changes, ...(type ?? {}) };
             if (Array.isArray(merged.canvasDesigns) && merged.canvasDesigns.length === 0) delete merged.canvasDesigns;
             if (Object.keys(videoPostersOf(merged)).length === 0) delete merged.videoPosters;
+            // Never save a NEW Content Format / template mismatch, judged on the content as it is now and the template as it is now. The throw
+            // rolls the transaction back, claims on the uploads included (nothing was attached, no activity is written, nothing is released).
+            const formatRefused = fresh ? await templateFormatEditRefusal(db, workspaceId, base, merged) : null; // no row: the write below answers POST_CHANGED
+            if (formatRefused) throw new FormatMismatch(formatRefused);
             updateData.content = JSON.stringify(merged);
           }
           // The write carries the state this edit was checked in (not updatedAt: the Studio's export bumps it). Someone who approved, sent
@@ -608,6 +614,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       );
     } catch (err) {
       if (err instanceof PostChanged) return reply.status(409).send(POST_CHANGED);
+      if (err instanceof FormatMismatch) return reply.status(err.refusal.status).send(err.refusal.body);
       const problem = mediaProblem(err);
       if (problem) return reply.status(problem.status).send(problem.body);
       throw err;
@@ -838,6 +845,9 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     if (designBlocked) return reply.status(designBlocked.status).send(designBlocked.body);
 
     const stored = contentFields(job.content);
+    // Early answer; the authoritative check (fresh content, current template) is repeated in the write transaction below, with no legacy exemption
+    const formatRefused = await templateFormatRefusal(prisma, workspaceId, stored);
+    if (formatRefused) return reply.status(formatRefused.status).send(formatRefused.body);
     const platforms = new Set(job.targets.flatMap((t) => (t.account ? [t.account.platform] : [])));
     // A post that opened a template in the Studio sends what the Studio drew, from the version it drew them at.
     const resolved = await resolveDeck({ workspaceId, content: stored, requiresApprovedSubmission: job.requiresApprovedSubmission, instanceVersion: body.data.instanceVersion });
@@ -879,6 +889,9 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
           data: { ...CLEARED_REVIEW, approvalStatus: "pending", ...(instanceId ? { requiresApprovedSubmission: true } : {}), ...nextSubmission(userId) },
           include: { targets: { select: TARGET_SELECT } },
         });
+        // The row is held, so `updated.content` is the content as it is now: a format that contradicts its template's current format rolls back everything above.
+        const refused = await templateFormatRefusal(tx, workspaceId, contentFields(updated.content));
+        if (refused) throw new FormatMismatch(refused);
         // The update above holds the row, so an edit that arrives now waits and then finds the post in review (POST_CHANGED). What the
         // reviewer sees is built from the post as it is now, never from the read made before the transaction (lib/canvasSnapshot.ts).
         const submission = await createSnapshot(tx, { workspaceId, postJobId: id, userId, status: "pending", instanceId, platforms, deck, artifacts, reviewOrigin });
@@ -892,6 +905,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       return reply.send({ ...updated, submission });
     } catch (err) {
       if (err instanceof SnapshotRefused) return reply.status(err.status).send(err.body);
+      if (err instanceof FormatMismatch) return reply.status(err.refusal.status).send(err.refusal.body);
       // P2025: no row matches any more: another send (or the reviewer) got there between the check above and this write
       if ((err as { code?: string }).code === "P2025") return reply.status(409).send({ error: "Already awaiting review" });
       const media = mediaProblem(err);
@@ -916,6 +930,9 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
       select: { id: true, status: true, approvalStatus: true, requiresApprovedSubmission: true, scheduledFor: true, content: true, designSource: true, designRequest: { select: { status: true } }, targets: { select: { account: { select: { platform: true } } } } },
     });
     const byId = new Map(jobs.map((j) => [j.id, j]));
+    // One query for every template the posts name: a post whose format contradicts its template is skipped below
+    const formatRefusals = await templateFormatRefusals(prisma, workspaceId, jobs.map((j) => contentFields(j.content)));
+    const formatRefusalById = new Map(jobs.map((j, i) => [j.id, formatRefusals[i]]));
     const submit: string[] = [];
     const skipped: { id: string; title: string; reason: string; missing?: MissingField[] }[] = [];
 
@@ -945,6 +962,7 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
         const designProblems = mediaProblems(job.content, readinessInput(job).targetPlatforms);
         if (missing.length > 0) skipped.push({ id, title, reason: "Missing required fields", missing });
         else if (designProblems.length > 0) skipped.push({ id, title, reason: designProblems.join(" ") });
+        else if (formatRefusalById.get(id)) skipped.push({ id, title, reason: formatRefusalById.get(id)!.body.error });
         else submit.push(id);
       }
     }
@@ -965,12 +983,16 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
             data: { approvalStatus: "pending", approvedSubmissionId: null, publishingSubmissionId: null, reviewNote: null, reviewedByUserId: null, reviewedAt: null, ...nextSubmission(userId) },
           });
           if (sent.count !== 1) return true;
+          // The guard above pinned the content, so it is the content judged here; the template is read as it is NOW (the batch check may be old)
+          const refused = await templateFormatRefusal(tx, workspaceId, contentFields(job.content));
+          if (refused) throw new FormatMismatch(refused);
           await createSnapshot(tx, { workspaceId, postJobId: id, userId, status: "pending", instanceId: null, platforms, deck: null, artifacts: [], reviewOrigin });
           return false;
         }, { timeout: 30_000 });
         if (raced) skipped.push({ id, title: readinessInput(job).title, reason: changed });
         else submitted.push(id);
       } catch (err) {
+        if (err instanceof FormatMismatch) { skipped.push({ id, title: readinessInput(job).title, reason: err.refusal.body.error }); continue; }
         if (!(err instanceof SnapshotRefused)) throw err;
         skipped.push({ id, title: readinessInput(job).title, reason: err.body.code === "POST_CHANGED" ? changed : String(err.body.error) });
       }

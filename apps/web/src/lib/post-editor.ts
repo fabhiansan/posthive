@@ -345,15 +345,49 @@ export function designLine(r: { status: string; assignee: { name: string } | str
 }
 
 /**
- * Which path the post is on, worked out and never stored: a request the designer has (sent) or finished (done) means B; a
- * design made in the Studio means A, even when an old brief was saved or cancelled; else any request means B, and a
- * published template for the category means A.
+ * Which path the post opens on, worked out and never stored: a request the designer has (sent) or finished (done) means B; a
+ * design made in the Studio means A, even when an old brief was saved or cancelled; else any request means B, and a saved
+ * Direct Upload means A. A category or a template never decides: with none of these the person picks the path (null).
  */
-export function pathOf(request: DesignRequestView | null | undefined, hasTemplate: boolean, hasStudio = false): "A" | "B" | null {
+export function pathOf(request: DesignRequestView | null | undefined, hasStudio = false, hasDirectUpload = false): "A" | "B" | null {
   if (request && (request.status === "sent" || request.status === "done" || request.status === "revision_submitted")) return "B";
   if (hasStudio) return "A";
   if (request) return "B";
-  return hasTemplate ? "A" : null;
+  return hasDirectUpload ? "A" : null;
+}
+
+/** The Content Format a template fixes: a carousel or a single image. Any other template format (reel cover, story, video) or none fixes nothing (null). */
+export function templatePostFormat(format: string | null | undefined): PostFormat | null {
+  return format === "carousel" || format === "single" ? format : null;
+}
+
+export const FORMAT_LABEL: Record<PostFormat, string> = { single: "Single Image/Video", carousel: "Carousel" };
+
+/** Why this template and this Content Format cannot be saved together (null: they fit, or the template fixes no format). */
+export function templateFormatProblem(template: { format?: string | null } | null | undefined, format: PostFormat | ""): string | null {
+  const wanted = templatePostFormat(template?.format);
+  if (!wanted || !format || format === wanted) return null;
+  return `This template is for ${FORMAT_LABEL[wanted]}, but the content format is ${FORMAT_LABEL[format]}. Set the content format to ${FORMAT_LABEL[wanted]} or choose another template.`;
+}
+
+/**
+ * Template/format problems split by what they stop. `save` stops Save as Draft; `send` stops Send for Approval, scheduling and the Studio.
+ * A post whose STORED template and format did not fit when it was loaded (`baselineFormat`: older data) keeps saving unrelated edits, as long as
+ * its format and its stored template are left as they are; it is never sent while they do not fit, and a change into another unfitting pair
+ * is stopped everywhere. `template` is the one the page shows (picked, else stored); `storedTemplate` the one the post is saved with.
+ * Anything not legacy: save and send are the same rule.
+ */
+export function templateFormatProblems(a: {
+  template: { id?: string; format?: string | null } | null | undefined;
+  storedTemplate: { id?: string; format?: string | null } | null | undefined;
+  format: PostFormat | "";
+  baselineFormat: PostFormat | "";
+}): { save: string | null; send: string | null } {
+  const now = templateFormatProblem(a.template, a.format);
+  if (!a.storedTemplate || !templateFormatProblem(a.storedTemplate, a.baselineFormat)) return { save: now, send: now };
+  const stored = templateFormatProblem(a.storedTemplate, a.format);
+  const staged = Boolean(a.template) && a.template!.id !== a.storedTemplate.id; // another template than the one stored: it must fit too
+  return { save: staged ? now : a.format === a.baselineFormat ? null : stored, send: (staged ? now : null) ?? stored };
 }
 
 const waiting = (r: DesignRequestView) => `Waiting for the design from ${r.assignee ? shortName(r.assignee.name) : "the designer"}. Cancel the request to send this post on.`;
@@ -436,6 +470,7 @@ function fieldOfBlock(text: string): EditorField | null {
   if (/publishing (date|time)/i.test(text)) return "date";
   if (/\bchannel\b/i.test(text)) return "accounts";
   if (/\bcaption\b/i.test(text)) return "caption";
+  if (/content format/i.test(text)) return "format";
   return null;
 }
 

@@ -23,6 +23,7 @@ vi.mock("../lib/prisma.js", () => {
   const gone = () => Object.assign(new Error("Record to update not found"), { code: "P2025" });
   const tx = () => ({
     reviewCommentDraft: { findMany: async () => [], deleteMany: async () => ({ count: 0 }) }, // the Admin's saved slide comment drafts: none here
+    template: { findMany: async () => [] }, // the format/template guard in the write transaction: a template that is not found never blocks
     $queryRaw: async (...a: unknown[]) => h.uploads!.$queryRaw(...(a as [TemplateStringsArray, ...unknown[]])),
     $executeRaw: async () => 0,
     upload: { updateMany: (a: never) => h.uploads!.upload.updateMany(a), deleteMany: (a: never) => h.uploads!.upload.deleteMany(a) },
@@ -61,6 +62,7 @@ vi.mock("../lib/prisma.js", () => {
     prisma: {
       postActivity: fakeActivity.table,
       workspace: { findUnique: async () => ({ approvalRequired: true }) },
+      template: { findMany: async () => [] }, // the format/template guard: a linked template that is not found never blocks
       postJob: { findFirst: async ({ where }: { where: { id: string } }) => (h.posts.has(where.id) ? { ...(h.posts.get(where.id) as object) } : null) },
       design: {
         findFirst: async ({ where }: { where: { id: string } }) => {

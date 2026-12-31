@@ -16,6 +16,11 @@ const h = vi.hoisted(() => ({
   role: "admin",
   enforced: 0,
   txs: 0,
+  /** the format of the workspace template the post links to; undefined = no such template */
+  templateFormat: undefined as string | null | undefined,
+  /** the templates as the TRANSACTION reads them (null = same as above) and the post content the guarded write holds (null = the stored one) */
+  txTemplates: null as null | Array<{ id: string; format: string | null }>,
+  txContent: null as null | string,
 }));
 vi.mock("../lib/accountAccess.js", () => ({ accountsNotAllowed: async (_u: string, _w: string, ids: string[]) => (h.barred ? ids : []), ACCOUNT_NOT_ALLOWED: { error: "not allowed", code: "ACCOUNT_NOT_ALLOWED" } }));
 
@@ -34,11 +39,13 @@ vi.mock("../lib/prisma.js", () => ({
       }),
     },
     contentSubmission: { findUnique: vi.fn(async () => null) },
+    template: { findMany: vi.fn(async () => (h.templateFormat === undefined ? [] : [{ id: "ckbbbbbbbbbbbbbbbbbbbbbbb", format: h.templateFormat }])) },
     // approvePost's transaction: the draft -> pending write (and the submission a post in review binds, none here)
     $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => {
       h.txs++;
       return fn({
-        postJob: { update: vi.fn(async (args: { data: Record<string, unknown> }) => { h.updates.push(args); return { id: "p1", status: "pending", scheduledFor: new Date("2030-01-01T00:00:00Z") }; }) },
+        postJob: { update: vi.fn(async (args: { data: Record<string, unknown> }) => { h.updates.push(args); return { id: "p1", status: "pending", scheduledFor: new Date("2030-01-01T00:00:00Z"), content: h.txContent ?? (h.job as { content?: string } | null)?.content }; }) },
+        template: { findMany: vi.fn(async () => h.txTemplates ?? (h.templateFormat === undefined ? [] : [{ id: "ckbbbbbbbbbbbbbbbbbbbbbbb", format: h.templateFormat }])) },
         contentSubmission: { findMany: vi.fn(async () => []), updateMany: vi.fn(async () => ({ count: 1 })) },
         reviewCommentDraft: { deleteMany: vi.fn(async () => ({ count: 0 })) },
       });
@@ -89,6 +96,9 @@ beforeEach(() => {
   h.role = "admin";
   h.enforced = 0;
   h.txs = 0;
+  h.templateFormat = undefined;
+  h.txTemplates = null;
+  h.txContent = null;
   vi.mocked(schedulePostJob).mockClear();
 });
 
@@ -134,6 +144,48 @@ describe("REST approve and MCP approve_draft", () => {
     expect(h.queued).toHaveLength(0);
     expect(h.txs).toBe(0);
     expect(h.enforced).toBe(0);
+  });
+
+  describe("a Content Format that contradicts the linked template's format", () => {
+    const linked = (format: string) => draft({ content: JSON.stringify({ ...PLAIN, format, canvasTemplateId: "ckbbbbbbbbbbbbbbbbbbbbbbb" }) });
+
+    it("is refused 422 FORMAT_MISMATCH over REST and MCP: nothing written, queued or charged", async () => {
+      h.templateFormat = "carousel";
+      h.job = linked("single");
+      const res = await restApprove();
+      expect([res.statusCode, res.json().code]).toEqual([422, "FORMAT_MISMATCH"]);
+      await expect(mcpApprove()).rejects.toThrow(/Single Image but its template is Carousel/);
+      expect(h.updates).toHaveLength(0);
+      expect(h.queued).toHaveLength(0);
+      expect(h.txs).toBe(0);
+      expect(h.enforced).toBe(0);
+    });
+
+    it("is judged again on the row and template the approval transaction holds: nothing queued, nobody notified (REST and MCP)", async () => {
+      h.templateFormat = "single"; // the early read passes...
+      h.job = linked("single");
+      h.txTemplates = [{ id: "ckbbbbbbbbbbbbbbbbbbbbbbb", format: "carousel" }]; // ...the template is a carousel once the row is held
+      const res = await restApprove();
+      expect([res.statusCode, res.json().code]).toEqual([422, "FORMAT_MISMATCH"]);
+      await expect(mcpApprove()).rejects.toThrow(/Single Image but its template is Carousel/);
+      expect(h.queued).toHaveLength(0);
+      expect(h.notified).toHaveLength(0);
+      // the same for content that was edited into a mismatch after the first read
+      h.txTemplates = null;
+      h.templateFormat = "carousel";
+      h.job = draft();
+      h.txContent = JSON.stringify({ ...PLAIN, format: "single", canvasTemplateId: "ckbbbbbbbbbbbbbbbbbbbbbbb" });
+      expect((await restApprove()).json().code).toBe("FORMAT_MISMATCH");
+      expect(h.queued).toHaveLength(0);
+    });
+
+    it("matching, other-kind or missing templates schedule as before", async () => {
+      for (const t of ["single", "story", null, undefined]) {
+        h.templateFormat = t;
+        h.job = linked("single");
+        expect((await restApprove()).statusCode, String(t)).toBe(200);
+      }
+    });
   });
 
   it("a saved brief that was not sent does not stop them", async () => {

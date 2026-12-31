@@ -21,6 +21,7 @@ import { CLEARED_REVIEW, hasStaleReview } from "./jobEditRules.js";
 import { SnapshotRefused, artifactsRefusal, contentFields, createSnapshot, resolveDeck, type Deck } from "./canvasSnapshot.js";
 import { canvasInstanceOf, isCanvasPost, selectArtifactMedia } from "../runner/submissionMedia.js";
 import { dropPostDrafts } from "./reviewDraftsTx.js";
+import { templateFormatRefusal } from "./postTemplateFormat.js";
 
 export { contentFields };
 
@@ -87,6 +88,10 @@ export async function approvePost(userId: string, workspaceId: string, role: str
   // Approving also publishes: an approved Canvas design a channel cannot take is refused here, with the reason
   const designBlocked = incompatible(job.content, job.targets.flatMap((t) => (t.account ? [t.account.platform] : [])));
   if (designBlocked) return designBlocked;
+  // ...and so is a Content Format that contradicts the template the post is linked to
+  // (early answer; repeated on the fresh content in the approval transaction below, and never exempt for a legacy mismatch)
+  const formatRefused = await templateFormatRefusal(prisma, workspaceId, contentFields(job.content));
+  if (formatRefused) return formatRefused;
 
   const blocked = await enforcePlan(userId, workspaceId, "scheduling");
   if (blocked) return { status: 402, body: blocked };
@@ -162,6 +167,10 @@ export async function approvePost(userId: string, workspaceId: string, role: str
       },
       include: { targets: { select: TARGET_SELECT } },
     });
+    // The row is held, so `updated.content` is the post as it is now (the read above may be old): a format that contradicts its template's
+    // current format refuses and rolls everything above back, before any snapshot, approval mark or queueing.
+    const formatNow = await templateFormatRefusal(tx, workspaceId, contentFields(updated.content));
+    if (formatNow) throw new Refused(formatNow);
     if (snap) {
       // The update above holds the row (an edit that arrives now waits and finds a scheduled post): the snapshot is written from the post as
       // it is now, in this same transaction, and bound by its own pointer. Any refusal rolls back the promotion, the claim and the snapshot.

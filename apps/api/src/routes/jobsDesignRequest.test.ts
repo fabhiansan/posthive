@@ -33,6 +33,7 @@ vi.mock("../lib/prisma.js", () => {
         findUniqueOrThrow: async () => ({ ...h.job }),
       },
       workspace: { findUnique: record("workspace.findUnique", () => ({ approvalRequired: true, plan: "pro" })) },
+      template: { findMany: async () => [] }, // the format/template guard: a linked template that is not found never blocks
       postJobTarget: { findMany: record("target.findMany", () => []), deleteMany: record("target.deleteMany", () => ({})), createMany: record("target.createMany", () => ({})) },
       account: { findMany: record("account.findMany", () => []) },
       $transaction: async (fn: (tx: unknown) => unknown) => {
@@ -56,6 +57,7 @@ vi.mock("../lib/prisma.js", () => {
           // the channels, diffed in the PATCH's transaction (an account change)
           postJobTarget: { findMany: async () => [], deleteMany: record("target.deleteMany", () => ({})), createMany: record("target.createMany", () => ({})) },
           $queryRaw: async () => [],
+          template: { findMany: async () => [] }, // the format/template guard in the write transaction
           reviewCommentDraft: { findMany: async () => [], deleteMany: async () => ({ count: 0 }) }, // the Admin's saved slide comment drafts: none here
           $executeRaw: async () => 0,
           upload: { updateMany: async () => ({ count: 0 }), deleteMany: async () => ({ count: 0 }) },
