@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { CircleHelpIcon, ExternalLinkIcon } from "lucide-react";
 import { useToast } from "@/components/Toast";
 import { Button } from "@/components/ui/button";
@@ -14,7 +15,7 @@ import { shortName } from "@/lib/dashboard-format";
 import { isFigmaDesignUrl } from "@/lib/figmaLink";
 import { listDesigners, type Designer } from "@/lib/jobActions";
 import { IMAGE_TYPES, imageProblem, wibWhen } from "@/lib/post-editor";
-import { assignAgain, assignBlock, changeDesign, editRevisionHref, studioHref, type RevisionData } from "@/lib/revision";
+import { assignAgain, assignBlock, changeDesign, editRevisionHref, openRevisionStudio, studioHref, type RevisionData } from "@/lib/revision";
 
 const NOTE_MAX = 2000;
 const ON = "border-2 border-brand-400 bg-brand-100";
@@ -45,6 +46,9 @@ export function RevisionOptionsCard({ data, onAssigned }: { data: RevisionData; 
   const [changing, setChanging] = useState(false);
   const [changeError, setChangeError] = useState<string | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [openingStudio, setOpeningStudio] = useState(false);
+  const [studioError, setStudioError] = useState<string | null>(null);
+  const router = useRouter();
   const block = path === "B" ? assignBlock(job) : null;
 
   useEffect(() => setPic(request?.assignee?.active ? request.assignee.id : ""), [request?.assignee?.id, request?.assignee?.active]);
@@ -72,6 +76,18 @@ export function RevisionOptionsCard({ data, onAssigned }: { data: RevisionData; 
       setError(errorText(e)); // the notes stay: they can be sent again
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function openStudio() {
+    if (openingStudio) return;
+    setOpeningStudio(true);
+    setStudioError(null);
+    try {
+      router.push(studioHref(await openRevisionStudio(job.id), job.id));
+    } catch (e) {
+      setStudioError(e instanceof Error && e.message ? e.message : "The Studio could not be opened. Try again.");
+      setOpeningStudio(false); // on success the page navigates away: the button stays disabled meanwhile
     }
   }
 
@@ -125,7 +141,12 @@ export function RevisionOptionsCard({ data, onAssigned }: { data: RevisionData; 
             designOn ? (
               <>
                 <p className="type-body-r-xs text-muted">Upload the revised design. It replaces the rejected one; the post stays Revision Required until you submit it.</p>
-                <Button onClick={() => setUploadOpen(true)}>Upload design</Button>
+                <p className="type-body-r-xs text-muted">Or open the uploaded images in Studio to mark up and export them again.</p>
+                {studioError && <p role="alert" className="type-body-r-xs text-red-600">{studioError}</p>}
+                <div className="flex flex-wrap gap-2">
+                  <Button onClick={() => setUploadOpen(true)}>Upload design</Button>
+                  <Button variant="secondary" disabled={openingStudio} onClick={openStudio}>{openingStudio ? "Opening…" : "Open Studio"}</Button>
+                </div>
               </>
             ) : (
               <p className="type-body-r-xs text-muted">The Admin did not ask for a design revision.</p>

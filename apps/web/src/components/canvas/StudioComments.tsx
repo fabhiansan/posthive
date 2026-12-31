@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { RevisionStudioLink } from "@/lib/canvas";
 import { cn } from "@/lib/cn";
 import { fetchJob } from "@/lib/jobActions";
 import { revisionCategories, revisionGeneralNote, revisionSuggestions } from "@/lib/revision";
@@ -23,6 +24,12 @@ export type StudioComment = ReviewComment & {
   targetHeight?: number | null;
 };
 
+/** A comment is shown once whatever the page repeats (its id is the identity; the first one wins). */
+const uniqueById = <T extends { id: string }>(items: readonly T[]): T[] => {
+  const seen = new Set<string>();
+  return items.filter((i) => !seen.has(i.id) && !!seen.add(i.id));
+};
+
 export interface CommentGroup {
   key: string;
   label: string;
@@ -43,7 +50,7 @@ export interface CommentGroup {
 export function groupComments(comments: readonly StudioComment[], slideIds: readonly string[]): CommentGroup[] {
   const live = new Map<number, CommentGroup>();
   const other = new Map<string, CommentGroup>();
-  for (const c of comments) {
+  for (const c of uniqueById(comments)) {
     const index = c.slideId === null ? -1 : slideIds.indexOf(c.slideId);
     if (index >= 0) {
       const group = live.get(index) ?? { key: `slide:${index}`, label: `Slide ${index + 1}`, index, comments: [] };
@@ -71,16 +78,22 @@ const missing = (err: unknown) => [403, 404].includes((err as { status?: number 
  * Loads the newest changes-requested submission's comments of `postId` (nothing at all without a post). A 403/404 (not allowed,
  * gone) is "no feedback", quietly; any other failure is an error the tab can retry.
  */
-export function useStudioFeedback(postId: string | null): { feedback: StudioFeedback; retry(): void } {
+export function useStudioFeedback(postId: string | null, revisionStudio?: RevisionStudioLink | null): { feedback: StudioFeedback; retry(): void } {
   const [feedback, setFeedback] = useState<StudioFeedback>({ state: "loading" });
   const [attempt, setAttempt] = useState(0);
+  // A revision Studio (direct upload) is tied to ONE submission and maps its targets itself; metadata of another post is ignored.
+  const link = postId && revisionStudio?.postJobId === postId ? revisionStudio : null;
+  const linkRef = useRef(link);
+  linkRef.current = link;
+  const linkKey = link ? JSON.stringify([link.submissionId, link.slideByTargetId]) : "";
   useEffect(() => {
     if (!postId) return;
     let live = true;
+    const pinned = linkRef.current;
     setFeedback({ state: "loading" });
     (async () => {
       const job = await fetchJob(postId);
-      const sent = job.submissions?.find((s) => s.status === "changes_requested"); // newest first
+      const sent = pinned ? { id: pinned.submissionId } : job.submissions?.find((s) => s.status === "changes_requested"); // newest first
       if (!sent) {
         // An older rejection has no submission to read: its one note is all there is.
         return job.approvalStatus === "rejected" && job.reviewNote?.trim() ? { state: "ready", note: job.reviewNote, comments: [] } : { state: "none" };
@@ -89,13 +102,13 @@ export function useStudioFeedback(postId: string | null): { feedback: StudioFeed
       // The slide identity and image metadata live on the target, not the comment (a missing or unknown target is "unverified").
       const targetOf = new Map((page.targets ?? []).map((t) => [t.id, t]));
       // The same note rule as the Revision page: a structured rejection shows only its general note, a legacy generated roll-up none.
-      const note = revisionGeneralNote(job, page, { comments: page.comments.length, suggestions: Object.keys(revisionSuggestions(page)).length, categories: revisionCategories(page).length });
+      const note = revisionGeneralNote(job, page, { comments: uniqueById(page.comments).length, suggestions: Object.keys(revisionSuggestions(page)).length, categories: revisionCategories(page).length });
       return {
         state: "ready",
         note: note?.body ?? null,
-        comments: page.comments.map((c) => {
+        comments: uniqueById(page.comments).map((c) => {
           const target = targetOf.get(c.targetId);
-          return { ...c, slideId: target?.slideId ?? null, targetKind: target?.kind ?? null, targetWidth: target?.width ?? null, targetHeight: target?.height ?? null };
+          return { ...c, slideId: (pinned ? pinned.slideByTargetId[c.targetId] : target?.slideId) ?? null, targetKind: target?.kind ?? null, targetWidth: target?.width ?? null, targetHeight: target?.height ?? null };
         }),
       };
     })().then(
@@ -105,7 +118,7 @@ export function useStudioFeedback(postId: string | null): { feedback: StudioFeed
     return () => {
       live = false;
     };
-  }, [postId, attempt]);
+  }, [postId, attempt, linkKey]);
   return { feedback, retry: () => setAttempt((n) => n + 1) };
 }
 

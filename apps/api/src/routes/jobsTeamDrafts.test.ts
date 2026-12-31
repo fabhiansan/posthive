@@ -104,6 +104,8 @@ vi.mock("../lib/prisma.js", () => {
         updateMany: record("upload.updateMany", (args) => h.uploads!.upload.updateMany(args as never)),
         deleteMany: record("upload.deleteMany", (args) => h.uploads!.upload.deleteMany(args as never)),
       },
+      revisionStudioLink: { findMany: async () => [] }, // a resubmitted post clears its Revision Studio links
+      reviewCommentDraft: { deleteMany: async () => ({ count: 0 }) },
       template: { findMany: async () => [] },
       legacyTemplateMedia: { findMany: async () => [] },
     };

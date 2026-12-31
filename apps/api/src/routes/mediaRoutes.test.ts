@@ -20,6 +20,7 @@ vi.mock("../lib/prisma.js", () => {
     upload: { updateMany: (a: never) => h.uploads!.upload.updateMany(a), deleteMany: (a: never) => h.uploads!.upload.deleteMany(a) },
     template: { findMany: async () => [] },
     legacyTemplateMedia: { findMany: async () => [] },
+    revisionStudioLink: { findMany: async () => [] },
     postJob: {
       findFirst: async ({ where }: { where: { id: string } }) => {
         const p = h.posts.get(where.id);

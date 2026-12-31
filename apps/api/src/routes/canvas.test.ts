@@ -25,6 +25,9 @@ interface DesignRow {
   baseRevisionId?: string | null;
   // Phase 6 (instances only): set when a submitted design is archived
   archivedAt?: Date | null;
+  // Revision Studio: the link an instance carries (its select is read as it is), and whether a template-kind design is a link's hidden base
+  revisionStudioAsInstance?: { id?: string; workspaceId: string; postJobId: string; submissionId: string; createdByUserId?: string; mediaUrls?: string[]; updatedAt?: Date; baseDesign?: { workspaceId: string }; slideByTargetId: Record<string, string> } | null;
+  isRevisionStudioBase?: boolean;
 }
 
 /** A review snapshot, as the database holds one (insert only). */
@@ -98,7 +101,9 @@ const h = vi.hoisted(() => ({
   // Step 5: what the post using the instance answers about its review state (null = no such post).
   decidedPost: null as { approvalStatus: string | null } | null,
   // Generate Design bridge: the posts and the Upload rows (by url) that exist, and whether the workspace is in Team mode.
-  posts: [] as Array<{ id: string; workspaceId: string; status: string; approvalStatus: string | null; userId: string; scheduledFor: Date | null; content: string }>,
+  posts: [] as Array<{ id: string; workspaceId: string; status: string; approvalStatus: string | null; userId: string; scheduledFor: Date | null; content: string; designSource?: string | null; requiresApprovedSubmission?: boolean; designRequest?: { id: string } | null }>,
+  // Revision Studio: the newest ContentSubmission of the post (what the sent-back gate reads)
+  contentSubmission: null as null | { id: string; status: string; revisionCategories: string[] },
   uploads: [] as string[],
   approvalRequired: true,
   // What ran, in order. "tx:" and "out:" say whether a read happened inside a $transaction; "lock:" is a FOR UPDATE.
@@ -129,13 +134,16 @@ type Cond = {
   // Phase 6: `null` is "not archived", `{ not: null }` is "archived".
   archivedAt?: null | { not: null };
   document?: { path: string[]; equals: number };
+  // Revision Studio's hidden rows: `null` is "no link" (an instance), `{ none: {} }` is "not a link's base" (a template-kind design).
+  revisionStudioAsInstance?: null;
+  revisionStudioAsBase?: { none: object };
   AND?: Cond[];
   OR?: Cond[];
 };
 type Where = Cond;
 // A `where` key the double does not understand must FAIL the test, not be ignored: a filter that is silently dropped here (an
 // `archivedAt` forgotten on a route) would pass every test and leak archived rows in production.
-const KNOWN_KEYS = new Set(["id", "workspaceId", "kind", "version", "createdByUserId", "createdAt", "baseRevision", "archivedAt", "document", "AND", "OR"]);
+const KNOWN_KEYS = new Set(["id", "workspaceId", "kind", "version", "createdByUserId", "createdAt", "baseRevision", "archivedAt", "document", "revisionStudioAsInstance", "revisionStudioAsBase", "AND", "OR"]);
 const rejectUnknown = (w: object, what: string) => {
   for (const k of Object.keys(w)) if (!KNOWN_KEYS.has(k)) throw new Error(`the test double does not understand \`${k}\` in a ${what} where: add it, or the filter is silently ignored`);
 };
@@ -158,6 +166,8 @@ const matches = (d: DesignRow, w: Cond): boolean => {
     createdOk &&
     baseOk &&
     archivedOk &&
+    (w.revisionStudioAsInstance === undefined || !d.revisionStudioAsInstance) &&
+    (w.revisionStudioAsBase === undefined || !d.isRevisionStudioBase) &&
     (w.workspaceId === undefined || d.workspaceId === w.workspaceId) &&
     (w.kind === undefined || d.kind === w.kind) &&
     (w.version === undefined || d.version === w.version) &&
@@ -329,6 +339,7 @@ vi.mock("../lib/prisma.js", () => {
       findFirst: async ({ where }: { where: { id?: string; workspaceId?: string; content?: unknown } }) =>
         where.content ? h.decidedPost : (h.posts.find((p) => p.id === where.id && p.workspaceId === where.workspaceId) ?? null),
     },
+    contentSubmission: { findFirst: async () => h.contentSubmission },
     upload: { findUnique: vi.fn(async ({ where }: { where: { url: string } }) => (h.uploads.includes(where.url) ? { id: "up-1" } : null)) },
     designAsset: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
@@ -659,8 +670,8 @@ vi.mock("../lib/prisma.js", () => {
   };
 });
 vi.mock("../lib/auth/withAuth.js", async () => ({
-  // The real visibility rule (a pure function), so the bridge tests exercise it and not a copy.
-  isDraftVisibleTo: (await vi.importActual<typeof import("../lib/auth/withAuth.js")>("../lib/auth/withAuth.js")).isDraftVisibleTo,
+  // The real pure rules (visibility, the content-editor role), so the bridge and Revision Studio tests exercise them and not a copy.
+  ...(await vi.importActual<typeof import("../lib/auth/withAuth.js")>("../lib/auth/withAuth.js")),
   getWorkspaceAccess: async () => ({ role: h.role, approvalRequired: h.approvalRequired }),
   withAuth: async (_req: unknown, reply: { status: (n: number) => { send: (b: unknown) => unknown } }) => {
     if (!h.authed) return reply.status(401).send({ error: "Unauthorized" });
@@ -759,6 +770,7 @@ beforeEach(() => {
   h.missSourceOnce = false;
   h.decidedPost = null;
   h.posts = [];
+  h.contentSubmission = null;
   h.uploads = [];
   h.approvalRequired = true;
   // F4.3 paint writes are on for these tests: the paint tests below save paint arrays as the enabled editor does.
@@ -1874,7 +1886,7 @@ describe("DELETE /canvas/designs/:id", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ ok: true });
     expect(h.designs).toHaveLength(0);
-    expect(db.design.deleteMany.mock.calls[0][0]).toEqual({ where: { id: "d1", workspaceId: "ws-1", kind: "template" } });
+    expect(db.design.deleteMany.mock.calls[0][0]).toEqual({ where: { id: "d1", workspaceId: "ws-1", kind: "template", revisionStudioAsBase: { none: {} } } });
   });
 
   it("answers 404 and deletes nothing for another workspace's design, an instance and an unknown id", async () => {
@@ -3748,7 +3760,7 @@ describe("DELETE /canvas/instances/:id", () => {
     const res = await delInstance(id);
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ ok: true });
-    expect(db.design.deleteMany.mock.calls[0][0].where).toEqual({ id, workspaceId: "ws-1", kind: "instance", createdByUserId: "user-1" });
+    expect(db.design.deleteMany.mock.calls[0][0].where).toEqual({ id, workspaceId: "ws-1", kind: "instance", createdByUserId: "user-1", revisionStudioAsInstance: null });
     expect(h.designs.some((d) => d.id === id)).toBe(false);
     expect(h.revisions).toHaveLength(1);
     expect(h.rows.some((r) => r.id === "asset-2")).toBe(true);
@@ -5454,5 +5466,141 @@ describe("F5: an imported document (path, clip, gradients, several paints) throu
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: "DECK_REVIEW_PENDING" });
     expect(h.submissions).toHaveLength(0);
+  });
+});
+
+describe("Revision Studio designs (hidden base and instance, linked to a post)", () => {
+  const PIC = "/uploads/a.png";
+  const link = { workspaceId: "ws-1", postJobId: "p1", submissionId: "s1", createdByUserId: "user-1", mediaUrls: [PIC], updatedAt: new Date(2026, 5, 1), baseDesign: { workspaceId: "ws-1" }, slideByTargetId: { t1: "slide-1" } };
+  const post = (over: Partial<(typeof h.posts)[number]> = {}) => {
+    h.posts.push({ id: "p1", workspaceId: "ws-1", status: "draft", approvalStatus: "rejected", userId: "user-1", scheduledFor: null, content: JSON.stringify({ mediaUrls: [PIC] }), designSource: "direct_upload", requiresApprovedSubmission: false, designRequest: null, ...over });
+    h.contentSubmission = { id: "s1", status: "changes_requested", revisionCategories: ["design"] };
+  };
+  const save = () => putInstance("linked", { version: 1, overrides: [] });
+  const refused = (r: { statusCode: number; json: () => { code?: string } }) => [r.statusCode, r.json().code];
+  beforeEach(() => {
+    h.role = "member";
+    seedCampaign();
+  });
+
+  it("keeps a linked base out of the designer's list and a linked instance out of My designs", async () => {
+    h.role = "designer";
+    seedDesign({ id: "hidden-base", isRevisionStudioBase: true });
+    seedDesign({ id: "shown" });
+    const designs = (await app.inject({ method: "GET", url: "/canvas/designs" })).json().designs as Array<{ id: string }>;
+    expect(designs.map((d) => d.id)).toEqual(["shown", "base"]); // "base" is the campaign's own; the Revision Studio base is left out
+
+    h.role = "member";
+    seedInstance({ id: "linked", revisionStudioAsInstance: link });
+    seedInstance({ id: "plain" });
+    expect((await listInstances()).json().instances.map((i: { id: string }) => i.id)).toEqual(["plain"]);
+  });
+
+  it("a hidden base is a 404 on the designer's own routes (read, delete)", async () => {
+    h.role = "designer";
+    seedDesign({ id: "hidden-base", isRevisionStudioBase: true });
+    expect((await app.inject({ method: "GET", url: "/canvas/designs/hidden-base" })).statusCode).toBe(404);
+    expect((await app.inject({ method: "DELETE", url: "/canvas/designs/hidden-base" })).statusCode).toBe(404);
+    expect(h.designs.some((d) => d.id === "hidden-base")).toBe(true);
+  });
+
+  it("GET adds revisionStudio (with saved) for the person's own link, and never leaks the link's other fields", async () => {
+    post();
+    seedInstance({ id: "linked", updatedAt: new Date(2026, 5, 1), revisionStudioAsInstance: link });
+    seedInstance({ id: "plain" });
+    const { instance } = (await getInstance("linked")).json();
+    expect(instance.revisionStudio).toEqual({ postJobId: "p1", submissionId: "s1", slideByTargetId: { t1: "slide-1" }, saved: true });
+    expect(instance).not.toHaveProperty("revisionStudioAsInstance");
+    expect((await getInstance("plain")).json().instance).not.toHaveProperty("revisionStudio");
+  });
+
+  it("saved is false while the design moved after the post's pictures were last saved", async () => {
+    post();
+    seedInstance({ id: "linked", updatedAt: new Date(2026, 5, 2), revisionStudioAsInstance: { ...link, updatedAt: new Date(2026, 5, 1) } });
+    expect((await getInstance("linked")).json().instance.revisionStudio.saved).toBe(false);
+  });
+
+  it("is still the caller's own: another person's linked instance is a 404", async () => {
+    post();
+    seedInstance({ id: "theirs", createdByUserId: "user-2", revisionStudioAsInstance: link });
+    expect((await getInstance("theirs")).statusCode).toBe(404);
+  });
+
+  it.each([
+    ["another workspace's link", { workspaceId: "ws-2" }, 404, undefined],
+    ["a link whose base is in another workspace", { baseDesign: { workspaceId: "ws-2" } }, 404, undefined],
+    ["a link of another person", { createdByUserId: "user-2" }, 404, undefined],
+    ["a link of another post", { postJobId: "p2" }, 404, undefined],
+    ["a link of an older submission", { submissionId: "s0" }, 409, "REVISION_STUDIO_STALE"],
+    ["pictures changed outside the Studio", { mediaUrls: ["/uploads/old.png"] }, 409, "REVISION_STUDIO_STALE"],
+  ])("GET and PUT refuse %s", async (_label, patch, status, code) => {
+    post();
+    seedInstance({ id: "linked", revisionStudioAsInstance: { ...link, ...patch } });
+    expect(refused(await getInstance("linked"))).toEqual([status, code]);
+    expect(refused(await save())).toEqual([status, code]);
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("GET and PUT refuse a text-only revision, a post sent back again (newer submission) and an archived instance", async () => {
+    post();
+    seedInstance({ id: "linked", revisionStudioAsInstance: link });
+    h.contentSubmission = { id: "s1", status: "changes_requested", revisionCategories: ["text_data"] };
+    expect(refused(await getInstance("linked"))).toEqual([409, "NOT_DESIGN_REVISION"]);
+    expect(refused(await save())).toEqual([409, "NOT_DESIGN_REVISION"]);
+    h.contentSubmission = { id: "s2", status: "changes_requested", revisionCategories: ["design"] };
+    expect(refused(await getInstance("linked"))).toEqual([409, "REVISION_STUDIO_STALE"]);
+    expect(refused(await save())).toEqual([409, "REVISION_STUDIO_STALE"]);
+    h.designs.find((d) => d.id === "linked")!.archivedAt = new Date();
+    expect((await getInstance("linked")).statusCode).toBe(404);
+    expect((await save()).statusCode).toBe(404);
+  });
+
+  it("refuses a save once its post is in review, approved, scheduled, in a past quarter or gone; allows a sent-back draft", async () => {
+    seedInstance({ id: "linked", revisionStudioAsInstance: link });
+    expect((await save()).statusCode).toBe(404); // no post
+
+    post({ approvalStatus: "pending" });
+    expect(refused(await save())).toEqual([403, "IN_REVIEW"]);
+    for (const over of [{ status: "pending", approvalStatus: "approved" }, { status: "scheduled", approvalStatus: "approved" }]) {
+      h.posts.length = 0;
+      post(over);
+      expect((await save()).statusCode).toBeGreaterThanOrEqual(403);
+    }
+    h.posts.length = 0;
+    post({ scheduledFor: new Date("2020-01-15T00:00:00Z") });
+    expect(refused(await save())).toEqual([409, "PAST_QUARTER"]);
+    expect(db.design.updateMany).not.toHaveBeenCalled();
+
+    h.posts.length = 0;
+    post();
+    expect((await save()).statusCode).toBe(200);
+  });
+
+  it("a linked instance cannot be submitted to the design review, single or deck: 404, and no submission or review is created", async () => {
+    post();
+    seedInstance({ id: "linked", revisionStudioAsInstance: link });
+    seedInstance({ id: "linked-deck", overrides: { schemaVersion: 2, format: "carousel", slides: 2, slideIds: ["slide-1", "slide-2"], baseSlideIds: ["slide-1", "slide-2"], fields: [] }, revisionStudioAsInstance: { ...link, postJobId: "p1" } });
+    for (const id of ["linked", "linked-deck"]) expect((await submit(id)).statusCode).toBe(404);
+    expect(h.submissions).toHaveLength(0);
+    expect(h.reviews).toHaveLength(0);
+    expect(db.designSubmission.create).not.toHaveBeenCalled();
+    expect(db.designReviewRequest.create).not.toHaveBeenCalled();
+    seedInstance({ id: "control" }); // the same design with no link is accepted: the 404 above is the link's
+    expect((await submit("control")).statusCode).toBe(201);
+  });
+
+  it("a linked instance has no submission history either, by list or by number", async () => {
+    post();
+    seedInstance({ id: "linked", revisionStudioAsInstance: link });
+    expect((await history("linked")).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: "/canvas/instances/linked/submissions/1" })).statusCode).toBe(404);
+  });
+
+  it("a linked instance cannot be deleted from Canvas (the post's lifecycle removes it), and a plain one still can", async () => {
+    seedInstance({ id: "linked", revisionStudioAsInstance: link });
+    seedInstance({ id: "plain" });
+    expect((await delInstance("linked")).statusCode).toBe(404);
+    expect(h.designs.some((d) => d.id === "linked")).toBe(true);
+    expect((await delInstance("plain")).statusCode).toBe(200);
   });
 });

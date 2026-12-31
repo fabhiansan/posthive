@@ -60,10 +60,12 @@ import {
   type CanvasDeckJson,
   type CanvasDocumentJson,
   type InstanceOverrides,
+  NOT_REVISION_BASE,
 } from "../lib/canvas.js";
 import { lockDesign } from "../lib/canvasLock.js";
 import { SOURCE_SELECT, hasFigmaSource, hasUsableSource, lockTemplate, revisionPreviews, sourceOf } from "../lib/templates.js";
-import { ARCHIVED, INSTANCE, KIND, YOURS, contentEditorOnly, designerOnly, errorCode, invalidBody, isRefusal, jsonOnly, lockInstance, notFound, refuse, wellFormedId } from "../lib/canvasHttp.js";
+import { linkedInstanceRefusal, LINK_SELECT } from "../lib/revisionStudioState.js";
+import { ARCHIVED, INSTANCE, KIND, ORDINARY, YOURS, contentEditorOnly, designerOnly, errorCode, invalidBody, isRefusal, jsonOnly, lockInstance, notFound, refuse, wellFormedId } from "../lib/canvasHttp.js";
 import { APPROVED, IN_REVIEW, canEditJob } from "../lib/jobEditRules.js";
 import { reviewSummary } from "../lib/canvasReview.js";
 import { latestForInstances, latestSubmission } from "../lib/canvasReviewDb.js";
@@ -449,7 +451,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
           const prior = await priorImportedDesign(scope.workspaceId, scope.userId, id);
           const design = prior
             ? await prisma.design.findFirst({
-                where: { id: prior, workspaceId: scope.workspaceId, kind: "template" },
+                where: { id: prior, workspaceId: scope.workspaceId, kind: "template", ...NOT_REVISION_BASE },
                 select: { version: true, createdByUserId: true, template: { select: { id: true } }, _count: { select: { revisions: true } } },
               })
             : null;
@@ -785,7 +787,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
   app.get("/canvas/designs", { preHandler: [withAuth, designerOnly], config: userLimit(120) }, async (req, reply) => {
     // shortcut: the newest 200 designs, no paging (the page says when it shows that many); add paging when a workspace gets there.
     const designs = await prisma.design.findMany({
-      where: { workspaceId: getWorkspaceId(req), kind: KIND },
+      where: { workspaceId: getWorkspaceId(req), kind: KIND, revisionStudioAsBase: { none: {} } }, // a Revision Studio base is hidden
       orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
       take: DESIGN_LIST_MAX,
       select: SUMMARY,
@@ -805,7 +807,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
 
   app.get("/canvas/designs/:id", { preHandler: [withAuth, designerOnly, wellFormedId("Design")], config: userLimit(120) }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const design = await prisma.design.findFirst({ where: { id, workspaceId: getWorkspaceId(req), kind: KIND }, select: { ...SUMMARY, document: true } });
+    const design = await prisma.design.findFirst({ where: { id, workspaceId: getWorkspaceId(req), kind: KIND, ...NOT_REVISION_BASE }, select: { ...SUMMARY, document: true } });
     if (!design) return notFound(reply);
     return reply.header("Cache-Control", "no-store").send({ design: withLatestRevision(design) });
   });
@@ -833,7 +835,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     // An editor from before paint arrays can read a design and save it without the arrays it does not know. Claiming
     // the capability skips this read; a stale client that would drop existing paint is refused instead of losing it.
     if (req.headers["x-canvas-paint"] !== "1") {
-      const stored = await prisma.design.findFirst({ where: { id, workspaceId, kind: KIND }, select: { document: true } });
+      const stored = await prisma.design.findFirst({ where: { id, workspaceId, kind: KIND, ...NOT_REVISION_BASE }, select: { document: true } });
       if (stored && paintStateWouldChange(stored.document, document)) {
         return reply.status(409).send({ error: "This design has paint settings from a newer editor. Reload the page before saving so they are not lost.", code: "PAINT_CLIENT_STALE" });
       }
@@ -843,7 +845,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       const updated = await tx.design.updateMany({
         // A single-document save may only replace a single document: over a stored deck (a tab opened before the design became
         // a carousel) it would drop slides 2..N. Part of the same conditional UPDATE, so there is no read-then-write gap.
-        where: { id, workspaceId, kind: KIND, version, ...(document.schemaVersion === 1 ? { document: { path: ["schemaVersion"], equals: 1 } } : {}) },
+        where: { id, workspaceId, kind: KIND, ...NOT_REVISION_BASE, version, ...(document.schemaVersion === 1 ? { document: { path: ["schemaVersion"], equals: 1 } } : {}) },
         data: { document: json(document), ...(name === undefined ? {} : { name }), version: { increment: 1 } },
       });
       // The attached template's count is metadata for the same deck Marketing opens. Keep it with the deck, in the same
@@ -854,7 +856,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       return updated;
     });
     if (count === 0) {
-      const exists = await prisma.design.findFirst({ where: { id, workspaceId, kind: KIND }, select: { document: true } });
+      const exists = await prisma.design.findFirst({ where: { id, workspaceId, kind: KIND, ...NOT_REVISION_BASE }, select: { document: true } });
       if (!exists) return notFound(reply);
       if (document.schemaVersion === 1 && isCanvasDeck(exists.document)) {
         return reply.status(409).send({ error: "This design is a carousel. Reopen it before saving so no slides are lost.", code: "DECK_COLLAPSE" });
@@ -879,12 +881,14 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
   app.delete("/canvas/designs/:id", { preHandler: [withAuth, designerOnly, wellFormedId("Design")], config: userLimit(30) }, async (req, reply) => {
     const workspaceId = getWorkspaceId(req);
     const { id } = req.params as { id: string };
+    // A hidden Revision Studio base is no design of the designer's: 404 before the in-use checks below (its instance would answer 409).
+    if (!(await prisma.design.findFirst({ where: { id, workspaceId, kind: KIND, ...NOT_REVISION_BASE }, select: { id: true } }))) return notFound(reply);
     if (await prisma.template.findFirst({ where: { designId: id, workspaceId }, select: { id: true } })) return reply.status(DESIGN_LINKED.status).send(DESIGN_LINKED.body);
     const used = await pinned(id, workspaceId);
     if (used > 0) return reply.status(409).send(inUse(used).body);
     let count: number;
     try {
-      ({ count } = await prisma.design.deleteMany({ where: { id, workspaceId, kind: KIND } }));
+      ({ count } = await prisma.design.deleteMany({ where: { id, workspaceId, kind: KIND, ...NOT_REVISION_BASE } }));
     } catch (err) {
       if (errorCode(err) === "P2003") {
         // A template linked it, or Marketing made a design from it, just now. The phase 4 answer stays the default; the
@@ -921,7 +925,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       }
       if (raw.length === 0) return reply.status(400).send({ error: "The file is empty." });
 
-      if (!(await prisma.design.findFirst({ where: { id, workspaceId, kind: KIND }, select: { id: true } }))) return notFound(reply);
+      if (!(await prisma.design.findFirst({ where: { id, workspaceId, kind: KIND, ...NOT_REVISION_BASE }, select: { id: true } }))) return notFound(reply);
       const url = await storage.upload(raw, file.mimetype, `canvas-previews/${id}`); // the adapter names it <folder>/<uuid>.<ext>
       return reply.status(201).send({ url });
     },
@@ -950,7 +954,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
         outcome = await prisma.$transaction(async (tx) => {
           // The design's row stays locked until the end: a second publish waits, and what is read below is what is stored.
           if (!(await lockDesign(tx, id, workspaceId))) return refuse(404, "Design not found");
-          const design = await tx.design.findFirst({ where: { id, workspaceId, kind: KIND }, select: { version: true, document: true, format: true } });
+          const design = await tx.design.findFirst({ where: { id, workspaceId, kind: KIND, ...NOT_REVISION_BASE }, select: { version: true, document: true, format: true } });
           if (!design) return refuse(404, "Design not found");
           if (design.version !== parsed.data.version) return refuse(409, "This design changed since the editor last saved it. Wait for the save to finish and try again.", "VERSION_CONFLICT");
 
@@ -1092,7 +1096,7 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
         // Checked again now that both locks are held: a request that linked this design a moment ago has committed.
         if (await tx.template.findFirst({ where: { designId }, select: { id: true } })) return DESIGN_LINKED;
         // A deck (an imported carousel) only fits a carousel template, and the template's slide count follows the deck.
-        const stored = await tx.design.findFirst({ where: { id: designId, workspaceId, kind: KIND }, select: { document: true } });
+        const stored = await tx.design.findFirst({ where: { id: designId, workspaceId, kind: KIND, ...NOT_REVISION_BASE }, select: { document: true } });
         const deck = stored && isCanvasDeck(stored.document) ? stored.document : null;
         if (deck && template.format !== "carousel") return refuse(409, "This design is a carousel. Attach it to a carousel template.", "CAROUSEL_REQUIRED");
         const revision = await tx.designRevision.findFirst({ where: { designId }, select: { id: true } });
@@ -1216,7 +1220,8 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     // Active designs by default; ?archived=1 lists the archived ones (their history stays readable).
     if (rawArchived !== undefined && rawArchived !== "0" && rawArchived !== "1") return reply.status(400).send({ error: "archived must be 0 or 1", code: "INVALID_ARCHIVED" });
 
-    const mine = { workspaceId, kind: INSTANCE, createdByUserId: userId, archivedAt: rawArchived === "1" ? { not: null } : null };
+    // A Revision Studio instance belongs to a post's revision, not to "My designs": it is opened from the post.
+    const mine = { workspaceId, kind: INSTANCE, createdByUserId: userId, archivedAt: rawArchived === "1" ? { not: null } : null, revisionStudioAsInstance: null };
     const after = boundary ? new Date(boundary.t) : null;
     const rows = await prisma.design.findMany({
       where: boundary && after ? { AND: [mine, { OR: [{ createdAt: { lt: after } }, { createdAt: after, id: { lt: boundary.i } }] }] } : mine,
@@ -1240,17 +1245,26 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     const { id } = req.params as { id: string };
     const row = await prisma.design.findFirst({
       where: YOURS(id, getWorkspaceId(req), getUser(req).id),
-      select: { id: true, name: true, version: true, createdAt: true, updatedAt: true, archivedAt: true, overrides: true, document: true, baseRevision: { select: { number: true, createdAt: true, document: true, manifest: true } } },
+      select: { id: true, name: true, version: true, createdAt: true, updatedAt: true, archivedAt: true, overrides: true, document: true, baseRevision: { select: { number: true, createdAt: true, document: true, manifest: true } }, revisionStudioAsInstance: { select: LINK_SELECT } },
     });
     if (!row) return notFound(reply);
     // The editor never gets an archived design; its history is read through /canvas/instances/:id/submissions.
     if (row.archivedAt) return reply.status(ARCHIVED.status).send(ARCHIVED.body);
-    const overrides = readInstanceOverrides(row.overrides);
+    const { revisionStudioAsInstance: link, ...design } = row;
+    // A Revision Studio design is shown only while its post is still the one it was built for (else 404 / 409 STALE, never stale metadata).
+    if (link) {
+      const { role, approvalRequired } = await getWorkspaceAccess(getUser(req).id, getWorkspaceId(req));
+      const refusal = await linkedInstanceRefusal(prisma, { userId: getUser(req).id, workspaceId: getWorkspaceId(req), role, approvalRequired }, link);
+      if (refusal) return reply.status(refusal.status).send(refusal.body);
+    }
+    // saved: the link was last written (a Save moved it) at or after the last autosave of the pages, so nothing is waiting to be saved to the post.
+    const revisionStudio = link ? { postJobId: link.postJobId, submissionId: link.submissionId, slideByTargetId: link.slideByTargetId, saved: link.updatedAt >= row.updatedAt } : null;
+    const overrides = readInstanceOverrides(design.overrides);
     // The check constraint and the foreign key make both of these impossible; a row that has them is damaged, not missing.
-    if (!row.baseRevision || !overrides) throw new Error(`Design ${id} is not a valid instance.`);
-    const { baseRevision, archivedAt: _active, document: instanceDocument, ...rest } = row;
+    if (!design.baseRevision || !overrides) throw new Error(`Design ${id} is not a valid instance.`);
+    const { baseRevision, archivedAt: _active, document: instanceDocument, ...rest } = design;
     const latest = await latestSubmission(prisma, id);
-    const review = reviewSummary(latest, { version: row.version, name: row.name, overrides });
+    const review = reviewSummary(latest, { version: design.version, name: design.name, overrides });
     // What was last submitted, so the editor can tell at once (as the person types, before anything is saved) whether there is
     // more to submit. It is the person's own design: nothing here is the reviewer's or anyone else's.
     const submittedDeck = latest ? readInstanceOverrides(latest.overrides) ?? EMPTY_INSTANCE_OVERRIDES : null;
@@ -1286,7 +1300,8 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     const assetSources: Record<string, string> = {};
     for (const row of sourceRows) if (row.sourceUploadUrl) assetSources[row.id] = row.sourceUploadUrl;
     return reply.header("Cache-Control", "no-store").send({
-      instance: { ...rest, overrides: wire(withSlideIds(overrides)), review, submitted, baseRevision: { number: baseRevision.number, createdAt: baseRevision.createdAt }, document, manifest, ...(slides ? { slides } : {}), ...(Object.keys(assetSources).length > 0 ? { assetSources } : {}) },
+      // A linked Revision Studio keeps its slide ids even for a single page, so spatial comments map to `slide-1`.
+      instance: { ...rest, overrides: link ? withSlideIds(overrides) : wire(withSlideIds(overrides)), review, submitted, baseRevision: { number: baseRevision.number, createdAt: baseRevision.createdAt }, document, manifest, ...(slides ? { slides } : {}), ...(Object.keys(assetSources).length > 0 ? { assetSources } : {}), ...(revisionStudio ? { revisionStudio } : {}) },
     });
   });
 
@@ -1310,10 +1325,17 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
     // Revisions are immutable, so a cache keyed by revision id would be exactly right if saves ever show up in profiling.
     const row = await prisma.design.findFirst({
       where: YOURS(id, workspaceId, userId),
-      select: { version: true, name: true, overrides: true, document: true, archivedAt: true, baseRevision: { select: { document: true, manifest: true } } },
+      select: { version: true, name: true, overrides: true, document: true, archivedAt: true, baseRevision: { select: { document: true, manifest: true } }, revisionStudioAsInstance: { select: LINK_SELECT } },
     });
     if (!row) return notFound(reply);
     if (row.archivedAt) return reply.status(ARCHIVED.status).send(ARCHIVED.body); // frozen: the database refuses the update too (Design_archived_frozen)
+    // A Revision Studio design is linked to its post by a row, not by the post's content (which never names it): the post decides,
+    // and only the post it was built for (newest sent-back submission, same pictures): else 404 / 409 STALE, nothing is written.
+    if (row.revisionStudioAsInstance) {
+      const { role, approvalRequired } = await getWorkspaceAccess(userId, workspaceId);
+      const refusal = await linkedInstanceRefusal(prisma, { userId, workspaceId, role, approvalRequired }, row.revisionStudioAsInstance);
+      if (refusal) return reply.status(refusal.status).send(refusal.body);
+    }
     // A member cannot change a deck whose post is already decided: the review must see what was submitted, and an
     // approved post must stay exactly what the admin approved (Step 5).
     if ((await getWorkspaceRole(userId, workspaceId)) === "member") {
@@ -1434,12 +1456,14 @@ export async function canvasRoutes(app: FastifyInstance, { storage, gate }: { st
       prisma.$transaction(async (tx) => {
         const locked = await lockInstance(tx, id, workspaceId, userId);
         if (!locked) return refuse(404, "Design not found");
+        // A Revision Studio design is removed with its post (lib/revisionStudio.ts), never here: its hidden base would stay behind.
+        if (!(await tx.design.findFirst({ where: ORDINARY(id, workspaceId, userId), select: { id: true } }))) return refuse(404, "Design not found");
         if (locked.archivedAt) return { ok: true as const, archived: true as const };
         if ((await tx.designSubmission.count({ where: { instanceId: id } })) === 0) {
-          await tx.design.deleteMany({ where: YOURS(id, workspaceId, userId) });
+          await tx.design.deleteMany({ where: ORDINARY(id, workspaceId, userId) });
           return { ok: true as const }; // the images stay: there is no asset clean-up yet
         }
-        await tx.design.updateMany({ where: { ...YOURS(id, workspaceId, userId), archivedAt: null }, data: { archivedAt: new Date() } });
+        await tx.design.updateMany({ where: { ...ORDINARY(id, workspaceId, userId), archivedAt: null }, data: { archivedAt: new Date() } });
         return { ok: true as const, archived: true as const };
       });
     let outcome;

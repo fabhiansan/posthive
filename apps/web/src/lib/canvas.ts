@@ -786,6 +786,15 @@ export interface InstancePage {
   nextCursor: string | null;
 }
 
+/** Set only on a hidden Studio instance opened from a direct-upload revision: its post and submission, and review target id -> slide id. */
+export interface RevisionStudioLink {
+  postJobId: string;
+  submissionId: string;
+  slideByTargetId: Record<string, string>;
+  /** true: the persisted overrides were already exported to the post's media by the last save; false/missing: unexported edits (or an older API). */
+  saved?: boolean;
+}
+
 /** A design ready to draw: the pinned revision's document and manifest, and what the person changed on top of it. */
 export interface InstanceDetail {
   id: string;
@@ -804,6 +813,7 @@ export interface InstanceDetail {
   slides?: Array<{ id: string; document: CanvasDocument; manifest: { schemaVersion: 1; fields: Array<{ nodeId: string; kind: "text" | "image" }> } }>;
   /** Where each Canvas image came from, when it is one of the post's Supporting Assets (asset id -> stored URL). */
   assetSources?: Record<string, string>;
+  revisionStudio?: RevisionStudioLink;
 }
 
 const instancePath = (id: string) => `/canvas/instances/${encodeURIComponent(id)}`;
@@ -846,6 +856,9 @@ export async function getInstance(id: string): Promise<{ instance: InstanceDetai
  */
 export const saveInstance = (id: string, body: { version: number; overrides: InstanceOverrides; name?: string; backgroundApply?: { slide: number; nodeId: string }; copyApply?: CopyApply }) =>
   apiFetch<{ version: number }>(instancePath(id), { method: "PUT", body: JSON.stringify(body) });
+/** Saves a revision Studio's drawn slides (ordered PNG/JPG uploads) as the post's design; the server checks the link and the post's state. */
+export const saveRevisionStudio = (jobId: string, body: { instanceId: string; mediaUrls: string[] }) =>
+  apiFetch<{ mediaUrls: string[] }>(`/jobs/${encodeURIComponent(jobId)}/revision-studio/save`, { method: "POST", body: JSON.stringify(body) });
 /**
  * Removes one of my designs. One that was never submitted is deleted for good; one that has been submitted is ARCHIVED
  * instead (`archived: true`): it can no longer be edited or submitted, and its history stays. Asking again answers the same.

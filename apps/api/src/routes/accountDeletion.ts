@@ -16,6 +16,7 @@ import bcrypt from "bcryptjs";
 import { prisma } from "../lib/prisma.js";
 import { withAuth, getUser, clearAuthCookies } from "../lib/auth/withAuth.js";
 import { releaseMedia } from "../lib/mediaDelete.js";
+import { removeRevisionStudio } from "../lib/revisionStudio.js";
 import type { StorageAdapter } from "../lib/storage.js";
 import { dropProfilePhotoFile } from "./profilePhoto.js";
 
@@ -121,6 +122,9 @@ async function deleteAccountData(tx: Tx, userId: string): Promise<Deleted> {
   }
   // PostJobTarget -> Account is RESTRICT, so the targets go before the accounts and the posts.
   await tx.postJobTarget.deleteMany({ where: { OR: [{ postJob: jobsGone }, { account: accountsGone }] } });
+  // The hidden Revision Studio designs of the posts that go, and of the person (their instances go in step 6; a base left behind
+  // would show up in the designers' list). Pinned by a Canvas submission: archived and kept, like any submitted design.
+  await removeRevisionStudio(tx, { OR: [{ postJob: jobsGone }, { createdByUserId: userId }] });
   await tx.postJob.deleteMany({ where: jobsGone });
   await tx.account.deleteMany({ where: accountsGone });
 

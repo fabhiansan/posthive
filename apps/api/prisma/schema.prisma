@@ -110,6 +110,7 @@ model Workspace {
   canvasImportOperations CanvasImportOperation[]
   aiUsage              AiUsage[]
   aiReservations       AiReservation[]
+  revisionStudioLinks  RevisionStudioLink[]
 
   // Back-ref for users whose activeWorkspace points here
   activeForUsers User[] @relation("UserActiveWorkspace")
@@ -294,6 +295,7 @@ model PostJob {
   designRequest DesignRequest?
   notifications Notification[]
   submissions   ContentSubmission[] @relation("PostJobSubmissions")
+  revisionStudioLinks RevisionStudioLink[]
   // The exact submission the approver approved (set in the approval transaction, never from a client); the worker publishes its artifacts.
   approvedSubmissionId String?
   /// Path A: the post publishes from an approved Canvas submission. Set when a Canvas link is saved and never cleared, so removing
@@ -439,6 +441,7 @@ model ContentSubmission {
   reviewTargets     ReviewSlideTarget[] @relation("SubmissionReviewTargets")
   reviewComments    ReviewComment[]     @relation("SubmissionReviewComments")
   reviewDrafts      ReviewCommentDraft[] @relation("SubmissionReviewDrafts")
+  revisionStudioLinks RevisionStudioLink[]
 
   @@unique([postJobId, number])
   @@index([workspaceId, status])
@@ -786,6 +789,8 @@ model Design {
   revisions       DesignRevision[] @relation("DesignRevisions")
   template        Template?
   submissions     DesignSubmission[] @relation("InstanceSubmissions") // NO ACTION on that side: an instance with a submission cannot be deleted
+  revisionStudioAsInstance RevisionStudioLink? @relation("RevisionStudioInstance") // hidden Studio instance of a direct-upload revision
+  revisionStudioAsBase     RevisionStudioLink[] @relation("RevisionStudioBase") // hidden base (template-kind) design of those
 
   @@index([workspaceId, kind, updatedAt])
   // "My designs": createdAt (never updatedAt, which every autosave changes) then id, the exact order of the keyset
@@ -817,6 +822,36 @@ model DesignRevision {
 
   @@unique([designId, number])
   @@unique([designId, designVersion])
+}
+
+// Revision Studio (Path A direct upload): the admin's Design comments on a rejected direct-upload post open in the Studio as image pages.
+// One row ties the post's sent-back submission and ONE person to a hidden base Design (template kind) + its DesignRevision + a hidden
+// instance. The link is the ONLY thing marking them, so PostJob.content never gets canvasInstanceId (that would re-classify the post as
+// Path A Canvas). `baseMediaHash` is sha256 of the ordered mediaUrls the pages were built from; `mediaUrls` is what the post has now
+// (a Save from the Studio moves it). `slideByTargetId` maps ReviewSlideTarget ids to the instance's slide ids, fixed at creation.
+model RevisionStudioLink {
+  id              String    @id @default(cuid())
+  workspaceId     String
+  workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  postJobId       String
+  postJob         PostJob   @relation(fields: [postJobId], references: [id], onDelete: Cascade)
+  submissionId    String
+  submission      ContentSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  instanceId      String    @unique
+  instance        Design    @relation("RevisionStudioInstance", fields: [instanceId], references: [id], onDelete: Cascade)
+  baseDesignId    String
+  baseDesign      Design    @relation("RevisionStudioBase", fields: [baseDesignId], references: [id], onDelete: Cascade)
+  createdByUserId String // no FK, like Design.createdByUserId
+  baseMediaHash   String
+  mediaUrls       Json // string[]
+  slideByTargetId Json // Record<targetId, slideId>
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([postJobId, submissionId, createdByUserId, baseMediaHash])
+  @@index([workspaceId, postJobId])
+  @@index([baseDesignId])
+  @@index([submissionId])
 }
 
 // One revision's previews: one per slide, in order. A separate, mutable row because DesignRevision is immutable and its

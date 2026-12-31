@@ -176,7 +176,12 @@ export async function rejectWithComments(userId: string, workspaceId: string, id
       const changedFields = SUGGESTION_FIELDS.filter(([key]) => suggestions[key] !== undefined);
 
       const prepared = sent.map((c) => ({ targetId: c.targetId, position: positionOf.get(c.targetId)!, body: c.body.trim(), anchorX: c.anchorX, anchorY: c.anchorY }));
-      const kept = prepared.filter((c) => c.body !== "").sort((a, b) => a.position - b.position);
+      // A comment sent AND saved as a draft (the same text on the same spot, once with its draftId, once without) is stored once.
+      const seen = new Set<string>();
+      const kept = prepared.filter((c) => {
+        const key = JSON.stringify([c.targetId, c.body, c.anchorX ?? null, c.anchorY ?? null]);
+        return c.body !== "" && !seen.has(key) && !!seen.add(key);
+      }).sort((a, b) => a.position - b.position);
       if (kept.some((c) => hasNul(c.body))) throw new Refused(NUL_REFUSAL);
       if (kept.some((c) => codePoints(c.body) > COMMENT_MAX)) throw new Refused(refuse(400, "COMMENT_TOO_LONG", `A comment can be at most ${COMMENT_MAX} characters.`));
       const anchored = kept.map((c) => ({ ...c, ...anchorOf(c) }));

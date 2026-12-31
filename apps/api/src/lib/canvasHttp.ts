@@ -45,6 +45,12 @@ export const wellFormedId = (what: "Design" | "Asset" | "Template" | "Review" | 
 export const YOURS = (id: string, workspaceId: string, userId: string) => ({ id, workspaceId, kind: INSTANCE, createdByUserId: userId });
 
 /**
+ * One of MY ORDINARY designs: not a Revision Studio instance. Those belong to a post's revision and are reached only through
+ * /jobs/:id/revision-studio* and the instance GET/PUT (which judge their link): submit, history and delete never see them (404).
+ */
+export const ORDINARY = (id: string, workspaceId: string, userId: string) => ({ ...YOURS(id, workspaceId, userId), revisionStudioAsInstance: null });
+
+/**
  * Locks one of MY instances (any state, archived included, so the caller can tell "archived" from "not there") until the
  * transaction ends. Submit, archive and delete all take it FIRST and take no other lock (not the template's, not the template
  * design's), so they serialize on the instance and cannot form a cycle with the phase 4 and 5 order (Template, then Design).

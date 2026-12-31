@@ -20,6 +20,7 @@ import {
   loadAsset,
   sameInstanceOverrides,
   saveInstance,
+  saveRevisionStudio,
   slideIdsOf,
   supportingAssetToCanvasAsset,
   uploadCanvasAsset,
@@ -93,7 +94,7 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   const postId = useSearchParams().get("post");
   // Reopened from the post's revision page (the page validated the return path): Finish Editing saves, then goes back there.
   const finishHref = postId && backHref === `/jobs/${postId}/revision` ? backHref : null;
-  const { feedback, retry: retryFeedback } = useStudioFeedback(postId);
+  const { feedback, retry: retryFeedback } = useStudioFeedback(postId, instance.revisionStudio);
 
   const [history, setHistory] = useState<History<Deck>>(() => createHistory<Deck>(instance.overrides));
   const [active, setActive] = useState(0);
@@ -125,6 +126,8 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   const [leaving, setLeaving] = useState<((leave: boolean) => void) | null>(null);
   // "Use as background" holds the editor still until its save settles (Â§7.2). The ref is the lock (set before anything async); the state redraws.
   const applyingRef = useRef(false);
+  /** Revision Studio: the slide hashes the post last saved this session (null: none yet, so only a changed deck is written). */
+  const revisionSaved = useRef<string | null>(null);
   /** The error the server gave the last Generate Design save (its code tells whether the variants are out of date). */
   const copyRefusal = useRef<unknown>(null);
   const [applying, setApplying] = useState(false);
@@ -149,6 +152,12 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
   // The composed document of every slide: the stage, the thumbnails and the export all read these.
   const slideDocs = useMemo(() => composeSlides(instance, deck, applyOverrides), [instance, deck, applyOverrides]);
   const effective = slideDocs[at] ?? base;
+  // Reopened after a saved Revision Studio session: what loads is already what the post shows, so it is the saved baseline (once, at mount).
+  const savedBaseline = useRef(false);
+  if (!savedBaseline.current) {
+    savedBaseline.current = true;
+    if (postId && instance.revisionStudio?.postJobId === postId && instance.revisionStudio.saved === true) revisionSaved.current = slideDocs.map(slideHash).join(",");
+  }
   const slideIds = useMemo(() => slideIdsOf(deck, slideBasesOf.map((b) => b.id)), [deck, slideBasesOf]);
   const slideSizes = useMemo(() => slideDocs.map((d) => ({ width: d.width, height: d.height })), [slideDocs]);
   const selectable = useMemo(() => new Set(manifest.fields.map((f) => f.nodeId)), [manifest]);
@@ -965,6 +974,27 @@ export function InstanceEditor({ engine, instance, backHref }: { engine: CanvasE
       // The version the preview is drawn from. If an edit autosaves while the PNGs are being made, the attach
       // refuses with VERSION_CONFLICT instead of storing a preview that claims to be newer than it is.
       const version = autosave.currentVersion() ?? instance.version;
+      if (instance.revisionStudio?.postJobId === postId) {
+        // A direct-upload revision: the slides ARE the post's uploaded images. Untouched slides write nothing; the server owns the checks.
+        const hashes = slideDocs.map(slideHash).join(",");
+        const bases = instance.slides?.length ? instance.slides : [{ id: "base", document: instance.document }];
+        const pristine = slideDocs.length === bases.length && slideDocs.every((d, i) => slideBasesOf[i].id === bases[i].id && slideHash(d) === slideHash(bases[i].document));
+        if (revisionSaved.current === null ? !pristine : hashes !== revisionSaved.current) {
+          const drawn = await exportSome(slideDocs.map((_, i) => i), "png");
+          const mediaUrls: string[] = [];
+          for (let i = 0; i < slideDocs.length; i++) {
+            const file = await store(drawn.get(i)!, `revision-${i + 1}.png`);
+            created.push(file.mediaUrl);
+            mediaUrls.push(file.mediaUrl);
+          }
+          await saveRevisionStudio(postId, { instanceId: instance.id, mediaUrls });
+          revisionSaved.current = hashes;
+          toast.success("Design saved to your draft.");
+        }
+        if (finishTo) router.push(finishTo);
+        else setSaveDone(true);
+        return true;
+      }
       const job = await fetchJob(postId);
       if (job.status !== "draft" || job.approvalStatus === "pending") {
         toast.error("This post is not a plain draft any more. Open it and send it back to Draft first.");

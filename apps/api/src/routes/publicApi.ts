@@ -19,6 +19,7 @@ import { canvasDesignMetadataProblem, designsOfContent, isCanvasDesignUploadPath
 import { mediaProblems } from "../lib/platformMedia.js";
 import { deletionRows, notify } from "../lib/notifications.js";
 import { editEntry, logActivity } from "../lib/postActivity.js";
+import { deleteRevisionStudioForPosts } from "../lib/revisionStudio.js";
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
 import { MAX_POST_FILES } from "../lib/plans.js";
 
@@ -523,6 +524,8 @@ export async function publicApiRoutes(
       return reply.status(403).send({ error: "You can only delete your own posts.", code: "FORBIDDEN" });
     }
 
+    // The hidden Revision Studio design of a sent-back draft goes first (see DELETE /jobs/:id)
+    if ((await deleteRevisionStudioForPosts(prisma, [id])).size) return reply.status(409).send({ error: "This post's revision pages are part of a design review, so the post cannot be deleted.", code: "REVISION_STUDIO_PINNED" });
     await prisma.postJob.delete({ where: { id } });
     await logActivity({ workspaceId, postJobId: id, actorId: userId, entries: [{ action: "deleted" }] });
     // An approver's key deletes Marketing's post: Marketing is told, as in the app

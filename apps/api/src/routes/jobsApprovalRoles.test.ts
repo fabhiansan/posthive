@@ -19,6 +19,8 @@ vi.mock("../lib/prisma.js", () => {
     postJob: { update: vi.fn(async (args: { where: { id: string }; data: object }) => ({ ...args.data, id: args.where.id })), updateMany: vi.fn(async () => ({ count: 1 })) },
     postJobTarget: { updateMany: vi.fn(async () => ({ count: 1 })), count: vi.fn(async () => 0) },
     contentSubmission: { updateMany: vi.fn(async () => ({ count: 0 })), findMany: vi.fn(async () => []) },
+    revisionStudioLink: { findMany: vi.fn(async () => []) },
+    reviewCommentDraft: { deleteMany: vi.fn(async () => ({ count: 0 })) }, // approvePost clears the post's saved comment drafts
   };
   return {
     prisma: {
@@ -31,6 +33,7 @@ vi.mock("../lib/prisma.js", () => {
         update: vi.fn(async () => ({})),
       },
       postJobTarget: { updateMany: vi.fn(async () => ({ count: 1 })) },
+      revisionStudioLink: { findMany: vi.fn(async () => []) },
       $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx),
     },
   };

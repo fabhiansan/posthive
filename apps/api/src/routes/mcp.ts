@@ -36,6 +36,7 @@ import { APPROVAL_DISABLED_MESSAGE, hasValidPublishBinding } from "../lib/canvas
 import { canvasDesignMetadataProblem, isCanvasDesignUploadPath } from "../lib/designImage.js";
 import { deletionRows, notify } from "../lib/notifications.js";
 import { editEntry, logActivity } from "../lib/postActivity.js";
+import { deleteRevisionStudioForPosts } from "../lib/revisionStudio.js";
 import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js";
 import { MAX_POST_FILES } from "../lib/plans.js";
 
@@ -788,6 +789,8 @@ export async function handleTool(
       if (ctx.role === "member" && job.userId !== userId) {
         throw new Error("You can only delete your own posts.");
       }
+      // The hidden Revision Studio design of a sent-back draft goes first (see DELETE /jobs/:id)
+      if ((await deleteRevisionStudioForPosts(prisma, [postId])).size) throw new Error("This post's revision pages are part of a design review, so the post cannot be deleted.");
       await prisma.postJob.delete({ where: { id: postId } });
       await logActivity({ workspaceId, postJobId: postId, actorId: userId, entries: [{ action: "deleted" }] });
       if (isManageRole(ctx.role)) await notify(deletionRows(workspaceId, userId, job, null));

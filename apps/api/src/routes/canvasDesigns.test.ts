@@ -102,7 +102,7 @@ vi.mock("../lib/prisma.js", () => {
       findUniqueOrThrow: async ({ where }: { where: { id: string } }) => ({ ...h.posts.get(where.id)! }),
     },
     // The submit transaction records a snapshot (Step 5); this suite only reads the post's status afterwards.
-    contentSubmission: { updateMany: async () => ({ count: 0 }), findMany: async () => [], findFirst: async () => null, create: async ({ data }: { data: unknown }) => data },
+    contentSubmission: { updateMany: async () => ({ count: 0 }), findMany: async () => [], findFirst: async () => null, create: async ({ data }: { data: unknown }) => data }, revisionStudioLink: { findMany: async () => [] }, reviewCommentDraft: { deleteMany: async () => ({ count: 0 }) },
   });
   const db = {
     designSubmission: {

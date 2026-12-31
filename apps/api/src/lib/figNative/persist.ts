@@ -3,7 +3,7 @@ import { prisma } from "../prisma.js";
 import { lockDesign } from "../canvasLock.js";
 import type { StorageAdapter } from "../storage.js";
 import { CANVAS_PRIVATE_DIR } from "../canvasAssets.js";
-import { DEFAULT_DESIGN_NAME, designName } from "../canvas.js";
+import { DEFAULT_DESIGN_NAME, NOT_REVISION_BASE, designName } from "../canvas.js";
 import { prepareExtractedAsset } from "./assets.js";
 import { buildImportArt, imageStoreFailed, type ImportArt } from "./art.js";
 import { FigNativeError } from "./types.js";
@@ -57,7 +57,7 @@ async function replaceDesign(
     const notFound = () => new FigNativeError("DESIGN_NOT_FOUND", 404, "Design not found");
     if (!(await lockDesign(tx, target.designId, workspaceId))) throw notFound();
     const row = await tx.design.findFirst({
-      where: { id: target.designId, workspaceId, kind: "template" },
+      where: { id: target.designId, workspaceId, kind: "template", ...NOT_REVISION_BASE }, // a Revision Studio base is not importable
       select: { version: true, createdByUserId: true, template: { select: { id: true } }, _count: { select: { revisions: true } } },
     });
     if (!row || row.createdByUserId !== userId) throw notFound();
@@ -65,7 +65,7 @@ async function replaceDesign(
     if (row._count.revisions > 0) throw new FigNativeError("DESIGN_PUBLISHED", 409, "This design has a published revision, so it cannot be replaced by an import.");
     if (row.version !== target.version) throw conflict();
     const { count } = await tx.design.updateMany({
-      where: { id: target.designId, workspaceId, kind: "template", version: target.version, createdByUserId: userId },
+      where: { id: target.designId, workspaceId, kind: "template", ...NOT_REVISION_BASE, version: target.version, createdByUserId: userId },
       data: { document, format, version: { increment: 1 } },
     });
     if (count !== 1) throw conflict();

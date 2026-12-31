@@ -827,4 +827,85 @@ describe("Revision page: Path A Direct Upload, Upload design", () => {
     expect(calls("/jobs/p1/submit")).toHaveLength(0);
     expect((within(dialog()).getByRole("button", { name: "Save design" }) as HTMLButtonElement).disabled).toBe(false); // the file stays: it can be saved again
   });
+
+  describe("Open Studio", () => {
+    const studio = () => calls("/jobs/p1/revision-studio", "POST");
+    let studioAnswer: () => unknown;
+    beforeEach(() => {
+      studioAnswer = () => ({ instanceId: "inst 9" });
+      const orig = h.apiFetch.getMockImplementation()!;
+      h.apiFetch.mockImplementation(async (path: string, init?: { method?: string; body?: string | FormData }) => {
+        if (path === "/jobs/p1/revision-studio") return studioAnswer();
+        return orig(path, init);
+      });
+    });
+
+    it.each([
+      ["design", ["design"], true],
+      ["text and design", ["text_data", "design"], true],
+      ["text / data only", ["text_data"], false],
+    ] as const)("%s: shown beside Upload design only for a design revision", async (_name, categories, shown) => {
+      direct({}, [...categories]);
+      await open();
+      expect(screen.queryByRole("button", { name: "Open Studio" }) !== null).toBe(shown);
+      expect(writes()).toHaveLength(0); // nothing is sent until it is clicked
+    });
+
+    it("is not offered for a Studio design, Path B or a template-only Path A", async () => {
+      current = job({ designSource: "direct_upload" }); // content holds canvasInstanceId
+      await open();
+      expect(screen.queryByRole("button", { name: "Open Studio" })).toBeNull();
+      cleanup();
+      current = job({ content: JSON.stringify({ title: "Title" }), designRequest: request() });
+      reviewAnswer = () => review({ path: "B", designer: "Rina Sari" });
+      await open();
+      expect(screen.queryByRole("button", { name: "Open Studio" })).toBeNull();
+      cleanup();
+      current = job({ content: JSON.stringify({ title: "Title" }), requiresApprovedSubmission: true });
+      reviewAnswer = () => review({ path: "A" });
+      await open();
+      expect(screen.queryByRole("button", { name: "Open Studio" })).toBeNull();
+    });
+
+    it("opens the hidden design once and goes to the Studio with the post and the way back", async () => {
+      direct({ mediaUrls: ["/u/1.png", "/u/2.png"] });
+      await open();
+      await userEvent.click(button("Open Studio"));
+      await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas/inst%209?post=p1&returnTo=%2Fjobs%2Fp1%2Frevision"));
+      expect(studio()).toHaveLength(1);
+      expect(h.push).toHaveBeenCalledTimes(1);
+      expect(patches()).toHaveLength(0);
+    });
+
+    it("also shows after a replacement; Upload design keeps working", async () => {
+      direct({ mediaUrls: ["/u/other.png"] }); // the post's files differ from the rejected ones
+      await open();
+      expect(button("Open Studio")).toBeTruthy();
+      await userEvent.click(button("Upload design"));
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    });
+
+    it("a refusal is shown, nothing opens and it can be tried again", async () => {
+      direct({ mediaUrls: ["/u/1.png"] });
+      studioAnswer = () => { throw failure(422, "Only PNG and JPG designs can be opened in Studio."); };
+      await open();
+      await userEvent.click(button("Open Studio"));
+      expect((await screen.findByRole("alert")).textContent).toContain("Only PNG and JPG designs can be opened in Studio.");
+      expect(h.push).not.toHaveBeenCalled();
+      expect(button("Open Studio").disabled).toBe(false);
+      studioAnswer = () => ({ instanceId: "i2" });
+      await userEvent.click(button("Open Studio"));
+      await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas/i2?post=p1&returnTo=%2Fjobs%2Fp1%2Frevision"));
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("an answer without an instance id is an error, not a navigation", async () => {
+      direct({ mediaUrls: ["/u/1.png"] });
+      studioAnswer = () => ({});
+      await open();
+      await userEvent.click(button("Open Studio"));
+      expect((await screen.findByRole("alert")).textContent).toContain("could not be opened");
+      expect(h.push).not.toHaveBeenCalled();
+    });
+  });
 });

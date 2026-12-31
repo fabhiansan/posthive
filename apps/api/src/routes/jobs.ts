@@ -44,6 +44,7 @@ import { ACCOUNT_NOT_ALLOWED, accountsNotAllowed } from "../lib/accountAccess.js
 import { DELETE_REASON_MAX, deletionRows, notify, notifyAdmins } from "../lib/notifications.js";
 import { emailAdminsReviewSubmitted } from "../lib/reviewEmail.js";
 import { editEntry, logActivity, logActivityFor } from "../lib/postActivity.js";
+import { deleteRevisionStudioForPosts, removeRevisionStudio } from "../lib/revisionStudio.js";
 import { rejectWithComments, submitterOf, hasNul, NUL_REFUSAL, INVALID_ANCHOR, codePoints, NOTE_MAX } from "../lib/reviewReject.js";
 import { convertPostDrafts } from "../lib/reviewDraftsTx.js";
 import { ALREADY_ANSWERED, SUBMISSION_MISSING, TARGET_SELECT, approvePost, contentFields, incompatible, isNoRow } from "../lib/approvePost.js";
@@ -881,6 +882,8 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
         // The update above holds the row, so an edit that arrives now waits and then finds the post in review (POST_CHANGED). What the
         // reviewer sees is built from the post as it is now, never from the read made before the transaction (lib/canvasSnapshot.ts).
         const submission = await createSnapshot(tx, { workspaceId, postJobId: id, userId, status: "pending", instanceId, platforms, deck, artifacts, reviewOrigin });
+        // A resubmitted post is no longer the one its Revision Studio pages were built for: they (and their hidden base) go with this send.
+        if (job.approvalStatus === "rejected") await removeRevisionStudio(tx, { postJobId: id });
         return { updated, submission };
       }, { timeout: 30_000 });
       await logActivity({ workspaceId, postJobId: id, actorId: userId, entries: [{ action: "submitted" }] });
@@ -1166,6 +1169,10 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     // Remove from queue if pending
     if (job.status === "pending") await postJobQueue.remove(id).catch(() => {});
 
+    // The hidden Revision Studio design of the post goes first (the post's cascade would only take its link). One that a Canvas
+    // submission pins cannot be removed: it is archived and the post stays.
+    if ((await deleteRevisionStudioForPosts(prisma, [id])).size) return reply.status(409).send({ error: "This post's revision pages are part of a design review, so the post cannot be deleted.", code: "REVISION_STUDIO_PINNED" });
+
     // Targets are deleted automatically via onDelete: Cascade
     await prisma.postJob.delete({ where: { id } });
     await logActivity({ workspaceId, postJobId: id, actorId: userId, entries: [{ action: "deleted", note: reason.data.reason ?? null }] });
@@ -1225,6 +1232,13 @@ export async function jobRoutes(app: FastifyInstance, { storage }: { storage: St
     }
 
     if (!deletableIds.length) return reply.status(200).send({ deleted: 0 });
+
+    // Their hidden Revision Studio designs go first; a post whose pages a Canvas submission pins stays (single delete answers 409).
+    const pinned = await deleteRevisionStudioForPosts(prisma, deletableIds);
+    if (pinned.size) {
+      for (let i = deletableIds.length - 1; i >= 0; i--) if (pinned.has(deletableIds[i])) deletableIds.splice(i, 1);
+      if (!deletableIds.length) return reply.status(200).send({ deleted: 0 });
+    }
 
     // Remove pending jobs from queue in parallel
     const pendingIds = jobs.filter(j => j.status === "pending" && deletableIds.includes(j.id)).map(j => j.id);

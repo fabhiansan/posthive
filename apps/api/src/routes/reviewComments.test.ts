@@ -160,6 +160,18 @@ describe("POST /jobs/:id/reject with structured feedback", () => {
       expect(fakeReview.posts[0].reviewNote).toBe("[Design] Wrong photo");
     });
 
+    it("the same text on the same slide and spot (a comment sent and also saved as a draft) is stored once; a different spot or text is kept", async () => {
+      seed(2);
+      const res = await design([
+        { targetId: "t1", body: "Logo is off", anchorX: 0.1, anchorY: 0.2 },
+        { targetId: "t1", body: " Logo is off ", anchorX: 0.1, anchorY: 0.2 },
+        { targetId: "t1", body: "Logo is off", anchorX: 0.5, anchorY: 0.2 },
+        { targetId: "t2", body: "Logo is off" },
+      ]);
+      expect(res.statusCode).toBe(200);
+      expect(fakeReview.comments.map((c) => [c.targetId, c.body, c.anchorX ?? null])).toEqual([["t1", "Logo is off", 0.1], ["t1", "Logo is off", 0.5], ["t2", "Logo is off", null]]);
+    });
+
     it("a General Note next to the comments is what both legacy fields hold; the comments are still stored and still required", async () => {
       seed(3);
       expect((await design([{ targetId: "t1", body: "Logo" }], { generalNote: "  Please fix the logo and resend  " })).statusCode).toBe(200);

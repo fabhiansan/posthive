@@ -10,6 +10,10 @@ const h = vi.hoisted(() => ({
   rows: new Map<string, Record<string, unknown>>(),
   deleted: [] as string[],
   notified: [] as Array<Record<string, unknown>>,
+  // Revision Studio pages: { id, postJobId, instanceId, baseDesignId }; pinned = instance ids a Canvas submission holds
+  links: [] as Array<{ id: string; postJobId: string; instanceId: string; baseDesignId: string }>,
+  pinned: [] as string[],
+  designOps: [] as string[],
 }));
 
 vi.mock("../lib/prisma.js", () => ({
@@ -17,6 +21,9 @@ vi.mock("../lib/prisma.js", () => ({
     postActivity: fakeActivity.table,
     // the REAL notify runs: it drops a row for the person who did it, which is part of what is tested
     notification: { createMany: vi.fn(async (args: { data: Array<Record<string, unknown>> }) => void h.notified.push(...args.data)) },
+    revisionStudioLink: { findMany: vi.fn(async (a: { where: { AND: Array<{ postJobId?: { in: string[] }; id?: { gt: string } }> } }) => h.links.filter((l) => (a.where.AND[0].postJobId?.in ?? [l.postJobId]).includes(l.postJobId) && l.id > (a.where.AND[1].id?.gt ?? ''))) },
+    designSubmission: { findMany: vi.fn(async () => h.pinned.map((instanceId) => ({ instanceId }))) },
+    design: { updateMany: vi.fn(async () => (h.designOps.push('archive'), { count: 1 })), deleteMany: vi.fn(async () => (h.designOps.push('delete'), { count: 1 })) },
     postJob: {
       findFirst: vi.fn(async (args: { where: { id: string } }) => h.rows.get(args.where.id) ?? null),
       findMany: vi.fn(async (args: { where: { id: { in: string[] } } }) => args.where.id.in.flatMap((id) => (h.rows.has(id) ? [h.rows.get(id)] : []))),
@@ -78,6 +85,9 @@ beforeEach(() => {
   h.rows = new Map();
   h.deleted = [];
   h.notified = [];
+  h.links = [];
+  h.pinned = [];
+  h.designOps = [];
 });
 
 describe("deletionRows", () => {
@@ -195,5 +205,35 @@ describe("DELETE /jobs/bulk by an approver", () => {
     put(post(ID(1)));
     expect((await bulk({ ids: [ID(1)] })).json()).toEqual({ deleted: 1 });
     expect(h.notified).toEqual([]);
+  });
+});
+
+describe("a post with Revision Studio pages", () => {
+  const link = (n: number) => ({ id: `l${n}`, postJobId: ID(n), instanceId: `i${n}`, baseDesignId: `b${n}` });
+
+  it("single delete removes the hidden instance and base first, then the post", async () => {
+    put(post(ID(1)));
+    h.links = [link(1)];
+    expect((await del(ID(1))).statusCode).toBe(204);
+    expect(h.designOps).toEqual(["delete", "delete"]);
+    expect(h.deleted).toEqual([ID(1)]);
+  });
+
+  it("single delete is refused (409 REVISION_STUDIO_PINNED) when a Canvas submission pins the instance: it is archived, the post stays", async () => {
+    put(post(ID(1)));
+    h.links = [link(1)];
+    h.pinned = ["i1"];
+    const res = await del(ID(1));
+    expect([res.statusCode, res.json().code]).toEqual([409, "REVISION_STUDIO_PINNED"]);
+    expect(h.designOps).toEqual(["archive"]);
+    expect(h.deleted).toEqual([]);
+  });
+
+  it("bulk delete skips the pinned post and deletes the others", async () => {
+    put(post(ID(1)), post(ID(2)));
+    h.links = [link(1)];
+    h.pinned = ["i1"];
+    expect((await bulk({ ids: [ID(1), ID(2)] })).json()).toEqual({ deleted: 1 });
+    expect(h.deleted).toEqual([ID(2)]);
   });
 });

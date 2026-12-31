@@ -42,10 +42,12 @@ vi.mock("../lib/prisma.js", () => ({
     postJobTarget: { deleteMany: h.targetDeletes, createMany: h.targetCreates },
     postActivity: fakeActivity.table,
     contentSubmission: { findUnique: vi.fn(async () => h.sub) },
+    revisionStudioLink: { findMany: vi.fn(async () => []) },
     // approvePost's transaction: the draft -> pending write (and, for a post in review, the submission it binds)
     $transaction: vi.fn(async (fn: (tx: unknown) => unknown) =>
       fn({
         postJob: { update: vi.fn(async (args: { data: Record<string, any> }) => { h.updates.push(args); return { ...h.job, ...args.data }; }) },
+        revisionStudioLink: { findMany: vi.fn(async () => []) },
         contentSubmission: { findMany: vi.fn(async () => (h.sub ? [h.sub] : [])), updateMany: vi.fn(async () => ({ count: 1 })) },
         reviewCommentDraft: { deleteMany: vi.fn(async () => ({ count: 0 })) },
       })),

@@ -4,7 +4,7 @@ import { getUser, getWorkspaceId } from "../lib/auth/withAuth.js";
 import { canvasWithAuth as withAuth } from "../lib/canvasAuthGate.js"; // the gated withAuth, see lib/canvasAuthGate.ts
 import { prisma } from "../lib/prisma.js";
 import { INSTANCE_PAGE, RevisionUnreadable, decodeCursor, encodeCursor, hasAdded, isCanvasDeck, overrideAssetIds, parseLimit, readInstanceOverrides, validateInstanceOverrides } from "../lib/canvas.js";
-import { ARCHIVED, YOURS, contentEditorOnly, designerOnly, errorCode, invalidBody, isRefusal, jsonOnly, lockInstance, notFound, refuse, wellFormedId } from "../lib/canvasHttp.js";
+import { ARCHIVED, ORDINARY, YOURS, contentEditorOnly, designerOnly, errorCode, invalidBody, isRefusal, jsonOnly, lockInstance, notFound, refuse, wellFormedId } from "../lib/canvasHttp.js";
 import { changedFields, changedSince, composeDocument, decisionBody, submitBody } from "../lib/canvasReview.js";
 import { latestSubmission, namesOf } from "../lib/canvasReviewDb.js";
 import { userLimit } from "../lib/userRateLimit.js";
@@ -48,7 +48,7 @@ export async function canvasReviewRoutes(app: FastifyInstance): Promise<void> {
         if (locked.archivedAt) return ARCHIVED;
 
         const row = await tx.design.findFirst({
-          where: { ...YOURS(id, workspaceId, userId), archivedAt: null },
+          where: { ...ORDINARY(id, workspaceId, userId), archivedAt: null }, // a Revision Studio instance is never submitted here
           select: { version: true, name: true, overrides: true, baseRevision: { select: { id: true, document: true, manifest: true } } },
         });
         if (!row) return refuse(404, "Design not found");
@@ -125,7 +125,7 @@ export async function canvasReviewRoutes(app: FastifyInstance): Promise<void> {
     const limit = parseLimit(rawLimit);
     if (limit === null) return reply.status(400).send({ error: "limit must be a whole number from 1 to 100", code: "INVALID_LIMIT" });
     if (rawCursor !== undefined && !(typeof rawCursor === "string" && WHOLE.test(rawCursor))) return reply.status(400).send({ error: "cursor is not valid. Start again from the first page.", code: "INVALID_CURSOR" });
-    const design = await prisma.design.findFirst({ where: YOURS(id, getWorkspaceId(req), getUser(req).id), select: { archivedAt: true } });
+    const design = await prisma.design.findFirst({ where: ORDINARY(id, getWorkspaceId(req), getUser(req).id), select: { archivedAt: true } });
     if (!design) return notFound(reply);
 
     const rows = await prisma.designSubmission.findMany({
@@ -147,7 +147,7 @@ export async function canvasReviewRoutes(app: FastifyInstance): Promise<void> {
   app.get("/canvas/instances/:id/submissions/:number", { preHandler: [withAuth, contentEditorOnly, wellFormedId("Design")], config: userLimit(120) }, async (req, reply) => {
     const { id, number } = req.params as { id: string; number: string };
     if (!WHOLE.test(number)) return reply.status(404).send({ error: "Submission not found" });
-    if (!(await prisma.design.findFirst({ where: YOURS(id, getWorkspaceId(req), getUser(req).id), select: { id: true } }))) return notFound(reply);
+    if (!(await prisma.design.findFirst({ where: ORDINARY(id, getWorkspaceId(req), getUser(req).id), select: { id: true } }))) return notFound(reply);
     const s = await prisma.designSubmission.findFirst({
       where: { instanceId: id, number: Number(number) },
       select: { number: true, name: true, note: true, createdAt: true, document: true, baseRevision: { select: { number: true } }, review: { select: { status: true, comment: true, decidedAt: true, decidedByUserId: true } } },

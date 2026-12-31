@@ -11,6 +11,8 @@
  */
 
 import cron from "node-cron";
+import type { Prisma } from "@prisma/client";
+import { deleteRevisionStudio } from "./revisionStudio.js";
 import { prisma } from "./prisma.js";
 import type { StorageAdapter } from "./storage.js";
 import { sendCleanupSummaryEmail } from "./mailer.js";
@@ -43,6 +45,15 @@ async function runCleanup(): Promise<void> {
   // Sign-in history: the profile page shows 30 days (LOGIN_HISTORY_DAYS), so a line older than that is of no use
   await prisma.loginEvent.deleteMany({ where: { at: { lt: cut30d } } });
 
+  // The hidden Revision Studio designs of the posts about to go (their cascade would take only the link, leaving a visible base). One batch a day.
+  const oldPostsWhere = {
+    status: { in: ["done", "failed"] },
+    createdAt: { lt: cut90d },
+    // a post whose outcome nobody confirmed keeps its record until a person reconciles it
+    targets: { none: { status: "post_unknown" } },
+  } satisfies Prisma.PostJobWhereInput;
+  const pinnedOld = await deleteRevisionStudio(prisma, { postJob: oldPostsWhere });
+
   const [oldSessions, bounceSessions, oldEvents, oldPostJobs, oldOAuthStates, oldEmailVerifications, revokedApiKeys, staleApiKeys, staleOAuthClients] = await Promise.all([
     // Sessions older than 90 days
     prisma.session.deleteMany({ where: { createdAt: { lt: cut90d } } }),
@@ -61,14 +72,8 @@ async function runCleanup(): Promise<void> {
     prisma.event.deleteMany({ where: { createdAt: { lt: cut90d } } }),
 
     // Completed/failed PostJobs older than 90 days (cascades to PostJobTarget + PostStats)
-    prisma.postJob.deleteMany({
-      where: {
-        status: { in: ["done", "failed"] },
-        createdAt: { lt: cut90d },
-        // a post whose outcome nobody confirmed keeps its record until a person reconciles it
-        targets: { none: { status: "post_unknown" } },
-      },
-    }),
+    // (a post whose Revision Studio pages a Canvas submission pins is kept: pinnedOld)
+    prisma.postJob.deleteMany({ where: { ...oldPostsWhere, ...(pinnedOld.size ? { id: { notIn: [...pinnedOld] } } : {}) } }),
 
     // OAuthState older than 1 day — flows that never completed
     prisma.oAuthState.deleteMany({ where: { createdAt: { lt: cut1d } } }),

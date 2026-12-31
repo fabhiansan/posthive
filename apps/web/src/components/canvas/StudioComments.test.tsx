@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { groupComments, hasDesignComments, StudioComments, type StudioComment, type StudioFeedback } from "./StudioComments";
+
+const h = vi.hoisted(() => ({ fetchJob: vi.fn(), review: vi.fn() }));
+vi.mock("@/lib/jobActions", async (orig) => ({ ...(await orig<typeof import("@/lib/jobActions")>()), fetchJob: h.fetchJob }));
+vi.mock("@/lib/review", async (orig) => ({ ...(await orig<typeof import("@/lib/review")>()), fetchSubmissionReview: h.review }));
+
+import { groupComments, hasDesignComments, StudioComments, useStudioFeedback, type StudioComment, type StudioFeedback } from "./StudioComments";
 
 const c = (id: string, position: number, slideId: string | null, patch: Partial<StudioComment> = {}): StudioComment => ({
   id, targetId: `t${id}`, position, slideId, body: id, categories: ["design"], authorName: "A", createdAt: "", targetKind: "image", targetWidth: 100, targetHeight: 100, ...patch,
@@ -42,6 +47,34 @@ describe("groupComments", () => {
       ["Slide 1 (legacy mapping unavailable)", null, ["l"]],
       ["Slide 9 (removed)", null, ["g"]],
     ]);
+  });
+});
+
+describe("duplicate comments", () => {
+  it("groupComments shows a comment id once, even when the same comment arrives under two targets", () => {
+    const groups = groupComments([c("a", 1, "sa"), c("a", 1, "sa", { targetId: "t-other" }), c("a", 2, "sb"), c("l", 1, null), c("l", 1, null)], ["sa", "sb"]);
+    expect(shape(groups)).toEqual([["Slide 1", 0, ["a"]], ["Slide 1 (legacy mapping unavailable)", null, ["l"]]]);
+  });
+
+  it("the pinned submission is read once per load, deduped by id after a retry, and nothing is ever written", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    h.fetchJob.mockReset().mockResolvedValue({ id: "p1", status: "draft", approvalStatus: "rejected", content: "{}", targets: [], submissions: [{ id: "s2", status: "changes_requested" }] });
+    const raw = (id: string, targetId: string) => ({ id, targetId, position: 1, body: id, categories: ["design"], authorName: "A", createdAt: "" });
+    h.review.mockReset().mockResolvedValue({
+      submission: { note: null },
+      targets: [{ id: "t1", position: 1, kind: "image", slideId: "other" }, { id: "t2", position: 1, kind: "image", slideId: null }],
+      comments: [raw("c1", "t1"), raw("c1", "t2"), raw("c2", "t2"), raw("c2", "t2")],
+    });
+    const link = { postJobId: "p1", submissionId: "s1", slideByTargetId: { t1: "sa" } };
+    const { result } = renderHook(() => useStudioFeedback("p1", link));
+    const ids = () => (result.current.feedback.state === "ready" ? result.current.feedback.comments.map((m) => `${m.id}:${m.slideId}`) : null);
+    await waitFor(() => expect(ids()).toEqual(["c1:sa", "c2:null"])); // first copy wins; the unmapped target stays legacy
+    act(() => result.current.retry());
+    await waitFor(() => expect(h.review).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(ids()).toEqual(["c1:sa", "c2:null"]));
+    expect(h.review.mock.calls).toEqual([["p1", "s1"], ["p1", "s1"]]); // the exact pinned submission, never the newest s2
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
   });
 });
 

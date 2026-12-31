@@ -37,6 +37,8 @@ vi.mock("../lib/prisma.js", () => {
     },
     contentSubmission: { findUnique: vi.fn(async () => h.sub), findMany: vi.fn(async () => (h.sub ? [h.sub] : [])), updateMany: vi.fn(async () => ({ count: 1 })) },
     notification: { createMany: vi.fn(async (args: { data: Array<Record<string, unknown>> }) => void h.told.push(...args.data)) },
+    revisionStudioLink: { findMany: vi.fn(async () => []) },
+    reviewCommentDraft: { deleteMany: vi.fn(async () => ({ count: 0 })) },
     postActivity: fakeActivity.table,
     upload: { updateMany: vi.fn(async () => ({ count: 0 })) },
     $transaction: async (fn: (tx: unknown) => unknown) => fn(db),

@@ -235,6 +235,13 @@ export async function changeDesign(jobId: string, file: File): Promise<void> {
 export const replaceDirectUpload = (jobId: string, design: { mediaUrls: string[]; videoPosters: Record<string, string>; designFigmaUrl: string }) =>
   apiFetch(`/jobs/${enc(jobId)}`, { method: "PATCH", body: JSON.stringify({ ...design, preserveRejection: true }) });
 
+/** Path A Direct Upload: opens the uploaded images in the Studio. The server makes or reuses a hidden design; the post is not changed. */
+export async function openRevisionStudio(jobId: string): Promise<string> {
+  const { instanceId } = await apiFetch<{ instanceId?: unknown }>(`/jobs/${enc(jobId)}/revision-studio`, { method: "POST" });
+  if (typeof instanceId !== "string" || !instanceId) throw new Error("The Studio could not be opened. Try again.");
+  return instanceId;
+}
+
 /**
  * The design Marketing swapped in (Path B Change Design, Path A Direct Upload), as slides. The rejected submission's targets hold the post's
  * own media addresses as they were when it was sent, so a post whose media now differs from them carries a newer design. null when it has

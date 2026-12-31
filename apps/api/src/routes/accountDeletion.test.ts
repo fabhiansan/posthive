@@ -57,6 +57,8 @@ function makeTx() {
     accountGroup: { updateMany: rec("accountGroup.updateMany") },
     postJobTarget: { deleteMany: rec("postJobTarget.deleteMany") },
     postJob: { deleteMany: rec("postJob.deleteMany") },
+    // the hidden Revision Studio rows (none here); recorded in `calls` only, so the exact `log` sequences stay as they are
+    revisionStudioLink: { findMany: vi.fn(async (args?: unknown) => { h.calls.push({ name: "revisionStudioLink.findMany", args }); return []; }) },
     workspace: { deleteMany: rec("workspace.deleteMany") },
     feedback: { deleteMany: rec("feedback.deleteMany") },
     cancellationFeedback: { deleteMany: rec("cancellationFeedback.deleteMany") },
@@ -179,6 +181,16 @@ describe("DELETE /user: the transaction", () => {
     expect(h.calls.find((c) => c.name === "accountGroup.updateMany")!.args).toMatchObject({ where: { sourceAccountId: { in: ["a1"] } }, data: { sourceAccountId: null } });
     expect(h.calls.find((c) => c.name === "postJob.deleteMany")!.args).toEqual({ where: { OR: [{ userId: "me" }, { workspaceId: { in: ["w1"] } }] } });
     expect(h.calls.find((c) => c.name === "workspace.deleteMany")!.args).toEqual({ where: { id: { in: ["w1"] } } });
+  });
+
+  it("removes the hidden Revision Studio designs of the posts that go and of the person BEFORE the posts are deleted", async () => {
+    h.memberships = [{ workspaceId: "w1", role: "owner" }];
+    await del({ password: "right-password" });
+    const names = h.calls.map((c) => c.name);
+    expect(names.indexOf("revisionStudioLink.findMany")).toBeGreaterThanOrEqual(0);
+    expect(names.indexOf("revisionStudioLink.findMany")).toBeLessThan(names.indexOf("postJob.deleteMany"));
+    const where = (h.calls.find((c) => c.name === "revisionStudioLink.findMany")!.args as { where: { AND: [{ OR: unknown[] }] } }).where.AND[0];
+    expect(where).toEqual({ OR: [{ postJob: { OR: [{ userId: "me" }, { workspaceId: { in: ["w1"] } }] } }, { createdByUserId: "me" }] });
   });
 
   it("a transaction that fails answers an error and cleans up nothing", async () => {

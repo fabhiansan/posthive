@@ -7,6 +7,7 @@ import { decodeNsec, generateNostrKeypair, fetchNostrProfile } from "../adapters
 import { nip19 } from "nostr-tools";
 import { decrypt, encrypt } from "../lib/encryption.js";
 import { prisma } from "../lib/prisma.js";
+import { deleteRevisionStudioForPosts } from "../lib/revisionStudio.js";
 import { withAuth, getUser, getWorkspaceId, requireAccountsRole } from "../lib/auth/withAuth.js";
 import { enforcePlan } from "../lib/enforcePlan.js";
 import type { StorageAdapter } from "../lib/storage.js";
@@ -395,7 +396,10 @@ export async function accountRoutes(app: FastifyInstance, opts: { storage: Stora
       select: { id: true },
     });
     if (orphanJobs.length > 0) {
-      await prisma.postJob.deleteMany({ where: { id: { in: orphanJobs.map(j => j.id) } } });
+      const ids = orphanJobs.map(j => j.id);
+      // Their hidden Revision Studio designs first; a post pinned by a Canvas submission stays (it keeps no account target below)
+      const pinned = await deleteRevisionStudioForPosts(prisma, ids);
+      await prisma.postJob.deleteMany({ where: { id: { in: ids.filter((j) => !pinned.has(j)) } } });
     }
 
     // Remove this account's targets from multi-account jobs, then delete the account.

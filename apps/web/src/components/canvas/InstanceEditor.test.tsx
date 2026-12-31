@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   fetchJob: vi.fn(),
   review: vi.fn(),
   attach: vi.fn(),
+  saveRevision: vi.fn(),
   upload: vi.fn(),
   submit: vi.fn(),
   draw: vi.fn(),
@@ -26,7 +27,7 @@ const h = vi.hoisted(() => ({
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: h.push }), useSearchParams: () => h.search }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 vi.mock("@/components/Toast", () => ({ useToast: () => h.toast }));
-vi.mock("@/lib/canvas", async (orig) => ({ ...(await orig<typeof import("@/lib/canvas")>()), editorFonts: () => ({}), ensureFonts: async () => {} }));
+vi.mock("@/lib/canvas", async (orig) => ({ ...(await orig<typeof import("@/lib/canvas")>()), editorFonts: () => ({}), ensureFonts: async () => {}, saveRevisionStudio: h.saveRevision }));
 vi.mock("@/lib/jobActions", async (orig) => ({ ...(await orig<typeof import("@/lib/jobActions")>()), fetchJob: h.fetchJob }));
 vi.mock("@/lib/aiGenerate", async (orig) => ({ ...(await orig<typeof import("@/lib/aiGenerate")>()), generateText: h.generate, generateImage: h.genImage }));
 vi.mock("@/lib/generateDesign", async (orig) => ({ ...(await orig<typeof import("@/lib/generateDesign")>()), getAiUsage: async () => { throw new Error("no usage in these tests"); } }));
@@ -39,7 +40,7 @@ vi.mock("@/lib/designExport", () => ({
   formatFromMime: () => "png",
   notifyDesignExportSaved: vi.fn(),
   previewPlan: (_prev: unknown, slides: unknown[]) => ({ reusable: new Map(), render: slides.map((_, i) => i) }),
-  slideHash: () => "hash",
+  slideHash: (d: unknown) => JSON.stringify(d),
   uploadDesignFile: h.upload,
 }));
 vi.mock("./useAutosave", () => ({
@@ -56,7 +57,7 @@ vi.mock("./SlideNavigator", () => ({
     <div>{slides.map((_, i) => <button key={i} onClick={() => onSelect(i)}>{`go ${i + 1}`}</button>)}</div>
   ),
 }));
-vi.mock("./Toolbar", () => ({ Toolbar: () => null }));
+vi.mock("./Toolbar", () => ({ Toolbar: ({ onAdd }: { onAdd(type: string): void }) => <button onClick={() => onAdd("text")}>add text</button> }));
 vi.mock("./Inspector", () => ({ Inspector: (p: unknown) => { h.inspector = p as typeof h.inspector; return null; } }));
 vi.mock("./FieldsPanel", () => ({ FieldsPanel: () => null }));
 vi.mock("./ReviewAction", () => ({ ReviewAction: () => null }));
@@ -84,6 +85,10 @@ const engine = {
   nodeById: () => undefined,
   sameOverrides: () => true,
   createHistory: (present: unknown) => ({ present }),
+  commit: (_h: unknown, present: unknown) => ({ present }),
+  createText: () => ({ id: "n9", type: "text", name: "Text", x: 1, y: 1, width: 10, height: 10, text: "new" }),
+  canAdd: () => null,
+  textRoom: () => 0,
   canUndo: () => false,
   canRedo: () => false,
   ExportError,
@@ -168,6 +173,7 @@ beforeEach(() => {
     comments: [comment("c1", 1, "Title typo", ["text_data"]), comment("c2", 1, "Logo too small", ["design"]), comment("c3", 2, "Both wrong", ["design", "text_data"])],
   });
   h.attach.mockReset().mockResolvedValue({});
+  h.saveRevision.mockReset().mockResolvedValue({ mediaUrls: [] });
   h.upload.mockReset().mockResolvedValue({ url: "/u/1.png", mimeType: "image/png" });
   h.submit.mockReset();
   h.draw.mockReset().mockImplementation(async (indices: number[]) => new Map(indices.map((i) => [i, new Blob(["x"])])));
@@ -777,6 +783,166 @@ describe("Finish Editing", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(h.attach).toHaveBeenCalled());
     expect(h.push).not.toHaveBeenCalled();
+  });
+});
+
+// A hidden Studio design of a direct-upload revision: two image pages, linked to the post's rejected submission s1.
+describe("Revision Studio (direct upload)", () => {
+  const bases = ["b1", "b2"].map((id) => ({ id, document: doc, manifest: { schemaVersion: 1, fields: [] } }));
+  const LINK: { postJobId: string; submissionId: string; slideByTargetId: Record<string, string>; saved?: boolean } = { postJobId: "p1", submissionId: "s1", slideByTargetId: { t1: "b1", t2: "b2" } };
+  const layer = { id: "n1", type: "text", name: "Note", x: 1, y: 1, width: 10, height: 10, text: "hi" } as never;
+  const openLinked = ({ edited = false, link = LINK as typeof LINK | undefined }: { edited?: boolean; link?: typeof LINK } = {}) => {
+    h.search = new URLSearchParams("post=p1");
+    const deck = { schemaVersion: 2, format: "carousel", slides: 2, fields: [[], []], baseSlideIds: ["b1", "b2"], slideIds: ["b1", "b2"], ...(edited ? { added: [[layer], []] } : {}) };
+    return render(<InstanceEditor engine={engine} instance={{ ...instance, slides: bases, overrides: deck, revisionStudio: link } as never} backHref={REVISION} />);
+  };
+  const finish = () => screen.getByRole("button", { name: /Finish Editing/ });
+
+  describe("Comments tab", () => {
+    it("reads the exact linked submission (not the newest changes-requested one) once, and writes nothing", async () => {
+      openLinked();
+      await userEvent.click(await commentsTab());
+      await screen.findByText("Title typo");
+      expect(h.review).toHaveBeenCalledTimes(1);
+      expect(h.review).toHaveBeenCalledWith("p1", "s1"); // the job lists s2 first: that one is not asked for
+      expect(h.submit).not.toHaveBeenCalled();
+    });
+
+    it("places each comment on the slide its target maps to, whatever the review's own slide ids say", async () => {
+      openLinked({ link: { ...LINK, slideByTargetId: { t1: "b2", t2: "b1" } } }); // t1 is the SECOND page here
+      await userEvent.click(await commentsTab());
+      await screen.findByText("Title typo");
+      const group = (n: number) => screen.getByRole("region", { name: `Slide ${n}` });
+      expect(within(group(2)).getByText("Title typo")).toBeTruthy();
+      expect(within(group(2)).getByText("Logo too small")).toBeTruthy();
+      expect(within(group(1)).getByText("Both wrong")).toBeTruthy();
+      await userEvent.click(screen.getByText("Both wrong"));
+      expect(group(1).getAttribute("aria-current")).toBe("true");
+    });
+
+    it("a target the link does not map stays in the legacy group and opens no slide", async () => {
+      openLinked({ link: { ...LINK, slideByTargetId: { t1: "b1" } } });
+      await userEvent.click(await commentsTab());
+      await screen.findByText("Both wrong");
+      expect(within(screen.getByRole("region", { name: "Slide 1" })).getByText("Title typo")).toBeTruthy();
+      expect(within(screen.getByRole("region", { name: "Slide 2 (legacy mapping unavailable)" })).getByText("Both wrong")).toBeTruthy();
+    });
+
+    it("metadata of another post is ignored: the newest changes-requested submission is read as before", async () => {
+      openLinked({ link: { ...LINK, postJobId: "other" } });
+      await commentsTab();
+      expect(h.review).toHaveBeenCalledWith("p1", "s2");
+    });
+  });
+
+  describe("Finish Editing / Save", () => {
+    let n: number;
+    beforeEach(() => {
+      n = 0;
+      h.upload.mockImplementation(async () => ({ url: `/u/out-${++n}.png`, mimeType: "image/png" }));
+    });
+
+    it("draws and uploads every slide in order, saves them once, then returns to the revision page", async () => {
+      openLinked({ edited: true });
+      await userEvent.click(finish());
+      await waitFor(() => expect(h.push).toHaveBeenCalledWith(REVISION));
+      expect(h.flush).toHaveBeenCalled();
+      expect(h.draw).toHaveBeenCalledWith([0, 1], "png");
+      expect(h.upload).toHaveBeenCalledTimes(2);
+      expect(h.saveRevision).toHaveBeenCalledTimes(1);
+      expect(h.saveRevision).toHaveBeenCalledWith("p1", { instanceId: "i1", mediaUrls: ["/u/out-1.png", "/u/out-2.png"] });
+      expect(h.attach).not.toHaveBeenCalled(); // never the Path A Canvas attach
+      expect(h.submit).not.toHaveBeenCalled();
+    });
+
+    it("an untouched design writes nothing: no drawing, no upload, no save call; Finish just goes back", async () => {
+      openLinked();
+      await userEvent.click(finish());
+      await waitFor(() => expect(h.push).toHaveBeenCalledWith(REVISION));
+      expect(h.draw).not.toHaveBeenCalled();
+      expect(h.upload).not.toHaveBeenCalled();
+      expect(h.saveRevision).not.toHaveBeenCalled();
+      expect(h.attach).not.toHaveBeenCalled();
+    });
+
+    it("plain Save writes once, stays, and a second Save with no new change does not write again", async () => {
+      openLinked({ edited: true });
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(h.saveRevision).toHaveBeenCalledTimes(1));
+      expect(h.push).not.toHaveBeenCalled();
+      await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
+      await userEvent.click(finish());
+      await waitFor(() => expect(h.push).toHaveBeenCalledWith(REVISION));
+      expect(h.saveRevision).toHaveBeenCalledTimes(1);
+    });
+
+    describe("reopened after a saved session (overrides differ from the base)", () => {
+      it("saved: true + untouched: Save and Finish draw, upload and save nothing", async () => {
+        openLinked({ edited: true, link: { ...LINK, saved: true } });
+        await userEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(h.flush).toHaveBeenCalled());
+        await userEvent.click(finish());
+        await waitFor(() => expect(h.push).toHaveBeenCalledWith(REVISION));
+        expect(h.draw).not.toHaveBeenCalled();
+        expect(h.upload).not.toHaveBeenCalled();
+        expect(h.saveRevision).not.toHaveBeenCalled();
+        expect(h.attach).not.toHaveBeenCalled();
+      });
+
+      it("saved: true + a new edit: exports and saves once, and a second Save writes nothing", async () => {
+        openLinked({ edited: true, link: { ...LINK, saved: true } });
+        await userEvent.click(screen.getByRole("button", { name: "add text" }));
+        await userEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(h.saveRevision).toHaveBeenCalledTimes(1));
+        expect(h.draw).toHaveBeenCalledWith([0, 1], "png");
+        await userEvent.click(finish());
+        await waitFor(() => expect(h.push).toHaveBeenCalledWith(REVISION));
+        expect(h.saveRevision).toHaveBeenCalledTimes(1);
+      });
+
+      it("saved: false still exports the unexported edits", async () => {
+        openLinked({ edited: true, link: { ...LINK, saved: false } });
+        await userEvent.click(finish());
+        await waitFor(() => expect(h.push).toHaveBeenCalledWith(REVISION));
+        expect(h.saveRevision).toHaveBeenCalledTimes(1);
+      });
+
+      it("a saved flag of another post's link is not trusted (that link is ignored: the Path A attach flow)", async () => {
+        openLinked({ edited: true, link: { ...LINK, postJobId: "other", saved: true } });
+        await userEvent.click(finish());
+        await waitFor(() => expect(h.push).toHaveBeenCalledWith(REVISION));
+        expect(h.saveRevision).not.toHaveBeenCalled();
+        expect(h.attach).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it("a refusal (stale / pending) is shown, and nothing navigates", async () => {
+      h.saveRevision.mockRejectedValue(Object.assign(new Error("The post changed. Reload and try again."), { status: 409, code: "STALE" }));
+      openLinked({ edited: true });
+      await userEvent.click(finish());
+      await waitFor(() => expect(h.toast.error).toHaveBeenCalled());
+      expect(h.push).not.toHaveBeenCalled();
+      expect(h.toast.success).not.toHaveBeenCalled();
+      expect(finish()).toBeTruthy();
+    });
+
+    it("an upload that fails saves nothing", async () => {
+      h.upload.mockRejectedValue(new Error("upload down"));
+      openLinked({ edited: true });
+      await userEvent.click(finish());
+      await waitFor(() => expect(h.toast.error).toHaveBeenCalled());
+      expect(h.saveRevision).not.toHaveBeenCalled();
+      expect(h.push).not.toHaveBeenCalled();
+    });
+
+    it("stays when the latest changes could not be saved", async () => {
+      h.flush.mockResolvedValue(false);
+      openLinked({ edited: true });
+      await userEvent.click(finish());
+      await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("Your latest changes could not be saved yet. Try again."));
+      expect(h.saveRevision).not.toHaveBeenCalled();
+      expect(h.push).not.toHaveBeenCalled();
+    });
   });
 });
 

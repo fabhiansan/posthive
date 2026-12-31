@@ -1067,6 +1067,9 @@ export const deckWriteEnabled = () => process.env.CANVAS_DECK_WRITE !== "0";
 
 export const DEFAULT_DESIGN_NAME = "Untitled design";
 
+/** A designer's template-kind design that is NOT the hidden base of a Revision Studio link (add to every by-id / import base query). */
+export const NOT_REVISION_BASE = { revisionStudioAsBase: { none: {} } } as const;
+
 /**
  * The one rule for a design's name, on create and on save: trimmed, then 1 to 100 characters, with no control
  * character (so no line break or tab inside it). Any other Unicode is fine and the length counts UTF-16 units,
