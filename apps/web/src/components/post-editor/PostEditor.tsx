@@ -113,7 +113,7 @@ export function PostEditor({ jobId = null, startedNew = false, revision = false 
 
                 <CopywritingCard copywriting={form.copywriting} format={form.format} locked={locked} onChange={(copywriting) => set({ copywriting })} />
 
-                <SupportingAssetsCard assets={form.supportingAssets} onChange={(supportingAssets) => set({ supportingAssets })} onBusy={editor.setUploading} locked={locked} />
+                {!editor.revision && <SupportingAssetsCard assets={form.supportingAssets} onChange={(supportingAssets) => set({ supportingAssets })} onBusy={editor.setUploading} locked={locked} onRemove={(a) => editor.removeSupportingAsset(a.url)} />}
 
                 {!editor.revision && <DesignPathCard
                   picked={pickedPath}

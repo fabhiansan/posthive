@@ -74,6 +74,13 @@ let current: ReturnType<typeof job>;
 let templates: DesignTemplate[];
 let designers: { id: string; name: string; avatarUrl: null }[];
 
+type StoredAsset = { url: string; name: string; size: number; type: string };
+const storedAssets = () => ((JSON.parse(current.content) as { supportingAssets?: StoredAsset[] }).supportingAssets ?? []);
+const setStoredAssets = (list: StoredAsset[]) => {
+  current = { ...current, content: JSON.stringify({ ...JSON.parse(current.content), supportingAssets: list }) };
+  return { supportingAssets: list };
+};
+
 function serve() {
   h.apiFetch.mockImplementation(async (path: string, init?: { method?: string; body?: string }) => {
     const method = init?.method ?? "GET";
@@ -83,6 +90,13 @@ function serve() {
     if (path === "/jobs/p1" && method === "GET") return current;
     if (path === "/jobs/p1" && method === "PATCH") return {};
     if (path === "/upload?keep=1") return { url: `/uploads/up-${((init as unknown as { body: FormData }).body.get("file") as File).name}` };
+    if (path === "/upload" && method === "DELETE") return {};
+    if (path === "/jobs/p1/supporting-assets" && (method === "DELETE" || method === "POST")) {
+      // the server holds the list: it answers the WHOLE stored list after its own change
+      const body = JSON.parse(init!.body!) as { url?: string; assets?: StoredAsset[] };
+      const have = storedAssets();
+      return setStoredAssets(method === "DELETE" ? have.filter((a) => a.url !== body.url) : [...have, ...body.assets!.filter((a) => !have.some((h) => h.url === a.url))]);
+    }
     if (path === "/jobs/p1/submit") return {};
     if (path === "/jobs/p1/schedule") return {};
     if (path === "/jobs" && method === "POST") return { id: "p1" };
@@ -1097,10 +1111,14 @@ describe("Edit Content: Path B, the design request", () => {
     await screen.findByText("two.jpg");
     expect(within(screen.getByRole("list", { name: "Uploaded supporting assets" })).getAllByRole("listitem")).toHaveLength(3);
     await userEvent.click(button("Save as Draft"));
-    await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
-    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({
-      supportingAssets: [PHOTO, { url: "/uploads/up-one.png", name: "one.png", size: 1, type: "image/png" }, { url: "/uploads/up-two.jpg", name: "two.jpg", size: 2, type: "image/jpeg" }],
-    }); // no mediaUrls, no designCopy, no assetNotes
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Draft saved."));
+    // only the NEW files are appended (the stored one is not resent), and nothing else is PATCHed: no mediaUrls, no designCopy, no assetNotes
+    expect(calls("/jobs/p1/supporting-assets", "POST")).toHaveLength(1);
+    expect(bodyOf("/jobs/p1/supporting-assets", "POST")).toEqual({
+      assets: [{ url: "/uploads/up-one.png", name: "one.png", size: 1, type: "image/png" }, { url: "/uploads/up-two.jpg", name: "two.jpg", size: 2, type: "image/jpeg" }],
+    });
+    expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+    expect(storedAssets().map((a) => a.name)).toEqual(["old.jpg", "one.png", "two.jpg"]);
   });
 
   it("a legacy PDF stays visible and openable, is resent unchanged with a new photo, and a new PDF is refused before any upload", async () => {
@@ -1115,8 +1133,10 @@ describe("Edit Content: Path B, the design request", () => {
     await userEvent.upload(screen.getByLabelText("Choose supporting files"), new File(["a"], "one.png", { type: "image/png" }));
     await screen.findByText("one.png");
     await userEvent.click(button("Save as Draft"));
-    await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
-    expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ supportingAssets: [LEGACY, { url: "/uploads/up-one.png", name: "one.png", size: 1, type: "image/png" }] });
+    await waitFor(() => expect(calls("/jobs/p1/supporting-assets", "POST")).toHaveLength(1));
+    expect(bodyOf("/jobs/p1/supporting-assets", "POST")).toEqual({ assets: [{ url: "/uploads/up-one.png", name: "one.png", size: 1, type: "image/png" }] });
+    expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+    expect(storedAssets()).toEqual([LEGACY, { url: "/uploads/up-one.png", name: "one.png", size: 1, type: "image/png" }]); // the legacy PDF and the order stay
   });
 
   it("a save that does not touch the files never sends them (or the old link)", async () => {
@@ -1127,6 +1147,244 @@ describe("Edit Content: Path B, the design request", () => {
     await userEvent.click(button("Save as Draft"));
     await waitFor(() => expect(calls("/jobs/p1", "PATCH")).toHaveLength(1));
     expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ title: "When Data Leads!" });
+  });
+
+  describe("removing a supporting asset", () => {
+    const SECOND = { url: "/uploads/second.png", name: "second.png", size: 5, type: "image/png" };
+    const rows = () => within(screen.getByRole("list", { name: "Uploaded supporting assets" })).queryAllByRole("listitem").map((r) => r.textContent);
+    const upload = (name: string) => userEvent.upload(screen.getByLabelText("Choose supporting files"), new File(["a"], name, { type: "image/png" }));
+    const CONCURRENT = { url: "/uploads/concurrent.png", name: "concurrent.png", size: 7, type: "image/png" };
+    const ONE = { url: "/uploads/up-one.png", name: "one.png", size: 1, type: "image/png" };
+    /** Runs `before` right before the server handles a supporting-assets call (someone else's change), optionally holding the answer until released. */
+    const onAssets = (method: string, before: () => void, gate?: Promise<void>) => {
+      const base = h.apiFetch.getMockImplementation()!;
+      h.apiFetch.mockImplementation(async (path: string, init?: { method?: string }) => {
+        if (path === "/jobs/p1/supporting-assets" && init?.method === method) {
+          before();
+          await gate;
+        }
+        return base(path, init);
+      });
+    };
+    const failAssets = (method: string) => {
+      const base = h.apiFetch.getMockImplementation()!;
+      h.apiFetch.mockImplementation(async (path: string, init?: { method?: string }) => {
+        if (path === "/jobs/p1/supporting-assets" && init?.method === method) throw new Error("The server is down.");
+        return base(path, init);
+      });
+    };
+
+    it("Edit Content: the file leaves the page at once and is removed with ONE DELETE of that url, without pressing Save; a file added meanwhile stays, unsaved edits stay unsaved and a later Save only appends the new upload", async () => {
+      current = job({ content: JSON.stringify({ ...STORED, supportingAssets: [PHOTO, SECOND] }) });
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      onAssets("DELETE", () => setStoredAssets([...storedAssets(), CONCURRENT]), gate);
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      await userEvent.type(screen.getByLabelText(/Content title/), "!");
+      await upload("one.png");
+      await screen.findByText("one.png");
+      await userEvent.click(screen.getByRole("button", { name: "Remove old.jpg" }));
+      expect(rows()).toEqual(["second.png1 KB · Ready", "one.png1 KB · Ready"]); // gone before the server answered
+      expect(calls("/jobs/p1/supporting-assets", "DELETE")).toHaveLength(1);
+      expect(bodyOf("/jobs/p1/supporting-assets", "DELETE")).toEqual({ url: PHOTO.url });
+      expect(calls("/jobs/p1", "PATCH")).toHaveLength(0); // never the whole list
+      release();
+      // the server's list (with the file added meanwhile) plus the upload that is not stored yet
+      await waitFor(() => expect(rows()).toEqual(["second.png1 KB · Ready", "concurrent.png1 KB · Ready", "one.png1 KB · Ready"]));
+      expect(calls("/jobs/p1", "GET")).toHaveLength(1); // no reload: nothing unsaved was wiped
+      expect((screen.getByLabelText(/Content title/) as HTMLInputElement).value).toBe("When Data Leads!");
+
+      await userEvent.click(button("Save as Draft"));
+      await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Draft saved."));
+      expect(bodyOf("/jobs/p1/supporting-assets", "POST")).toEqual({ assets: [ONE] }); // not the server's file, not the second one
+      expect(calls("/jobs/p1", "PATCH")).toHaveLength(1);
+      expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ title: "When Data Leads!" });
+      expect(storedAssets().map((a) => a.name)).toEqual(["second.png", "concurrent.png", "one.png"]);
+      expect(rows()).toEqual(["second.png1 KB · Ready", "concurrent.png1 KB · Ready", "one.png1 KB · Ready"]);
+    });
+
+    it("a Save after a removal that changed nothing else sends nothing", async () => {
+      current = job({ content: JSON.stringify({ ...STORED, supportingAssets: [PHOTO, SECOND] }) });
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      await userEvent.click(screen.getByRole("button", { name: "Remove second.png" }));
+      await waitFor(() => expect(calls("/jobs/p1/supporting-assets", "DELETE")).toHaveLength(1));
+      expect(bodyOf("/jobs/p1/supporting-assets", "DELETE")).toEqual({ url: SECOND.url });
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Remove second.png" })).toBeNull());
+      await userEvent.click(button("Save as Draft"));
+      await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Draft saved."));
+      expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+      expect(calls("/jobs/p1/supporting-assets", "POST")).toHaveLength(0);
+    });
+
+    it("a legacy PDF is removed the same way, and its last removal leaves an empty list", async () => {
+      const LEGACY = { url: "/uploads/old.pdf", name: "old.pdf", size: 800_000, type: "application/pdf" };
+      current = job({ content: JSON.stringify({ ...STORED, supportingAssets: [LEGACY] }) });
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      expect(screen.getByRole("link", { name: "old.pdf" })).toBeTruthy();
+      await userEvent.click(screen.getByRole("button", { name: "Remove old.pdf" }));
+      await waitFor(() => expect(calls("/jobs/p1/supporting-assets", "DELETE")).toHaveLength(1));
+      expect(bodyOf("/jobs/p1/supporting-assets", "DELETE")).toEqual({ url: LEGACY.url });
+      expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+      expect(screen.queryByRole("link", { name: "old.pdf" })).toBeNull();
+      expect(storedAssets()).toEqual([]);
+    });
+
+    it("a failed removal puts the file back in its place and says so", async () => {
+      current = job({ content: JSON.stringify({ ...STORED, supportingAssets: [PHOTO, SECOND] }) });
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      failAssets("DELETE");
+      await userEvent.click(screen.getByRole("button", { name: "Remove old.jpg" }));
+      await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("The server is down."));
+      expect(rows()).toEqual(["old.jpg2.4 MB · Ready", "second.png1 KB · Ready"]);
+      expect((screen.getByRole("button", { name: "Remove old.jpg" }) as HTMLButtonElement).disabled).toBe(false);
+      // the form is as stored again: a Save sends nothing about the files
+      await userEvent.click(button("Save as Draft"));
+      await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Draft saved."));
+      expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+      expect(calls("/jobs/p1/supporting-assets", "POST")).toHaveLength(0);
+    });
+
+    it("a file uploaded in this session and not saved yet is deleted through /upload, with no supporting-assets call", async () => {
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      await upload("one.png");
+      await userEvent.click(await screen.findByRole("button", { name: "Remove one.png" }));
+      await waitFor(() => expect(calls("/upload", "DELETE")).toHaveLength(1));
+      expect(bodyOf("/upload", "DELETE")).toEqual({ url: "/uploads/up-one.png" });
+      expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+      expect(calls("/jobs/p1/supporting-assets")).toHaveLength(0);
+      expect(screen.queryByText("one.png")).toBeNull();
+    });
+
+    it("Add Content before any draft exists: the form drops it, the upload is discarded through /upload, and the draft is created without it", async () => {
+      render(<PostEditor />);
+      await screen.findByRole("heading", { name: "Add Content" });
+      await upload("one.png");
+      await upload("two.png");
+      await screen.findByText("two.png");
+      await userEvent.click(screen.getByRole("button", { name: "Remove one.png" }));
+      await waitFor(() => expect(calls("/upload", "DELETE")).toHaveLength(1));
+      expect(bodyOf("/upload", "DELETE")).toEqual({ url: "/uploads/up-one.png" });
+      expect(rows()).toEqual(["two.png1 KB · Ready"]);
+      expect(calls("/jobs", "POST")).toHaveLength(0);
+      expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+
+      await userEvent.type(screen.getByLabelText(/Content title/), "New idea");
+      await userEvent.click(button("Save as Draft"));
+      await waitFor(() => expect(calls("/jobs", "POST")).toHaveLength(1));
+      expect(bodyOf("/jobs", "POST").content.supportingAssets).toEqual([{ url: "/uploads/up-two.png", name: "two.png", size: 1, type: "image/png" }]);
+    });
+
+    it("Add Content with a draft already created saves the removal on that draft", async () => {
+      const ONE = { url: "/uploads/up-one.png", name: "one.png", size: 1, type: "image/png" };
+      current = job({ content: JSON.stringify({ ...STORED, supportingAssets: [ONE] }) });
+      render(<PostEditor />);
+      await screen.findByRole("heading", { name: "Add Content" });
+      await upload("one.png");
+      await screen.findByText("one.png");
+      await userEvent.type(screen.getByLabelText(/Content title/), "New idea");
+      await userEvent.click(button("Save as Draft"));
+      await waitFor(() => expect(calls("/jobs", "POST")).toHaveLength(1));
+      await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Draft saved."));
+      await userEvent.click(screen.getByRole("button", { name: "Remove one.png" }));
+      await waitFor(() => expect(calls("/jobs/p1/supporting-assets", "DELETE")).toHaveLength(1));
+      expect(bodyOf("/jobs/p1/supporting-assets", "DELETE")).toEqual({ url: ONE.url });
+      expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+      expect(calls("/upload", "DELETE")).toHaveLength(0);
+      expect(screen.queryByText("one.png")).toBeNull();
+    });
+  });
+
+  describe("saving supporting assets", () => {
+    const rows = () => within(screen.getByRole("list", { name: "Uploaded supporting assets" })).queryAllByRole("listitem").map((r) => r.textContent);
+    const upload = (name: string) => userEvent.upload(screen.getByLabelText("Choose supporting files"), new File(["a"], name, { type: "image/png" }));
+    const ONE = { url: "/uploads/up-one.png", name: "one.png", size: 1, type: "image/png" };
+    const CONCURRENT = { url: "/uploads/concurrent.png", name: "concurrent.png", size: 7, type: "image/png" };
+    const withAssets = (before: (method: string, path: string) => void | Promise<void>) => {
+      const base = h.apiFetch.getMockImplementation()!;
+      h.apiFetch.mockImplementation(async (path: string, init?: { method?: string }) => {
+        await before(init?.method ?? "GET", path);
+        return base(path, init);
+      });
+    };
+
+    it("appends only the new files, then PATCHes only the other changed fields; the server's concurrent file is adopted and a second Save sends nothing", async () => {
+      current = job({ content: JSON.stringify({ ...STORED, supportingAssets: [PHOTO] }) });
+      withAssets((method, path) => {
+        if (method === "POST" && path === "/jobs/p1/supporting-assets") setStoredAssets([...storedAssets(), CONCURRENT]); // someone else appended first
+      });
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      await userEvent.type(screen.getByLabelText(/Content title/), "!");
+      await upload("one.png");
+      await screen.findByText("one.png");
+      await userEvent.click(button("Save as Draft"));
+      await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Draft saved."));
+      expect(bodyOf("/jobs/p1/supporting-assets", "POST")).toEqual({ assets: [ONE] });
+      expect(calls("/jobs/p1", "PATCH")).toHaveLength(1);
+      expect(bodyOf("/jobs/p1", "PATCH")).toEqual({ title: "When Data Leads!" }); // no supportingAssets key
+      const order = h.apiFetch.mock.calls.map((c) => `${c[1]?.method ?? "GET"} ${c[0]}`);
+      expect(order.indexOf("POST /jobs/p1/supporting-assets")).toBeLessThan(order.indexOf("PATCH /jobs/p1"));
+      expect(rows()).toEqual(["old.jpg2.4 MB · Ready", "concurrent.png1 KB · Ready", "one.png1 KB · Ready"]); // the server's order; nothing silently lost
+
+      await userEvent.click(button("Save as Draft"));
+      await waitFor(() => expect(h.toast.success).toHaveBeenCalledTimes(2));
+      expect(calls("/jobs/p1/supporting-assets", "POST")).toHaveLength(1); // not appended again
+      expect(calls("/jobs/p1", "PATCH")).toHaveLength(1);
+    });
+
+    it("a failed append stops the save: no PATCH, the error is shown and the upload stays on the page", async () => {
+      withAssets((method, path) => {
+        if (method === "POST" && path === "/jobs/p1/supporting-assets") throw new Error("The post changed.");
+      });
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      await userEvent.type(screen.getByLabelText(/Content title/), "!");
+      await upload("one.png");
+      await screen.findByText("one.png");
+      await userEvent.click(button("Save as Draft"));
+      await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("The post changed."));
+      expect(calls("/jobs/p1", "PATCH")).toHaveLength(0);
+      expect(h.toast.success).not.toHaveBeenCalled();
+      expect(rows()).toEqual(["one.png1 KB · Ready"]);
+      expect((screen.getByLabelText(/Content title/) as HTMLInputElement).value).toBe("When Data Leads!");
+    });
+
+    it("when the append went through but the PATCH failed, a retry PATCHes again without appending the files twice", async () => {
+      let failPatch = true;
+      withAssets((method, path) => {
+        if (failPatch && method === "PATCH" && path === "/jobs/p1") throw new Error("The server is down.");
+      });
+      render(<PostEditor jobId="p1" />);
+      await ready();
+      await userEvent.type(screen.getByLabelText(/Content title/), "!");
+      await upload("one.png");
+      await screen.findByText("one.png");
+      await userEvent.click(button("Save as Draft"));
+      await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("The server is down."));
+      expect(rows()).toEqual(["one.png1 KB · Ready"]);
+      failPatch = false;
+      await userEvent.click(button("Save as Draft"));
+      await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Draft saved."));
+      expect(calls("/jobs/p1/supporting-assets", "POST")).toHaveLength(1);
+      expect(calls("/jobs/p1", "PATCH").map((c) => JSON.parse(c[1].body))).toEqual([{ title: "When Data Leads!" }, { title: "When Data Leads!" }]);
+    });
+
+    it("Add mode still creates the post with its Supporting assets in the create body", async () => {
+      render(<PostEditor />);
+      await screen.findByRole("heading", { name: "Add Content" });
+      await upload("one.png");
+      await screen.findByText("one.png");
+      await userEvent.type(screen.getByLabelText(/Content title/), "New idea");
+      await userEvent.click(button("Save as Draft"));
+      await waitFor(() => expect(calls("/jobs", "POST")).toHaveLength(1));
+      expect(bodyOf("/jobs", "POST").content.supportingAssets).toEqual([ONE]);
+      expect(calls("/jobs/p1/supporting-assets")).toHaveLength(0);
+    });
   });
 
   it("a file the card refuses is never sent and the page is not busy", async () => {
@@ -1273,8 +1531,9 @@ describe("Edit Content: Path A, the template and the Studio", () => {
     expect(await screen.findByText("Ready for AI: copy for 1 slide and 1 photo. The Studio can fill the template from them.")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Continue in Studio" }));
     await waitFor(() => expect(h.push).toHaveBeenCalledWith("/canvas/ckcccccccccccccccccccccc?post=p1"));
+    expect(bodyOf("/jobs/p1/supporting-assets", "POST")).toEqual({ assets: [{ url: "/uploads/up-one.png", name: "one.png", size: 1, type: "image/png" }] });
     expect(calls("/jobs/p1", "PATCH").map((c) => JSON.parse(c[1].body))).toEqual([
-      { copywriting: { version: 1, slides: [{ headline: "Big", body: "", description: "" }] }, supportingAssets: [{ url: "/uploads/up-one.png", name: "one.png", size: 1, type: "image/png" }] },
+      { copywriting: { version: 1, slides: [{ headline: "Big", body: "", description: "" }] } },
       { canvasInstanceId: "ckcccccccccccccccccccccc", canvasTemplateId: TEMPLATE.id },
     ]);
   });
@@ -2048,6 +2307,8 @@ describe("Edit Content: revision mode", () => {
     expect(comment.compareDocumentPosition(basics) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText(/Design Path/i)).toBeNull();
     expect(screen.queryByText(/Upload design/i)).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Supporting assets" })).toBeNull();
+    expect(screen.queryByLabelText("Choose supporting files")).toBeNull();
     for (const name of ["Save as Draft", "Send for Approval", "Schedule Post"]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(button("Save & Return to Revision")).toBeTruthy();
   });
@@ -2158,6 +2419,7 @@ describe("Edit Content: revision mode", () => {
     serveRevision();
     render(<PostEditor jobId="p1" />);
     await ready();
+    expect(screen.getByRole("heading", { name: "Supporting assets" })).toBeTruthy();
     expect(screen.queryByText("Comment General / Note")).toBeNull();
     expect(screen.queryByText(/Admin suggested/)).toBeNull();
     expect(calls("/jobs/p1/submissions/s1/review")).toHaveLength(0);

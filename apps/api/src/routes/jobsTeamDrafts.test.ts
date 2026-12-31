@@ -612,6 +612,18 @@ describe("supportingAssets: uploaded files kept with the post", () => {
     expect(storage.delete).not.toHaveBeenCalledWith("/uploads/a.jpg");
   });
 
+  it("removing only the legacy PDF is allowed: the photos keep their order and only the PDF's file is released", async () => {
+    own("/uploads/old.pdf", "head-of-marketing");
+    own("/uploads/s1.jpg", "head-of-marketing");
+    own("/uploads/s2.png", "head-of-marketing");
+    const pdf = asset("/uploads/old.pdf", { name: "old.pdf", type: "application/pdf" });
+    const [p2, p1] = [asset("/uploads/s2.png", { type: "image/png" }), asset("/uploads/s1.jpg")];
+    h.job = withAssets([p2, pdf, p1]);
+    expect((await patch({ supportingAssets: [p2, p1] })).statusCode).toBe(200);
+    expect((stored().supportingAssets as { url: string }[]).map((a) => a.url)).toEqual(["/uploads/s2.png", "/uploads/s1.jpg"]);
+    expect(storage.delete.mock.calls.map((c) => (c as unknown[])[0])).toEqual(["/uploads/old.pdf"]);
+  });
+
   it("it is a normal content edit: a post in review stays closed to Marketing, and the design team cannot edit", async () => {
     h.job = withAssets([], { }) as Record<string, unknown>;
     h.job.approvalStatus = "pending";

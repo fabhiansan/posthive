@@ -204,6 +204,48 @@ describe("referencedUrls", () => {
   });
 });
 
+// A fake scan that answers like the SQL does, from the rows each clause reads. It refuses to answer for a clause the statement
+// does not contain, so dropping one from referencedUrls fails these tests (a fake cannot run Postgres itself).
+function scanWorld(data: { assets?: string[]; links?: string[][]; targets?: string[]; uploads?: string[] }) {
+  const uploads = data.uploads ?? [];
+  const statements: string[] = [];
+  const tx = {
+    $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const text = strings.join("?");
+      if (text.includes("FOR UPDATE")) return (values[0] as string[]).filter((u) => uploads.includes(u)).map((url) => ({ url, userId: "u1", claimedAt: new Date() }));
+      statements.push(text);
+      const has = (s: string) => text.includes(s);
+      return (values[0] as string[])
+        .filter((u) =>
+          (has('"DesignAsset"') && has('"sourceUploadUrl" = u') && (data.assets ?? []).includes(u)) ||
+          (has('"RevisionStudioLink"') && has('"mediaUrls" @> to_jsonb(u)') && (data.links ?? []).some((l) => l.includes(u))) ||
+          (has('"ReviewSlideTarget"') && (data.targets ?? []).includes(u)))
+        .map((url) => ({ url }));
+    },
+    upload: { updateMany: async () => ({ count: 0 }), deleteMany: async () => ({ count: 0 }) },
+    template: { findMany: async () => [] },
+    legacyTemplateMedia: { findMany: async () => [] },
+  };
+  const db = { $transaction: async <T>(fn: (t: any) => Promise<T>) => fn(tx) };
+  return { tx, db, statements };
+}
+
+describe("referencedUrls: Supporting Asset references (Canvas, Revision Studio, review targets)", () => {
+  it("a url referenced only by DesignAsset.sourceUploadUrl, a RevisionStudioLink.mediaUrls or a review slide target is referenced", async () => {
+    const w = scanWorld({ assets: ["/uploads/asset.png"], links: [["/uploads/x.png", "/uploads/rev.png"]], targets: ["/uploads/target.png"] });
+    const urls = ["/uploads/asset.png", "/uploads/rev.png", "/uploads/target.png", "/uploads/free.png"];
+    expect([...(await referencedUrls(w.tx as any, urls))].sort()).toEqual(["/uploads/asset.png", "/uploads/rev.png", "/uploads/target.png"]);
+  });
+  it("releaseMedia keeps those files and their Upload rows, and still deletes an unreferenced one", async () => {
+    const w = scanWorld({ assets: ["/uploads/asset.png"], links: [["/uploads/rev.png"]], uploads: ["/uploads/asset.png", "/uploads/rev.png", "/uploads/free.png"] });
+    const storage = { delete: vi.fn(async () => undefined) };
+    const out = await releaseMedia(storage, ["/uploads/asset.png", "/uploads/rev.png", "/uploads/free.png"], ["u1"], { db: w.db as any });
+    expect(out).toEqual(["/uploads/free.png"]);
+    expect(storage.delete).toHaveBeenCalledTimes(1);
+    expect(storage.delete).toHaveBeenCalledWith("/uploads/free.png");
+  });
+});
+
 describe("the protocol under both orders of a writer and a deleter (deterministic row locks)", () => {
   it("DELETER FIRST: the writer waits for the deleter's commit, finds the row gone, gets a clean 409 and creates NO reference", async () => {
     const w = world([{ url: "/uploads/a.png", userId: "u1" }]);

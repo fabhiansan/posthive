@@ -146,7 +146,9 @@ export async function withUploads<T>(urls: Iterable<string>, prepare: (tx: Tx) =
 
 /**
  * The urls (of those asked about) that something still points to: a post, a template, a legacy template kit,
- * or an immutable review submission (which must keep its own media even after the draft's preview is detached).
+ * an immutable review submission (which must keep its own media even after the draft's preview is detached) and its review slide targets,
+ * a Canvas asset made from the upload (DesignAsset.sourceUploadUrl) or a Revision Studio link that holds it (jsonb array of addresses).
+ * One raw statement on purpose: it needs no per-model fake in the tests that run releaseMedia.
  * `ignoreJobs`: posts that do not count (the failed posts whose files the cleanup is removing: the post row stays, its files go).
  */
 export async function referencedUrls(tx: Tx, urls: string[], ignoreJobs: string[] = []): Promise<Set<string>> {
@@ -156,7 +158,10 @@ export async function referencedUrls(tx: Tx, urls: string[], ignoreJobs: string[
   const inText = await tx.$queryRaw<{ url: string }[]>`
     SELECT u AS url FROM unnest(${urls}::text[]) AS u
     WHERE EXISTS (SELECT 1 FROM "PostJob" p WHERE p."id" <> ALL(${ignoreJobs}::text[]) AND strpos(p."content", u) > 0)
-       OR EXISTS (SELECT 1 FROM "ContentSubmission" s WHERE u = ANY(s."mediaUrls"))`;
+       OR EXISTS (SELECT 1 FROM "ContentSubmission" s WHERE u = ANY(s."mediaUrls"))
+       OR EXISTS (SELECT 1 FROM "ReviewSlideTarget" t WHERE t."mediaUrl" = u OR t."posterUrl" = u)
+       OR EXISTS (SELECT 1 FROM "DesignAsset" d WHERE d."sourceUploadUrl" = u)
+       OR EXISTS (SELECT 1 FROM "RevisionStudioLink" r WHERE r."mediaUrls" @> to_jsonb(u))`;
   for (const r of inText) found.add(r.url);
   const [templates, legacy] = await Promise.all([
     tx.template.findMany({ where: { OR: [{ previewUrl: { in: urls } }, { slideUrls: { hasSome: urls } }] }, select: { previewUrl: true, slideUrls: true } }),

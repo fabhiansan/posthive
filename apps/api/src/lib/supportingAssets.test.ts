@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { eligiblePhotos, legacyPdfProblem, newSupportingAssetsSchema, readSupportingAssets, supportingAssetsSchema, supportingAssetsVersion } from "./supportingAssets.js";
+import { eligiblePhotos, legacyPdfProblem, newSupportingAssetsSchema, readSupportingAssets, supportingAssetsSchema, supportingAssetsVersion, withoutSupportingAsset } from "./supportingAssets.js";
 
 const a = (over: Record<string, unknown> = {}) => ({ url: "/uploads/s1.jpg", name: "port_crane.jpg", size: 2_400_000, type: "image/jpeg", ...over });
 
@@ -24,6 +24,35 @@ describe("readSupportingAssets", () => {
     expect(readSupportingAssets([good, null, 4, a({ type: "x" }), a({ url: "javascript:alert(1)" }), a({ url: "/uploads/../x" }), a({ url: "https://cdn.example/f.pdf", type: "application/pdf" })]))
       .toEqual([good, a({ url: "https://cdn.example/f.pdf", type: "application/pdf" })]);
     for (const raw of [undefined, null, "x", {}, 5]) expect(readSupportingAssets(raw)).toEqual([]);
+  });
+});
+
+describe("withoutSupportingAsset", () => {
+  const pdf = a({ url: "/uploads/old.pdf", type: "application/pdf" });
+  const odd = { broken: true, url: "/uploads/s1.jpg" };
+  it("drops every readable entry of the url, keeps the order, the legacy PDF, unreadable entries and the very same objects", () => {
+    const keep = a({ url: "/uploads/s2.png", type: "image/png" });
+    const raw = [pdf, a(), odd, keep, a(), null, 4];
+    const out = withoutSupportingAsset(raw, "/uploads/s1.jpg");
+    expect(out.removed).toBe(2);
+    expect(out.list).toEqual([pdf, odd, keep, null, 4]);
+    expect(out.list[1]).toBe(odd);
+    expect(raw).toHaveLength(7); // the input is not changed
+  });
+  it("matches an API-origin spelling stored in the list (the stored address is normalized when read)", () => {
+    const was = process.env.PUBLIC_API_URL;
+    process.env.PUBLIC_API_URL = "http://localhost:3001";
+    try {
+      expect(withoutSupportingAsset([a({ url: "http://localhost:3001/uploads/s1.jpg" })], "/uploads/s1.jpg")).toEqual({ list: [], removed: 1 });
+    } finally {
+      if (was === undefined) delete process.env.PUBLIC_API_URL;
+      else process.env.PUBLIC_API_URL = was;
+    }
+  });
+  it("removes a legacy PDF by its url; an absent url or a non-list changes nothing", () => {
+    expect(withoutSupportingAsset([pdf, a()], "/uploads/old.pdf").list).toEqual([a()]);
+    expect(withoutSupportingAsset([pdf], "/uploads/none.jpg")).toEqual({ list: [pdf], removed: 0 });
+    for (const raw of [undefined, null, "x", {}, 5]) expect(withoutSupportingAsset(raw, "/uploads/s1.jpg")).toEqual({ list: [], removed: 0 });
   });
 });
 

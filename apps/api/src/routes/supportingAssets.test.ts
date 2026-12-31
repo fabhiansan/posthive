@@ -16,6 +16,10 @@ const h = vi.hoisted(() => ({
   raced: false,
   writes: [] as Array<Record<string, any>>,
   locks: 0,
+  /** urls something else still references (another post, a submission, a Canvas asset...): the reference scan reports them */
+  referenced: [] as string[],
+  /** the where clauses of every guarded write, to see the state the write was checked in */
+  wheres: [] as Array<Record<string, any>>,
 }));
 
 vi.mock("../lib/prisma.js", () => {
@@ -23,6 +27,7 @@ vi.mock("../lib/prisma.js", () => {
     postJob: {
       findFirst: async () => (h.job ? { content: h.fresh ?? h.job.content } : null),
       updateMany: async ({ where, data }: { where: Record<string, any>; data: Record<string, any> }) => {
+        h.wheres.push(where);
         if (h.raced || !h.job || where.status !== h.job.status || where.approvalStatus !== h.job.approvalStatus) return { count: 0 };
         h.writes.push(data);
         Object.assign(h.job, data);
@@ -34,7 +39,9 @@ vi.mock("../lib/prisma.js", () => {
       return 0;
     },
     $queryRaw: (...a: [TemplateStringsArray, ...unknown[]]) => h.uploads!.$queryRaw(...a),
-    upload: { updateMany: (args: unknown) => h.uploads!.upload.updateMany(args as never) },
+    upload: { updateMany: (args: unknown) => h.uploads!.upload.updateMany(args as never), deleteMany: (args: unknown) => h.uploads!.upload.deleteMany(args as never) },
+    template: { findMany: async () => [] },
+    legacyTemplateMedia: { findMany: async () => [] },
   };
   return {
     prisma: {
@@ -51,6 +58,7 @@ vi.mock("../lib/auth/withAuth.js", async () => {
 
 import { supportingAssetsRoutes } from "./supportingAssets.js";
 import { fakeUploads } from "../lib/fakeUploads.js";
+import { CONTENT_EDITOR_FORBIDDEN } from "../lib/auth/withAuth.js";
 
 const asset = (url: string, over: Record<string, unknown> = {}) => ({ url, name: url.split("/").pop(), size: 1000, type: "image/jpeg", ...over });
 const LEGACY_PDF = asset("/uploads/old.pdf", { type: "application/pdf", name: "brief.pdf" });
@@ -62,13 +70,15 @@ const post = (content: Record<string, unknown>, over: Record<string, unknown> = 
 const stored = () => JSON.parse(h.job!.content as string) as Record<string, any>;
 const own = (...urls: string[]) => urls.map((url) => ({ url, userId: "u1", claimedAt: null }));
 
+const storage = { delete: vi.fn(async (_url: string) => {}) };
 let app: FastifyInstance;
 beforeAll(async () => {
   app = Fastify();
-  await app.register(supportingAssetsRoutes);
+  await app.register(supportingAssetsRoutes, { storage });
   await app.ready();
 });
 afterAll(async () => {
+  delete process.env.PUBLIC_API_URL;
   await app.close();
 });
 beforeEach(() => {
@@ -79,8 +89,12 @@ beforeEach(() => {
   h.raced = false;
   h.writes = [];
   h.locks = 0;
+  h.referenced = [];
+  h.wheres = [];
+  process.env.PUBLIC_API_URL = "http://localhost:3001";
+  storage.delete.mockClear();
   fakeActivity.reset();
-  h.uploads = fakeUploads(own("/uploads/s1.jpg", "/uploads/s2.png", "/uploads/s3.jpg"));
+  h.uploads = fakeUploads(own("/uploads/s1.jpg", "/uploads/s2.png", "/uploads/s3.jpg"), () => h.referenced);
   h.job = post({ title: "T", text: "Caption", mediaUrls: ["/uploads/a.jpg"], assetNotes: "https://drive.example/x", format: "single", supportingAssets: [LEGACY_PDF, KEPT] });
 });
 
@@ -246,5 +260,231 @@ describe("POST /jobs/:id/supporting-assets: review state", () => {
     h.job = post({ title: "T" }, { approvalStatus: "rejected", reviewNote: "fix" });
     await append([asset("/uploads/s1.jpg")]);
     expect(h.job).toMatchObject({ approvalStatus: null, reviewNote: null });
+  });
+});
+
+// ── DELETE /jobs/:id/supporting-assets ──────────────────────────────────────────────────────────────────────────────────────────────────────
+const remove = (url: unknown, id = "p1") => app.inject({ method: "DELETE", url: `/jobs/${id}/supporting-assets`, payload: (url === undefined ? {} : { url }) as object });
+const urls = (res: { json: () => unknown }) => (res.json() as any).supportingAssets.map((a: any) => a.url);
+const A = asset("/uploads/a.jpg");
+const B = asset("/uploads/b.png", { type: "image/png" });
+const C = asset("/uploads/c.jpg");
+const withPost = (list: unknown[], over: Record<string, unknown> = {}) => {
+  h.job = post({ title: "T", format: "single", extra: { keep: 1 }, supportingAssets: list }, over);
+  h.uploads = fakeUploads([...own("/uploads/a.jpg", "/uploads/b.png", "/uploads/c.jpg", "/uploads/old.pdf")], () => h.referenced);
+};
+
+describe("DELETE /jobs/:id/supporting-assets: the removal", () => {
+  it("removes one file, keeps the order, the legacy PDF, an unreadable entry, extra keys and every other content key; answers the whole stored list", async () => {
+    const odd = { broken: true, url: "/uploads/a.jpg" }; // unreadable: carried over untouched even with the same url
+    withPost([LEGACY_PDF, A, odd, B]);
+    const res = await remove("/uploads/a.jpg");
+    expect(res.statusCode).toBe(200);
+    expect((res.json() as any).supportingAssets).toEqual([LEGACY_PDF, B]);
+    expect(stored()).toEqual({ title: "T", format: "single", extra: { keep: 1 }, supportingAssets: [LEGACY_PDF, odd, B] });
+    expect(h.locks).toBe(1);
+    expect(h.wheres[0]).toMatchObject({ id: "p1", workspaceId: "ws-1", status: "draft", approvalStatus: null });
+  });
+
+  it("removes every entry of the same stored url, and an API-origin spelling of it", async () => {
+    withPost([A, B, A, asset("http://localhost:3001/uploads/a.jpg")]);
+    const res = await remove("/uploads/a.jpg");
+    expect(urls(res)).toEqual(["/uploads/b.png"]);
+    withPost([A, B]);
+    expect(urls(await remove("http://localhost:3001/uploads/a.jpg"))).toEqual(["/uploads/b.png"]);
+    withPost([A, B]);
+    expect(urls(await remove("  /uploads/a.jpg  "))).toEqual(["/uploads/b.png"]);
+  });
+
+  it("an empty list is stored as an empty list", async () => {
+    withPost([A]);
+    expect(((await remove("/uploads/a.jpg")).json() as any).supportingAssets).toEqual([]);
+    expect(stored().supportingAssets).toEqual([]);
+  });
+
+  it("a url the post does not hold is a 200 no-op: no write, no review reset, no history, no cleanup", async () => {
+    withPost([A, B], { approvalStatus: "rejected", approvedSubmissionId: "s-1" });
+    const res = await remove("/uploads/zzz.jpg");
+    expect([res.statusCode, urls(res)]).toEqual([200, ["/uploads/a.jpg", "/uploads/b.png"]]);
+    expect(h.writes).toEqual([]);
+    expect(fakeActivity.actions()).toEqual([]);
+    expect(h.uploads!.calls("lock")).toEqual([]);
+    expect(storage.delete).not.toHaveBeenCalled();
+    expect(h.job).toMatchObject({ approvalStatus: "rejected", approvedSubmissionId: "s-1" });
+  });
+
+  it("the stored list is the one re-read under the lock: a file a concurrent append added (C) survives, and only A leaves", async () => {
+    withPost([A, B]);
+    h.fresh = JSON.stringify({ ...JSON.parse(h.job!.content), supportingAssets: [A, B, C], title: "Changed meanwhile" });
+    const res = await remove("/uploads/a.jpg");
+    expect(urls(res)).toEqual(["/uploads/b.png", "/uploads/c.jpg"]);
+    expect(stored()).toMatchObject({ title: "Changed meanwhile", supportingAssets: [B, C] });
+    expect(storage.delete).toHaveBeenCalledTimes(1);
+    expect(storage.delete).toHaveBeenCalledWith("/uploads/a.jpg");
+    expect(h.uploads!.rows.has("/uploads/c.jpg")).toBe(true);
+  });
+
+  it("a file removed concurrently by someone else is a no-op for the second remover", async () => {
+    withPost([A, B]);
+    h.fresh = JSON.stringify({ ...JSON.parse(h.job!.content), supportingAssets: [B] });
+    const res = await remove("/uploads/a.jpg");
+    expect([res.statusCode, urls(res)]).toEqual([200, ["/uploads/b.png"]]);
+    expect(h.writes).toEqual([]);
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
+
+  it("writes the history with the list before and after", async () => {
+    withPost([A, B]);
+    await remove("/uploads/a.jpg");
+    expect(fakeActivity.actions("p1")).toEqual(["edited"]);
+    expect(fakeActivity.rows[0]).toMatchObject({ actorId: "u1", fields: ["supportingAssets"], changes: { supportingAssets: { from: [A, B], to: [B] } } });
+  });
+});
+
+describe("DELETE /jobs/:id/supporting-assets: the file itself", () => {
+  it("removes the Upload row and the stored file of the author's and the editor's upload, after the write, with the normalized url", async () => {
+    withPost([A, B]);
+    await remove("http://localhost:3001/uploads/a.jpg");
+    expect(h.uploads!.rows.has("/uploads/a.jpg")).toBe(false);
+    expect(storage.delete.mock.calls).toEqual([["/uploads/a.jpg"]]);
+    expect(h.uploads!.rows.has("/uploads/b.png")).toBe(true);
+  });
+
+  it("keeps the file while anything else still references it (another post, a submission, a Canvas asset, a Studio link, a template)", async () => {
+    withPost([A, B]);
+    h.referenced = ["/uploads/a.jpg"];
+    expect((await remove("/uploads/a.jpg")).statusCode).toBe(200);
+    expect(h.uploads!.rows.has("/uploads/a.jpg")).toBe(true);
+    expect(storage.delete).not.toHaveBeenCalled();
+    expect(h.uploads!.calls("deleteMany")).toEqual([]);
+    expect(stored().supportingAssets).toEqual([B]); // the reference of THIS post is gone all the same
+  });
+
+  it("never removes a file somebody else uploaded", async () => {
+    withPost([A]);
+    h.uploads!.rows.set("/uploads/a.jpg", { url: "/uploads/a.jpg", userId: "someone-else", claimedAt: null });
+    await remove("/uploads/a.jpg");
+    expect(storage.delete).not.toHaveBeenCalled();
+    expect(h.uploads!.rows.has("/uploads/a.jpg")).toBe(true);
+  });
+
+  it("a legacy PDF has no Upload row to remove: it leaves the list and no file is deleted", async () => {
+    withPost([LEGACY_PDF, B]);
+    h.uploads!.rows.delete("/uploads/old.pdf");
+    const res = await remove("/uploads/old.pdf");
+    expect(urls(res)).toEqual(["/uploads/b.png"]);
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
+
+  it("a failing cleanup never fails the removal", async () => {
+    withPost([A, B]);
+    storage.delete.mockRejectedValueOnce(new Error("disk"));
+    const res = await remove("/uploads/a.jpg");
+    expect([res.statusCode, urls(res)]).toEqual([200, ["/uploads/b.png"]]);
+    expect(fakeActivity.actions("p1")).toEqual(["edited"]);
+  });
+});
+
+describe("DELETE /jobs/:id/supporting-assets: what is refused", () => {
+  const untouched = () => {
+    expect(h.writes).toEqual([]);
+    expect(fakeActivity.actions()).toEqual([]);
+    expect(storage.delete).not.toHaveBeenCalled();
+    expect(h.uploads!.calls("deleteMany")).toEqual([]);
+  };
+
+  it("400 INVALID_SUPPORTING_ASSETS for a body that is not exactly { url } of 1-2048 characters", async () => {
+    withPost([A]);
+    for (const body of [undefined, " ", "", "u".repeat(2049), 5, null]) {
+      const res = await remove(body);
+      expect([res.statusCode, code(res)], String(body).slice(0, 20)).toEqual([400, "INVALID_SUPPORTING_ASSETS"]);
+    }
+    for (const payload of [{ url: "/uploads/a.jpg", extra: 1 }, { urls: ["/uploads/a.jpg"] }, []]) {
+      const res = await app.inject({ method: "DELETE", url: "/jobs/p1/supporting-assets", payload: payload as object });
+      expect([res.statusCode, code(res)]).toEqual([400, "INVALID_SUPPORTING_ASSETS"]);
+    }
+    expect((await remove("u".repeat(2048))).statusCode).toBe(200); // the limit itself is fine
+    untouched();
+  });
+
+  it("404 for a post that is not in this workspace or does not exist", async () => {
+    withPost([A], { workspaceId: "ws-other" });
+    expect((await remove("/uploads/a.jpg")).statusCode).toBe(404);
+    expect((await remove("/uploads/a.jpg", "nope")).statusCode).toBe(404);
+    untouched();
+  });
+
+  it("403 (CONTENT_EDITOR_FORBIDDEN) for the design team, an approver in team mode and a non-member", async () => {
+    withPost([A]);
+    for (const [role, approval] of [["designer", true], ["owner", true], ["admin", true], [null, true], ["designer", false]] as const) {
+      h.role = role;
+      h.approval = approval;
+      const res = await remove("/uploads/a.jpg");
+      expect([res.statusCode, res.json()], String(role)).toEqual([403, { ...CONTENT_EDITOR_FORBIDDEN }]);
+    }
+    untouched();
+  });
+
+  it("403 IN_REVIEW for Marketing, 403 once approved, 409 for a past quarter and for a post that is out of the editable states", async () => {
+    withPost([A], { approvalStatus: "pending" });
+    expect([(await remove("/uploads/a.jpg")).statusCode, code(await remove("/uploads/a.jpg"))]).toEqual([403, "IN_REVIEW"]);
+    withPost([A], { status: "pending", approvalStatus: "approved" });
+    expect((await remove("/uploads/a.jpg")).statusCode).toBe(403);
+    withPost([A], { scheduledFor: new Date("2020-02-01T00:00:00Z") });
+    expect([(await remove("/uploads/a.jpg")).statusCode, code(await remove("/uploads/a.jpg"))]).toEqual([409, "PAST_QUARTER"]);
+    h.role = "owner";
+    h.approval = false;
+    withPost([A], { status: "published" });
+    expect((await remove("/uploads/a.jpg")).statusCode).toBe(409);
+    untouched();
+  });
+
+  it("a solo owner or admin (no Marketing) may remove from a plain draft AND from a scheduled (pending) post, like the PATCH; Marketing from a colleague's draft", async () => {
+    for (const role of ["owner", "admin"]) {
+      h.role = role;
+      h.approval = false;
+      withPost([A, B], { status: "pending" });
+      expect([(await remove("/uploads/a.jpg")).statusCode, stored().supportingAssets]).toEqual([200, [B]]);
+      expect(h.wheres.at(-1)).toMatchObject({ status: "pending", approvalStatus: null });
+      withPost([A, B]);
+      expect((await remove("/uploads/a.jpg")).statusCode).toBe(200);
+    }
+    h.role = "member";
+    h.approval = true;
+    h.viewer = "colleague";
+    withPost([A, B]);
+    expect((await remove("/uploads/a.jpg")).statusCode).toBe(200);
+  });
+
+  it("409 POST_CHANGED when the post was sent or approved between the read and the write: nothing written, no cleanup, no history", async () => {
+    withPost([A, B]);
+    h.raced = true;
+    const res = await remove("/uploads/a.jpg");
+    expect([res.statusCode, code(res)]).toEqual([409, "POST_CHANGED"]);
+    expect(stored().supportingAssets).toEqual([A, B]);
+    untouched();
+  });
+
+});
+
+describe("DELETE /jobs/:id/supporting-assets: review state", () => {
+  it("clears a stale review decision, like any content edit of the PATCH", async () => {
+    h.role = "owner";
+    h.approval = false;
+    withPost([A, B], { approvalStatus: "rejected", reviewNote: "fix", approvedSubmissionId: "s-1", publishingSubmissionId: "s-2" });
+    await remove("/uploads/a.jpg");
+    expect(h.job).toMatchObject({ approvalStatus: null, reviewNote: null, approvedSubmissionId: null, publishingSubmissionId: null });
+  });
+
+  it("a sent-back post of Marketing stays rejected, but its approved snapshot pointers are cleared (same as the append)", async () => {
+    withPost([A, B], { approvalStatus: "rejected", approvedSubmissionId: "s-1", publishingSubmissionId: "s-2" });
+    await remove("/uploads/a.jpg");
+    expect(h.job).toMatchObject({ approvalStatus: "rejected", approvedSubmissionId: null, publishingSubmissionId: null });
+  });
+
+  it("a plain draft has no review state to touch", async () => {
+    withPost([A, B]);
+    await remove("/uploads/a.jpg");
+    expect(Object.keys(h.writes[0]!)).toEqual(["content"]);
   });
 });

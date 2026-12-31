@@ -50,6 +50,16 @@ export function readSupportingAssets(raw: unknown): SupportingAsset[] {
   });
 }
 
+/**
+ * The RAW stored list without the readable entries whose stored url is `url` (every duplicate, order kept). Entries it cannot read, a legacy
+ * PDF of another url and any extra key are returned untouched, as the same objects. `removed`: how many it took out.
+ */
+export function withoutSupportingAsset(raw: unknown, url: string): { list: unknown[]; removed: number } {
+  const stored = Array.isArray(raw) ? (raw as unknown[]) : [];
+  const list = stored.filter((item) => readSupportingAssets([item])[0]?.url !== url);
+  return { list, removed: stored.length - list.length };
+}
+
 /** A post's photos in the order sent: only PNG and JPG files stored by this app (a legacy PDF is never a photo; an external address is never fetched). */
 export function eligiblePhotos(raw: unknown): SupportingAsset[] {
   return readSupportingAssets(raw).filter((a) => (a.type === "image/png" || a.type === "image/jpeg") && isStoredUploadPath(a.url));

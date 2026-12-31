@@ -1,19 +1,21 @@
 // @vitest-environment jsdom
 // Supporting assets (Step 3): the exact copy, PNG/JPG up to 10 MB checked (a PDF is legacy: listed and openable, never uploaded) before anything is sent, uploads one after the other
-// through /upload?keep=1, and no controls the spec does not show (delete, reorder, tags, folders, a file limit).
+// through /upload?keep=1, a Remove button per file and a Cancel upload while files go up, and no controls the spec does not show (reorder, tags, folders, a file limit).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import type { SupportingAsset } from "@/lib/post-editor";
 
-const h = vi.hoisted(() => ({ uploads: [] as string[], fail: new Set<string>(), gate: null as Promise<void> | null, next: 0 }));
+const h = vi.hoisted(() => ({ uploads: [] as string[], signals: [] as (AbortSignal | undefined)[], fail: new Set<string>(), gate: null as Promise<void> | null, next: 0 }));
 
 vi.mock("@/lib/api", () => ({
-  apiFetch: vi.fn(async (_path: string, init: { body: FormData }) => {
+  apiFetch: vi.fn(async (_path: string, init: { body: FormData; signal?: AbortSignal }) => {
     const file = init.body.get("file") as File;
     h.uploads.push(file.name);
-    if (h.gate) await h.gate;
+    h.signals.push(init.signal);
+    // like fetch: an aborted request rejects with an AbortError
+    if (h.gate) await Promise.race([h.gate, new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(Object.assign(new Error("The operation was aborted."), { name: "AbortError" }))))]);
     if (h.fail.has(file.name)) throw new Error("Storage is full.");
     return { url: `/uploads/u${++h.next}-${file.name}` };
   }),
@@ -25,18 +27,21 @@ import { SupportingAssetsCard } from "./SupportingAssetsCard";
 
 const onChange = vi.fn();
 const onBusy = vi.fn();
+const onRemove = vi.fn();
 const file = (name: string, type: string, size = 1000) => new File([new Uint8Array(size)], name, { type });
 const choose = (...f: File[]) => userEvent.upload(screen.getByLabelText("Choose supporting files"), f, { applyAccept: false });
-const card = (props: Partial<Parameters<typeof SupportingAssetsCard>[0]> = {}) => render(<SupportingAssetsCard assets={[]} onChange={onChange} onBusy={onBusy} locked={false} {...props} />);
+const card = (props: Partial<Parameters<typeof SupportingAssetsCard>[0]> = {}) => render(<SupportingAssetsCard assets={[]} onChange={onChange} onBusy={onBusy} onRemove={onRemove} locked={false} {...props} />);
 
 /** The card with its files kept like the editor keeps them: what onChange reports is what it is given next. */
 function Stateful({ start = [] }: { start?: SupportingAsset[] }) {
   const [assets, setAssets] = useState<SupportingAsset[]>(start);
-  return <SupportingAssetsCard assets={assets} onChange={(a) => { setAssets(a); onChange(a); }} onBusy={onBusy} locked={false} />;
+  return <SupportingAssetsCard assets={assets} onChange={(a) => { setAssets(a); onChange(a); }} onBusy={onBusy} onRemove={(a) => { setAssets((l) => l.filter((x) => x.url !== a.url)); return onRemove(a); }} locked={false} />;
 }
 
 beforeEach(() => {
   h.uploads = [];
+  h.signals = [];
+  onRemove.mockReset();
   h.fail = new Set();
   h.gate = null;
   h.next = 0;
@@ -80,9 +85,9 @@ describe("Supporting assets card: what it shows", () => {
     expect(within(rows[0]).queryByRole("link")).toBeNull();
   });
 
-  it("has no delete, reorder, tag, folder or file-count control", () => {
+  it("has only Browse files and one Remove per file: no reorder, tag, folder or file-count control", () => {
     card({ assets: [{ url: "/uploads/a.jpg", name: "a.jpg", size: 5, type: "image/jpeg" }] });
-    expect(screen.getAllByRole("button").map((b) => b.textContent?.trim())).toEqual(["Browse files"]); // the tabs are tabs, not buttons
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim())).toEqual(["Browse files", "Remove a.jpg"]); // the tabs are tabs, not buttons
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByText(/files? max|maximum of|at most/i)).toBeNull();
   });
@@ -180,6 +185,96 @@ describe("Supporting assets card: uploading", () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(onChange.mock.calls[1][0].map((a: SupportingAsset) => a.name)).toEqual(["good.png", "bad.png"]);
+  });
+});
+
+describe("Supporting assets card: remove and cancel", () => {
+  const A: SupportingAsset = { url: "/uploads/a.png", name: "a.png", size: 5, type: "image/png" };
+  const LEGACY: SupportingAsset = { url: "/uploads/b.pdf", name: "b.pdf", size: 5, type: "application/pdf" };
+  const C: SupportingAsset = { url: "/uploads/c.jpg", name: "c.jpg", size: 5, type: "image/jpeg" };
+  const remove = (name: string) => screen.getByRole("button", { name: `Remove ${name}` }) as HTMLButtonElement;
+
+  it("each file has its own Remove button that hands that file to the page; the others keep their place", async () => {
+    render(<Stateful start={[A, LEGACY, C]} />);
+    await userEvent.click(remove("b.pdf"));
+    expect(onRemove).toHaveBeenCalledWith(LEGACY);
+    expect(screen.getAllByRole("listitem").map((r) => r.textContent)).toEqual(["a.png1 KB · Ready", "c.jpg1 KB · Ready"]);
+  });
+
+  it("a legacy PDF is removable and still openable while it is listed", () => {
+    card({ assets: [LEGACY] });
+    expect(screen.getByRole("link", { name: "b.pdf" }).getAttribute("href")).toBe("/uploads/b.pdf");
+    expect(remove("b.pdf").disabled).toBe(false);
+  });
+
+  it("Remove is off while the card is locked", () => {
+    card({ locked: true, assets: [A] });
+    expect(remove("a.png").disabled).toBe(true);
+  });
+
+  it("Remove is off while a file goes up and while another removal is still being saved, and uploading is off during a removal", async () => {
+    let finish!: () => void;
+    onRemove.mockImplementation(() => new Promise<void>((r) => { finish = r; }));
+    render(<Stateful start={[A, C]} />);
+    await userEvent.click(remove("a.png"));
+    expect(remove("c.jpg").disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Browse files" }) as HTMLButtonElement).disabled).toBe(true);
+    finish();
+    await waitFor(() => expect(remove("c.jpg").disabled).toBe(false));
+    expect(onBusy).not.toHaveBeenCalled(); // a removal never marks the page as uploading
+
+    let release!: () => void;
+    h.gate = new Promise<void>((r) => { release = r; });
+    const picked = choose(file("n.png", "image/png"));
+    await waitFor(() => expect(remove("c.jpg").disabled).toBe(true));
+    release();
+    await picked;
+    await waitFor(() => expect(remove("c.jpg").disabled).toBe(false));
+  });
+
+  it("Cancel upload shows only while files go up; it stops the file in flight and those not sent, shows no error, and frees the page", async () => {
+    h.gate = new Promise<void>(() => {}); // never answers: only the cancel ends it
+    render(<Stateful />);
+    expect(screen.queryByRole("button", { name: "Cancel upload" })).toBeNull();
+    void choose(file("a.png", "image/png"), file("b.png", "image/png"));
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel upload" }));
+    await waitFor(() => expect(onBusy).toHaveBeenLastCalledWith(false));
+    expect(h.signals[0]?.aborted).toBe(true);
+    expect(h.uploads).toEqual(["a.png"]); // b.png was never sent
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onBusy.mock.calls.map((c) => c[0])).toEqual([true, false]);
+    expect(screen.queryByRole("button", { name: "Cancel upload" })).toBeNull();
+    expect((screen.getByRole("button", { name: "Browse files" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("cancelling in the middle of a batch keeps the files that already went up, in order, after the stored ones", async () => {
+    const first = file("a.png", "image/png");
+    let held = false;
+    vi.mocked(apiFetch).mockImplementationOnce(async () => ({ url: "/uploads/done-a.png" }) as never).mockImplementationOnce((_p, init) => {
+      held = true;
+      return new Promise((_, reject) => (init as { signal: AbortSignal }).signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }))));
+    });
+    render(<Stateful start={[C]} />);
+    void choose(first, file("b.png", "image/png"), file("c2.png", "image/png"));
+    await waitFor(() => expect(held).toBe(true));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel upload" }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+    expect(onChange.mock.calls[0][0].map((a: SupportingAsset) => a.url)).toEqual(["/uploads/c.jpg", "/uploads/done-a.png"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(vi.mocked(apiFetch)).toHaveBeenCalledTimes(2); // c2.png never went
+    expect(onBusy.mock.calls.map((c) => c[0])).toEqual([true, false]);
+  });
+
+  it("leaving the page stops the upload", async () => {
+    h.gate = new Promise<void>(() => {});
+    const view = render(<Stateful />);
+    void choose(file("a.png", "image/png"), file("b.png", "image/png"));
+    await waitFor(() => expect(h.signals).toHaveLength(1));
+    view.unmount();
+    expect(h.signals[0]?.aborted).toBe(true);
+    await waitFor(() => expect(onBusy).toHaveBeenLastCalledWith(false));
+    expect(h.uploads).toEqual(["a.png"]);
   });
 });
 

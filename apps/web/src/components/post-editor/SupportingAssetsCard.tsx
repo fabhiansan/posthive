@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState, type DragEvent } from "react";
-import { CloudUploadIcon, FileTextIcon } from "lucide-react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
+import { CloudUploadIcon, FileTextIcon, XIcon } from "lucide-react";
 import { Spinner } from "@/components/Spinner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { isAbortError } from "@/lib/aiGenerate";
 import { apiFetch, assetUrl } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { SUPPORTING_ASSET_UPLOAD_TYPES, assetSizeLabel, supportingAssetProblem, type SupportingAsset, type SupportingAssetType } from "@/lib/post-editor";
@@ -17,17 +18,37 @@ type Props = {
   onBusy: (busy: boolean) => void;
   /** Read only: nothing can be added (the post is locked for this person); the stored files are still listed. */
   locked: boolean;
+  /** Takes one file off the post (the page updates its list at once and saves it; it reports its own failure). */
+  onRemove: (asset: SupportingAsset) => void | Promise<void>;
 };
 
 /** Card for the photos and files the AI and the designer work from (PNG or JPG up to 10 MB each). Google Drive import is not available yet. */
-export function SupportingAssetsCard({ assets, onChange, onBusy, locked }: Props) {
+export function SupportingAssetsCard({ assets, onChange, onBusy, locked, onRemove }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [working, setWorking] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
+  const abort = useRef<AbortController | null>(null);
+  // the list as it is NOW: an upload that ends later adds to this, never to the list it started with
+  const latest = useRef(assets);
+  latest.current = assets;
+
+  // leaving the page stops the files not yet sent
+  useEffect(() => () => abort.current?.abort(), []);
+
+  async function remove(asset: SupportingAsset) {
+    if (locked || working || removing) return;
+    setRemoving(true);
+    try {
+      await onRemove(asset);
+    } finally {
+      setRemoving(false);
+    }
+  }
 
   async function upload(files: File[]) {
-    if (locked || working || files.length === 0) return;
+    if (locked || working || removing || files.length === 0) return;
     const found: string[] = [];
     const ok = files.filter((f) => {
       const problem = supportingAssetProblem(f);
@@ -40,22 +61,30 @@ export function SupportingAssetsCard({ assets, onChange, onBusy, locked }: Props
 
     setWorking(true);
     onBusy(true);
+    const controller = new AbortController();
+    abort.current = controller;
     const added: SupportingAsset[] = [];
-    // one after the other: the order the person chose is the order kept
-    for (const file of ok) {
-      try {
-        const body = new FormData();
-        body.append("file", file);
-        const { url } = await apiFetch<{ url: string }>("/upload?keep=1", { method: "POST", body });
-        added.push({ url, name: file.name, size: file.size, type: file.type as SupportingAssetType });
-      } catch (e) {
-        found.push(`${file.name}: ${e instanceof Error && e.message ? e.message : "the upload failed."} Try again.`);
+    try {
+      // one after the other: the order the person chose is the order kept
+      for (const file of ok) {
+        if (controller.signal.aborted) break;
+        try {
+          const body = new FormData();
+          body.append("file", file);
+          const { url } = await apiFetch<{ url: string }>("/upload?keep=1", { method: "POST", body, signal: controller.signal });
+          added.push({ url, name: file.name, size: file.size, type: file.type as SupportingAssetType });
+        } catch (e) {
+          if (controller.signal.aborted || isAbortError(e)) break; // a cancel is not a failure; the files already up stay
+          found.push(`${file.name}: ${e instanceof Error && e.message ? e.message : "the upload failed."} Try again.`);
+        }
       }
+      setProblems([...found]);
+      if (added.length > 0) onChange([...latest.current, ...added]);
+    } finally {
+      if (abort.current === controller) abort.current = null;
+      setWorking(false);
+      onBusy(false);
     }
-    setProblems([...found]);
-    if (added.length > 0) onChange([...assets, ...added]);
-    setWorking(false);
-    onBusy(false);
   }
 
   const onDrop = (e: DragEvent) => {
@@ -87,7 +116,8 @@ export function SupportingAssetsCard({ assets, onChange, onBusy, locked }: Props
         {working ? <Spinner label="Uploading" /> : <CloudUploadIcon aria-hidden="true" className="size-7 text-neutral-500" />}
         <p className="type-body-sb-s text-fg">Drag photos and files here</p>
         <p className="type-body-r-xs text-muted">PNG or JPG up to 10 MB each</p>
-        <Button variant="secondary" size="sm" disabled={locked || working} onClick={() => input.current?.click()}>Browse files</Button>
+        <Button variant="secondary" size="sm" disabled={locked || working || removing} onClick={() => input.current?.click()}>Browse files</Button>
+        {working && <Button variant="secondary" size="sm" onClick={() => abort.current?.abort()}>Cancel upload</Button>}
         <input ref={input} type="file" accept={SUPPORTING_ASSET_UPLOAD_TYPES.join(",")} multiple hidden disabled={locked} aria-label="Choose supporting files" onChange={(e) => void upload(Array.from(e.target.files ?? []))} />
       </div>
 
@@ -118,6 +148,9 @@ export function SupportingAssetsCard({ assets, onChange, onBusy, locked }: Props
                 )}
                 <span className="block type-body-r-xxs text-muted">{assetSizeLabel(a.size)} · Ready</span>
               </span>
+              <Button variant="ghost" size="icon-sm" aria-label={`Remove ${a.name}`} disabled={locked || working || removing} onClick={() => void remove(a)}>
+                <XIcon aria-hidden="true" />
+              </Button>
             </li>
           ))}
         </ul>

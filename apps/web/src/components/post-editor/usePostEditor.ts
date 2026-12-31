@@ -7,7 +7,7 @@ import { useToast } from "@/components/Toast";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { apiFetch } from "@/lib/api";
 import { normalizeCategory } from "@/lib/contentTypes";
-import { clearDesignExport, designExportOf, designPreviewsOf, DESIGN_EXPORT_CHANNEL } from "@/lib/designExport";
+import { clearDesignExport, designExportOf, discardDesignFile, designPreviewsOf, DESIGN_EXPORT_CHANNEL } from "@/lib/designExport";
 import { fetchJob, submitForReview } from "@/lib/jobActions";
 import { buildBasicInfoSnapshot, publishBasicInfo } from "@/lib/basicInfoContext";
 import { shownPath } from "./DesignPathCard";
@@ -25,6 +25,8 @@ import {
   firstField,
   formFromJob,
   parseContent,
+  readSupportingAssets,
+  type SupportingAsset,
   PATH_PROBLEM,
   pathOf,
   saveBlock,
@@ -208,6 +210,23 @@ export function usePostEditor(jobId: string | null, revision = false) {
     window.history.replaceState(null, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
   }, [jobId, prefilled, templates]);
 
+  // the loaded form as the async actions see it NOW (a closure would hold the one from when they started)
+  const initialRef = useRef(initial);
+  initialRef.current = initial;
+
+  /**
+   * The server answered the post's whole stored Supporting assets (a file added by someone else, a legacy PDF, the order): they become
+   * the loaded list, and the form shows them plus the files uploaded here and not stored yet. Every other field stays as it is.
+   */
+  function adoptAssets(server: SupportingAsset[]) {
+    const was = new Set(initialRef.current.supportingAssets.map((a) => a.url));
+    const now = new Set(server.map((a) => a.url));
+    initialRef.current = { ...initialRef.current, supportingAssets: server };
+    setInitial((i) => ({ ...i, supportingAssets: server }));
+    setForm((f) => ({ ...f, supportingAssets: [...server, ...f.supportingAssets.filter((a) => !was.has(a.url) && !now.has(a.url))] }));
+    setJob((j) => (j ? { ...j, content: JSON.stringify({ ...parseContent(j.content), supportingAssets: server }) } : j));
+  }
+
   const set = useCallback((patch: Partial<PostForm>) => setForm((f) => ({ ...f, ...patch })), []);
 
   const changes = useMemo(() => changedFields(initial, form), [initial, form]);
@@ -342,13 +361,21 @@ export function usePostEditor(jobId: string | null, revision = false) {
   async function persistWith(extra: Record<string, unknown>): Promise<string> {
     if (!postId) return ensurePost();
     const marker = directUpload();
-    const body: Record<string, unknown> = { ...changedFields(initial, form), ...marker };
+    // The Supporting assets never go in the PATCH (it would replace the whole list and drop a file added meanwhile): new ones are appended.
+    const { supportingAssets: _assets, ...changed } = changedFields(initial, form);
+    const body: Record<string, unknown> = { ...changed, ...marker };
+    const known = new Set(initialRef.current.supportingAssets.map((a) => a.url));
+    const added = form.supportingAssets.filter((a) => !known.has(a.url));
+    if (added.length > 0) {
+      const res = await apiFetch<{ supportingAssets: unknown }>(`/jobs/${postId}/supporting-assets`, { method: "POST", body: JSON.stringify({ assets: added }) });
+      adoptAssets(readSupportingAssets(res.supportingAssets)); // before the PATCH: if it fails, a retry does not append again
+    }
     if (Object.keys(body).length > 0) {
       const saved = await apiFetch<{ content: string }>(`/jobs/${postId}`, { method: "PATCH", body: JSON.stringify({ ...body, ...extra }) });
       if (marker.designSource) setDirectSaved(true);
       // adopt the designs the server stored (their measured sizes); every other field stays as the person has it
       const designs = saved?.content ? formFromJob({ content: saved.content, scheduledFor: null, targets: [] }).canvasDesigns : form.canvasDesigns;
-      setInitial({ ...form, canvasDesigns: designs });
+      setInitial({ ...form, supportingAssets: initialRef.current.supportingAssets, canvasDesigns: designs });
       setForm((f) => ({ ...f, canvasDesigns: designs }));
     }
     return postId;
@@ -480,6 +507,38 @@ export function usePostEditor(jobId: string | null, revision = false) {
   }
 
   /**
+   * Takes one Supporting Asset off the post at once. The form drops it first; with a post, only the stored list (minus it) is saved
+   * through the same PATCH a Save uses, so every other unsaved edit stays unsaved. A file that is not stored on any post (Add mode,
+   * or uploaded in this session) is deleted through the owner-checked /upload route instead. A failed save puts it back.
+   */
+  async function removeSupportingAsset(url: string) {
+    const index = form.supportingAssets.findIndex((a) => a.url === url);
+    if (index < 0) return;
+    const asset = form.supportingAssets[index];
+    setForm((f) => ({ ...f, supportingAssets: f.supportingAssets.filter((a) => a.url !== url) }));
+    try {
+      // a draft being created right now already carries the file: wait for it, then the post exists
+      const waited = !postId && creating.current ? await creating.current : null;
+      const id = postId ?? waited;
+      if (!id || (!waited && !initialRef.current.supportingAssets.some((a) => a.url === url))) {
+        void discardDesignFile(url); // best-effort: the file is on no post, an orphan beats a failed removal
+        return;
+      }
+      // the server removes it from the list it holds and answers that whole list, so a file added meanwhile is never lost
+      const res = await apiFetch<{ supportingAssets: unknown }>(`/jobs/${id}/supporting-assets`, { method: "DELETE", body: JSON.stringify({ url }) });
+      adoptAssets(readSupportingAssets(res.supportingAssets));
+    } catch (e) {
+      setForm((f) => {
+        if (f.supportingAssets.some((a) => a.url === url)) return f;
+        const list = [...f.supportingAssets];
+        list.splice(Math.min(index, list.length), 0, asset);
+        return { ...f, supportingAssets: list };
+      });
+      toastError(messageOf(e));
+    }
+  }
+
+  /**
    * Removes every attached Canvas preview from this draft in one call: the server deletes `content.canvasExport`,
    * drops that design from `content.canvasPreviews` and releases its files only. The Canvas design, its slides, the
    * manual uploads and an approved design stay untouched.
@@ -514,7 +573,7 @@ export function usePostEditor(jobId: string | null, revision = false) {
     // why a button cannot go on: the lines of the box (only after a press), the marked fields, and the guarded buttons
     problems, marked, problemsOpen: open, closeProblems, goToProblem, pressPrimary: () => press("primary", primaryProblems, () => void (actions.primary?.kind === "submit" ? submit() : actions.primary?.kind === "schedule" ? schedule() : savePrimary())), pressDraft: () => press("draft", draftProblems, () => void saveDraft()), pressRevision: () => press("draft", draftProblems, () => void saveRevision()),
     // actions
-    ensurePost, ensureSaved, persist, saveDraft, savePrimary, submit, schedule, noteCanvas, detachDesignExport,
+    ensurePost, ensureSaved, persist, saveDraft, savePrimary, submit, schedule, noteCanvas, detachDesignExport, removeSupportingAsset,
     canvasSend, finishCanvasSend,
   };
 }

@@ -223,7 +223,7 @@ async function main() {
   await app.register(reviewDraftRoutes);
   await app.register(designExportRoutes, { storage });
   await app.register(revisionStudioRoutes, { storage });
-  await app.register(supportingAssetsRoutes);
+  await app.register(supportingAssetsRoutes, { storage });
   await app.register(jobsListRoutes);
   await app.register(planRoutes);
   await app.register(designRequestRoutes);
